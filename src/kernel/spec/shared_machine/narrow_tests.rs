@@ -47,7 +47,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             operands.push(format.value_from_term(
                 crate::kernel::machine_integer::range::constant_word(format, &n).unwrap(),
             ).expect("written test value"));
-            operands.push(ProgramValue::Int32(
+            operands.push(crate::kernel::int32(
                 crate::kernel::machine_integer::range::constant_word(MachineIntegerType::Int32, &n)
                     .unwrap(),
             ));
@@ -79,7 +79,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
                 .expect("test value admits its written operand"),
         );
         for n in [low - 1u8, high + 1u8] {
-            let outside = ProgramValue::Int32(
+            let outside = crate::kernel::int32(
                 crate::kernel::machine_integer::range::constant_word(MachineIntegerType::Int32, &n)
                     .unwrap(),
             )
@@ -87,7 +87,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
         let different =
-            SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995463))));
+            SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995463))));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }

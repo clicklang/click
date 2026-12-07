@@ -640,18 +640,18 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         ProgramType::VoidPointer | ProgramType::VoidPointerPointer | ProgramType::Pointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
-        ProgramType::Int8 => ProgramValue::Int8(OldMachineTerm::var(variable)),
-        ProgramType::Int16 => ProgramValue::Int16(OldMachineTerm::var(variable)),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::var(variable)),
-        ProgramType::UInt8 => ProgramValue::UInt8(OldMachineTerm::var(variable)),
-        ProgramType::UInt16 => ProgramValue::UInt16(OldMachineTerm::var(variable)),
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::var(variable)),
+        ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
+        ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
+        ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
+        ProgramType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
+        ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
+        ProgramType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
         ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
         ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
-        ProgramType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
-        ProgramType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
+        ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
+        ProgramType::UInt128 => MachineIntegerType::UInt128.symbolic_value(variable),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
         ProgramType::Int8Pointer | ProgramType::Int8PointerPointer => {
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
@@ -1774,7 +1774,7 @@ mod pointer_argument_tests {
         .unwrap();
         assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
         // Changed-type coercion uses the existing native conversion result.
-        let converted = ProgramValue::Int32(OldMachineTerm::bool_literal_word(
+        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
             true,
         ));
@@ -1784,7 +1784,10 @@ mod pointer_argument_tests {
                 .into_native(),
             converted
         );
-        let raw = ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2));
+        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        ));
         assert_eq!(
             ExecutionValue::Native(raw.clone())
                 .retain_coerced_argument(raw.clone())

@@ -3903,12 +3903,25 @@ impl<'a> Proof<'a> {
             self.join_focused_execution_branch(record)
         }?;
         if joined.is_at_function_exit() {
-            let (finished, ()) = joined.edit_execution_presentation(|presentation| {
-                presentation.finished_by_branch = true;
-            })?;
-            return Ok(finished);
+            return joined.finish_execution_split("branch");
         }
         Ok(joined)
+    }
+
+    pub(in crate::surface::proof) fn finish_execution_split(
+        self,
+        tactic: &'static str,
+    ) -> Result<Self, ClickError> {
+        let (finished, ()) = self.edit_execution_presentation(|presentation| {
+            presentation.finished_execution_split = Some(tactic);
+        })?;
+        Ok(finished)
+    }
+
+    pub(in crate::surface::proof) fn no_split_continuation(&self, tactic: &str) -> ClickError {
+        self.step_error(format!(
+            "no `{tactic}` arm reaches the continuation. Prove the postconditions inside the returning arms"
+        ))
     }
 
     /// Whether both arms of a C branch reached its continuation in
@@ -4280,7 +4293,7 @@ mod progress_tests {
             crate::surface::parse("int32 identity(int32 x) { ensures result == x; }").unwrap();
         let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
         let function = parsed.to_kernel_function();
-        let arguments = [ProgramExpression::value(ProgramValue::Int32(
+        let arguments = [ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(Variable(71_000)),
         ))];
         let functions = ExecutionEnvironment::new();
@@ -4420,7 +4433,7 @@ mod progress_tests {
         )
         .expect("test C function should parse");
         let function = parsed_function.to_kernel_function();
-        let arguments = vec![ProgramExpression::value(ProgramValue::Int32(
+        let arguments = vec![ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(Variable(71_000)),
         ))];
         let function_environment = ExecutionEnvironment::new();

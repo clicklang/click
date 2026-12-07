@@ -21,10 +21,18 @@ const OPS: [MachineBinaryOp; 5] = [
 
 fn native(format: MachineIntegerType, term: OldMachineTerm) -> ProgramValue {
     match format {
-        MachineIntegerType::Int8 => ProgramValue::Int8(term),
-        MachineIntegerType::UInt8 => ProgramValue::UInt8(term),
-        MachineIntegerType::Int16 => ProgramValue::Int16(term),
-        MachineIntegerType::UInt16 => ProgramValue::UInt16(term),
+        MachineIntegerType::Int8 => {
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(term))
+        }
+        MachineIntegerType::UInt8 => {
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(term))
+        }
+        MachineIntegerType::Int16 => {
+            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(term))
+        }
+        MachineIntegerType::UInt16 => {
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(term))
+        }
         _ => wrap(format, term),
     }
 }
@@ -195,12 +203,14 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
     }
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
-    let left = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995455))));
+    let left = SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995455))));
     let right = SpecValue::Native(ProgramValue::UInt64(
         crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(995456))),
     ));
     assert!(apply_values(Some(MachineBinaryOp::ShiftLeft), &left, &right, &budget).is_some());
-    let wide = SpecValue::Native(ProgramValue::Int128(OldMachineTerm::var(Variable(995457))));
+    let wide = SpecValue::Native(
+        crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(995457)),
+    );
     assert!(apply_values(Some(MachineBinaryOp::Add), &wide, &right, &budget).is_none());
 }
 

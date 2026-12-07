@@ -1345,24 +1345,6 @@ pub(in crate::kernel) fn add_internal_condition_path_fact(
     add_condition_path_fact_with_visibility(facts, assumptions, condition, value, false, false)
 }
 
-/// Adds a condition fact the facts already decide, unless the context holds
-/// it exactly. A derived fact is normally dropped, but the equality graph
-/// learns only from admitted facts: a no-overflow fact for a byte product
-/// (`byte_product_offsets`) has to be admitted for the graph to relate the
-/// byte offset to its element offset, even when bounds decide it.
-pub(in crate::kernel) fn add_decided_condition_path_fact(
-    facts: &mut ExecutionFacts,
-    assumptions: &PureFactContext,
-    condition: impl Into<StoredConditionTerm>,
-    value: bool,
-) -> Option<()> {
-    let condition = condition.into();
-    if assumptions.exact_written_condition_value(&condition) == Some(value) {
-        return Some(());
-    }
-    add_condition_path_fact_with_visibility(facts, assumptions, condition, value, true, true)
-}
-
 fn add_condition_path_fact_with_visibility(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
@@ -2973,7 +2955,7 @@ mod mandatory_integer_obligation_tests {
         let prepared = assumptions_with_path_context(&base, &[], &left);
         let memory = SymbolicMemory::new();
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let value = crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(1));
+        let value = crate::kernel::int32(OldMachineTerm::constant(1));
         let after = memory.clone().store(pointer.clone(), value.clone());
         let right = ExecutionFacts::from(vec![
             ExecutionPureFact::certified_store(
@@ -3185,7 +3167,7 @@ mod native_observation_guard_tests {
         let [left, right] = [912_814, 912_815].map(pointer);
         let later = intern_memory(memory.memory().clone().store(
             right.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(912_816))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(912_816))),
         ));
         let named = |memory: &crate::kernel::ProgramPoint, pointer: &Address| {
             OldMachineTerm::var(crate::kernel::eval::load_variable_for_cell_with_origin(

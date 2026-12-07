@@ -445,7 +445,7 @@ fn mixed_integer_call_replay_scales_with_ordered_slots() {
         let source = OldMachineTerm::var(Variable(229));
         let replacement = OldMachineTerm::constant(7);
         let mut arguments =
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(source.clone())); size];
+            vec![PureFunctionArgument::Value(crate::kernel::int32(source.clone())); size];
         arguments.push(PureFunctionArgument::Integer(
             IntegerTerm::constant_i64(3).into(),
         ));

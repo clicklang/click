@@ -1386,6 +1386,7 @@ pub(crate) fn structural_native_comparison_of_integer_observation(
     let (operator, operands) = written_integer_comparison(condition)?;
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
         .boxed_condition()
+        .map(|spelling| in_written_orientation(operator, spelling))
 }
 
 /// The machine spelling of a specification comparison, when its immediate

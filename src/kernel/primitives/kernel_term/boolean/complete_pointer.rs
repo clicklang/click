@@ -103,8 +103,8 @@ impl SharedPointer {
             || (matches!(a.program_type, ProgramType::FunctionPointer(_))
                 && matches!(b.program_type, ProgramType::FunctionPointer(_)))
         {
-            if a.address.integer_address_bits().is_some()
-                || b.address.integer_address_bits().is_some()
+            if a.address.integer_address_word().is_some()
+                || b.address.integer_address_word().is_some()
             {
                 return PointerEqualityKind::IntegerAddress;
             }
@@ -573,7 +573,7 @@ mod tests {
             .with_block("complete-other", 4);
         let after = before.clone().store(
             crate::kernel::SymbolicMemory::global_pointer("complete-other"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let roots = [before, after].map(|memory| {
             let pointer = Address::new(

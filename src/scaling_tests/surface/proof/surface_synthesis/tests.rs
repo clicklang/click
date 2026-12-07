@@ -47,7 +47,7 @@ fn read_origin_raising_ignores_other_points_with_equal_memory() {
         source
             .memory()
             .clone()
-            .store(slot, ProgramValue::Int32(OldMachineTerm::constant(7))),
+            .store(slot, crate::kernel::int32(OldMachineTerm::constant(7))),
     );
     assert_eq!(replacement.observation_point_id(), point.id());
     let mut points = RecordedStates::new();
@@ -76,7 +76,7 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         state = state.with_local("z_bool", value.clone());
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_bitvector(
-                term,
+                term.old_form(),
                 ParameterBinding::default(),
                 &state,
                 &BTreeMap::new(),
@@ -173,7 +173,7 @@ fn pointer_spelling_names_the_local_it_was_derived_from() {
             AddressOffset::constant(4),
         ));
         let mut state = ExecutionState::new()
-            .with_local("i", ProgramValue::Int32(index))
+            .with_local("i", crate::kernel::int32(index))
             .with_local(
                 "a",
                 ProgramValue::typed_pointer(block.clone(), ProgramType::Int32Pointer),
@@ -530,11 +530,11 @@ fn common_arithmetic_names_ignore_unrelated_locals_without_exports() {
             OldMachineTerm::constant(1),
         );
         let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
-        let mut state = ExecutionState::new().with_local("current", ProgramValue::Int32(native));
+        let mut state = ExecutionState::new().with_local("current", crate::kernel::int32(native));
         for index in 0..size {
             state = state.with_local(
                 format!("noise_{index}"),
-                ProgramValue::Int32(OldMachineTerm::var(Variable(994000 + index))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(994000 + index))),
             );
         }
         let exports = KernelTermExport::machine_export_count();
@@ -559,11 +559,11 @@ fn nested_fold_surface_raising_scales_without_ambient_local_scan() {
         for size in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
             let n = OldMachineTerm::var(Variable(720000));
-            let mut state = ExecutionState::new().with_local("n", ProgramValue::Int32(n.clone()));
+            let mut state = ExecutionState::new().with_local("n", crate::kernel::int32(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(730000 + i))),
+                    crate::kernel::int32(OldMachineTerm::var(Variable(730000 + i))),
                 );
             }
             let mut term = OldMachineTerm::var(Variable(720001));
@@ -664,11 +664,11 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
         for depth in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
             let n = OldMachineTerm::var(Variable(992000));
-            let mut state = ExecutionState::new().with_local("n", ProgramValue::Int32(n.clone()));
+            let mut state = ExecutionState::new().with_local("n", crate::kernel::int32(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(993000 + i))),
+                    crate::kernel::int32(OldMachineTerm::var(Variable(993000 + i))),
                 );
             }
             let mut import = KernelTermImport::default();
@@ -1322,7 +1322,7 @@ fn a_footprint_instance_is_spelled_at_its_region_entry_in_one_lookup() {
             "cell".into(),
             vec![].into(),
             schema.clone(),
-            vec![AlgebraicValue::Program(ProgramValue::Int32(
+            vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(Variable(value)),
             ))]
             .into(),
@@ -1405,7 +1405,7 @@ fn a_scope_bound_instance_is_spelled_by_its_binder_in_one_lookup() {
         "cell".into(),
         vec![].into(),
         schema,
-        vec![AlgebraicValue::Program(ProgramValue::Int32(
+        vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::var(Variable(931_002)),
         ))]
         .into(),

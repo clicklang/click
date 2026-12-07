@@ -43,15 +43,39 @@ fn allocation_tokens_and_ranges_carry_the_allocation_size_kind() {
         let (read_base, read_size) = token.allocation_size().expect("an allocation token");
         assert_eq!(read_base.address(), &base);
         assert_eq!(read_size, size);
-        assert_eq!(
-            token.allocation().map(|(_, bytes)| bytes.into_owned()),
-            Some(size.bytes().clone())
-        );
+
         assert_eq!(
             matches!(size.token_value(), Some(ProgramValue::UInt64(_))),
             value_is_wide
         );
         assert_eq!(size.byte_range(base.clone()).kind(), range_kind);
+    }
+}
+
+#[test]
+fn indexed_allocation_tokens_keep_the_selected_byte_count_cold() {
+    use crate::kernel::{KernelTerm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::new(AddressBase::Heap(4), AddressOffset::constant(0));
+    for carrier in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        let root = KernelTerm::integer_to_machine(carrier, KernelTerm::integer_literal(16.into()))
+            .unwrap();
+        let size = AllocationSize::from_value(root.clone().into()).unwrap();
+        let token = ResourceFact::own_heap_allocation(base.clone(), &size);
+        let exports = KernelTermExport::machine_export_count();
+        let context = ResourceContext::new().unchecked_with_fact(token);
+        let indexed = context.owned_allocation_tokens().next().unwrap();
+        let (pointer, indexed_size) = indexed.allocation_size().unwrap();
+        assert_eq!(pointer.address(), &base);
+        assert_eq!(indexed_size, size);
+        assert_eq!(indexed_size.bytes.root(), Some(&root));
+        let Resource::Token { arguments, .. } = indexed.resource() else {
+            panic!("allocation token");
+        };
+        let slot = arguments.retained_program_slot(1).unwrap();
+        assert!(!slot.has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -101,7 +125,7 @@ fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
     let before = SharedMachineIntegerTerm::intern(
         MachineIntegerType::UInt32,
         inner(PureFunctionArgument::Value(ProgramValue::UInt32(
-            argument.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
         ))),
     );
     let after = SharedMachineIntegerTerm::intern(

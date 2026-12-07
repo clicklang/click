@@ -815,22 +815,15 @@ fn evaluate_indexed_read_with_output(
             }
             match value_type {
                 ProgramType::Int128 | ProgramType::UInt128 => {
-                    let word = match operand {
-                        MachineOperandView::Old(word) => word.clone(),
-                        MachineOperandView::Shared(root) => {
-                            KernelTermExport::condition_machine_operand(root).ok()?
-                        }
-                    };
-                    let wrap = if value_type == ProgramType::Int128 {
-                        ProgramValue::Int128
-                    } else {
-                        ProgramValue::UInt128
-                    };
-                    wide_integer_comparison_condition(
-                        ComparisonOperator::Equal,
-                        &wrap(cell.written_scalar(kind)),
-                        &wrap(word),
-                    )
+                    if carrier != format {
+                        return None;
+                    }
+                    let root = cell.scalar_operand(format, kind);
+                    let (_, [read, selected]) = super::operators::matching_wide_integer_operands(
+                        (format, MachineOperandView::Shared(&root)),
+                        (carrier, operand),
+                    )?;
+                    Some(crate::kernel::IntegerComparisonOperator::Equal.condition(read, selected))
                 }
                 _ => Some(
                     crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -1057,9 +1050,13 @@ fn point_named_symbolic_read(
         && let Some(version) = point.read_version(pointer, value_type)
     {
         let kind = LoadKind::of_type(value_type)?;
+        let cell = crate::kernel::KernelMemoryRead::at(version, pointer);
+        if kind.is_word32() {
+            return ProgramValue::from_word32_read(cell.written_read(kind));
+        }
         return Some(crate::kernel::cell_run_value(
             value_type,
-            crate::kernel::KernelMemoryRead::at(version, pointer).written_scalar(kind),
+            cell.written_scalar(kind),
         ));
     }
     point_named_symbolic_float_read(Some(point), pointer, value_type)
@@ -1164,10 +1161,17 @@ fn evaluate_logical_memory_load_paths_unbridged(
                 })
                 .and_then(|stored| {
                     let complete_pointer = matches!(&stored, ProgramValue::Pointer(_))
-                        || matches!(&stored, ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))
-                        if registered_load_kind_for_variable(variable.variable()) == Some(LoadKind::Int32)
-                            && registered_load_bytes_for_variable(variable.variable())
-                                == Some(crate::kernel::C_POINTER_BYTE_WIDTH));
+                        || stored
+                            .written_integer_operand()
+                            .is_some_and(|(format, word)| {
+                                format == MachineIntegerType::Int32
+                                    && word.variable().is_some_and(|variable| {
+                                        registered_load_kind_for_variable(variable)
+                                            == Some(LoadKind::Int32)
+                                            && registered_load_bytes_for_variable(variable)
+                                                == Some(crate::kernel::C_POINTER_BYTE_WIDTH)
+                                    })
+                            });
                     canonicalized_pointer_value_from_int_cell(
                         &pointer,
                         &stored,
@@ -1182,10 +1186,7 @@ fn evaluate_logical_memory_load_paths_unbridged(
                     .inspect(|value| {
                         if let ProgramValue::Pointer(value) = value {
                             record_pointer_read_observation(value.address(), memory, &pointer);
-                            let current = Address::loaded_value_at(
-                                read.site,
-                                &pointer,
-                            );
+                            let current = Address::loaded_value_at(read.site, &pointer);
                             if complete_pointer {
                                 // The cached value was selected under this path's
                                 // premises. Carry its current-cell equation with
@@ -2978,7 +2979,7 @@ fn finish_unresolved_load(
             ProgramType::Int32 => int32(OldMachineTerm::constant(0)),
             ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
             ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
-            ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
+            ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
             ProgramType::Int64 => ProgramValue::int64_literal(0),
             ProgramType::UInt64 => ProgramValue::uint64_literal(0),
             ProgramType::Int128 | ProgramType::UInt128 => {
@@ -2990,8 +2991,8 @@ fn finish_unresolved_load(
                     ))
                     .expect("zero at its wide integer format")
             }
-            ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::constant(0)),
-            ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+            ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::constant(0)),
+            ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             _ if value_type.is_pointer() => {
                 ProgramValue::typed_pointer(Address::null(), value_type)
             }
@@ -3165,19 +3166,30 @@ pub(in crate::kernel) fn abstract_value_source(
         let ProgramValue::Int32(term) = memory.known_value(&address)? else {
             return None;
         };
-        let OldMachineTerm::MemoryLoad(loaded, loaded_address, LoadKind::Int32) =
-            viewed_as_memory_load(&term)?
-        else {
-            return None;
-        };
-        if *loaded_address.address() != address
-            || source
-                .as_ref()
-                .is_some_and(|source| source != loaded.point())
+        let word = MachineOperandView::Shared(term.operand_root());
+        let (loaded, loaded_address, kind) =
+            if let Some((point, address, kind)) = word.written_read_parts() {
+                (point.clone(), address.clone(), kind)
+            } else {
+                let variable = word.variable()?;
+                let read = registered_written_load_for_variable(variable)
+                    .map(|(read, _)| read)
+                    .or_else(|| {
+                        crate::kernel::WrittenMachineRead::from_word(
+                            registered_load_term_for_variable(variable)?,
+                        )
+                        .ok()
+                    })?;
+                let (point, address, kind) = read.written_read_parts();
+                (point.clone(), address.clone(), kind)
+            };
+        if kind != LoadKind::Int32
+            || loaded_address != address
+            || source.as_ref().is_some_and(|source| source != &loaded)
         {
             return None;
         }
-        source = Some(loaded.into());
+        source = Some(loaded);
     }
     source
 }
@@ -3196,29 +3208,38 @@ fn canonicalized_pointer_value_from_int_cell(
     site: &ProgramPoint,
 ) -> Option<ProgramValue> {
     value_type.pointee_type()?;
-    let (fresh, defining_load) = match value {
-        ProgramValue::Int8(bits @ OldMachineTerm::MemoryLoad(..)) => {
-            return Some(ProgramValue::Int8(canonical_scalar_read(bits)));
+    let (fresh, defining_address, volatile_word) = match value {
+        ProgramValue::Int8(bits) if bits.written_read().is_some() => {
+            return Some(value.clone());
         }
-        ProgramValue::Int16(bits @ OldMachineTerm::MemoryLoad(..)) => {
-            return Some(ProgramValue::Int16(canonical_scalar_read(bits)));
+        ProgramValue::Int16(bits) if bits.written_read().is_some() => {
+            return Some(value.clone());
         }
-        ProgramValue::Int32(bits @ OldMachineTerm::MemoryLoad(..)) => {
-            if purpose == LoadPurpose::VolatileProgram {
-                let fresh = load_variable_for_term(bits)?.0;
-                (Some(fresh), registered_load_term_for_variable(&fresh))
+        ProgramValue::Int32(bits) => {
+            let word = MachineOperandView::Shared(bits.operand_root());
+            if let Some((_, address, _)) = word.written_read_parts() {
+                if purpose == LoadPurpose::VolatileProgram {
+                    let native = word.try_written_predicate_operand().ok()?;
+                    let (fresh, defining) = load_variable_for_term(&native)?;
+                    (Some(fresh), None, Some(defining))
+                } else {
+                    (None, Some(address.clone()), None)
+                }
             } else {
-                (None, Some(bits.clone()))
+                let variable = word
+                    .variable()
+                    .filter(|variable| is_load_variable(variable))?;
+                if purpose == LoadPurpose::VolatileProgram {
+                    (
+                        Some(*variable),
+                        None,
+                        registered_load_term_for_variable(variable),
+                    )
+                } else {
+                    let (_, address) = registered_load_point_for_variable(variable)?;
+                    (None, Some(address), None)
+                }
             }
-        }
-        ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))
-            if is_load_variable(variable.variable()) =>
-        {
-            let variable = variable.variable();
-            (
-                (purpose == LoadPurpose::VolatileProgram).then_some(*variable),
-                registered_load_term_for_variable(variable),
-            )
         }
         _ => return None,
     };
@@ -3233,11 +3254,9 @@ fn canonicalized_pointer_value_from_int_cell(
     // here is this cell's own read, never the other cell's. Facts proving the
     // two addresses equal do not change the read: checking relates the two
     // reads under them (fact-stable lowering).
-    let copied_prefix = matches!(
-        &defining_load,
-        Some(OldMachineTerm::MemoryLoad(_, address, _))
-            if address.as_ref() != pointer
-    );
+    let copied_prefix = defining_address
+        .as_ref()
+        .is_some_and(|address| address != pointer);
     // A volatile read may observe a value memory does not record, so it is
     // never named as the state's read of the cell. Otherwise the pointer is
     // one load of this cell at this read's version: its address, provenance
@@ -3246,9 +3265,7 @@ fn canonicalized_pointer_value_from_int_cell(
     let loaded = if let Some(fresh) = fresh {
         Address::symbolic(fresh)
     } else {
-        let Some(OldMachineTerm::MemoryLoad(..)) = defining_load.as_ref() else {
-            return None;
-        };
+        defining_address.as_ref()?;
         Address::loaded_value_at(site, pointer)
     };
     let result = Pointer::from_read_at(loaded.clone(), value_type, site, pointer);
@@ -3281,21 +3298,20 @@ fn canonicalized_pointer_value_from_int_cell(
     {
         return Some(ProgramValue::Pointer(stored.with_type(value_type)));
     }
-    if let Some(load) = defining_load {
-        if !copied_prefix
-            && (matches!(purpose, LoadPurpose::Logical | LoadPurpose::Validity)
-                || purpose == LoadPurpose::Program && SpecificationReadScope::is_active())
-            && let Some(read) = loaded.as_loaded_value()
-        {
-            assumptions.register_pointer_read_at(&loaded, &read.point, &read.defining_address);
-        }
-        // Volatile observations retain their legacy opaque value until their
-        // event representation migrates. Ordinary descriptors need no equation.
-        if let Some(fresh) = fresh {
-            record_load_variable_defining_fact_with_source_and_pointer(
-                fresh, load, facts, source, None,
-            );
-        }
+    if defining_address.is_some()
+        && !copied_prefix
+        && (matches!(purpose, LoadPurpose::Logical | LoadPurpose::Validity)
+            || purpose == LoadPurpose::Program && SpecificationReadScope::is_active())
+        && let Some(read) = loaded.as_loaded_value()
+    {
+        assumptions.register_pointer_read_at(&loaded, &read.point, &read.defining_address);
+    }
+    // Volatile observations retain their legacy opaque value until their
+    // event representation migrates. Ordinary descriptors need no equation.
+    if let (Some(fresh), Some(word)) = (fresh, volatile_word) {
+        record_load_variable_defining_fact_with_source_and_pointer(
+            fresh, word, facts, source, None,
+        );
     }
     Some(ProgramValue::Pointer(result))
 }
@@ -3488,7 +3504,9 @@ mod compact_index_read_tests {
     use crate::kernel::primitives::ConstantRun;
 
     fn value(bits: u32) -> ProgramValue {
-        ProgramValue::UInt32(OldMachineTerm::uint32_constant(bits))
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::uint32_constant(bits),
+        ))
     }
 
     fn run(offset: u32, count: u32, bits: u32) -> ConstantRun {
@@ -4170,29 +4188,23 @@ fn canonicalized_retained_symbolic_load_value_at(
     match &value {
         // A signed byte read is its own load (byte R-mem relates it to the
         // byte's unsigned read).
-        ProgramValue::Int8(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int8(read)).into());
+        ProgramValue::Int8(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
-        ProgramValue::Int16(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int16(read)).into());
+        ProgramValue::Int16(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
-        ProgramValue::Int32(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int32(read)).into());
+        ProgramValue::Int32(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
-        ProgramValue::UInt8(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt8(read)).into());
+        ProgramValue::UInt8(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
-        ProgramValue::UInt16(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt16(read)).into());
+        ProgramValue::UInt16(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
-        ProgramValue::UInt32(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt32(read)).into());
+        ProgramValue::UInt32(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
         ProgramValue::Int64(bits) if bits.written_read().is_some() => {
             return complete_loaded_word(value, site, &address)
@@ -4206,13 +4218,8 @@ fn canonicalized_retained_symbolic_load_value_at(
                 .ok()
                 .map(Into::into);
         }
-        ProgramValue::Int128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int128(read)).into());
-        }
-        ProgramValue::UInt128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt128(read)).into());
+        ProgramValue::Int128(_) | ProgramValue::UInt128(_) => {
+            return Some(canonical_wide_read(value).into());
         }
         _ => {}
     }
@@ -5833,13 +5840,30 @@ pub(crate) fn scalar_read_for_exact_cell_at(
 pub(in crate::kernel) enum RewrittenScalarRead {
     Cell(crate::kernel::KernelMemoryRead, LoadKind),
     Value(OldMachineTerm),
+    Producer(KernelTerm),
 }
 
 impl RewrittenScalarRead {
+    pub(in crate::kernel) fn from_value(
+        value: &ProgramValue,
+        source: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        if matches!(source, MachineOperandView::Shared(_))
+            && let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                MachineOperandView::Shared(root),
+            )) = value.written_integer_operand()
+        {
+            return Some(Self::Producer(root.clone()));
+        }
+        crate::kernel::spec::program_value_bitvector_term(value).map(Self::Value)
+    }
+
     pub(in crate::kernel) fn written(self) -> OldMachineTerm {
         match self {
             Self::Cell(cell, kind) => cell.written_scalar(kind),
             Self::Value(value) => value,
+            Self::Producer(_) => unreachable!("native read replay requests a written value"),
         }
     }
 
@@ -5849,6 +5873,7 @@ impl RewrittenScalarRead {
             Self::Value(value) => {
                 KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
             }
+            Self::Producer(root) => root.with_machine_observation_type(format),
         }
     }
 }
@@ -6444,12 +6469,14 @@ pub(in crate::kernel) fn expected_point_named_cell_read(
 pub(in crate::kernel) fn observe_entry_integer_cell(
     source: &ProgramPoint,
     pointer: &Address,
-) -> Option<OldMachineTerm> {
+) -> Option<crate::kernel::RetainedInt32> {
     let kind = LoadKind::Int32;
     let point = source.entry_integer_version(pointer, kind)?;
-    let read = crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind);
-    record_indexed_cell_read(source, &read);
-    Some(read)
+    let read = crate::kernel::KernelMemoryRead::at(point, pointer).written_read(kind);
+    let (version, cell, kind) = read.written_read_parts();
+    read_observations::record_at(version, cell, kind, source, kind.byte_width());
+    record_read_access_width(version, cell, kind, kind.byte_width());
+    crate::kernel::RetainedInt32::from_read(read)
 }
 
 fn record_indexed_cell_read(source: &ProgramPoint, read: &OldMachineTerm) {
@@ -6604,10 +6631,13 @@ pub(crate) fn is_store_fact<'a>(condition: impl Into<BooleanOperandView<'a>>, va
     let Some(value) = point.seen_memory().known_value(address) else {
         return false;
     };
-    matches!(
-        kind.read_cell(&value),
-        Some(crate::kernel::integer32_c_value!(recorded)) if recorded == *stored.written_predicate_operand()
-    )
+    kind.read_cell(&value).is_some_and(|recorded| {
+        recorded
+            .written_integer_operand()
+            .is_some_and(|(format, word)| {
+                format.format().bits() <= 32 && word.same_predicate_operand(stored)
+            })
+    })
 }
 
 /// Logical values keep their written operands. Machine tests also keep their
@@ -8056,6 +8086,19 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     canonical_scalar_cell(descriptor).written_scalar(kind)
 }
 
+fn canonical_wide_read(value: ProgramValue) -> ProgramValue {
+    let (format, view) = value.written_integer_operand().expect("wide read carrier");
+    let Some((point, _, _)) = view.written_read_point() else {
+        return value;
+    };
+    if point.read_version_id().is_some() {
+        return value;
+    }
+    let written = view.written_predicate_operand();
+    crate::kernel::wrap_exact_machine_value(format, canonical_scalar_read(&written))
+        .unwrap_or(value)
+}
+
 fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel::KernelMemoryRead {
     // A read is named at the point the read site selects for its cell, as
     // every read is, before any memory-history identity is consulted.
@@ -8438,14 +8481,33 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     pointer: &Address,
     program_type: ProgramType,
 ) -> Option<ProgramValue> {
-    let (kind, wrap): (LoadKind, fn(OldMachineTerm) -> ProgramValue) = match program_type {
-        // A signed byte read is its own load.
-        ProgramType::Int8 => (LoadKind::Int8, ProgramValue::Int8),
-        ProgramType::Int16 => (LoadKind::Int16, ProgramValue::Int16),
-        ProgramType::Int32 => (LoadKind::Int32, ProgramValue::Int32),
-        ProgramType::UInt8 => (LoadKind::UInt8, ProgramValue::UInt8),
-        ProgramType::UInt16 => (LoadKind::UInt16, ProgramValue::UInt16),
-        ProgramType::UInt32 => (LoadKind::UInt32, ProgramValue::UInt32),
+    match program_type {
+        ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16 => {
+            let kind = LoadKind::of_type(program_type)?;
+            let version = at.point_for_read(pointer, kind)?;
+            let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
+            return match program_type {
+                ProgramType::Int8 => {
+                    crate::kernel::RetainedInt8::from_read(read).map(ProgramValue::Int8)
+                }
+                ProgramType::UInt8 => {
+                    crate::kernel::RetainedUInt8::from_read(read).map(ProgramValue::UInt8)
+                }
+                ProgramType::Int16 => {
+                    crate::kernel::RetainedInt16::from_read(read).map(ProgramValue::Int16)
+                }
+                ProgramType::UInt16 => {
+                    crate::kernel::RetainedUInt16::from_read(read).map(ProgramValue::UInt16)
+                }
+                _ => unreachable!("narrow scalar read"),
+            };
+        }
+        ProgramType::Int32 | ProgramType::UInt32 => {
+            let kind = LoadKind::of_type(program_type)?;
+            let version = at.point_for_read(pointer, kind)?;
+            let cell = crate::kernel::KernelMemoryRead::at(version, pointer);
+            ProgramValue::from_word32_read(cell.written_read(kind))
+        }
         ProgramType::Int64 | ProgramType::UInt64 => {
             let kind = LoadKind::of_type(program_type)?;
             let version = at.point_for_read(pointer, kind)?;
@@ -8468,14 +8530,8 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
                 pointer,
             )));
         }
-        _ => return None,
-    };
-    let version = at.point_for_read(pointer, kind)?;
-    Some(wrap(OldMachineTerm::read_named(
-        version,
-        pointer.clone(),
-        kind,
-    )))
+        _ => None,
+    }
 }
 
 /// Read a symbolic storage cell at its producer's point.
@@ -8496,15 +8552,13 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
     }
     // Entry cells and contract reads select the same structural descriptor.
     symbolic_load_value(site, pointer, program_type).map(|value| match value {
-        ProgramValue::Int8(bits) => ProgramValue::Int8(canonical_scalar_read(&bits)),
-        ProgramValue::Int16(bits) => ProgramValue::Int16(canonical_scalar_read(&bits)),
-        ProgramValue::Int32(bits) => ProgramValue::Int32(canonical_scalar_read(&bits)),
-        ProgramValue::UInt8(bits) => ProgramValue::UInt8(canonical_scalar_read(&bits)),
-        ProgramValue::UInt16(bits) => ProgramValue::UInt16(canonical_scalar_read(&bits)),
-        ProgramValue::UInt32(bits) => ProgramValue::UInt32(canonical_scalar_read(&bits)),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => value,
-        ProgramValue::Int128(bits) => ProgramValue::Int128(canonical_scalar_read(&bits)),
-        ProgramValue::UInt128(bits) => ProgramValue::UInt128(canonical_scalar_read(&bits)),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)) => value,
+        value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => canonical_wide_read(value),
         other => other,
     })
 }
@@ -8808,7 +8862,11 @@ mod tests {
         };
         assert_ne!(value, &at_owner, "the two spellings are distinct reads");
         let retained = assumptions_with_path_context(&context, &with.facts, &[]);
-        assert!(retained.equality_graph.are_int32_equal(value, &at_owner));
+        assert!(
+            retained
+                .equality_graph
+                .are_int32_equal(value.operand_view(), at_owner.operand_view())
+        );
     }
 
     #[test]
@@ -8826,7 +8884,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let seed =
             canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
-        let seeded = memory.materialize_named_cell(cell.clone(), ProgramValue::Int32(seed));
+        let seeded = memory.materialize_named_cell(cell.clone(), crate::kernel::int32(seed));
         let read = |context: &PureFactContext| {
             let paths = evaluate_memory_load_paths(
                 &seeded,
@@ -9167,7 +9225,9 @@ mod tests {
             .with_materialized_memory_at_current_point(observed);
         let overwritten = observed.memory().clone().store(
             cell.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = observed.clone().with_memory(overwritten);
         for read in [
@@ -9347,7 +9407,7 @@ mod tests {
         );
         let written = next.clone().with_memory(next.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         assert!(
             written
@@ -9618,9 +9678,8 @@ mod tests {
         }
         let byte_memory = entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                0,
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
             )),
         );
         let byte = entry
@@ -10317,7 +10376,7 @@ mod tests {
                 AddressOffset::constant(16),
             ),
         );
-        let expected = ProgramValue::Int32(OldMachineTerm::constant(7));
+        let expected = crate::kernel::int32(OldMachineTerm::constant(7));
         let memory = SymbolicMemory::new().store(pointer.clone(), expected.clone());
         let paths = evaluate_logical_memory_load_paths(
             &memory,
@@ -10410,7 +10469,7 @@ mod tests {
             );
             let cached = canonicalized_pointer_value_from_int_cell(
                 &cell,
-                &ProgramValue::Int32(bits),
+                &crate::kernel::int32(bits),
                 value_type,
                 &mut ExecutionFacts::new(),
                 &assumptions,
@@ -10554,20 +10613,17 @@ mod tests {
         let [distinct_path] = distinct_paths.as_slice() else {
             panic!("the decided distinct load should have one path");
         };
-        let ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
-            named_memory,
-            named_pointer,
-            LoadKind::Int32,
-        ))) = &distinct_path.outcome
-        else {
+        let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &distinct_path.outcome else {
             panic!("the unresolved distinct load should have a symbolic identity");
         };
+        let (named_memory, named_pointer, kind) = word.operand_view().written_read_parts().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
         assert_eq!(
-            *named_memory.point(),
+            *named_memory,
             site.point_for_read(&read, LoadKind::Int32)
                 .unwrap_or_else(|| site.clone().for_exact_read())
         );
-        assert_eq!(*named_pointer.address(), read);
+        assert_eq!(*named_pointer, read);
 
         // Reuse the same per-load cache deliberately. Its assumption-context
         // key keeps the distinct answer out of the sibling context where the write aliases.
@@ -11472,7 +11528,7 @@ mod tests {
             for bits in 0..count {
                 state = state.clone().with_memory(state.memory().clone().store(
                     other.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(bits)),
+                    crate::kernel::int32(OldMachineTerm::constant(bits)),
                 ));
             }
             let load = read(&state, value_type);
@@ -11567,12 +11623,12 @@ mod tests {
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
         );
-        let partial = state.clone().with_memory(
-            state
-                .memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-        );
+        let partial = state.clone().with_memory(state.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         assert!(!context.pointer_provenance_match(&read(&partial).0, &stored));
     }
 
@@ -11737,7 +11793,9 @@ mod tests {
         );
         let overwritten = state.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = state.with_memory(overwritten);
         let changed = read(&overwritten, &field);
@@ -11773,7 +11831,8 @@ mod tests {
         let memory = memory.store(right.clone(), prefix);
         let cached = memory.known_value(&right).expect("copied prefix");
         assert!(
-            matches!(&cached, ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, address, _)) if address.as_ref() == &left),
+            matches!(&cached, ProgramValue::Int32(word)
+                if word.operand_view().written_read_parts().is_some_and(|(_, address, _)| address == &left)),
             "the cached prefix names the other cell: {cached:?}"
         );
         let site = crate::kernel::ProgramPoint::starting_at(&memory);
@@ -11842,7 +11901,9 @@ mod tests {
         let before = read(&memory);
         let overwritten = memory.store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         assert!(
             overwritten.known_value(&field).is_some(),
@@ -12017,7 +12078,7 @@ mod tests {
         let (variable, _) = load_variable_for_term(&source_word).unwrap();
         let cached = base.store(
             destination.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(variable)),
+            crate::kernel::int32(OldMachineTerm::var(variable)),
         );
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
@@ -12083,7 +12144,10 @@ mod tests {
         let memory = SymbolicMemory::new()
             .store(slot.clone(), ProgramValue::Pointer(stored.clone()))
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
-            .store(write.clone(), ProgramValue::Int32(7u32.into()));
+            .store(
+                write.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            );
         assert!(memory.known_value(&slot).is_none());
         let variable = load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(intern_memory_ref(&memory).memory()),
@@ -12091,7 +12155,7 @@ mod tests {
             LoadKind::Int32,
             8,
         );
-        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -12164,7 +12228,7 @@ mod tests {
             LoadKind::Int32,
         );
         let variable = load_variable_for_term(&read).unwrap().0;
-        let value = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let value = crate::kernel::int32(OldMachineTerm::var(variable));
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&source, &destination.clone()),
@@ -12361,7 +12425,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
                 &slot,
-                &ProgramValue::Int32(OldMachineTerm::var(variable)),
+                &crate::kernel::int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
                 &mut facts,
                 &context,
@@ -12464,7 +12528,7 @@ mod tests {
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &ProgramValue::Int32(OldMachineTerm::var(variable)),
+            &crate::kernel::int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12526,7 +12590,7 @@ mod tests {
             LoadKind::Int32,
         ))
         .unwrap();
-        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
                 &address,
@@ -12582,7 +12646,9 @@ mod tests {
         );
         let overwritten = observed.memory().clone().store(
             address.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = observed.with_memory(overwritten);
         let changed = read(&overwritten, &context);
@@ -12612,7 +12678,7 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &ProgramValue::Int32(OldMachineTerm::var(variable)),
+            &crate::kernel::int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12841,7 +12907,7 @@ mod tests {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &empty)
             .store(
                 address.offset_by_bytes(4),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             );
         let changed = read(changed, &address, 99_104, 8);
         assert!(
@@ -13404,7 +13470,7 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     ));
     let changed = SymbolicMemory::new().store(
         pointer(index.clone()),
-        ProgramValue::Int32(OldMachineTerm::constant(17)),
+        crate::kernel::int32(OldMachineTerm::constant(17)),
     );
     let different_state = equality(original, read(crate::kernel::intern_memory(changed), index));
     assert!(!crate::kernel::proposition_holds_without_facts(
@@ -13430,7 +13496,9 @@ mod structural_read_connective_tests {
             .with_block("canonical-call-cell", 4)
             .store(
                 cell.clone(),
-                ProgramValue::UInt16(OldMachineTerm::narrow_constant(narrow, 6)),
+                ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+                    OldMachineTerm::narrow_constant(narrow, 6),
+                )),
             );
         let point = ProgramPoint::of_memory(&memory);
         let read = KernelTermImport::default().machine(
@@ -13579,7 +13647,7 @@ mod structural_read_connective_tests {
             name: "opaque_read".into(),
             arguments: vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
             ],
         };
         assert!(term_mentions_a_memory_load(&word));
@@ -13656,9 +13724,12 @@ mod structural_read_connective_tests {
         use crate::kernel::{KernelType, StoredConditionTerm};
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_031));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
@@ -13777,9 +13848,12 @@ mod structural_read_connective_tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let address = Address::symbolic(Variable(989_038));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = OldMachineTerm::read_named(ProgramPoint::at(&memory), address, LoadKind::Int32);
         let right = OldMachineTerm::constant(3);
         let source = StoredConditionTerm::written_overflow(
@@ -13915,9 +13989,12 @@ mod structural_read_connective_tests {
     fn exact_read_occurrences_match_names_before_stored_value_folding() {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_032));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
@@ -13948,9 +14025,12 @@ mod structural_read_connective_tests {
     fn stored_structural_reads_compare_inside_logical_connectives() {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_031));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             address,

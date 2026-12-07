@@ -657,7 +657,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let mut classes = TermClasses::default();
         let mut register = |argument: &T| {
-            let arguments = vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            let arguments = vec![PureFunctionArgument::Value(crate::kernel::int32(
                 argument.clone(),
             ))];
             let application =
@@ -714,7 +714,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(
                 "registered_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(T::var(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(T::var(
                     Variable(995850),
                 )))],
             );

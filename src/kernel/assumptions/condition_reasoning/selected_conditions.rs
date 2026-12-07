@@ -482,9 +482,10 @@ mod memory_condition_match_tests {
         let raw = load(&memory);
         let named =
             OldMachineTerm::var(crate::kernel::eval::load_variable_for_term(&raw).unwrap().0);
-        let changed = memory
-            .clone()
-            .store(pointer.clone(), ProgramValue::Int32(9u32.into()));
+        let changed = memory.clone().store(
+            pointer.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+        );
         let condition = |kind, term| {
             let left = OldMachineTerm::add(term, 1u32.into());
             let right = OldMachineTerm::var(Variable(999_001));

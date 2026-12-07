@@ -4452,7 +4452,7 @@ mod shared_read_equality_rule_tests {
         let before = SymbolicMemory::new().with_block("selected-word", 64);
         let after = before.clone().store_with_context(
             written,
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
             &context,
         );
         let read = |memory: SymbolicMemory, at: &Address| {
@@ -4471,7 +4471,7 @@ mod shared_read_equality_rule_tests {
         let wrong_state = read(
             after.clone().store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(31)),
+                crate::kernel::int32(OldMachineTerm::constant(31)),
             ),
             &pointer,
         );
@@ -4555,7 +4555,7 @@ mod shared_read_order_bridge_tests {
         let before = SymbolicMemory::new().with_block("order-read-bridge", 64);
         let after = before.clone().store_with_context(
             write,
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
             &separated,
         );
         let read = |memory| {

@@ -127,7 +127,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     );
     let invalid = SpecExpression::SliceFromRawParts {
         data: project(),
-        count: value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+        count: value(crate::kernel::int32(OldMachineTerm::constant(0))),
     };
     assert_eq!(
         evaluated_value(&invalid),
@@ -220,7 +220,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&SpecExpression::PointerOffset {
             pointer: source(),
-            elements: value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+            elements: value(crate::kernel::int32(OldMachineTerm::constant(0))),
             byte_width: 1,
         }),
         Err(RuntimeError::ThinPointerRequired {
@@ -276,7 +276,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             thin(968_026),
-            ProgramValue::Int32(count(968_027))
+            crate::kernel::int32(count(968_027))
         )),
         Err(RuntimeError::TypeMismatch)
     );
@@ -290,7 +290,7 @@ fn a_slice_application_has_its_components() {
     let call = SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
         arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            ProgramValue::Int32(count(968_030)),
+            crate::kernel::int32(count(968_030)),
         ))],
         result_type: bytes(),
         pointer_result: None,
@@ -298,7 +298,7 @@ fn a_slice_application_has_its_components() {
     };
     let application = SharedPureApplication::intern(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Int32(count(
+        vec![PureFunctionArgument::Value(crate::kernel::int32(count(
             968_030,
         )))],
     );

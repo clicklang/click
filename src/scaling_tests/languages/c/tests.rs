@@ -14,6 +14,7 @@ use super::*;
 #[test]
 fn c_static_array_initializers_cost_what_they_write_whatever_the_length() {
     let samples = [100u32, 10_000, 1_000_000].map(|length| {
+        let _session = crate::kernel::VerificationSession::enter();
         let source = format!(
             "int32 buf[{length}];
             int32 table[{length}] = {{1, 2, [{last}] = 7}};

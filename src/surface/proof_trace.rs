@@ -1479,7 +1479,7 @@ mod tests {
         let first = crate::kernel::intern_memory(SymbolicMemory::new());
         let second = crate::kernel::intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let a = Address::loaded_value(&first, &address);
         let b = Address::loaded_value(&second, &address);

@@ -69,9 +69,10 @@ fn identity_casts_keep_selected_read_states_distinct() {
     let _session = VerificationSession::enter();
     let pointer = Address::symbolic(Variable(995411));
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
-    let after = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(7u32.into())),
-    );
+    let after = crate::kernel::intern_memory(SymbolicMemory::new().store(
+        pointer.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+    ));
     let roots = [before, after].map(|memory| {
         let name = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -102,9 +103,8 @@ fn changed_type_cast_is_not_an_identity_cast() {
     assert_ne!(path.value, SpecValue::Shared(root));
     assert_eq!(
         path.value.into_native(),
-        ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt8,
-            0
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0)
         ))
     );
 }

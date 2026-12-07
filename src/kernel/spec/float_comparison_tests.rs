@@ -40,7 +40,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
             };
             assert_eq!(
                 path.value.native().as_ref(),
-                &ProgramValue::Int32(OldMachineTerm::constant(expected))
+                &crate::kernel::int32(OldMachineTerm::constant(expected))
             );
         }
     }
@@ -95,7 +95,9 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
         let source = OldMachineTerm::ClickFunctionApplication {
             name: "classification_operand".into(),
             arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                OldMachineTerm::uint32_constant(17),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    17,
+                )),
             ))],
         };
         let condition = lower(source.clone(), true);
@@ -148,8 +150,8 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
 #[test]
 fn float_comparison_keeps_the_widened_operand_in_its_written_position() {
     let _session = VerificationSession::enter();
-    let narrow = ProgramValue::Float32(OldMachineTerm::var(Variable(10993750)));
-    let wide = ProgramValue::Float64(OldMachineTerm::var(Variable(10993751)));
+    let narrow = crate::kernel::float32(OldMachineTerm::var(Variable(10993750)));
+    let wide = crate::kernel::float64(OldMachineTerm::var(Variable(10993751)));
     for (left, right, widened) in [(&narrow, &wide, 0), (&wide, &narrow, 1)] {
         let Some(Proposition::ConditionIs(condition, true)) =
             program_value_comparison_proposition(left, ComparisonOperator::NotEqual, right)

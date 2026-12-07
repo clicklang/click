@@ -54,7 +54,7 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let arguments = [
-            PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 word,
@@ -104,13 +104,18 @@ mod tests {
         }
         let values = [
             ProgramValue::Parameter(Box::new(parameter)),
-            ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
-            ProgramValue::Bool(OldMachineTerm::constant(7)),
-            ProgramValue::Bool(OldMachineTerm::var(Variable(999713))),
-            ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
-            ProgramValue::Int128(OldMachineTerm::var(Variable(999712))),
-            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
+            ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+                MachineIntegerType::UInt8,
+                1,
+            )),
+            ProgramValue::from_written_bool(OldMachineTerm::constant(7)),
+            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(999713))),
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+                OldMachineTerm::constant(0xffff),
+            )),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999712)),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc01234)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
         ];
         let ty = KernelMatch::test_scrutinee(
             values

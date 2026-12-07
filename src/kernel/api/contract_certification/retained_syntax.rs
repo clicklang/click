@@ -166,9 +166,9 @@ impl<'a> CallArgument<'a> {
 
 fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
     match value {
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(Operand::Old(term))
-        }
+        ProgramValue::Bool(term) => Some(Operand::Old(term.old_form())),
+        ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
@@ -774,8 +774,11 @@ impl Comparison {
                 if a.ty() == &KernelType::Program(b.program_type()) =>
             {
                 match b {
-                    ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-                        self.machine(Operand::Shared(a), Operand::Old(bits))
+                    ProgramValue::Float32(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
+                    }
+                    ProgramValue::Float64(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
                     }
                     value => value.written_integer_operand().is_some_and(|(_, word)| {
                         self.machine_operands_at_boundary(
@@ -1059,10 +1062,9 @@ mod tests {
     fn imported_scalar_call_arguments_compare_through_borrowed_carriers() {
         let _session = VerificationSession::enter();
         let word = |bits| {
-            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
-                bits,
-            )))
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::literal_word(MachineIntegerType::UInt8, bits),
+            ))
         };
         let native = word(2);
         let imported = crate::kernel::KernelTermImport::default().argument(&native);
@@ -1216,7 +1218,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let changed = memory.clone().store(
             Address::null(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let pointer = Pointer::new(
             Address::symbolic(Variable(999976)),
@@ -1269,7 +1271,7 @@ mod tests {
         .unwrap();
         let changed = memory.clone().store(
             address.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         for (point, cell, kind, expected) in [
             (point.clone(), address.clone(), LoadKind::Int32, true),
@@ -1589,7 +1591,7 @@ mod tests {
         let memory = crate::kernel::intern_memory_ref(&SymbolicMemory::new());
         let changed = crate::kernel::intern_memory_ref(&memory.memory().clone().store(
             Address::null(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let pointer = Address::symbolic(Variable(999974));
         let other = Address::symbolic(Variable(999973));
@@ -1678,10 +1680,9 @@ mod tests {
             ),
         ] {
             let root = condition.kernel_operand();
-            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                condition,
-            )));
+            let native = A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
+            ));
             cases.push((root, native));
         }
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
@@ -1700,12 +1701,13 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(999983)))),
+            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
+                Variable(999983),
+            ))),
         ));
-        let raw = A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-            MachineIntegerType::UInt8,
-            2,
-        )));
+        let raw = A::Value(ProgramValue::from_written_bool(
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+        ));
         cases.push((
             crate::kernel::KernelTermImport::default().argument(&raw),
             raw,
@@ -1732,7 +1734,7 @@ mod tests {
             algebraic_type: AlgebraicType::parameter("T".into()),
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: "identity_boundary".into(),
-                arguments: vec![A::Value(ProgramValue::Int32(
+                arguments: vec![A::Value(crate::kernel::int32(
                     OldMachineTerm::IntegerToMachine {
                         destination: MachineIntegerType::Int32,
                         value: IntegerTerm::Variable(Variable(999982)).into(),
@@ -1752,9 +1754,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let variable = OldMachineTerm::var(Variable(999984));
         for argument in [
-            A::Value(ProgramValue::Float32(variable.clone())),
-            A::Value(ProgramValue::Float64(variable.clone())),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(variable.clone())),
+            A::Value(crate::kernel::float64(variable.clone())),
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32.written_negate(&variable),
             )),
         ] {
@@ -1785,7 +1787,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let make_call = |first, arity| OldMachineTerm::ClickFunctionApplication {
             name: "observed_certification".into(),
-            arguments: std::iter::once(A::Value(ProgramValue::Int32(OldMachineTerm::constant(
+            arguments: std::iter::once(A::Value(crate::kernel::int32(OldMachineTerm::constant(
                 first,
             ))))
             .chain((1..arity).map(|_| A::Integer(IntegerTerm::constant_i64(7).into())))
@@ -1925,7 +1927,7 @@ mod tests {
             MachineIntegerType::UInt64,
             &OldMachineTerm::ClickFunctionApplication {
                 name: "strict_leaf".into(),
-                arguments: vec![A::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                arguments: vec![A::Value(crate::kernel::int32(OldMachineTerm::constant(
                     value,
                 )))],
             },
@@ -2013,9 +2015,10 @@ mod tests {
         };
         assert!(!algebraic_equal(&left, &algebraic_call(changed, "wrap")));
         let memory = SymbolicMemory::new();
-        let other = memory
-            .clone()
-            .store(Address::null(), ProgramValue::Int32(1u32.into()));
+        let other = memory.clone().store(
+            Address::null(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+        );
         let read = |memory: &SymbolicMemory| AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::MemoryLoad {
@@ -2084,7 +2087,7 @@ mod tests {
         let memory = crate::kernel::SymbolicMemory::new();
         let changed = memory.clone().store(
             crate::kernel::Address::null(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let read = |memory: &crate::kernel::SymbolicMemory| {
             OldMachineTerm::read_named(
@@ -2208,7 +2211,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let other = memory.clone().store(
             Address::null(),
-            ProgramValue::Int32(OldMachineTerm::constant(5)),
+            crate::kernel::int32(OldMachineTerm::constant(5)),
         );
         let pointer = |retained_state: &SymbolicMemory| {
             Pointer::new(
@@ -2287,17 +2290,20 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(1008213)))),
-            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
-                1,
+            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
+                Variable(1008213),
             ))),
-            A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
-            A::Value(ProgramValue::Float32(OldMachineTerm::var(Variable(
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+            )),
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::uint32_constant(1),
+            )),
+            A::Value(crate::kernel::float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32
                     .written_negate(&OldMachineTerm::var(Variable(1008212))),
             )),

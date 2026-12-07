@@ -17,7 +17,7 @@ fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
     .unwrap() else {
         panic!("Boolean result")
     };
-    let result = word.bool_cast_operand().unwrap().root().unwrap();
+    let result = word.cast_operand().unwrap().1;
     assert_eq!(
         result.children(),
         &[calls[0].clone(), calls[2].clone(), calls[1].clone()]
@@ -45,7 +45,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
         let ProgramValue::Int32(bits) = value else {
             panic!("int32 conditional");
         };
-        let is_seven = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(7));
+        let is_seven = StoredConditionTerm::int32_equal(
+            bits.export_written_word().unwrap(),
+            OldMachineTerm::constant(7),
+        );
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(is_seven.producer_view()),
             None

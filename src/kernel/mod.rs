@@ -115,7 +115,7 @@ pub(crate) use nat_integer::{check_nat_integer_law, is_conversion_nat_type, is_n
 mod object_types;
 pub(crate) use object_types::{
     is_checked_call_type_fact, is_object_type_predicate_name, object_class_spelling,
-    object_type_predicate_name, object_type_predicate_spelling,
+    object_type_predicate_class, object_type_predicate_name, object_type_predicate_spelling,
 };
 mod primitives;
 #[cfg(test)]
@@ -330,6 +330,7 @@ pub(crate) mod planning_api {
     pub(crate) use super::reasoning::path_facts::solve_builtin_prop;
     pub(crate) use super::reasoning::substitute_bitvector_variable_in_proposition;
     pub(crate) use super::reasoning::substitute_machine_constant_in_pure_proposition;
+    pub(crate) use super::reasoning::try_substitute_bitvector_variable_in_proposition;
 
     pub(crate) use super::reasoning::variable_collection::{
         collect_atomic_connection_keys, collect_proposition_bitvector_variables,

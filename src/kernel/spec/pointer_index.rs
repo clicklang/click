@@ -22,7 +22,9 @@ pub(super) fn pointer_index_displacement(
             KernelTermNode::Variable(variable) => Some(truth(&OldMachineTerm::var(*variable))),
             KernelTermNode::ImportedScalar(input) => Some(truth(input.value())),
             _ => match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(truth(word)),
+                PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
+                    Some(truth(word.old_form()))
+                }
                 _ => None,
             },
         }
@@ -117,7 +119,9 @@ mod tests {
         let before = ExecutionState::new();
         let after = before.clone().with_memory(before.memory().clone().store(
             Address::symbolic(Variable(10993685)),
-            ProgramValue::Int32(17u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                17u32.into(),
+            )),
         ));
         for (format, kind, cast) in [
             (T::Int8, LoadKind::Int8, Cast::Generic),
@@ -178,7 +182,7 @@ mod tests {
         let name = Variable(10993689);
         let declared =
             KernelTerm::variable(crate::kernel::KernelType::Program(ProgramType::Bool), name);
-        let input = ProgramValue::Bool(OldMachineTerm::var(name));
+        let input = ProgramValue::from_written_bool(OldMachineTerm::var(name));
         let expected = pointer_index_displacement(&input.into(), 4).unwrap();
         let exports = KernelTermExport::machine_export_count();
         let selected = pointer_index_displacement(&declared.clone().into(), 4).unwrap();

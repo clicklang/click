@@ -93,7 +93,13 @@ fn signed_and_unsigned_symbolic_reads_of_one_byte_are_two_loads() {
     let ProgramValue::Int8(signed) = read(ProgramType::Int8) else {
         panic!("a signed byte read is int8");
     };
-    assert_eq!(signed.signed_byte_operand(), None);
+    assert_eq!(
+        signed
+            .export_written_word()
+            .expect("written signed byte")
+            .signed_byte_operand(),
+        None,
+    );
 }
 
 /// R-mem: a constant known of either read of a byte decides the other, and

@@ -109,10 +109,10 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let state = ExecutionState::new();
     let scope = SpecScope::unbound(&state, None);
     let argument = SpecPureFunctionArgument::Value(SpecExpression::Subtract(
-        Box::new(SpecExpression::value(ProgramValue::Int32(
+        Box::new(SpecExpression::value(crate::kernel::int32(
             OldMachineTerm::constant(2),
         ))),
-        Box::new(SpecExpression::value(ProgramValue::Int32(
+        Box::new(SpecExpression::value(crate::kernel::int32(
             OldMachineTerm::constant(1),
         ))),
     ));
@@ -134,14 +134,14 @@ fn retained_constant_call_arguments_keep_existing_decision_identity() {
     let produced = root.machine_conversion_leaf().unwrap();
     let native = OldMachineTerm::ClickFunctionApplication {
         name: "retained_steps".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+        arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::constant(1),
         ))],
     };
     let OldMachineTerm::ClickFunctionApplication { arguments, .. } = produced else {
         panic!("call");
     };
-    let expected = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(1)));
+    let expected = PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(1)));
     assert_eq!(
         arguments[0].machine_identity(),
         expected.machine_identity(),

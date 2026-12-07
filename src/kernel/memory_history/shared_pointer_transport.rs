@@ -169,7 +169,7 @@ pub(crate) fn transport_pointer(
     let reconstructed = matches!(
         source.node().address.offset().node(),
         KernelAddressOffset::Constant(0)
-    ) && matches!(source.node().address.atom(), AddressBase::PureFunctionApplication(application) if application.integer_address_bits().is_some());
+    ) && matches!(source.node().address.atom(), AddressBase::PureFunctionApplication(application) if application.integer_address_word().is_some());
     source
         .try_rewrite(&mut Transport::new(after, assumptions, reconstructed))
         .ok()
@@ -202,10 +202,10 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, ProgramValue::Int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
         let changed = before.memory().clone().store(
             field.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         );
         let context = PureFactContext::new();
         for wide in [None, Some(false), Some(true)] {
@@ -320,7 +320,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, ProgramValue::Int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
         let source = Pointer::new(
             Address::symbolic(Variable(1007010)),
             ProgramType::VoidPointer,
@@ -355,7 +355,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, ProgramValue::Int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
         let loaded = Address::loaded_value(&before, &field);
         let base = Address::from_integer_address(OldMachineTerm::read_named(
             ProgramPoint::at(&before),
@@ -396,7 +396,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, ProgramValue::Int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
         let loaded = Address::loaded_value(&before, &field);
         let source = Pointer::new(
             Address::from_integer_address(OldMachineTerm::read_named(

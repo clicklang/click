@@ -281,9 +281,9 @@ fn promote_program_bool_scalar_operands(
     }
     // Rule C1: the promoted `Bool` is its cast to `int32`.
     let promote = |value| match value {
-        ProgramValue::Bool(bits) => ProgramValue::Int32(OldMachineTerm::bool_word_as(
+        ProgramValue::Bool(bits) => int32(OldMachineTerm::bool_word_as(
             MachineIntegerType::Int32,
-            &bits,
+            bits.old_form(),
         )),
         value => value,
     };
@@ -353,14 +353,13 @@ fn apply_program_float_comparison(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let condition = match (target_type, left, right) {
-        (ProgramType::Float32, ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            crate::kernel::KernelFloatType::Float32.comparison(left, right, operator)
-        }
-        (ProgramType::Float64, ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            crate::kernel::KernelFloatType::Float64.comparison(left, right, operator)
-        }
-        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
+    let condition = crate::kernel::FloatOperandView::from_value(&left)
+        .filter(|left| left.format().program_type() == target_type)
+        .zip(crate::kernel::FloatOperandView::from_value(&right))
+        .and_then(|(left, right)| left.program_comparison(operator, right))
+        .and_then(StoredConditionTerm::from_root);
+    let Some(condition) = condition else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     condition_as_program_int32_paths(condition, facts, obligations, assumptions)
 }
@@ -521,10 +520,10 @@ fn retained_match_pointer_add_operands<'a>(
 pub(super) fn fold_program_int32_constant_increment(mut path: ExpressionPath) -> ExpressionPath {
     if let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &path.outcome
         && let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, operands)) =
-            MachineOperandView::from(word).binary()
+            MachineOperandView::Shared(word.operand_root()).binary()
         && let Some((inner, sum)) = combined_int32_increment(operands)
     {
-        path.outcome = ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::add(
+        path.outcome = ExpressionOutcome::Value(int32(OldMachineTerm::add(
             inner.written_predicate_operand().into_owned(),
             OldMachineTerm::constant(sum),
         )));
@@ -1509,20 +1508,16 @@ fn apply_program_int128_division_like(
     assumptions: &PureFactContext,
     remainder: bool,
 ) -> Vec<ExpressionPath> {
-    let (destination, left, right) = match (left, right) {
-        (ProgramValue::Int128(a), ProgramValue::Int128(b)) => (MachineIntegerType::Int128, a, b),
-        (ProgramValue::UInt128(a), ProgramValue::UInt128(b)) => (MachineIntegerType::UInt128, a, b),
-        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
-    };
-    let (Some(left), Some(right)) = (
-        IntegerTerm::from_machine(destination, left),
-        IntegerTerm::from_machine(destination, right),
-    ) else {
+    let Some((destination, operands)) = left
+        .written_integer_operand()
+        .zip(right.written_integer_operand())
+        .and_then(|(left, right)| matching_wide_integer_operands(left, right))
+    else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     wide_division_paths(
         destination,
-        [left, right],
+        operands,
         facts,
         obligations,
         assumptions,
@@ -1535,25 +1530,9 @@ fn native_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ProgramValue, IntegerTerm) {
-    let term = if let Some(constant) = result.as_const() {
-        destination
-            .constant_term(
-                MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("guarded native wide result fits its format"),
-            )
-            .expect("exact wide format")
-    } else {
-        OldMachineTerm::IntegerToMachine {
-            value: result.clone().into(),
-            destination,
-        }
-    };
-    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let value = match destination {
-        MachineIntegerType::Int128 => ProgramValue::Int128(term),
-        MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-        _ => unreachable!(),
-    };
+    let (value, observed) = retained_checked_wide_result(destination, result);
+    let value = ProgramValue::from_wide_root(value.shared().expect("typed wide result"))
+        .expect("admitted wide result");
     (value, observed)
 }
 
@@ -1580,15 +1559,7 @@ fn retained_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ExecutionValue, IntegerTerm) {
-    let root = if let Some(constant) = result.as_const() {
-        let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
-            .expect("guarded retained wide result fits its format")
-            .bits();
-        KernelTerm::machine_word(destination, bits)
-    } else {
-        let integer = crate::kernel::KernelTermImport::default().integer(&result.clone().into());
-        KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
-    };
+    let root = crate::kernel::machine_integer::wide_spec::result_root(destination, result);
     let observed = MachineOperandView::Shared(&root)
         .observe(destination)
         .expect("typed wide result");
@@ -2077,24 +2048,30 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
         // Rule C1: C promotes a `Bool` to its cast at `int32` first.
         ProgramValue::Bool(value) => vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(
-                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, &value),
+                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
             ))),
             facts,
             obligations,
         }],
-        ProgramValue::UInt32(value) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::bitwise_not_at(
-                crate::kernel::MachineIntegerType::UInt32,
-                value,
-            ))),
-            facts,
-            obligations,
-        }],
-        ProgramValue::Int32(value) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(value))),
-            facts,
-            obligations,
-        }],
+        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
+            let Some((format, operand)) = value.written_integer_operand() else {
+                unreachable!("ordinary 32-bit word");
+            };
+            let Ok(word) = operand.try_written_predicate_operand() else {
+                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            };
+            let word = OldMachineTerm::bitwise_not_at(format, word.into_owned());
+            let value = if format == MachineIntegerType::Int32 {
+                int32(word)
+            } else {
+                uint32(word)
+            };
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            }]
+        }
         narrow @ (ProgramValue::Int8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt8(_)
@@ -2925,22 +2902,6 @@ pub(super) fn apply_program_comparison(
                 assumptions,
             )
         }
-        (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            condition_as_program_int32_paths(
-                crate::kernel::KernelFloatType::Float32.comparison(left, right, operator),
-                facts,
-                obligations,
-                assumptions,
-            )
-        }
-        (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            condition_as_program_int32_paths(
-                crate::kernel::KernelFloatType::Float64.comparison(left, right, operator),
-                facts,
-                obligations,
-                assumptions,
-            )
-        }
         _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
@@ -3052,7 +3013,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             let (offset, unsigned) = match right {
-                ProgramValue::UInt32(value) => (OldMachineTerm::uint64_from_32(value), true),
+                ProgramValue::UInt32(value) => {
+                    let Some(word) = value.export_written_word() else {
+                        return vec![program_type_mismatch_expression_path(facts, obligations)];
+                    };
+                    (OldMachineTerm::uint64_from_32(word), true)
+                }
                 ProgramValue::Int64(value) => (
                     MachineOperandView::Shared(value.operand_root())
                         .written_predicate_operand()
@@ -3211,7 +3177,11 @@ pub(in crate::kernel) fn pointer_index_term(
             false,
             false,
         )),
-        ProgramValue::UInt32(value) => Some((OldMachineTerm::uint64_from_32(value), true, true)),
+        ProgramValue::UInt32(value) => Some((
+            OldMachineTerm::uint64_from_32(value.export_written_word()?),
+            true,
+            true,
+        )),
 
         ProgramValue::Int64(value) => Some((
             MachineOperandView::Shared(value.operand_root())
@@ -3350,18 +3320,19 @@ fn pointer_offset_by_elements_paths(
         }
     };
     // A byte displacement `i * K` keeps its written spelling. When the facts
-    // decide the product does not wrap, the path keeps that fact, so the
-    // equality graph relates the byte offset to element `i` at stride `K`
-    // (`byte_product_offsets`). The term is the same either way.
+    // decide the product does not wrap, the path keeps that it is defined,
+    // as the range of its exact value, so the equality graph relates the
+    // byte offset to element `i` at stride `K` (`byte_product_offsets`).
+    // The term is the same either way.
     let mut facts = facts;
     if !literally_zero
         && let MachineOperandView::Old(offset) = offset
-        && let Some(no_overflow) =
-            byte_product_no_overflow(offset, byte_width, unsigned, wide, &facts, assumptions)
+        && let Some(defined) =
+            byte_product_defined(offset, byte_width, unsigned, wide, &facts, assumptions)
     {
         // Only a path whose facts are already contradictory can refuse it,
         // and such a path decides every condition; it needs no relation.
-        let _ = add_decided_condition_path_fact(&mut facts, assumptions, no_overflow, false);
+        let _ = add_path_fact(&mut facts, assumptions, defined);
     }
     // The formation checks may use the facts: a displacement they prove zero
     // is checked as the pointer itself.
@@ -3502,23 +3473,24 @@ fn pointer_offset_by_elements_paths(
     owed
 }
 
-/// The overflow condition of a byte displacement `index * stride`, an `int32`
-/// product by a constant from two to `INT_MAX`, when the facts decide it
-/// false.
+/// That a byte displacement `index * stride`, an `int32` product by a
+/// constant from two to `INT_MAX`, is defined, when the facts decide it does
+/// not overflow: the range of its exact value, which `defined(index * stride)`
+/// states.
 ///
 /// The C multiplication that produced the product refused its overflowing
 /// path, so the facts decide it: as a path fact when the operands left it
-/// open, or from their bounds. The condition is stated on the product's own
+/// open, or from their bounds. The range is stated on the product's own
 /// operands, the ones the equality graph rebuilds the product from. One
 /// decision on the operation's operands; no fact is scanned.
-fn byte_product_no_overflow(
+fn byte_product_defined(
     offset: &OldMachineTerm,
     byte_width: u32,
     unsigned: bool,
     wide: bool,
     facts: &(impl ExecutionFactSource + ?Sized),
     assumptions: &PureFactContext,
-) -> Option<StoredConditionTerm> {
+) -> Option<Proposition> {
     if byte_width != 1 || unsigned || wide {
         return None;
     }
@@ -3537,12 +3509,16 @@ fn byte_product_no_overflow(
         normalize_exact_memory_loads_in_bitvector(left, assumptions),
         normalize_exact_memory_loads_in_bitvector(right, assumptions),
     );
-    (decide_stored_with_facts(assumptions, facts, &decided) == Some(false)).then(|| {
-        StoredConditionTerm::signed_multiply_overflows(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )
-    })
+    if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
+        return None;
+    }
+    let query = crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
+        MachineIntegerType::Int32,
+        crate::kernel::machine_integer::Operation::Multiply,
+        [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+    )?;
+    let [upper, lower] = query.bounds();
+    Some(Proposition::And(Box::new(upper), Box::new(lower)))
 }
 
 pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
@@ -4957,12 +4933,12 @@ fn promote_program_shift_count(value: ProgramValue) -> Option<(OldMachineTerm, b
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(value) => Some((
-            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, &value),
+            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
             false,
             false,
         )),
-        ProgramValue::UInt32(value) => Some((value, true, false)),
-        ProgramValue::Int32(value) => Some((value, false, false)),
+        ProgramValue::UInt32(value) => Some((value.export_written_word()?, true, false)),
+        ProgramValue::Int32(value) => Some((value.export_written_word()?, false, false)),
         // C promotes a narrow count to `int32` first: its widening.
         narrow @ (ProgramValue::UInt8(_)
         | ProgramValue::Int8(_)
@@ -5105,23 +5081,21 @@ pub(in crate::kernel) fn apply_program_shift_left(
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
             match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => ProgramValue::Int32(word),
+                Some(word) => int32(word),
                 None => return vec![program_type_mismatch_expression_path(facts, obligations)],
             }
         }
         left => left,
     };
-    match left.numeric_value().clone() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(_)
-        | ProgramValue::Int8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_) => {
-            unreachable!("a narrow shifted operand is promoted above")
-        }
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => unreachable!("retained wide shift"),
-        ProgramValue::UInt32(left) => apply_program_int32_with_valid_shift_count(
+    let Some((format, operand)) = left.written_integer_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let Ok(left) = operand.try_written_predicate_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let left = left.into_owned();
+    match format {
+        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5139,7 +5113,7 @@ pub(in crate::kernel) fn apply_program_shift_left(
                 }]
             },
         ),
-        ProgramValue::Int32(left) => apply_program_int32_with_valid_shift_count(
+        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5149,15 +5123,7 @@ pub(in crate::kernel) fn apply_program_shift_left(
             right_is_64_bit,
             apply_program_int32_shift_left_valid_count,
         ),
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => {
-            vec![program_type_mismatch_expression_path(facts, obligations)]
-        }
+        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
 
@@ -5215,23 +5181,21 @@ pub(in crate::kernel) fn apply_program_shift_right(
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
             match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => ProgramValue::Int32(word),
+                Some(word) => int32(word),
                 None => return vec![program_type_mismatch_expression_path(facts, obligations)],
             }
         }
         left => left,
     };
-    match left.numeric_value().clone() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(_)
-        | ProgramValue::Int8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_) => {
-            unreachable!("a narrow shifted operand is promoted above")
-        }
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => unreachable!("retained wide shift"),
-        ProgramValue::UInt32(left) => apply_program_int32_with_valid_shift_count(
+    let Some((format, operand)) = left.written_integer_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let Ok(left) = operand.try_written_predicate_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let left = left.into_owned();
+    match format {
+        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5249,7 +5213,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
                 }]
             },
         ),
-        ProgramValue::Int32(left) => apply_program_int32_with_valid_shift_count(
+        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5267,15 +5231,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
                 }]
             },
         ),
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => {
-            vec![program_type_mismatch_expression_path(facts, obligations)]
-        }
+        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
 
@@ -5287,7 +5243,7 @@ fn shift_operands_with_signed_word(
     let bool_words = values.map(|value| match value {
         ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
             MachineIntegerType::Int32,
-            word,
+            word.old_form(),
         )),
         _ => None,
     });
@@ -5331,8 +5287,7 @@ fn shift_operands_with_retained_count(
     )
 }
 
-/// The 32-bit fields still need their native outer word. A retained signed
-/// result keeps the typed producer, including its checked count.
+/// Admit the checked shift result at the shifted operand's written width.
 fn written_mixed_shift_result(
     format: MachineIntegerType,
     result: KernelTerm,
@@ -5342,13 +5297,15 @@ fn written_mixed_shift_result(
             .ok()
             .map(ProgramValue::Int64);
     }
-    let word = result
-        .written_operator()
-        .or_else(|| result.written_machine_atom())?;
-    Some(match format {
-        MachineIntegerType::Int32 => ProgramValue::Int32(word),
-        MachineIntegerType::UInt32 => uint32(word),
-        _ => unreachable!("mixed shift result carrier"),
+    ProgramValue::from_word32_root(&result).or_else(|| {
+        let word = result
+            .written_operator()
+            .or_else(|| result.written_machine_atom())?;
+        Some(match format {
+            MachineIntegerType::Int32 => int32(word),
+            MachineIntegerType::UInt32 => uint32(word),
+            _ => unreachable!("mixed shift result carrier"),
+        })
     })
 }
 
@@ -5415,7 +5372,9 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         for (left, result_format) in [
             (ProgramValue::int64_literal(-8), T::Int64),
             (
-                ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 8)),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::narrow_constant(T::UInt8, 8),
+                )),
                 T::Int32,
             ),
         ] {
@@ -5480,7 +5439,7 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         RetainedUInt64::from_operator_result(KernelTerm::machine_word(T::UInt64, 1 << 32)).unwrap();
     // C makes an explicit numeric projection of a complete integer word.
     let big = ProgramValue::UInt64(big).complete_word(Address::symbolic(Variable(997_648)));
-    let left = ProgramValue::Int32(OldMachineTerm::constant(1));
+    let left = crate::kernel::int32(OldMachineTerm::constant(1));
     let outcome = apply_program_shift_left(
         left.clone(),
         big.clone(),
@@ -6224,13 +6183,13 @@ pub(super) fn apply_program_equality(
     // `Bool`s are, so `a == b` over `bool`s is their logical equality.
     if let (ProgramValue::Bool(left_word), ProgramValue::Bool(right_word)) =
         (left.numeric_value(), right.numeric_value())
-        && left_word.bool_cast_operand().is_some()
-        && right_word.bool_cast_operand().is_some()
+        && left_word.old_form().bool_cast_operand().is_some()
+        && right_word.old_form().bool_cast_operand().is_some()
     {
         let mut import = KernelTermImport::for_exact_field_inputs();
         let equality = KernelTerm::boolean_equal([
-            import.truth_of_bool_word(left_word),
-            import.truth_of_bool_word(right_word),
+            import.truth_of_bool_word(left_word.old_form()),
+            import.truth_of_bool_word(right_word.old_form()),
         ]);
         return stored_condition_as_program_int32_paths(
             StoredConditionTerm::from_root(equality).expect("Boolean equality"),
@@ -6299,7 +6258,7 @@ pub(super) fn apply_program_equality(
         }
         (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits))
         | (ProgramValue::Int32(bits), ProgramValue::Pointer(pointer))
-            if bits.as_const() == Some(0) =>
+            if MachineOperandView::Shared(bits.operand_root()).written_word32() == Some(0) =>
         {
             condition_as_program_int32_paths_valued(
                 pointer_is_null_condition(pointer.into_pointer()),
@@ -6347,24 +6306,6 @@ pub(super) fn apply_program_equality(
                 negated,
             )
         }
-        (ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            condition_as_program_int32_paths_valued(
-                crate::kernel::KernelFloatType::Float32.comparison(left, right, operator),
-                facts,
-                obligations,
-                assumptions,
-                negated,
-            )
-        }
-        (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            condition_as_program_int32_paths_valued(
-                crate::kernel::KernelFloatType::Float64.comparison(left, right, operator),
-                facts,
-                obligations,
-                assumptions,
-                negated,
-            )
-        }
         _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
@@ -6384,12 +6325,10 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
                     && let Some(condition) = retained_program_nonzero_test(&value) =>
             {
                 paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::Value(ProgramValue::Int32(
-                        OldMachineTerm::bool_cast_stored(
-                            MachineIntegerType::Int32,
-                            condition.negated(),
-                        ),
-                    )),
+                    outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::Int32,
+                        condition.negated(),
+                    ))),
                     facts: path.facts,
                     obligations: path.obligations,
                 });
@@ -6487,7 +6426,7 @@ fn connective_bool_value_paths(
         import.stored_condition(&right_condition),
     );
     Ok(Some(vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::bool_cast_stored(
+        outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::Int32,
             crate::kernel::StoredConditionTerm::from_root(combined).expect("Boolean connective"),
         ))),

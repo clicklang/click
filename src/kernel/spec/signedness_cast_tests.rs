@@ -97,7 +97,7 @@ fn signed_64_conversion_preserves_existing_extension_spellings() {
 #[test]
 fn signedness_producer_leaves_other_cast_boundaries_unchanged() {
     let _session = VerificationSession::enter();
-    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995423))));
+    let native = SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995423))));
     let converted = shared_machine::cast_signedness(&native, ProgramType::UInt32).unwrap();
     let expected = crate::kernel::machine_integer::conversion::convert_value(
         native.into_native(),

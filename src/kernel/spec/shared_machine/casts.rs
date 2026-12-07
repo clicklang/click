@@ -25,9 +25,9 @@ pub(in crate::kernel::spec) fn cast_in_evaluation(
                 return None;
             };
             if retain_other_results && matches!(value, SpecValue::Native(_)) {
-                KernelTermImport::default().truth_of_bool_word(word)
+                KernelTermImport::default().truth_of_bool_word(word.old_form())
             } else {
-                StoredConditionTerm::truth_of_bool_word(word).kernel_operand()
+                StoredConditionTerm::truth_of_bool_word(word.old_form()).kernel_operand()
             }
         };
         return Some(KernelTerm::boolean_cast(destination, guard));

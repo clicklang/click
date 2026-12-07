@@ -51,7 +51,10 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
             );
         }
         let left: SpecValue = root.into();
-        let right: SpecValue = ProgramValue::UInt32(OldMachineTerm::var(Variable(993480))).into();
+        let right: SpecValue = ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(993480))),
+        )
+        .into();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let exports = KernelTermExport::machine_export_count();
@@ -63,11 +66,14 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
         let ProgramValue::UInt32(native) = native else {
             panic!("word");
         };
-        let expected =
-            OldMachineTerm::bitwise_xor_at(format, native, OldMachineTerm::var(Variable(993480)));
+        let expected = OldMachineTerm::bitwise_xor_at(
+            format,
+            native.export_written_word().unwrap(),
+            OldMachineTerm::var(Variable(993480)),
+        );
         assert_eq!(
             SpecValue::from(result.value).into_native(),
-            ProgramValue::UInt32(expected)
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(expected))
         );
         work.push(measured);
     }

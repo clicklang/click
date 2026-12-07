@@ -507,7 +507,7 @@ impl ResourceContextIndex {
         prepare_footprint: bool,
     ) -> Self {
         let mut result = self.clone();
-        if fact.allocation().is_some() {
+        if fact.allocation_size().is_some() {
             result.owned_allocation_tokens = result.owned_allocation_tokens.with_value(entry);
         }
         if let Some(key) = heap_anchored_composite_key(fact) {
@@ -917,7 +917,7 @@ impl ResourceContextIndex {
         prepare_footprint: bool,
     ) -> Self {
         let mut result = self.clone();
-        if fact.allocation().is_some() {
+        if fact.allocation_size().is_some() {
             result.owned_allocation_tokens = result.owned_allocation_tokens.without_value(&entry);
         }
         if let Some(key) = heap_anchored_composite_key(fact) {
@@ -14377,41 +14377,15 @@ impl ResourceFact {
         base.opaque_coverage_fact(&range)
     }
 
-    /// The base and byte term of an owned `allocation` token of either
-    /// size kind; [`Self::allocation_size`] also gives the kind.
-    pub fn allocation(&self) -> Option<(&Address, std::borrow::Cow<'_, OldMachineTerm>)> {
-        self.allocation_value()
-            .map(|(base, bytes)| (base.address(), bytes))
-    }
-
-    pub(in crate::kernel) fn allocation_value(
-        &self,
-    ) -> Option<(&Pointer, std::borrow::Cow<'_, OldMachineTerm>)> {
-        use std::borrow::Cow;
-        let (base, arguments) = self.allocation_fields()?;
-        if let Some(slot) = arguments.retained_program_slot(1)
-            && slot.program_type() == ProgramType::UInt64
-        {
-            return Some((base, Cow::Borrowed(slot.legacy_word64()?)));
-        }
-        let ResourceFieldValue::Program(bytes) = arguments.get(1)? else {
-            return None;
-        };
-        let word = match bytes {
-            ProgramValue::Int32(word) => Cow::Borrowed(word),
-            ProgramValue::UInt64(word) => Cow::Owned(word.export_written_word()?),
-            _ => return None,
-        };
-        Some((base, word))
-    }
-
     /// The base and tagged size of an owned `allocation` token.
     pub fn allocation_size(&self) -> Option<(&Pointer, AllocationSize)> {
         let (base, arguments) = self.allocation_fields()?;
-        Some((
-            base,
-            AllocationSize::from_value(arguments.program_value(1)?)?,
-        ))
+        let size = if let Some(slot) = arguments.retained_program_slot(1) {
+            AllocationSize::from_stored(StoredMachineTerm::from_retained_value(slot)?)?
+        } else {
+            AllocationSize::from_value(arguments.program_value(1)?)?
+        };
+        Some((base, size))
     }
 
     fn allocation_fields(&self) -> Option<(&Pointer, &ResourceArguments)> {
@@ -14951,7 +14925,7 @@ mod support_removal_tests {
                 ResourceFieldType::Program(ProgramType::Int32),
             )])
             .unwrap(),
-            vec![ProgramValue::Int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
         )
         .unwrap();
         let parent = ResourceFact::own(Resource::Instance(instance.clone()));
@@ -15054,7 +15028,7 @@ mod support_removal_tests {
             .store(short_pointer.clone(), int16(0))
             .store(
                 wide_pointer.clone(),
-                ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             );
         let short_load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),

@@ -2,7 +2,7 @@ use super::*;
 
 fn nonnegative_i() -> SpecProposition {
     SpecProposition::Comparison {
-        left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+        left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
         operator: ComparisonOperator::LessEqual,
         right: SpecExpression::ProgramExpression(crate::kernel::program_expression::variable("i")),
     }
@@ -17,7 +17,7 @@ fn check(proposition: SpecProposition) -> LoopInvariantCheck {
 #[test]
 fn head_refusal_names_the_invariant_that_contradicts_the_ones_before_it() {
     let state = ExecutionState::new()
-        .with_local("i", ProgramValue::Int32(OldMachineTerm::var(Variable(7))));
+        .with_local("i", crate::kernel::int32(OldMachineTerm::var(Variable(7))));
     let checks = [
         check(nonnegative_i()),
         check(SpecProposition::Not(Box::new(nonnegative_i()))),

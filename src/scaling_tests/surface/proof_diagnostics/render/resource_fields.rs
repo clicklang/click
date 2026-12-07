@@ -7,10 +7,10 @@ fn resource_renderers_only_observe_displayed_fields() {
         let cell = Address::symbolic(Variable(1_099_853));
         let kind = LoadKind::of_type(ProgramType::Int32).unwrap();
         let point = ExecutionState::new().program_point();
-        let last = RetainedProgramValue::from(ProgramValue::Int32(OldMachineTerm::read_named(
+        let last = RetainedProgramValue::from(crate::kernel::int32(OldMachineTerm::read_named(
             point, cell, kind,
         )));
-        let visible = StoredResourceField::Input(AlgebraicValue::Program(ProgramValue::Int32(
+        let visible = StoredResourceField::Input(AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::constant(7),
         )));
         let arguments = ResourceFieldValues::from_stored(

@@ -53,6 +53,9 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
     crate::instrumentation::record_deterministic_work(1);
     let term = match term.node() {
         N::ProgramParameter { operand } => operand,
+        // An observed pointer binder keeps the pointer it observes: the
+        // binder variable is read from that retained producer.
+        N::ObservedPointer(observed) => return shared_declaration_variable(observed.source()),
         _ => term,
     };
     if let N::Variable(variable) = term.node() {
@@ -266,37 +269,41 @@ mod tests {
             })
         };
         let mut values = vec![
-            ProgramValue::Int32(word.clone()),
-            ProgramValue::Int128(word.clone()),
-            ProgramValue::Float32(word.clone()),
-            ProgramValue::Bool(word.clone()),
+            crate::kernel::int32(word.clone()),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
+            crate::kernel::float32(word.clone()),
+            ProgramValue::from_written_bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
-            ProgramValue::Int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(OldMachineTerm::constant(0)),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for zero in [
                 OldMachineTerm::constant(0),
                 OldMachineTerm::uint32_constant(0),
             ] {
-                values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::written_machine_comparison(
-                        format,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&word),
-                            crate::kernel::MachineOperandView::Old(&zero),
-                        ],
-                    )
-                    .negated(),
-                )));
+                values.push(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::UInt8,
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
+                            format,
+                            CompareRelation::Equal,
+                            [
+                                crate::kernel::MachineOperandView::Old(&word),
+                                crate::kernel::MachineOperandView::Old(&zero),
+                            ],
+                        )
+                        .negated(),
+                    ),
+                ));
             }
         }
         for width in [MachineIntegerType::UInt8, MachineIntegerType::UInt32] {
-            values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                width,
-                crate::kernel::StoredConditionTerm::variable(variable),
-            )));
+            values.push(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
+                    width,
+                    crate::kernel::StoredConditionTerm::variable(variable),
+                ),
+            ));
         }
         for value in values {
             let native = crate::kernel::AlgebraicValue::Program(value.clone());
@@ -331,10 +338,12 @@ mod tests {
         for (ty, value) in [
             (
                 AlgebraicValueType::Program(ProgramType::Bool),
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::variable(variable),
-                ))),
+                PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::UInt8,
+                        crate::kernel::StoredConditionTerm::variable(variable),
+                    ),
+                )),
             ),
             (
                 AlgebraicValueType::Algebraic {
@@ -345,15 +354,15 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float32),
-                PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::float32(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Float64),
-                PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::float64(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
@@ -363,7 +372,9 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(
+                    crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
+                ),
             ),
             (
                 AlgebraicValueType::Integer,
@@ -466,7 +477,7 @@ mod tests {
             panic!()
         };
         let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
-        let c = import.argument(&PureFunctionArgument::Value(ProgramValue::Int32(
+        let c = import.argument(&PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::var(id),
         )));
         let integer = import.integer(&IntegerTerm::Variable(id).into());

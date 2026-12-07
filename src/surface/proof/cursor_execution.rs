@@ -2513,14 +2513,22 @@ fn execute_step_from_frontier_position_selecting_path(
         transitions = continuing;
         loop_return_transitions = returned;
     }
-    if transitions.len() > 1
+    let multiple_terminal_outcomes = transitions.len() > 1
         && transitions.iter().all(|transition| {
             matches!(
                 transition.outcome,
                 StatementOutcome::Return { .. } | StatementOutcome::Throw { .. }
             )
-        })
-    {
+        });
+    // A conditional return takes the ordinary case-split route. A written
+    // step stops before publishing outcomes, while the planner can split on
+    // the condition.
+    let split_conditional_return = multiple_terminal_outcomes
+        && matches!(
+            step_statement,
+            ProgramStatement::Return(ProgramExpression::Ternary { .. })
+        );
+    if multiple_terminal_outcomes && !split_conditional_return {
         // One checked source operation can have several completed outcomes,
         // including a terminal direct call followed by a return.
         // Preserve every theorem with its own outcome for contract closing.
@@ -2978,10 +2986,17 @@ fn execute_step_from_frontier_position_selecting_path(
             } else {
                 String::new()
             };
+            let refusal = if split_conditional_return {
+                format!("`{tactic_name}` would produce multiple execution outcomes")
+            } else {
+                format!(
+                    "`{tactic_name}` requires exactly one statement successor for `{}`, got {}",
+                    describe_execution_statement_head(&step_statement),
+                    transitions.len()
+                )
+            };
             let error = ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `{tactic_name}` requires exactly one statement successor for `{}`, got {}{}\n{}{}{}{}",
-                describe_execution_statement_head(&step_statement),
-                transitions.len(),
+                "`{claim_label}` tactic {tactic_index}: {refusal}{}\n{}{}{}{}",
                 crate::surface::diagnostics::describe_execution_statement_site(),
                 describe_undecided_statement_successors(&transitions, |fact| {
                     if let Proposition::ConditionIs(condition, truth) = fact
@@ -3016,6 +3031,11 @@ fn execute_step_from_frontier_position_selecting_path(
                     &[]
                 )
             ));
+            let error = if split_conditional_return {
+                error.with_proof_refusal(crate::surface::ProofRefusal::Tactic)
+            } else {
+                error
+            };
             return Err(match (path_case_split, split_condition) {
                 (true, Some((_, condition))) => error.with_path_case_condition(condition),
                 (true, None) => error.with_path_case_split(),

@@ -4,6 +4,23 @@ use crate::kernel::{
     IntegerTerm, MachineBinaryOp, MachineIntegerType, ProofObligation, Proposition,
 };
 
+/// Keep a representable result in its written format. The logical result
+/// can still name a mathematical value whose definedness debt is unpaid.
+pub(in crate::kernel) fn result_root(
+    destination: MachineIntegerType,
+    result: &IntegerTerm,
+) -> crate::kernel::KernelTerm {
+    use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerConstant};
+    if let Some(constant) = result
+        .as_const()
+        .and_then(|constant| MachineIntegerConstant::from_integer(destination.format(), constant))
+    {
+        return KernelTerm::machine_word(destination, constant.bits());
+    }
+    let integer = KernelTermImport::default().integer(&result.clone().into());
+    KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
+}
+
 pub(in crate::kernel) fn result_type(
     op: MachineBinaryOp,
     a: MachineIntegerType,

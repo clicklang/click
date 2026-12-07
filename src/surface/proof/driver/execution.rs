@@ -2041,13 +2041,13 @@ fn advance_checked_linear_continuation<'a>(
     };
     for (offset, indexed) in tactics.iter().enumerate() {
         if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
-            && proof
+            && let Some(tactic) = proof
                 .execution()
-                .is_some_and(|execution| execution.presentation.finished_by_branch)
+                .and_then(|execution| execution.presentation.finished_execution_split)
         {
-            return Err(proof.at_source_tactic(indexed.source_index).step_error(
-                "no `branch` arm reaches the continuation. Prove the postconditions inside the returning arms",
-            ));
+            return Err(proof
+                .at_source_tactic(indexed.source_index)
+                .no_split_continuation(tactic));
         }
         if !matches!(indexed.tactic, ProofTactic::ImplicitSolve)
             && proof
@@ -2700,6 +2700,13 @@ fn advance_case_split_arms<'a>(
             depth,
         ));
         if let Some(proof) = refuted {
+            if !split.is_at_function_exit() && proof.is_at_function_exit() {
+                let tactic = if record.is_cases() { "cases" } else { "if" };
+                if function_continuation.is_some_and(|tail| !ends_after_split(tail)) {
+                    return Err(split.no_split_continuation(tactic));
+                }
+                return Ok(Ok((proof.finish_execution_split(tactic)?, true)));
+            }
             return Ok(Ok((proof, false)));
         }
     }
@@ -2768,7 +2775,8 @@ fn advance_case_split_arms<'a>(
     let then_exit = first_arm.is_at_function_exit();
     let else_exit = advanced.is_at_function_exit();
     if let Some(continuation) = function_continuation
-        && (finishes != [None; 2] || then_exit != else_exit)
+        && !parent.is_at_function_exit()
+        && (then_exit || else_exit)
     {
         if then_exit != else_exit {
             let mut continuing = advanced
@@ -2789,16 +2797,28 @@ fn advance_case_split_arms<'a>(
             if !advanced.is_at_function_exit() {
                 return decline_short_of_exit();
             }
-        } else if !ends_after_split(continuation) {
-            return Err(advanced.step_error(
-                "every live arm finishes the proof; move the following tactics into the arms",
-            ));
         }
-        let joined = advanced.join_focused_execution_if_terminal(record)?;
+        let tactic = if record.is_cases() { "cases" } else { "if" };
+        if then_exit && else_exit && !ends_after_split(continuation) {
+            return Err(parent.no_split_continuation(tactic));
+        }
+        let joined = advanced
+            .join_focused_execution_if_terminal(record)?
+            .finish_execution_split(tactic)?;
         if then_exit != else_exit {
             joined.note_trace_join_continuation_arm(Some(usize::from(then_exit)));
         }
-        return Ok(Ok((joined, then_exit != else_exit)));
+        return Ok(Ok((joined, true)));
+    }
+    if let Some(continuation) = function_continuation
+        && !parent.is_at_function_exit()
+        && !ends_after_split(continuation)
+        && !same_live_execution_point(&first_arm, &advanced)
+    {
+        let tactic = if record.is_cases() { "cases" } else { "if" };
+        return Err(parent.step_error(format!(
+            "the arms of this proof `{tactic}` end at different program points, so they cannot rejoin"
+        )));
     }
     let joined = driven!(join_execution_case_arms(
         first_arm, advanced, record, ensuring
@@ -2817,6 +2837,12 @@ fn join_execution_case_arms<'a>(
             record,
             ensuring.unwrap_or_default().to_vec(),
         )?));
+    }
+    let tactic = if record.is_cases() { "cases" } else { "if" };
+    if first_arm.is_at_function_exit() && advanced.is_at_function_exit() {
+        return Ok(Ok(advanced
+            .join_focused_execution_if_terminal(record)?
+            .finish_execution_split(tactic)?));
     }
     if let Some(assertions) = ensuring {
         if first_arm.is_at_function_exit() || advanced.is_at_function_exit() {
@@ -2845,7 +2871,9 @@ fn join_execution_case_arms<'a>(
             advanced = driven!(finish_terminal_if_arm(focused));
         }
     }
-    Ok(Ok(advanced.join_focused_execution_if_terminal(record)?))
+    Ok(Ok(advanced
+        .join_focused_execution_if_terminal(record)?
+        .finish_execution_split(tactic)?))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3165,7 +3193,6 @@ fn try_check_structural_function_proof_inner<'a>(
                 };
                 let mut advanced = split;
                 let mut first_arm = None;
-                let mut explicitly_finishes = false;
                 for (take_returned, arm) in [
                     (true, returned_branch.as_ref()),
                     (false, threw_branch.as_ref()),
@@ -3173,7 +3200,6 @@ fn try_check_structural_function_proof_inner<'a>(
                     let focused =
                         advanced.focus_call_outcome_arm(&record, take_returned, &owner)?;
                     let next = if let Some(finish) = direct_finish_site(arm) {
-                        explicitly_finishes = true;
                         driven!(advance_finishing_function_arm(
                             focused,
                             None,
@@ -3242,16 +3268,15 @@ fn try_check_structural_function_proof_inner<'a>(
                 if !advanced.is_at_function_exit() {
                     return decline();
                 }
-                if explicitly_finishes && !mixed && !ends_after_split(continuation) {
-                    return Err(advanced.step_error(
-                        "every live `outcomes` arm finishes the proof; move the following tactics into the arms",
-                    ));
+                if !mixed && !ends_after_split(continuation) {
+                    return Err(owner.no_split_continuation("outcomes"));
                 }
                 proof = advanced
                     .join_focused_call_outcomes_terminal(&record)?
+                    .finish_execution_split("outcomes")?
                     .restore_execution_tactic_attribution(&owner)?;
                 saw_structure = true;
-                current = if mixed { &DONE_PROOF } else { continuation };
+                current = &DONE_PROOF;
             }
             InternalProofNode::If {
                 index,
@@ -5579,6 +5604,7 @@ fn advance_prepared_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<(Proof<'a>, bool)> {
+    let starts_at_exit = proof.is_at_function_exit();
     let marker = proof.checkpoint();
     let mut plan = proof.plan_execution_match(source)?;
     // A terminal closer can exclude a constructor before executing C.
@@ -5728,8 +5754,15 @@ fn advance_prepared_execution_match<'a>(
             "proof `match` left a constructor without a checked arm certificate",
         ));
     };
+    let returns = !starts_at_exit && proof.is_at_function_exit();
+    if returns
+        && let Some(continuation) = function_continuation
+        && !ends_after_split(continuation)
+    {
+        return Err(proof.no_split_continuation("match"));
+    }
     let mut terminal_source;
-    let source = if finishing {
+    let source = if finishing || returns {
         terminal_source = (**source).clone();
         terminal_source.ensuring = None;
         &terminal_source
@@ -5737,6 +5770,9 @@ fn advance_prepared_execution_match<'a>(
         source
     };
     let proof = proof.finish_execution_match(&marker, source, certificates, plan.take_trace())?;
+    if returns {
+        return Ok(Ok((proof.finish_execution_split("match")?, true)));
+    }
     if plan.has_sole_live_case()
         && let Some(assertions) = source.ensuring.as_deref()
     {
@@ -5858,6 +5894,7 @@ fn advance_execution_match_group<'a>(
                 "proof `match` needs at least one live constructor arm",
             ));
         }
+        let starts_at_exit = proof.is_at_function_exit();
         let (mut proof, record) = proof.split_execution_match_group(plan.condition(left))?;
         let mut first_arm = None;
         for (side, (take_left, group)) in [(true, left), (false, right)].into_iter().enumerate() {
@@ -5893,7 +5930,7 @@ fn advance_execution_match_group<'a>(
             return decline();
         }
         let at_exit = [first_arm.is_at_function_exit(), proof.is_at_function_exit()];
-        if at_exit == [true, true] && (ensuring.is_none() || finishing) {
+        if at_exit == [true, true] && (ensuring.is_none() || finishing || !starts_at_exit) {
             return Ok(Ok(proof.join_focused_execution_if_terminal(&record)?));
         }
         // With an interface, each split of the constructor family rejoins
@@ -6295,7 +6332,12 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 if !advanced.is_at_function_exit() {
                     return decline_unplaced("outcomes", *index);
                 }
-                let joined = advanced.join_focused_call_outcomes_terminal(&record)?;
+                if !mixed && !ends_after_split(continuation) {
+                    return Err(owner.no_split_continuation("outcomes"));
+                }
+                let joined = advanced
+                    .join_focused_call_outcomes_terminal(&record)?
+                    .finish_execution_split("outcomes")?;
                 proof = joined.restore_execution_tactic_attribution(&owner)?;
                 if mixed {
                     return join_terminal_execution_cases(proof, &mut terminal_cases);
@@ -6617,6 +6659,9 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                                     )
                                 );
                             }
+                            if proof.is_at_function_exit() && !ends_after_split(continuation) {
+                                return Err(owner.no_split_continuation("if"));
+                            }
                             region = continuation;
                         }
                         terminal_cases.push((record, owner));
@@ -6628,8 +6673,19 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     }
                     advanced = next;
                 }
+                let first_arm = first_arm.expect("a nested split checks its first arm");
+                if !ends_after_split(continuation) {
+                    if first_arm.is_at_function_exit() && advanced.is_at_function_exit() {
+                        return Err(owner.no_split_continuation("if"));
+                    }
+                    if !same_live_execution_point(&first_arm, &advanced) {
+                        return Err(owner.step_error(
+                            "the arms of this proof `if` end at different program points, so they cannot rejoin",
+                        ));
+                    }
+                }
                 proof = driven!(join_execution_case_arms(
-                    first_arm.expect("a nested split checks its first arm"),
+                    first_arm,
                     advanced,
                     &record,
                     ensuring.as_deref(),
@@ -7794,9 +7850,22 @@ fn advance_checked_open_scope<'a>(
             advanced = next;
         }
         let first_arm = first_arm.expect("a scoped split checks its first arm");
+        let both_return = first_arm.is_at_function_exit() && advanced.is_at_function_exit();
+        if both_return && !ends_after_split(continuation) {
+            return Err(scope.body().no_split_continuation("if"));
+        }
+        if !both_return
+            && !ends_after_split(continuation)
+            && !same_live_execution_point(&first_arm, &advanced)
+        {
+            return Err(scope.body().step_error(
+                "the arms of this proof `if` end at different program points, so they cannot rejoin",
+            ));
+        }
         let interface = ensuring
             .clone()
-            .or_else(|| same_live_execution_point(&first_arm, &advanced).then(Vec::new));
+            .or_else(|| same_live_execution_point(&first_arm, &advanced).then(Vec::new))
+            .filter(|_| !both_return);
         if interface.is_some() {
             if first_arm.is_at_function_exit() || advanced.is_at_function_exit() {
                 return Err(if_ensuring_arm_did_not_end());

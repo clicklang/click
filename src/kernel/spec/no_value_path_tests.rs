@@ -10,7 +10,7 @@ fn error_path(error: RuntimeError) -> ExpressionPath {
 
 fn value_path() -> ExpressionPath {
     ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+        outcome: ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::constant(1))),
         facts: Vec::new().into(),
         obligations: Vec::new(),
     }

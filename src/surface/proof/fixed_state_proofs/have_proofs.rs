@@ -1893,8 +1893,8 @@ mod retained_capture_tests {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
                 OldMachineTerm::var(Variable(997001)),
             )),
-            ProgramValue::Bool(OldMachineTerm::constant(1)),
-            ProgramValue::Float64(OldMachineTerm::var(Variable(997002))),
+            ProgramValue::from_written_bool(OldMachineTerm::constant(1)),
+            crate::kernel::float64(OldMachineTerm::var(Variable(997002))),
             ProgramValue::Pointer(crate::kernel::Pointer::new(
                 crate::kernel::Address::symbolic(Variable(997003)),
                 ProgramType::Int32Pointer,

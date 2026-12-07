@@ -117,21 +117,23 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(10993402));
     let call = |argument| {
-        ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-            name: "sequence_input".into(),
-            arguments: vec![argument],
-        })
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::ClickFunctionApplication {
+                name: "sequence_input".into(),
+                arguments: vec![argument],
+            },
+        ))
     };
     let inputs = vec![
         call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         ))),
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         )),
-        ProgramValue::Bool(OldMachineTerm::constant(2)),
-        ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc00123)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+        ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
+        crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(10993403)),
             ProgramType::Int32Pointer,
@@ -204,7 +206,10 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let native = Term::Sequence(SequenceTerm {
         element_type: Some(ProgramType::UInt32),
         node: std::sync::Arc::new(SequenceTermNode::Literal(
-            vec![ProgramValue::UInt32(OldMachineTerm::var(variable))].into(),
+            vec![ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+            )]
+            .into(),
         )),
     });
     assert_eq!(

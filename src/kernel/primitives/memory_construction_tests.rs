@@ -32,7 +32,10 @@ fn memory_constructions_cover_non_transition_producers() {
     let pointer = Address::new("local:construction".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new()
         .with_block("local:construction", 16)
-        .store(pointer.clone(), ProgramValue::Int32(7.into()));
+        .store(
+            pointer.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7.into())),
+        );
     let projected = crate::kernel::memory_history::canonical_program_memory_for_pointer_load(
         &memory,
         &Address::symbolic(Variable(990_810)),
@@ -54,7 +57,7 @@ fn memory_constructions_cover_non_transition_producers() {
         memory.clone().store_union(
             pointer.clone(),
             ProgramType::Int32,
-            ProgramValue::Int32(8.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(8.into())),
         ),
         crate::kernel::reasoning::substitute_pointer_variable_in_memory(
             &memory,

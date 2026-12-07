@@ -249,7 +249,7 @@ fn opaque_call_endpoint_observation_is_linear_cold_and_constant_warm() {
         let _session = crate::kernel::VerificationSession::enter();
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "shared_endpoint_leaf".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))],
         };

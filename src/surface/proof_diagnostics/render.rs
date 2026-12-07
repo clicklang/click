@@ -132,9 +132,9 @@ pub(in crate::surface) fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-            Some(MachineOperandView::Old(word))
-        }
+        ProgramValue::Bool(word) => Some(word.operand_view()),
+        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
+        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
@@ -239,7 +239,7 @@ impl MemoryStateLabels {
                         let ProgramValue::Bool(word) = value.native_payload()? else {
                             return None;
                         };
-                        MachineOperandView::Old(word)
+                        word.operand_view()
                     }
                 };
                 Some((crate::kernel::ProgramType::Bool, word))
@@ -341,7 +341,7 @@ impl MemoryStateLabels {
                 Some(_) => continue,
                 None if let Some(float) = float => float_label_operand(float),
                 None => match numeric.old_form() {
-                    crate::kernel::ProgramValue::Bool(term) => MachineOperandView::Old(term),
+                    crate::kernel::ProgramValue::Bool(term) => term.operand_view(),
                     _ => continue,
                 },
             };
@@ -3672,16 +3672,16 @@ impl Renderer<'_> {
             crate::kernel::ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             crate::kernel::ProgramValue::Parameter(term) => self.algebraic(term),
             crate::kernel::ProgramValue::Void => self.push("void"),
-            crate::kernel::ProgramValue::Bool(v) => self.bool_word(MachineOperandView::Old(v)),
+            crate::kernel::ProgramValue::Bool(v) => self.bool_word(v.operand_view()),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             crate::kernel::ProgramValue::Float32(v) => {
                 self.push("float32(");
-                self.bitvector(v);
+                self.bitvector(v.old_form());
                 self.push(")");
             }
             crate::kernel::ProgramValue::Float64(v) => {
                 self.push("float64(");
-                self.bitvector(v);
+                self.bitvector(v.old_form());
                 self.push(")");
             }
             crate::kernel::ProgramValue::Pointer(p) => {
@@ -4128,7 +4128,7 @@ mod tests {
             value: StoredConditionTerm::variable(Variable(985_407)),
         };
         for word in [read.clone(), matched(read), matched(condition)] {
-            let written = ProgramValue::Bool(word);
+            let written = ProgramValue::from_written_bool(word);
             let root =
                 KernelTermImport::default().argument(&PureFunctionArgument::Value(written.clone()));
             let retained = StoredProgramValue::from(ExecutionValue::Shared(root.clone()));
@@ -4359,10 +4359,7 @@ mod tests {
             let pointer = Address::new(format!("local:{local}").into(), AddressOffset::constant(0));
             let memory = SymbolicMemory::new()
                 .with_block(format!("local:{local}"), 4)
-                .store(
-                    pointer,
-                    crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
-                );
+                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(7)));
             assert_eq!(
                 MemoryStateLabels::default().describe_state(&memory),
                 expected
@@ -4523,12 +4520,8 @@ mod tests {
         let call = SharedPureApplication::intern(
             "bytes_of".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
-                    OldMachineTerm::constant(3),
-                )),
-                PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
-                    OldMachineTerm::constant(7),
-                )),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(7))),
             ],
         );
         let root = KernelTerm::application_count(&call);
@@ -4802,11 +4795,12 @@ mod tests {
     #[test]
     fn machine_and_program_value_types_remain_visible() {
         let int32 = render_proposition(&Proposition::Equal(
+            Term::ProgramValue(crate::kernel::int32(OldMachineTerm::constant(1)).into()),
             Term::ProgramValue(
-                crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(1)).into(),
-            ),
-            Term::ProgramValue(
-                crate::kernel::ProgramValue::UInt32(OldMachineTerm::constant(1)).into(),
+                crate::kernel::ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(1)),
+                )
+                .into(),
             ),
         ));
         assert!(int32.contains("int32(1)"));
@@ -4817,7 +4811,7 @@ mod tests {
     fn trace_resource_names_its_arguments_without_debug_state() {
         let resource = ResourceFact::View(Resource::Token {
             name: "child_ref".into(),
-            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::ProgramValue::Int32(
+            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))])
             .into(),
@@ -4865,7 +4859,7 @@ mod resource_detail_tests {
                 flag.clone(),
                 ResourceDescription::new(
                     "payload".into(),
-                    vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::constant(value),
                     ))]
                     .into(),

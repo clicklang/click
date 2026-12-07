@@ -631,7 +631,9 @@ pub(crate) fn narrow_constant_out_of_range(value: &ProgramValue) -> Option<Narro
         return None;
     };
     // A `Bool` constant is the `uint8` constant 0 or 1 (rule C1).
-    let bits = term.narrow_constant_bits(crate::kernel::MachineIntegerType::UInt8)?;
+    let bits = term
+        .old_form()
+        .narrow_constant_bits(crate::kernel::MachineIntegerType::UInt8)?;
     (bits > 1).then_some(NarrowRangeViolation {
         site: "ProgramValue::Bool",
         bits: u32::try_from(bits).expect("an 8-bit constant"),

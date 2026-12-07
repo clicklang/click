@@ -717,12 +717,12 @@ pub(super) fn transfer_population_call_facts<'a>(
         assumptions,
     )?;
     for fact in &frontier {
-        if let Some((base, _)) = fact.allocation() {
+        if let Some((base, _)) = fact.allocation_size() {
             // A returned allocation can name the same storage through the
             // call's result. Read its unique concrete storage coordinate from
             // the checked equality index; this moves an existing anchor and
             // grants neither allocation nor creation authority.
-            let base = assumptions.equality_graph.storage_address(base);
+            let base = assumptions.equality_graph.storage_address(base.address());
             if events.tracks_storage_anchor(&base.base)
                 && transferred_anchors.insert(base.base.clone())
             {
@@ -772,7 +772,8 @@ pub(super) fn transfer_population_call_facts<'a>(
                 .collect::<Vec<_>>();
             let allocations = children
                 .iter()
-                .filter_map(ResourceFact::allocation)
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(base, _)| base.address())
                 .collect::<Vec<_>>();
             if memory_count == 0
                 || authorities.is_empty()
@@ -793,7 +794,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                     })?;
             }
             let description = authorities[0];
-            if let Some((base, _)) = allocations.first() {
+            if let Some(base) = allocations.first() {
                 let Some(
                     [crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))],
                 ) = (description.arguments()).fixed_values::<1>()
@@ -3358,7 +3359,9 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
             let (_, word) = bytes.written_integer_operand()?;
             i64::try_from(word.uint64_constant()?).ok()
         }
-        ProgramValue::Int32(bytes) => Some(i64::from(bytes.as_const()? as i32)),
+        ProgramValue::Int32(bytes) => Some(i64::from(
+            MachineOperandView::Shared(bytes.operand_root()).word32_constant()? as i32,
+        )),
         _ => None,
     }
 }
@@ -11147,17 +11150,15 @@ fn apply_verified_heap_allocation_delta(
         if let Some(coverage) = fact.allocation_bounds_fact(&allocation_assumptions) {
             effects.push(ExecutionPureFact::new(coverage));
         }
-        let Some((base, _)) = fact.allocation() else {
+        let Some((pointer, bytes)) = fact.allocation_size() else {
             continue;
         };
+        let base = pointer.address();
         if input.satisfies_fact(fact, &allocation_assumptions)
             || memory.live_heap_block_size(base).is_some()
         {
             continue;
         }
-        let (_, bytes) = fact
-            .allocation_size()
-            .expect("an allocation token states its size");
         memory = memory
             .with_heap_allocation_claim(base.clone(), bytes)
             .ok_or_else(|| {
@@ -12103,8 +12104,8 @@ fn string_literal_instance_constant(
             MachineIntegerType::Int64,
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value)),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(value)),
+        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(value)),
         _ => return None,
     })
 }
@@ -12562,7 +12563,7 @@ fn prepare_contract_resource_transfer(
                     })
                     .unwrap_or(error)
             }
-            fact if fact.allocation().is_some() => {
+            fact if fact.allocation_size().is_some() => {
                 allocation_size_kind_refusal(&caller_state.resources, fact, assumptions)
                     .unwrap_or(error)
             }
@@ -16444,7 +16445,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             let ProgramValue::Int32(quantity) = value else {
                 return Err("instance body quantity must have type int32".into());
             };
-            let fact = resource_quantity_nonnegativity(MachineOperandView::Old(&quantity));
+            let fact = resource_quantity_nonnegativity(MachineOperandView::Shared(
+                quantity.operand_root(),
+            ));
             opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
             opening_facts.push(fact);
         }
@@ -21647,6 +21650,11 @@ fn evaluate_function_declared_resource_spec(
                         "resource `{name}` has an invalid allocation element count"
                     ))));
                 }
+            };
+            let Some(count) = count.export_written_word() else {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` has an invalid allocation element count"
+                ))));
             };
             int32(OldMachineTerm::multiply(
                 count,

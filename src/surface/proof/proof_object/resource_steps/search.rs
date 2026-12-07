@@ -155,7 +155,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let missing_base = missing
                 .memory_range()
                 .map(|range| range.base().base.clone())
-                .or_else(|| missing.allocation().map(|(base, _)| base.base.clone()));
+                .or_else(|| {
+                    missing
+                        .allocation_size()
+                        .map(|(base, _)| base.address().base.clone())
+                });
             let inner_holds = || {
                 outer.iter().any(|inner| {
                     let ResourceFact::Own(Resource::Composite { arguments, .. }, _) = inner else {

@@ -129,7 +129,7 @@ use contract_certification::contract_resource_condition_cases;
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
 pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int32(bits.into())
+    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(bits.into()))
 }
 
 /// The C `bool` value of a `bool` cell whose byte is the `uint8` term
@@ -137,7 +137,7 @@ pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 /// carried as its cast (rule C1).
 pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
     let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
-    ProgramValue::Bool(OldMachineTerm::bool_word_as(
+    ProgramValue::from_written_bool(OldMachineTerm::bool_word_as(
         MachineIntegerType::UInt8,
         &byte,
     ))
@@ -182,7 +182,7 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
 pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<Proposition>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(word) = numeric {
-        let (_, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+        let (_, guard) = word.operand_view().boolean_conversion()?;
         return bool_cast_range_facts(&KernelTerm::boolean_cast(
             MachineIntegerType::Int32,
             guard.kernel_operand(),
@@ -250,35 +250,45 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
 /// `[-32768, 32767]`. `None` for every other type, whose range is its word.
 pub(crate) fn program_narrow_integer_range(
     value: &ProgramValue,
-) -> Option<(&OldMachineTerm, i32, i32)> {
-    match value {
-        ProgramValue::Int8(term) => Some((term, i32::from(i8::MIN), i32::from(i8::MAX))),
-        ProgramValue::Int16(term) => Some((term, i32::from(i16::MIN), i32::from(i16::MAX))),
-        ProgramValue::UInt8(term) => Some((term, 0, i32::from(u8::MAX))),
-        ProgramValue::UInt16(term) => Some((term, 0, i32::from(u16::MAX))),
-        _ => None,
-    }
+) -> Option<(crate::kernel::MachineOperandView<'_>, i32, i32)> {
+    let (format, operand) = value.written_integer_operand()?;
+    let (lower, upper) = match format {
+        MachineIntegerType::Int8 => (i32::from(i8::MIN), i32::from(i8::MAX)),
+        MachineIntegerType::Int16 => (i32::from(i16::MIN), i32::from(i16::MAX)),
+        MachineIntegerType::UInt8 => (0, i32::from(u8::MAX)),
+        MachineIntegerType::UInt16 => (0, i32::from(u16::MAX)),
+        _ => return None,
+    };
+    Some((operand, lower, upper))
 }
 
 /// An `int8` value. A 32-bit constant given for it is read as its value's
 /// word (`OldMachineTerm::in_narrow_format`).
 pub fn int8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int8(bits.into().in_narrow_format(MachineIntegerType::Int8))
+    ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::Int8),
+    ))
 }
 
 /// An `int16` value; see [`int8`].
 pub fn int16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int16(bits.into().in_narrow_format(MachineIntegerType::Int16))
+    ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::Int16),
+    ))
 }
 
 /// A `uint8` value; see [`int8`].
 pub fn uint8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt8(bits.into().in_narrow_format(MachineIntegerType::UInt8))
+    ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::UInt8),
+    ))
 }
 
 /// A `uint16` value; see [`int8`].
 pub fn uint16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt16(bits.into().in_narrow_format(MachineIntegerType::UInt16))
+    ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::UInt16),
+    ))
 }
 
 /// A `uint32` value. A root 32-bit constant takes the `uint32` format
@@ -292,7 +302,9 @@ pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
             std::panic::Location::caller(),
         );
     }
-    ProgramValue::UInt32(bits.in_format32(crate::kernel::MachineIntegerType::UInt32))
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        bits.in_format32(crate::kernel::MachineIntegerType::UInt32),
+    ))
 }
 
 /// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
@@ -343,11 +355,11 @@ pub fn uint64(bits: impl Into<OldMachineTerm>) -> Result<ProgramValue, OldMachin
 }
 
 pub fn float32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Float32(bits.into())
+    crate::kernel::KernelFloatType::Float32.value(bits.into())
 }
 
 pub fn float64(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Float64(bits.into())
+    crate::kernel::KernelFloatType::Float64.value(bits.into())
 }
 
 /// True when `pointer` addresses within a live heap allocation of `memory`,
@@ -2121,10 +2133,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                     )?)),
                     ProgramType::UInt64 => MachineIntegerType::UInt64
                         .symbolic_value(join_variable(&mut variables, &mut budget)?),
-                    ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(
+                    ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(
                         join_variable(&mut variables, &mut budget)?,
                     )),
-                    ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(
+                    ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(
                         join_variable(&mut variables, &mut budget)?,
                     )),
                     ProgramType::FunctionPointer(_) => ProgramValue::typed_pointer(
@@ -3508,6 +3520,13 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         }
         ExecutionLimit::PointerWordCallArgument => {
             "a complete pointer word as a UInt64 call argument is not supported yet".to_string()
+        }
+        ExecutionLimit::WidenedMatchOperand => {
+            "a `match` widened inside a 64-bit operation is not supported yet".to_string()
+        }
+        ExecutionLimit::MemoryReadInSignedWideReading => {
+            "a memory read inside an `int64` reading of an unsigned word is not supported yet"
+                .to_string()
         }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
             "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
@@ -7643,8 +7662,10 @@ pub fn integer_range_fold_predecessor_application(
             )?)
         }
         PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::subtract(
-                endpoint.clone(),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::subtract(
+                MachineOperandView::Shared(endpoint.operand_root())
+                    .written_predicate_operand()
+                    .into_owned(),
                 OldMachineTerm::constant(1),
             )))
         }
@@ -9268,10 +9289,10 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(999992)),
                 ))),
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),

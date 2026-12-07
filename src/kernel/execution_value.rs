@@ -79,6 +79,56 @@ impl PartialEq for ExecutionValue {
 }
 
 impl ProgramValue {
+    pub(in crate::kernel) fn from_word32_read(read: WrittenMachineRead) -> Option<Self> {
+        match read.borrowed_identity().1 {
+            LoadKind::Int32 => crate::kernel::RetainedInt32::from_read(read).map(Self::Int32),
+            LoadKind::UInt32 => crate::kernel::RetainedUInt32::from_read(read).map(Self::UInt32),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn from_narrow_root(root: &KernelTerm) -> Option<Self> {
+        match root.ty() {
+            KernelType::Program(ProgramType::Int8) => {
+                crate::kernel::RetainedInt8::from_exact_root(root).map(Self::Int8)
+            }
+            KernelType::Program(ProgramType::UInt8) => {
+                crate::kernel::RetainedUInt8::from_exact_root(root).map(Self::UInt8)
+            }
+            KernelType::Program(ProgramType::Int16) => {
+                crate::kernel::RetainedInt16::from_exact_root(root).map(Self::Int16)
+            }
+            KernelType::Program(ProgramType::UInt16) => {
+                crate::kernel::RetainedUInt16::from_exact_root(root).map(Self::UInt16)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn from_word32_root(root: &KernelTerm) -> Option<Self> {
+        match root.ty() {
+            KernelType::Program(ProgramType::Int32) => {
+                crate::kernel::RetainedInt32::from_exact_root(root).map(Self::Int32)
+            }
+            KernelType::Program(ProgramType::UInt32) => {
+                crate::kernel::RetainedUInt32::from_exact_root(root).map(Self::UInt32)
+            }
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn from_wide_root(root: &KernelTerm) -> Option<Self> {
+        match root.ty() {
+            KernelType::Program(ProgramType::Int128) => {
+                crate::kernel::RetainedInt128::from_exact_root(root).map(Self::Int128)
+            }
+            KernelType::Program(ProgramType::UInt128) => {
+                crate::kernel::RetainedUInt128::from_exact_root(root).map(Self::UInt128)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn int64_literal(value: i64) -> Self {
         Self::Int64(RetainedInt64::literal(value as u64))
     }
@@ -87,45 +137,24 @@ impl ProgramValue {
         Self::UInt64(RetainedUInt64::literal(bits))
     }
 
-    /// The legacy word in a boxed numeric scalar. A retained UInt64 has
-    /// its own producer, and a complete pointer record needs projection.
-    pub(in crate::kernel) fn legacy_numeric_scalar_word(&self) -> Option<&OldMachineTerm> {
-        match self {
-            Self::Float32(word) | Self::Float64(word) => Some(word),
-            _ => match self.written_integer_operand()?.1 {
-                MachineOperandView::Old(word) => Some(word),
-                MachineOperandView::Shared(_) => None,
-            },
-        }
-    }
-
     /// Move the exact integer word and its declared carrier. Non-integers,
     /// including complete pointer records, are returned intact.
     pub(in crate::kernel) fn into_written_integer(
         self,
     ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
-        let ty = self.program_type();
-        let word = match self {
-            Self::UInt64(value) => {
-                return Ok((MachineIntegerType::UInt64, value.into_stored().into()));
-            }
-            Self::Int64(value) => {
-                return Ok((MachineIntegerType::Int64, value.into_stored().into()));
-            }
-            Self::Int8(word)
-            | Self::Int16(word)
-            | Self::Int32(word)
-            | Self::Int128(word)
-            | Self::UInt8(word)
-            | Self::UInt16(word)
-            | Self::UInt32(word)
-            | Self::UInt128(word) => word,
-            value => return Err(value),
-        };
-        Ok((
-            MachineIntegerType::from_program_type(ty).expect("integer carrier"),
-            word.into(),
-        ))
+        match self {
+            Self::UInt64(value) => Ok((MachineIntegerType::UInt64, value.into_stored().into())),
+            Self::Int64(value) => Ok((MachineIntegerType::Int64, value.into_stored().into())),
+            Self::Int128(word) => Ok((MachineIntegerType::Int128, word.into_stored().into())),
+            Self::UInt128(word) => Ok((MachineIntegerType::UInt128, word.into_stored().into())),
+            Self::Int16(word) => Ok((MachineIntegerType::Int16, word.into_stored().into())),
+            Self::UInt16(word) => Ok((MachineIntegerType::UInt16, word.into_stored().into())),
+            Self::Int8(word) => Ok((MachineIntegerType::Int8, word.into_stored().into())),
+            Self::UInt8(word) => Ok((MachineIntegerType::UInt8, word.into_stored().into())),
+            Self::Int32(word) => Ok((MachineIntegerType::Int32, word.into_stored().into())),
+            Self::UInt32(word) => Ok((MachineIntegerType::UInt32, word.into_stored().into())),
+            value => Err(value),
+        }
     }
 }
 
@@ -189,8 +218,16 @@ impl ExecutionValue {
         match self {
             Self::Native(value) => value,
             Self::Shared(root)
-                if root.ty() == &KernelType::Program(ProgramType::UInt64)
-                    || root.is_machine_variable()
+                if matches!(
+                    root.ty(),
+                    KernelType::Program(
+                        ProgramType::Int32
+                            | ProgramType::UInt32
+                            | ProgramType::UInt64
+                            | ProgramType::Float32
+                            | ProgramType::Float64
+                    )
+                ) || root.is_machine_variable()
                     || matches!(
                         root.node(),
                         KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
@@ -307,6 +344,20 @@ impl ExecutionValue {
         match (self, other) {
             (Self::Native(left), Self::Native(right)) => left == right,
             (Self::Shared(left), Self::Shared(right)) if left == right => true,
+            (Self::Shared(root), Self::Native(native))
+            | (Self::Native(native), Self::Shared(root))
+                if let Some(written) = ProgramValue::from_word32_root(root) =>
+            {
+                written == *native
+            }
+            (Self::Shared(left), Self::Shared(right))
+                if let (Some(left), Some(right)) = (
+                    ProgramValue::from_word32_root(left),
+                    ProgramValue::from_word32_root(right),
+                ) =>
+            {
+                left == right
+            }
             _ => ProgramStorageKey::for_value(self) == ProgramStorageKey::for_value(other),
         }
     }
@@ -316,7 +367,7 @@ impl ExecutionValue {
     pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
         match self {
             Self::Native(value) => match value.numeric_value() {
-                ProgramValue::Bool(word) => word == term,
+                ProgramValue::Bool(word) => word.matches_written(term),
                 value => match value.written_integer_operand() {
                     Some((_, MachineOperandView::Old(word))) => word == term,
                     Some((_, MachineOperandView::Shared(root))) => {
@@ -346,9 +397,7 @@ impl ExecutionValue {
     /// at their execution boundary, preserving exact payload syntax.
     pub(in crate::kernel) fn retain_native(value: ProgramValue) -> Self {
         if let Some(view) = FloatOperandView::from_value(&value) {
-            return KernelTermImport::default()
-                .float(view.format(), view.old_form().expect("native float"))
-                .into();
+            return view.retained_operand().into();
         }
         if let ProgramValue::Parameter(term) = &value {
             return KernelTermImport::default().algebraic(term).into();
@@ -464,9 +513,7 @@ impl ExecutionValue {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => Some(root.clone()),
             Self::Shared(root) => root.boolean_match_truth(),
-            Self::Native(ProgramValue::Bool(word)) => {
-                Some(KernelTermImport::default().truth_of_bool_word(word))
-            }
+            Self::Native(ProgramValue::Bool(word)) => Some(word.truth()),
             _ => None,
         }
     }
@@ -496,6 +543,19 @@ impl ExecutionValue {
             Self::Shared(root) => FloatOperandView::from_shared(root),
             Self::Native(value) => FloatOperandView::from_value(value),
         }
+    }
+
+    /// Classify an evaluated float. Boxed program values can select a written
+    /// conditional arm, while logical producers only fold closed arithmetic.
+    pub(in crate::kernel) fn classify_float(
+        &self,
+        classification: crate::kernel::FloatClassification,
+    ) -> Option<KernelTerm> {
+        let operand = self.float()?;
+        Some(match self {
+            Self::Native(_) => operand.program_classification(classification),
+            Self::Shared(_) => operand.evaluated_classification(classification),
+        })
     }
 
     /// Retain only the argument importer's exact logical Boolean carriers.
@@ -548,6 +608,9 @@ impl ExecutionValue {
                 }
                 if let Some(value) = term.old_pointer_value() {
                     return Ok(value.clone());
+                }
+                if let Some(value) = ProgramValue::from_word32_root(&term) {
+                    return Ok(value);
                 }
                 if term.ty() != &KernelType::Program(ProgramType::UInt64)
                     && matches!(term.node(), KernelTermNode::Call { .. })
@@ -1084,6 +1147,10 @@ impl std::hash::Hash for StoredMemoryValue {
             written: WrittenMachineProducer::Binary(operation),
             ..
         } = &self.0.value
+            && !matches!(
+                carrier,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            )
         {
             std::hash::Hash::hash(
                 &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),
@@ -1272,12 +1339,11 @@ impl StoredExecutionValue {
     }
 
     pub fn native_payload(&self) -> Option<&ProgramValue> {
-        if self
-            .0
-            .value
-            .root()
-            .is_some_and(KernelTerm::requires_stored_boolean)
-        {
+        if self.0.value.root().is_some_and(|root| {
+            root.requires_stored_boolean()
+                || (matches!(root.node(), KernelTermNode::ImportedScalar(_))
+                    && FloatOperandView::from_shared(root).is_some())
+        }) {
             return Some(self.0.value.value().stored_native(&self.0.word_output));
         }
         self.0.value.value().native_payload()
@@ -1355,6 +1421,12 @@ impl From<ExecutionValue> for StoredExecutionValue {
                     leaf.hash(&mut state);
                     state.finish()
                 }),
+                ProgramValue::Int32(word) => {
+                    crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
+                }
+                ProgramValue::UInt32(word) => {
+                    crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
+                }
                 numeric => match numeric.written_integer_operand() {
                     Some((_, MachineOperandView::Old(word))) => {
                         Some(crate::kernel::held_term_fingerprint(word))
@@ -1529,8 +1601,12 @@ mod tests {
                     assert!(first.0.word_output.get().is_none());
                     assert!(!word.operand_root().has_cached_native_argument());
                 }
-                (StoredProgramPayload::Machine { output, .. }, MachineIntegerType::Int32) => {
-                    assert!(output.get().is_none());
+                (
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int32(word))),
+                    MachineIntegerType::Int32,
+                ) => {
+                    assert!(first.0.word_output.get().is_none());
+                    assert!(!word.operand_root().has_cached_native_argument());
                 }
                 _ => panic!("stored machine local"),
             }
@@ -1612,15 +1688,17 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!(
-                    word.bool_cast_operand()
-                        .and_then(crate::kernel::StoredConditionTerm::root),
+                    word.cast_operand().map(|(_, condition)| condition),
                     Some(&root)
                 );
             }
             assert_eq!(hash(&cell), hash(&StoredMemoryValue::from(native.clone())));
             for other in [
                 ProgramValue::Void,
-                ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+                ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+                    MachineIntegerType::UInt8,
+                    2,
+                )),
                 native.clone(),
             ] {
                 assert_eq!(
@@ -1643,7 +1721,10 @@ mod tests {
             );
             assert_eq!(memory.known_value(&address), Some(native));
         }
-        let raw = ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2));
+        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        ));
         let cell = StoredMemoryValue::from(raw.clone());
         assert_eq!(cell.native(), &raw);
         assert!(cell.value().shared().is_none());
@@ -1654,13 +1735,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let argument = OldMachineTerm::var(Variable(998319));
         let call = |argument| {
-            ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                name: "payload_identity".into(),
-                arguments: vec![argument],
-            })
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "payload_identity".into(),
+                    arguments: vec![argument],
+                },
+            ))
         };
         let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            argument.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
         )));
         let shared_argument = call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, argument),
@@ -1681,7 +1764,10 @@ mod tests {
         let ProgramValue::UInt32(term) = &native_argument else {
             unreachable!()
         };
-        let root = KernelTermImport::default().machine(MachineIntegerType::UInt32, term);
+        let root = KernelTermImport::default().machine(
+            MachineIntegerType::UInt32,
+            &term.export_written_word().unwrap(),
+        );
         let shared = StoredExecutionValue::from(ExecutionValue::Shared(root));
         let exported = shared.clone().into_native();
         for (stored, native) in [(native, native_argument), (retained, shared_argument)] {
@@ -1699,7 +1785,9 @@ mod tests {
             OldMachineTerm::var(Variable(998320)),
             OldMachineTerm::uint32_constant(3),
         );
-        let native = ExecutionValue::from(ProgramValue::UInt32(term.clone()));
+        let native = ExecutionValue::from(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(term.clone()),
+        ));
         let root = KernelTermImport::default().machine(MachineIntegerType::UInt32, &term);
         let shared = ExecutionValue::from(root.clone());
         assert_ne!(native, shared, "producer equality stays exact");
@@ -1813,7 +1901,7 @@ mod tests {
 
     #[test]
     fn execution_outcomes_preserve_native_values_and_refusals() {
-        let value = ProgramValue::Int32(OldMachineTerm::constant(7));
+        let value = crate::kernel::int32(OldMachineTerm::constant(7));
         let outcome = ExpressionOutcome::Value(value.clone()).map_value(ExecutionValue::from);
         assert_eq!(
             outcome.map_value(ExecutionValue::into_native),
@@ -1918,7 +2006,7 @@ mod float_cell_key_tests {
                 for other in [
                     ProgramValue::Void,
                     native.clone(),
-                    ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
                 ] {
                     let expected = native.cmp(&other);
                     let other = StoredMemoryValue::from(other);
@@ -2161,6 +2249,18 @@ impl WrittenMachineProducer {
         read: &WrittenMachineRead,
     ) -> Option<ProgramValue> {
         match carrier {
+            MachineIntegerType::Int8 => {
+                return crate::kernel::RetainedInt8::from_read(read.clone())
+                    .map(ProgramValue::Int8);
+            }
+            MachineIntegerType::UInt8 => {
+                return crate::kernel::RetainedUInt8::from_read(read.clone())
+                    .map(ProgramValue::UInt8);
+            }
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                return ProgramValue::from_word32_read(read.clone())
+                    .filter(|value| value.program_type() == carrier.program_type());
+            }
             MachineIntegerType::Int64 => {
                 return RetainedInt64::from_read(read.clone())
                     .ok()
@@ -2170,6 +2270,14 @@ impl WrittenMachineProducer {
                 return RetainedUInt64::from_read(read.clone())
                     .ok()
                     .map(ProgramValue::UInt64);
+            }
+            MachineIntegerType::Int128 => {
+                return crate::kernel::RetainedInt128::from_read(read.clone())
+                    .map(ProgramValue::Int128);
+            }
+            MachineIntegerType::UInt128 => {
+                return crate::kernel::RetainedUInt128::from_read(read.clone())
+                    .map(ProgramValue::UInt128);
             }
             _ => {}
         }
@@ -2197,18 +2305,27 @@ impl WrittenMachineProducer {
     }
 
     fn output(&self, carrier: MachineIntegerType) -> ExecutionValue {
-        let retained_64 = matches!(
+        let retained_wide = matches!(
             carrier,
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+                | MachineIntegerType::Int128
+                | MachineIntegerType::UInt128
         );
-        if retained_64 && let Self::Read { read, .. } = self {
+        if (retained_wide
+            || matches!(
+                carrier,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ))
+            && let Self::Read { read, .. } = self
+        {
             return Self::registered_output(carrier, read).map_or_else(
                 || KernelTerm::from_owned_machine_read(carrier, read.clone()).into(),
                 ExecutionValue::Native,
             );
         }
         let word = self.legacy_word();
-        if retained_64 {
+        if retained_wide {
             return wrap_exact_machine_value(carrier, word.clone()).map_or_else(
                 || KernelTerm::owned_written_machine_operand(carrier, word).into(),
                 ExecutionValue::Native,
@@ -2251,14 +2368,23 @@ impl StoredProgramPayload {
             value => value,
         };
         let value = match value {
-            scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                return Self::from_retained_word64(scalar);
+            scalar @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)) => {
+                return Self::from_retained_word(scalar);
             }
+            ProgramValue::Int8(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
+            ProgramValue::Int16(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
+            ProgramValue::Int128(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt128(word) => return Self::from_retained_integer(word),
             value => value,
         };
         let (carrier, word) = match value.into_written_integer() {
             Ok((carrier, OwnedIntegerOperand::Written(word))) => (carrier, word),
-            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained UInt64"),
+            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained integers"),
             Err(value) => return Self::Value(value.into()),
         };
         Self::Machine {
@@ -2289,58 +2415,44 @@ impl StoredProgramPayload {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             native => native,
         };
-        if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
-        {
-            let root = match word {
-                OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
-                    operation.root()
-                }
-                OldMachineTerm::MemoryLoad(_, _, kind) if *kind == format.load_kind() => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::AlgebraicMatch { .. } => {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                OldMachineTerm::PureFunctionApplication { .. }
-                    if FloatOperandView::Native(format, word)
-                        .conversion()
-                        .is_some() =>
-                {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                _ => match native {
-                    ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-                        KernelTerm::owned_imported_scalar(format.program_type(), word)
-                    }
-                    _ => unreachable!("float program value"),
-                },
-            };
-            return Self::Value(root.into());
+        if let Some(float) = FloatOperandView::from_value(&native) {
+            return Self::Value(float.retained_operand().into());
         }
-        let native = match native {
+        match native {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                return Self::from_retained_word64(scalar);
+                Self::from_retained_word(scalar)
             }
-            other => other,
-        };
-        match native.into_written_integer() {
-            Ok((carrier, OwnedIntegerOperand::Written(word))) => {
-                Self::from_machine_word(carrier, word)
-            }
-            Ok((_, OwnedIntegerOperand::Retained(_))) => unreachable!("handled retained UInt64"),
-            Err(native) => Self::Value(native.into()),
+            ProgramValue::Int8(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt8(word) => Self::from_retained_integer(word),
+            ProgramValue::Int16(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt16(word) => Self::from_retained_integer(word),
+            ProgramValue::Int32(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt32(word) => Self::from_retained_integer(word),
+            ProgramValue::Int128(word) => Self::from_retained_integer(word),
+            ProgramValue::UInt128(word) => Self::from_retained_integer(word),
+            other => Self::Value(other.into()),
         }
     }
 
-    fn from_retained_word64(value: ProgramValue) -> Self {
+    fn from_retained_integer<const SIGNED: bool, const BITS: u8>(
+        word: crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
+    ) -> Self {
+        match word.written_read() {
+            Some(read) => Self::from_written_read(
+                crate::kernel::primitives::RetainedWrittenInteger::<SIGNED, BITS>::FORMAT,
+                read.clone(),
+            ),
+            None => Self::Value(ExecutionValue::Shared(word.operand_root().clone())),
+        }
+    }
+
+    fn from_retained_word(value: ProgramValue) -> Self {
         let (carrier, read) = match &value {
+            ProgramValue::Int32(word) => (MachineIntegerType::Int32, word.written_read()),
+            ProgramValue::UInt32(word) => (MachineIntegerType::UInt32, word.written_read()),
             ProgramValue::Int64(word) => (MachineIntegerType::Int64, word.written_read()),
             ProgramValue::UInt64(word) => (MachineIntegerType::UInt64, word.written_read()),
-            _ => unreachable!("retained 64-bit integer"),
+            _ => unreachable!("retained 32- or 64-bit integer"),
         };
         match read {
             Some(read) => Self::from_written_read(carrier, read.clone()),
@@ -2406,11 +2518,11 @@ impl StoredProgramPayload {
             } => {
                 // Fold inputs are written int32 words. Preserve a bound's spelling
                 // even when a registered variable also names a read.
-                let arguments = [start, end, initial, body].map(|word| {
-                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, *word)
-                });
-                let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, arguments)
-                    .expect("four int32 fold operands");
+                let fold = KernelFold::from_owned_machine_parts(
+                    accumulator,
+                    item,
+                    [start, end, initial, body].map(|word| *word),
+                );
                 return Self::Value(
                     fold.into_term()
                         .with_machine_observation_type(carrier)
@@ -2852,12 +2964,21 @@ impl RetainedProgramValue {
         }
     }
 
-    /// Explicit compatibility output from a selected 64-bit integer descriptor.
+    /// Explicit compatibility output from a selected retained integer descriptor.
     /// The cache belongs to the boundary, outside the typed producer DAG.
-    pub(in crate::kernel) fn legacy_word64(&self) -> Option<&OldMachineTerm> {
+    pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
         matches!(
             self.program_type(),
-            ProgramType::Int64 | ProgramType::UInt64
+            ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
+                | ProgramType::UInt16
+                | ProgramType::Int32
+                | ProgramType::UInt32
+                | ProgramType::Int64
+                | ProgramType::UInt64
+                | ProgramType::Int128
+                | ProgramType::UInt128
         )
         .then_some(())?;
         self.0
@@ -2865,10 +2986,34 @@ impl RetainedProgramValue {
             .get_or_init(|| {
                 let word = match &self.0.value {
                     StoredProgramPayload::Machine { written, .. } => Some(written.legacy_word()),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int8(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt8(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int16(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt16(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int32(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt32(
+                        word,
+                    ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int64(
                         word,
                     ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt64(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int128(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt128(
                         word,
                     ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Shared(root))
@@ -3075,7 +3220,17 @@ mod owned_integer_tests {
             let (carrier, owned) = raw.into_written_integer().unwrap();
             assert_eq!(carrier, format);
             match (format, owned) {
-                (Format::Int64 | Format::UInt64, OwnedIntegerOperand::Retained(producer)) => {
+                (
+                    Format::Int8
+                    | Format::UInt8
+                    | Format::Int16
+                    | Format::UInt16
+                    | Format::Int32
+                    | Format::UInt32
+                    | Format::Int64
+                    | Format::UInt64,
+                    OwnedIntegerOperand::Retained(producer),
+                ) => {
                     assert!(!producer.has_written_output());
                     assert_eq!(
                         producer.operand_view().variable(),

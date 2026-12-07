@@ -125,7 +125,7 @@ pub(in crate::kernel) fn float64_to_float32_bits(bits: u64) -> u32 {
 fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u128)> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(bits) => Some((false, u128::from(bits.as_const()?))),
+        ProgramValue::Bool(bits) => Some((false, u128::from(bits.old_form().as_const()?))),
         narrow @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -136,10 +136,13 @@ fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u12
             Some((value < 0, value.unsigned_abs()))
         }
         ProgramValue::Int32(bits) => {
-            let value = bits.as_const()? as i32;
+            let value = MachineOperandView::Shared(bits.operand_root()).word32_constant()? as i32;
             Some((value < 0, u128::from(value.unsigned_abs())))
         }
-        ProgramValue::UInt32(bits) => Some((false, u128::from(bits.as_const()?))),
+        ProgramValue::UInt32(bits) => Some((
+            false,
+            u128::from(MachineOperandView::Shared(bits.operand_root()).word32_constant()?),
+        )),
         ProgramValue::Int64(bits) => {
             let value = MachineOperandView::Shared(bits.operand_root()).int64_constant()?;
             Some((value < 0, u128::from(value.unsigned_abs())))
@@ -229,7 +232,7 @@ fn float_to_integer_value(
             ProgramType::Int8 => crate::kernel::int8(value as i32 as u32),
             ProgramType::Int16 => crate::kernel::int16(value as i32 as u32),
             ProgramType::Int32 => {
-                ProgramValue::Int32(OldMachineTerm::constant(value as i32 as u32))
+                crate::kernel::int32(OldMachineTerm::constant(value as i32 as u32))
             }
             ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
             _ => unreachable!(),
@@ -246,7 +249,7 @@ fn float_to_integer_value(
     Some(match target_type {
         ProgramType::UInt8 => crate::kernel::uint8(value as u32),
         ProgramType::UInt16 => crate::kernel::uint16(value as u32),
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value as u32)),
+        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value as u32)),
         ProgramType::UInt64 => ProgramValue::uint64_literal(value),
         _ => unreachable!(),
     })

@@ -213,7 +213,7 @@ fn borrowed_parameter_bounded_bodies_keep_entry_footprint_origin() {
         "packet".into(),
         vec![
             ProgramValue::pointer(owner.memory_own_range().unwrap().base().clone()),
-            ProgramValue::Int32(owner.memory_own_range().unwrap().end().clone()),
+            crate::kernel::int32(owner.memory_own_range().unwrap().end().clone()),
         ],
     );
     let evaluated = EvaluatedReturnResources::new(&facts)
@@ -309,7 +309,7 @@ fn held_body_construction_uses_the_parent_partition_and_fresh_child_occurrences(
         "packet".into(),
         vec![
             ProgramValue::pointer(child.memory_own_range().unwrap().base().clone()),
-            ProgramValue::Int32(child.memory_own_range().unwrap().end().clone()),
+            crate::kernel::int32(child.memory_own_range().unwrap().end().clone()),
         ],
     );
     let ambient = ResourceFact::own_memory(MemoryRange::new(

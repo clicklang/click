@@ -435,7 +435,7 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![
                     AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::add(
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
                         OldMachineTerm::var(Variable(999621)),
                         OldMachineTerm::constant(1),
                     ))),
@@ -450,7 +450,7 @@ mod tests {
                             Address::symbolic(Variable(999623)),
                             ProgramType::Int32Pointer,
                         ))),
-                        AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(
+                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(
                             Variable(999624),
                         ))),
                     ],

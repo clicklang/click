@@ -178,7 +178,7 @@ fn pointer_index_keys_erase_states_only_for_candidate_selection() {
     let before = crate::kernel::SymbolicMemory::new().with_block("key-read", 16);
     let after = before.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     );
     let make = |memory, kind| {
         let load = OldMachineTerm::read_named(

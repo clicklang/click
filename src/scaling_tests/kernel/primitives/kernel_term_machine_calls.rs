@@ -239,7 +239,7 @@ fn opaque_call_slots_scale_with_argument_count() {
                     SharedPureApplication::intern(format!("unrelated_opaque_call_{i}"), vec![])
                 })
                 .collect::<Vec<_>>();
-            let argument = PureFunctionArgument::Value(ProgramValue::Bool(
+            let argument = PureFunctionArgument::Value(ProgramValue::from_written_bool(
                 OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             ));
             let application = SharedPureApplication::intern(

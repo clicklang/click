@@ -283,16 +283,17 @@ impl PureFactContext {
                 }
                 _ => return None,
             },
-            ProgramValue::Int8(value) => value,
-            ProgramValue::Bool(value)
-            | ProgramValue::Int16(value)
-            | ProgramValue::Int32(value)
-            | ProgramValue::UInt8(value)
-            | ProgramValue::UInt16(value)
-            | ProgramValue::UInt32(value)
-            | ProgramValue::Int128(value)
-            | ProgramValue::UInt128(value) => value,
-            value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => value
+            ProgramValue::Bool(value) => value.old_form().clone(),
+            value @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)
+            | ProgramValue::Int128(_)
+            | ProgramValue::UInt128(_)) => value
                 .written_integer_operand()?
                 .1
                 .written_predicate_operand()

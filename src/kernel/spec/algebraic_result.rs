@@ -177,13 +177,15 @@ mod storage_tests {
         let _session = VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(1012150));
         let call = |argument| {
-            ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                name: "imported_field_identity".into(),
-                arguments: vec![argument],
-            })
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "imported_field_identity".into(),
+                    arguments: vec![argument],
+                },
+            ))
         };
         let a = AlgebraicValue::Program(call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         ))));
         let b = AlgebraicValue::Program(call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
@@ -209,19 +211,21 @@ mod storage_tests {
             )],
         };
         let values = [
-            ProgramValue::UInt32(OldMachineTerm::written_binary(
-                MachineIntegerType::UInt32,
-                MachineBinaryOp::Add,
-                call.clone(),
-                OldMachineTerm::uint32_constant(1),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt32,
+                    MachineBinaryOp::Add,
+                    call.clone(),
+                    OldMachineTerm::uint32_constant(1),
+                ),
             )),
-            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+            crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "outer_float_field".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                    call.clone(),
+                    crate::kernel::RetainedUInt32::from_written_word(call.clone()),
                 ))],
             }),
-            ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+            ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::UInt32,
@@ -350,7 +354,8 @@ mod storage_tests {
     #[test]
     fn imported_fields_preserve_raw_boolean_words_and_program_parameter_envelopes() {
         let _session = VerificationSession::enter();
-        let raw_bool = AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::constant(2)));
+        let raw_bool =
+            AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2)));
         assert_eq!(
             AlgebraicFieldResult::from_native(raw_bool.clone()).into_native(),
             raw_bool

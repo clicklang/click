@@ -117,7 +117,7 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
                     OldMachineTerm::constant(1),
                 );
             }
-            let source = PureFunctionArgument::Value(ProgramValue::Int32(bits));
+            let source = PureFunctionArgument::Value(crate::kernel::int32(bits));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -148,7 +148,9 @@ fn specialized_cast_bridge_is_linear_beside_unrelated_terms() {
                     )),
                 );
             }
-            let source = PureFunctionArgument::Value(ProgramValue::UInt32(bits));
+            let source = PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(bits),
+            ));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()
@@ -209,7 +211,7 @@ fn integer_conversion_bridge_scales_with_shared_operand() {
             for _ in 0..size {
                 value = IntegerTerm::Add(value.clone(), value).into();
             }
-            let source = PureFunctionArgument::Value(ProgramValue::Int32(
+            let source = PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::IntegerToMachine {
                     value,
                     destination: MachineIntegerType::Int32,
@@ -244,7 +246,7 @@ fn boolean_conversion_bridge_is_linear_in_explicit_conditions() {
                 );
             }
             let source =
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::BoolCast {
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::BoolCast {
                     to: MachineIntegerType::Int32,
                     value: condition,
                 }));
@@ -578,7 +580,7 @@ fn nested_read_address_import_is_linear_beside_unrelated_memory() {
         for index in 0..unrelated {
             memory = memory.store(
                 Address::symbolic(Variable(997000 + index)),
-                ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(index as u32)),
             );
         }
         let memory = intern_memory(memory);

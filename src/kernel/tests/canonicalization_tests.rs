@@ -34,7 +34,7 @@ fn collect_offset_load_variables_from_value(
 #[test]
 fn floating_values_keep_their_declared_width_and_opaque_payload() {
     let float_pointer = Address::new("float-storage".into(), AddressOffset::constant(0));
-    let float_value = ProgramValue::Float32(OldMachineTerm::constant(0x8000_0000));
+    let float_value = crate::kernel::float32(OldMachineTerm::constant(0x8000_0000));
     let float_memory = SymbolicMemory::new()
         .with_block("float-storage", 4)
         .store(float_pointer.clone(), float_value.clone());
@@ -54,7 +54,7 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
 
     let double_pointer = Address::new("double-storage".into(), AddressOffset::constant(0));
     let double_value =
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0001));
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0001));
     let double_memory = SymbolicMemory::new()
         .with_block("double-storage", 8)
         .store(double_pointer.clone(), double_value.clone());
@@ -550,7 +550,7 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         .with_block("condition-cells", 4)
         .store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
     let load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -900,7 +900,7 @@ fn load_variable_free_variables_exclude_its_state_cells() {
             "p".into(),
             AddressOffset::scaled_int32_node(OldMachineTerm::var(counter), 4),
         ),
-        ProgramValue::Int32(OldMachineTerm::constant(5)),
+        crate::kernel::int32(OldMachineTerm::constant(5)),
     );
     let load_variable = crate::kernel::eval::canonical_term(&OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(written))),
@@ -993,8 +993,8 @@ fn nested_state_load_named(
         );
         let load = name(load);
         memory = level_memory(CellStore::from_iter([
-            (at(offset), ProgramValue::Int32(load.clone())),
-            (at(offset + 4), ProgramValue::Int32(load)),
+            (at(offset), crate::kernel::int32(load.clone())),
+            (at(offset + 4), crate::kernel::int32(load)),
         ]));
     }
     OldMachineTerm::read_named(
@@ -1019,7 +1019,7 @@ fn a_live_memorys_counted_variables_are_its_walked_variables() {
             ),
         )
     };
-    let value = |variable: u64| ProgramValue::Int32(OldMachineTerm::var(Variable(variable)));
+    let value = |variable: u64| crate::kernel::int32(OldMachineTerm::var(Variable(variable)));
     let source =
         crate::kernel::intern_memory(SymbolicMemory::new().with_block("counted-source", 64));
     let mut memory = SymbolicMemory::new();

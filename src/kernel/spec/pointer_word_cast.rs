@@ -288,7 +288,9 @@ mod tests {
         assert!(checked_value(&observe(&only_bits), &known).is_none());
         let partial = stored.store(
             written.offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         assert!(checked_value(&observe(&partial), &known).is_none());
         assert_eq!(checked_value(&cast, &known), Some(pointer));

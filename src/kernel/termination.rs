@@ -437,7 +437,7 @@ fn branch_establishes_structural_guard(
             expression => {
                 let (left, right) = ordered(
                     expression,
-                    &ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    &ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 );
                 (ConditionAtom::Equal(left, right), !value)
             }
@@ -2875,7 +2875,7 @@ impl RankingMachineTerm {
                 };
                 return Some(Self {
                     machine_type: RankingMachineType::Int32,
-                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word),
+                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word.old_form()),
                 });
             }
             ProgramType::Int128 | ProgramType::UInt128 => return None,
@@ -5523,7 +5523,7 @@ mod ranking_member_tests {
         for (name, value) in bindings {
             state.locals.set_typed(
                 (*name).to_string(),
-                ProgramValue::Int32(value.clone()),
+                crate::kernel::int32(value.clone()),
                 ProgramType::Int32,
             );
         }
@@ -5691,10 +5691,10 @@ mod ranking_member_tests {
         let value = OldMachineTerm::var(Variable(11));
         let post = OldMachineTerm::subtract(value.clone(), OldMachineTerm::constant(1));
         let entry = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), ProgramValue::Int32(value.clone())),
+            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(value.clone())),
         );
         let back_edge = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), ProgramValue::Int32(post.clone())),
+            SymbolicMemory::new().store(cell.clone(), crate::kernel::int32(post.clone())),
         );
         let measures = vec![RankingComponent::Pure {
             source: "count(counter)".to_string(),
@@ -5951,12 +5951,16 @@ mod ranking_member_tests {
     }
 
     fn uint32_state(value: OldMachineTerm) -> ExecutionState {
-        typed_state("x", ProgramValue::UInt32(value), ProgramType::UInt32)
+        typed_state(
+            "x",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value)),
+            ProgramType::UInt32,
+        )
     }
 
     fn four_minus_x() -> ProgramExpression {
         ProgramExpression::Subtract(
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(4),
             ))),
             Box::new(ProgramExpression::Variable(("x".to_string()).into())),
@@ -6058,7 +6062,13 @@ mod ranking_member_tests {
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
         let value = OldMachineTerm::var(Variable(22));
-        let state = typed_state("x", ProgramValue::UInt8(value.clone()), ProgramType::UInt8);
+        let state = typed_state(
+            "x",
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                value.clone(),
+            )),
+            ProgramType::UInt8,
+        );
         let members = ranking_members(
             &state,
             &state,
@@ -6094,7 +6104,9 @@ mod ranking_member_tests {
             None,
             &[RankingComponent::Pure {
                 source: "x".to_string(),
-                expression: SpecExpression::value(ProgramValue::UInt32(value.clone())),
+                expression: SpecExpression::value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(value.clone()),
+                )),
             }],
             &PureFactContext::default(),
             &mut ExecutionBudget::default(),

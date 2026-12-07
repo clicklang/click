@@ -314,6 +314,17 @@ impl KernelFold {
         ))
     }
 
+    pub(in crate::kernel) fn from_owned_machine_parts(
+        accumulator: Variable,
+        item: Variable,
+        arguments: [OldMachineTerm; 4],
+    ) -> Self {
+        let arguments = arguments
+            .map(|word| KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, word));
+        Self::new(KernelFoldIndex::Int32, accumulator, item, arguments)
+            .expect("native machine fold types")
+    }
+
     pub(crate) fn from_machine_parts(
         import: &mut KernelTermImport,
         accumulator: Variable,

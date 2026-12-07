@@ -221,27 +221,16 @@ impl ArgumentKey {
         }
     }
 
-    fn matches_native<'a>(
-        &'a self,
-        value: &'a PureFunctionArgument,
-        pending: &mut Vec<(&'a ScalarStorageKey, &'a OldMachineTerm)>,
-    ) -> bool {
-        match (self, value) {
-            (Self::Algebraic(key), PureFunctionArgument::Algebraic(value)) => {
-                *key == AlgebraicStorageKey::argument_native(value)
-            }
-            (
-                Self::Program(ProgramStorageKey::Scalar(ty, key)),
-                PureFunctionArgument::Value(value),
-            ) if let Some(word) = value.legacy_numeric_scalar_word() => {
-                if *ty != value.program_type() {
-                    return false;
-                }
-                pending.push((key, word));
-                true
-            }
-            _ => *self == Self::native(value),
+    fn matches_native(&self, value: &PureFunctionArgument) -> bool {
+        if let (
+            Self::Program(ProgramStorageKey::Scalar(carrier, _)),
+            PureFunctionArgument::Value(value),
+        ) = (self, value)
+            && *carrier != value.program_type()
+        {
+            return false;
         }
+        *self == Self::native(value)
     }
 
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
@@ -352,6 +341,29 @@ impl ScalarStorageKey {
             atom.hash(state);
         } else {
             self.hash(state);
+        }
+    }
+
+    /// Preserve the historical memory hash of a compact 32-bit binary word.
+    pub(in crate::kernel) fn hash_word32_operand(&self, state: &mut impl Hasher) {
+        if let ScalarShape::WordBinary(op, format, [left, right]) = &self.0.shape
+            && let (Some(left), Some(right)) = (left.atom(), right.atom())
+            && [left, right].iter().all(|atom| {
+                matches!(
+                    atom,
+                    ScalarAtom::Constant(..)
+                        | ScalarAtom::Variable(_)
+                        | ScalarAtom::ThreadHandle(_)
+                )
+            })
+        {
+            isize::from(WORD_BINARY_RANK).hash(state);
+            op.hash(state);
+            format.hash(state);
+            left.hash(state);
+            right.hash(state);
+        } else {
+            self.hash_word_operand(state);
         }
     }
 
@@ -652,7 +664,7 @@ impl ScalarStorageKey {
                         .iter()
                         .zip(arguments)
                         .rev()
-                        .all(|(key, arg)| key.matches_native(arg, &mut pending))
+                        .all(|(key, arg)| key.matches_native(arg))
                     {
                         return false;
                     }
@@ -674,7 +686,6 @@ impl ScalarStorageKey {
             Argument(&'a PureFunctionArgument),
             Application(&'a str, usize),
             Call(&'a str, usize),
-            ScalarArgument(ProgramType),
             If(&'a crate::kernel::StoredConditionTerm),
             Fold(Variable, Variable),
             Match(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm]),
@@ -782,16 +793,7 @@ impl ScalarStorageKey {
                         application.identity(),
                     ))));
                 }
-                Task::Argument(PureFunctionArgument::Value(value))
-                    if let Some(word) = value.legacy_numeric_scalar_word() =>
-                {
-                    pending.extend([Task::ScalarArgument(value.program_type()), Task::Term(word)]);
-                }
                 Task::Argument(value) => arguments.push(ArgumentKey::native(value)),
-                Task::ScalarArgument(ty) => {
-                    let value = values.pop().unwrap();
-                    arguments.push(ArgumentKey::Program(ProgramStorageKey::Scalar(ty, value)));
-                }
                 Task::If(guard) => {
                     let no = values.pop().unwrap();
                     let yes = values.pop().unwrap();
@@ -857,9 +859,11 @@ impl ScalarStorageKey {
                 }
             };
         }
-        if let Some(producer) = root.written_machine_slot() {
+        if let Some(producer) = root.written_scalar_slot()
+            && !producer.is_pointer_integer()
+        {
             let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
-                unreachable!("machine argument carrier");
+                unreachable!("scalar argument carrier");
             };
             return key.clone();
         }
@@ -1065,6 +1069,14 @@ impl PartialOrd for ScalarStorageKey {
 }
 impl Ord for ScalarStorageKey {
     fn cmp(&self, other: &Self) -> Ordering {
+        if let (Some(left), Some(right)) = (self.atom(), other.atom())
+            && matches!(left, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
+            && matches!(right, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
+        {
+            // The native leaf comparison is fixed-width. Only compound
+            // operands need the bounded traversal below.
+            return left.cmp(right);
+        }
         enum Task<'a> {
             Term(&'a ScalarStorageKey, &'a ScalarStorageKey),
             Argument(&'a ArgumentKey, &'a ArgumentKey),

@@ -3928,7 +3928,7 @@ fn written_program_bool(
     use crate::kernel::{ExecutionValue, MachineOperandView};
 
     match value {
-        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(MachineOperandView::Old(word)),
+        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(word.operand_view()),
         ExecutionValue::Shared(root) => written_program_bool_root(root),
         _ => None,
     }
@@ -3945,9 +3945,7 @@ fn written_program_bool_root(
     let word = match root.node() {
         KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
         _ => match root.written_argument() {
-            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => {
-                MachineOperandView::Old(word)
-            }
+            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
             _ => MachineOperandView::Shared(root),
         },
     };
@@ -4058,6 +4056,25 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// The region each recorded span runs across, by the identities of its
+    /// recorded entry and exit points: the first whose exit is recorded, the
+    /// innermost of regions that enter and exit together.
+    /// [`Self::footprint_region`] names a footprint's region by its span. A
+    /// region that makes no transition enters and exits at one point, which
+    /// is also the exit of the region before it and the entry of the region
+    /// after it, so neither point alone names it.
+    span_regions: imbl::HashMap<RecordedSpan, CodeRegionRef>,
+    /// The span each recorded exit named in [`Self::span_regions`], so that
+    /// recording the exit again, or removing it, stops naming it.
+    exit_spans: imbl::HashMap<CodeRegionRef, RecordedSpan>,
+    /// The points each region exit or effect named on its way back to the
+    /// last named point ([`Self::name_region_points`]), so that recording
+    /// the selector again, or removing it, stops naming them: each point is
+    /// forgotten once, as it was named once.
+    region_points: imbl::HashMap<
+        ProgramPointSelector,
+        std::sync::Arc<[crate::kernel::program_point::ProgramPointId]>,
+    >,
     /// The name each mint is spelled at: the narrowest recorded transition
     /// that made it. A region's exit or a loop's head or exit is recorded
     /// with the state its entry was, and the mints the path logged between
@@ -4234,6 +4251,12 @@ impl ProofScopeNames {
     }
 }
 
+/// A recorded region's entry and exit points, by identity.
+type RecordedSpan = (
+    crate::kernel::program_point::ProgramPointId,
+    crate::kernel::program_point::ProgramPointId,
+);
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
     loops: BTreeMap<String, usize>,
@@ -4270,6 +4293,9 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            span_regions: imbl::HashMap::new(),
+            exit_spans: imbl::HashMap::new(),
+            region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
@@ -4600,7 +4626,7 @@ impl RecordedStates {
         // A state comparison cannot establish that an unrecorded region had
         // no effects: a write may restore the same value. Only the matching
         // producer's atomic region is currently a complete footprint.
-        let mut complete = match (&before, &after, members.front()) {
+        let complete = match (&before, &after, members.front()) {
             (
                 ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Region(a),
@@ -4616,12 +4642,18 @@ impl RecordedStates {
         };
         // A recorded atomic effect that writes nothing and leaves memory and
         // resources as they were adds nothing to a statement's footprint, so
-        // a statement whose other effects are all such steps has exactly the
-        // members of its one complete effect (a store into owned global
-        // storage records an empty step before its write).
+        // a statement whose other effects are all such steps is its one
+        // complete effect (a store into owned global storage records an
+        // empty step before its write). It names that effect's own
+        // descriptor, as the effect's region does, so both spellings lower to
+        // one footprint and the footprint raises back to that region.
         if !complete && let Some(effect) = Self::single_effect_among_no_ops(&members) {
-            members = effect.members.clone();
-            complete = true;
+            let value = crate::kernel::Resource::Footprint(effect.clone());
+            self.footprint_values
+                .lock()
+                .unwrap()
+                .insert(key, value.clone());
+            return Ok(value);
         }
         let value = crate::kernel::Resource::Footprint(crate::kernel::RegionFootprint::sequence(
             format!(
@@ -5625,23 +5657,61 @@ impl RecordedStates {
         }
     }
 
+    /// The span a recorded exit closes, from its region's recorded entry,
+    /// unless a region whose exit was recorded earlier runs across it too:
+    /// that one is nested in this one.
+    fn name_span_region(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        let entry = self
+            .get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind: ProgramPointKind::Entry,
+            }))
+            .and_then(ExecutionState::observation_point_id);
+        let (Some(entry), Some(exit)) = (entry, state.observation_point_id()) else {
+            return;
+        };
+        let span = (entry, exit);
+        if !self.span_regions.contains_key(&span) {
+            self.span_regions.insert(span, region.clone());
+            self.exit_spans.insert(region.clone(), span);
+        }
+    }
+
+    /// Stops naming the span an earlier recording of the exit `selector`
+    /// named, when it still names it.
+    fn forget_span_region(&mut self, selector: &ProgramPointSelector) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region,
+            kind: ProgramPointKind::Exit,
+        }) = selector
+        else {
+            return;
+        };
+        if let Some(span) = self.exit_spans.remove(region)
+            && self.span_regions.get(&span) == Some(region)
+        {
+            self.span_regions.remove(&span);
+        }
+    }
+
     /// The region a footprint runs across, which `R.footprint` names: the
-    /// region its entry point is recorded at, when that region's recorded
-    /// entry and exit are the footprint's points and its recorded footprint
-    /// is this one. A point can carry several names (a statement and the
-    /// call it makes end together, and a region that makes no transition
-    /// enters and exits at one point, recorded under its exit), so the
-    /// region is read from the point's name and both ends are confirmed by
-    /// their identity.
+    /// region recorded across its two points ([`Self::span_regions`]), when
+    /// that region's recorded entry and exit are still those points and its
+    /// recorded footprint is this one.
     pub(in crate::surface) fn footprint_region(
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
-            self.point_names.get(&footprint.before_point.id()?)?
-        else {
-            return None;
-        };
+        let region = self
+            .span_regions
+            .get(&(footprint.before_point.id()?, footprint.after_point.id()?))?;
         let point = |kind| {
             self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: region.clone(),
@@ -5778,6 +5848,61 @@ impl RecordedStates {
             loop_point,
             region_index,
         );
+    }
+
+    /// Names the points a statement's path passed on its way to the point
+    /// recorded at `selector`, its effect or its exit, since the last point
+    /// this path named: a read whose version is one of them, such as a write
+    /// a call made inside its atomic region, is spelled at that transition
+    /// when its state there selects that version. The walk ends at a named
+    /// point, not at the statement's entry, since a resolved thread create
+    /// continues from the create's own point rather than from the entry the
+    /// path recorded after it. Each point is named once, by the first
+    /// transition recorded after it: a contract call's effect before its
+    /// exit, a nested statement before the one holding it. Runs before the
+    /// recorded point itself is named. Costs the points named.
+    fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+        }) = selector
+        else {
+            return;
+        };
+        // A point already named, such as the statement's entry when the
+        // statement made no new point, ends at a transition recorded before.
+        if state
+            .program_point_id()
+            .is_none_or(|id| self.point_names.contains_key(&id))
+        {
+            return;
+        }
+        let points = state
+            .path_link()
+            .points_back_to_named(|id| self.point_names.contains_key(&id));
+        if points.is_empty() {
+            return;
+        }
+        for &id in &points {
+            crate::instrumentation::record_deterministic_work(1);
+            self.point_names.insert(id, selector.clone());
+        }
+        self.region_points.insert(selector.clone(), points.into());
+    }
+
+    /// Stops naming the points an earlier recording of `selector` named on
+    /// its way back ([`Self::name_region_points`]), where no other recording
+    /// has named them since. Costs the points it named.
+    fn forget_region_points(&mut self, selector: &ProgramPointSelector) {
+        let Some(points) = self.region_points.remove(selector) else {
+            return;
+        };
+        for id in points.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.point_names.get(id) == Some(selector) {
+                self.point_names.remove(id);
+            }
+        }
     }
 
     /// A loop's head is recorded before its entry, so that names the entry
@@ -6229,9 +6354,21 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
+        // A later pass that records this selector again replaces the state
+        // the selector names; the earlier pass's point is no longer named
+        // by it ([`Self::remove`] drops it the same way).
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
+            && self.point_names.get(&id) == Some(&selector)
+        {
+            self.point_names.remove(&id);
+        }
+        self.forget_region_points(&selector);
+        self.name_region_points(&selector, &state);
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
         }
+        self.forget_span_region(&selector);
+        self.name_span_region(&selector, &state);
         self.name_mints(&selector, &state);
         self.name_loop_mints_from_entry(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
@@ -6337,6 +6474,8 @@ impl RecordedStates {
         {
             self.point_names.remove(&id);
         }
+        self.forget_region_points(&selector);
+        self.forget_span_region(&selector);
         if let Some(memory) = prior
             .as_ref()
             .and_then(|state| crate::kernel::interned_storage_of(state.memory()))

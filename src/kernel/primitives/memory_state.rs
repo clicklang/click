@@ -768,9 +768,9 @@ mod call_havoc_local_retention_tests {
         let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
         let before = SymbolicMemory::new()
             .with_block(block.clone(), 16)
-            .store(at(0), ProgramValue::Int32(OldMachineTerm::constant(7)))
-            .store(at(8), ProgramValue::Int32(OldMachineTerm::constant(1)))
-            .store(at(12), ProgramValue::Int32(OldMachineTerm::constant(9)));
+            .store(at(0), crate::kernel::int32(OldMachineTerm::constant(7)))
+            .store(at(8), crate::kernel::int32(OldMachineTerm::constant(1)))
+            .store(at(12), crate::kernel::int32(OldMachineTerm::constant(9)));
         let range = MemoryRange::new_with_element_width(at(8), 0u32.into(), 4u32.into(), 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
@@ -794,7 +794,7 @@ mod call_havoc_local_retention_tests {
         ));
         let stale = after
             .clone()
-            .store(at(8), ProgramValue::Int32(OldMachineTerm::constant(1)));
+            .store(at(8), crate::kernel::int32(OldMachineTerm::constant(1)));
         assert!(!stale.matches_call_memory_havoc_result(
             &before,
             std::slice::from_ref(&range),
@@ -813,7 +813,7 @@ mod call_havoc_local_retention_tests {
         };
         let before = SymbolicMemory::new()
             .with_block(at(0).base.clone(), 16)
-            .store(at(0), ProgramValue::Int32(OldMachineTerm::constant(7)));
+            .store(at(0), crate::kernel::int32(OldMachineTerm::constant(7)));
         let range = MemoryRange::new_with_element_width(at(0), 0u32.into(), 16u32.into(), 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
@@ -827,7 +827,7 @@ mod call_havoc_local_retention_tests {
         assert!(!after.has_initialized_bytes_at(&at(8), 4));
         let named = after.clone().materialize_named_cell(
             at(0),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(944_016))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(944_016))),
         );
         assert!(
             named.known_value(&at(0)).is_none(),
@@ -836,7 +836,7 @@ mod call_havoc_local_retention_tests {
         assert!(named.has_initialized_bytes_at(&at(0), 4));
         let fresh = after
             .clone()
-            .materialize_named_cell(at(8), ProgramValue::Int32(OldMachineTerm::constant(1)));
+            .materialize_named_cell(at(8), crate::kernel::int32(OldMachineTerm::constant(1)));
         assert!(fresh.known_value(&at(8)).is_none());
         let mut forged = after.clone();
         std::sync::Arc::make_mut(&mut forged.heap)
@@ -874,7 +874,7 @@ mod call_havoc_local_retention_tests {
                 vec![(
                     pointer.clone(),
                     ProgramType::Int32,
-                    ProgramValue::Int32(OldMachineTerm::constant(1)),
+                    crate::kernel::int32(OldMachineTerm::constant(1)),
                 )],
             );
         let range =
@@ -903,7 +903,7 @@ mod call_havoc_local_retention_tests {
             .with_block(pointer.base.clone(), 4)
             .store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
         let facts = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
@@ -926,7 +926,7 @@ mod call_havoc_local_retention_tests {
         ));
         assert!(
             !after
-                .store(pointer, ProgramValue::Int32(OldMachineTerm::constant(7)))
+                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(7)))
                 .matches_call_memory_havoc_result(
                     &before,
                     std::slice::from_ref(&range),
@@ -960,7 +960,7 @@ mod call_havoc_local_retention_tests {
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(1),
         );
-        let value = ProgramValue::Int32(OldMachineTerm::constant(41));
+        let value = crate::kernel::int32(OldMachineTerm::constant(41));
         let before = SymbolicMemory::new()
             .with_block(local.base.clone(), 4)
             .store(local.clone(), value.clone());
@@ -1016,7 +1016,7 @@ mod call_havoc_union_view_tests {
             (
                 pointer.clone(),
                 ProgramType::Int32,
-                ProgramValue::Int32(OldMachineTerm::constant(value)),
+                crate::kernel::int32(OldMachineTerm::constant(value)),
             )
         };
         let before = SymbolicMemory::new()
@@ -1039,7 +1039,7 @@ mod call_havoc_union_view_tests {
         assert_eq!(after.known_union_value(&written, ProgramType::Int32), None);
         assert_eq!(
             after.known_union_value(&sibling, ProgramType::Int32),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(5)))
+            Some(crate::kernel::int32(OldMachineTerm::constant(5)))
         );
         assert!(after.matches_call_memory_havoc_result(
             &before,
@@ -1051,7 +1051,7 @@ mod call_havoc_union_view_tests {
         let mut stale = after.clone();
         std::sync::Arc::make_mut(&mut stale.union_cells).insert(
             (written.clone(), ProgramType::Int32),
-            ProgramValue::Int32(OldMachineTerm::constant(3)).into(),
+            crate::kernel::int32(OldMachineTerm::constant(3)).into(),
         );
         assert!(!stale.matches_call_memory_havoc_result(
             &before,
@@ -1070,7 +1070,7 @@ mod forget_cached_values_tests {
         (
             pointer.clone(),
             ProgramType::Int32,
-            ProgramValue::Int32(OldMachineTerm::constant(value)),
+            crate::kernel::int32(OldMachineTerm::constant(value)),
         )
     }
 
@@ -1105,7 +1105,7 @@ mod forget_cached_values_tests {
         assert_eq!(after.known_union_value(&written, ProgramType::Int32), None);
         assert_eq!(
             after.known_union_value(&preserved, ProgramType::Int32),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(5)))
+            Some(crate::kernel::int32(OldMachineTerm::constant(5)))
         );
     }
 
@@ -2222,7 +2222,8 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        Some(MachineOperandView::Old(term))
+        // RecordedInteger uses native syntax to index compound Boolean words.
+        Some(MachineOperandView::Old(term.old_form()))
     } else {
         numeric
             .written_integer_operand()
@@ -2521,7 +2522,7 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
 /// The existing local-name index key, read from common roots and their two
 /// immediate binary children. Hash their written shapes directly without
 /// constructing operands to obtain a native variant tag.
-fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
+pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if matches!(term.ty(), KernelType::Algebraic(_)) {
         let KernelTermNode::Variable(variable) = term.node() else {
@@ -2693,6 +2694,9 @@ impl LocalEnvironment {
         term: &'t OldMachineTerm,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(Some(held_term_fingerprint(term)), move |held| {
+            if let Some(ProgramValue::Bool(word)) = held.native_payload() {
+                return word.matches_written(term);
+            }
             if let Some(root) = held.shared() {
                 if root.ty() == &KernelType::Program(ProgramType::Int64)
                     && matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(..)))
@@ -4250,7 +4254,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0))),
-                ProgramValue::Int32(size.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(size))),
             ],
         );
         self.with_uninitialized_object(Address::new(block, AddressOffset::constant(0)), size)
@@ -4300,7 +4304,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(pointer.clone()),
-                ProgramValue::Int32(size.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(size))),
             ],
         );
         self
@@ -4395,7 +4399,7 @@ impl SymbolicMemory {
                     .into(),
                 match size {
                     crate::kernel::LayoutSize::Bytes(bytes) => {
-                        ProgramValue::Int32(bytes.into()).into()
+                        ProgramValue::Int32(RetainedInt32::literal(u128::from(bytes))).into()
                     }
                     crate::kernel::LayoutSize::Of(_) => {
                         let OldMachineTerm::PureFunctionApplication { name, .. } = size.term()
@@ -8052,7 +8056,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(written_pointer.clone()),
-                ProgramValue::Int32(written_bytes.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(written_bytes))),
             ],
         );
         memory
@@ -8126,8 +8130,10 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(base.clone()),
-                ProgramValue::Int32(offset_bytes.into()),
-                ProgramValue::Int32(program_type.byte_width().into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(offset_bytes))),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(
+                    program_type.byte_width(),
+                ))),
             ],
         );
         memory
@@ -9222,34 +9228,44 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int32_load(&self, pointer: &Address) -> ProgramValue {
-        int32(self.symbolic_scalar_read(pointer, LoadKind::Int32))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int32);
+        ProgramValue::Int32(RetainedInt32::from_read(read).expect("selected Int32 read"))
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
     /// one unsigned read ([`OldMachineTerm::memory_read`]).
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int8_load(&self, pointer: &Address) -> ProgramValue {
-        int8(self.symbolic_scalar_read(pointer, LoadKind::Int8))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int8);
+        ProgramValue::Int8(RetainedInt8::from_read(read).expect("selected Int8 read"))
     }
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int16_load(&self, pointer: &Address) -> ProgramValue {
-        int16(self.symbolic_scalar_read(pointer, LoadKind::Int16))
+        {
+            let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int16);
+            ProgramValue::Int16(RetainedInt16::from_read(read).expect("selected Int16 read"))
+        }
     }
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint8_load(&self, pointer: &Address) -> ProgramValue {
-        uint8(self.symbolic_scalar_read(pointer, LoadKind::UInt8))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt8);
+        ProgramValue::UInt8(RetainedUInt8::from_read(read).expect("selected UInt8 read"))
     }
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint16_load(&self, pointer: &Address) -> ProgramValue {
-        uint16(self.symbolic_scalar_read(pointer, LoadKind::UInt16))
+        {
+            let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt16);
+            ProgramValue::UInt16(RetainedUInt16::from_read(read).expect("selected UInt16 read"))
+        }
     }
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint32_load(&self, pointer: &Address) -> ProgramValue {
-        uint32(self.symbolic_scalar_read(pointer, LoadKind::UInt32))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt32);
+        ProgramValue::UInt32(RetainedUInt32::from_read(read).expect("selected UInt32 read"))
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9300,19 +9316,15 @@ impl ProgramPoint {
             return None;
         }
         let load = self.symbolic_scalar_read(pointer, LoadKind::of_type(ty.program_type())?);
-        Some(match ty {
-            MachineIntegerType::Int128 => ProgramValue::Int128(load),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(load),
-            _ => return None,
-        })
+        crate::kernel::wrap_exact_machine_value(ty, load)
     }
 
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
-        ProgramValue::Float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
+        crate::kernel::float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
     }
 
     pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
-        ProgramValue::Float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
+        crate::kernel::float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
     }
 
     /// A logical pointer read retains the whole value when its own read
@@ -10483,7 +10495,8 @@ impl ExecutionState {
                 .collect::<Vec<_>>();
             let allocations = children
                 .iter()
-                .filter_map(ResourceFact::allocation)
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(base, _)| base.address())
                 .collect::<Vec<_>>();
             let owns_counter = memory_cells.iter().any(|range| {
                 range.base() == &anchor
@@ -10495,7 +10508,7 @@ impl ExecutionState {
             });
             if children.len() != descriptions.len() + memory_cells.len() + allocations.len()
                 || allocations.len() > 1
-                || allocations.iter().any(|(base, _)| *base != &anchor)
+                || allocations.iter().any(|base| *base != &anchor)
             {
                 return Err("control must own exact memory, allocation, and authority".into());
             }
@@ -10698,7 +10711,8 @@ impl ExecutionState {
                 .iter()
                 .find(|child| !self.resources.satisfies_fact(child, assumptions))
         {
-            let kind = if missing.allocation().is_some() {
+            let allocation = missing.allocation_size();
+            let kind = if allocation.is_some() {
                 "allocation"
             } else {
                 match missing.resource() {
@@ -10707,8 +10721,10 @@ impl ExecutionState {
                     _ => "resource",
                 }
             };
-            let detail = missing.allocation().map(|(pointer, bytes)| {
-                let detail = format!("anchor={pointer:?}, bytes={bytes:?}");
+            let detail = allocation.map(|(pointer, bytes)| {
+                let anchor = pointer.address();
+                let bytes = bytes.bytes();
+                let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
                 detail.chars().take(256).collect::<String>()
             });
             return Err(match detail {
@@ -12537,7 +12553,8 @@ mod pending_reallocation_diagnostics_tests {
             zeroed_prefix: Some(4),
             copied_cells: vec![(
                 AddressOffset::constant(0),
-                ProgramValue::Int32(9.into()).into(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9.into()))
+                    .into(),
             )],
             initialized_prefix: vec![(0, 4)],
         };
@@ -12650,7 +12667,7 @@ mod union_store_tests {
             .store_union(
                 base.clone(),
                 ProgramType::Int32,
-                ProgramValue::Int32(OldMachineTerm::constant(0x51)),
+                crate::kernel::int32(OldMachineTerm::constant(0x51)),
             );
         assert_eq!(
             memory.known_union_value(&base, ProgramType::UInt8),
@@ -12659,7 +12676,7 @@ mod union_store_tests {
         );
         assert_eq!(
             memory.known_union_value(&base, ProgramType::Int32),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(0x51))),
+            Some(crate::kernel::int32(OldMachineTerm::constant(0x51))),
         );
     }
 }
@@ -12993,11 +13010,11 @@ mod initialization_record_tests {
             .with_block(block, 8)
             .store(
                 element(block, 0),
-                ProgramValue::Int32(OldMachineTerm::constant(5)),
+                crate::kernel::int32(OldMachineTerm::constant(5)),
             )
             .store(
                 element(block, 1),
-                ProgramValue::Int32(OldMachineTerm::constant(5)),
+                crate::kernel::int32(OldMachineTerm::constant(5)),
             )
     }
 
@@ -13020,7 +13037,7 @@ mod initialization_record_tests {
         // The store the forgetting precedes only initializes more.
         let stored = forgotten.store(
             unplaced(block),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         assert!(stored.has_initialized_bytes_at(&element(block, 0), 8));
     }
@@ -13046,7 +13063,7 @@ mod initialization_record_tests {
         let forgotten = forgotten_pair(block);
         let first_only = SymbolicMemory::new().with_block(block, 8).store(
             element(block, 0),
-            ProgramValue::Int32(OldMachineTerm::constant(5)),
+            crate::kernel::int32(OldMachineTerm::constant(5)),
         );
         let arms = [&forgotten, &first_only];
         let joined = forgotten
@@ -13066,7 +13083,7 @@ mod initialization_record_tests {
     /// `count` int32s (`stride` 4), its zero contents seeded as constant runs
     /// with no initialization recorded, so only the runs say it was written.
     fn zero_runs(block: &str, count: u32, stride: u32) -> SymbolicMemory {
-        let zero = ProgramValue::Int32(OldMachineTerm::constant(0));
+        let zero = crate::kernel::int32(OldMachineTerm::constant(0));
         let runs = (0..stride / 4)
             .map(|field| ConstantRun {
                 offset: 4 * field,
@@ -13179,11 +13196,11 @@ mod initialization_record_tests {
             .with_block(block, 12)
             .store(
                 element(block, 0),
-                ProgramValue::Int32(OldMachineTerm::constant(5)),
+                crate::kernel::int32(OldMachineTerm::constant(5)),
             )
             .store(
                 element(block, 2),
-                ProgramValue::Int32(OldMachineTerm::constant(5)),
+                crate::kernel::int32(OldMachineTerm::constant(5)),
             );
         assert!(!gap.has_initialized_bytes_under(&read, 4, &index_between(&index, 0, 2)));
         assert!(gap.has_initialized_bytes_under(&read, 4, &index_between(&index, 2, 2)));
@@ -13267,7 +13284,7 @@ mod local_variable_spelling_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(971_030));
         let applications = [
-            PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 word,
@@ -13459,7 +13476,7 @@ mod local_variable_spelling_tests {
                 state.locals.remove(&name);
             } else {
                 let term = terms[step % terms.len()].clone();
-                state = state.with_local(name, ProgramValue::Int32(term));
+                state = state.with_local(name, crate::kernel::int32(term));
             }
         }
         state = state.with_local(
@@ -13470,7 +13487,7 @@ mod local_variable_spelling_tests {
             let scanned = state
                 .locals()
                 .object_values()
-                .filter(|(_, value)| held_integer_term_of(value) == Some(term))
+                .filter(|(_, value)| held_integer_term_of(value).as_ref() == Some(term))
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>();
             let indexed = state
@@ -13481,11 +13498,11 @@ mod local_variable_spelling_tests {
         }
     }
 
-    fn held_integer_term_of(value: &StoredExecutionValue) -> Option<&OldMachineTerm> {
-        match recorded_integer_operand(value.native_payload()?)? {
-            MachineOperandView::Old(term) => Some(term),
-            MachineOperandView::Shared(_) => None,
-        }
+    fn held_integer_term_of(value: &StoredExecutionValue) -> Option<OldMachineTerm> {
+        recorded_integer_operand(value.native_payload()?)?
+            .try_written_predicate_operand()
+            .ok()
+            .map(std::borrow::Cow::into_owned)
     }
 
     #[test]
@@ -13744,7 +13761,7 @@ mod cell_label_tests {
     }
 
     fn int32(value: u32) -> ProgramValue {
-        ProgramValue::Int32(OldMachineTerm::constant(value))
+        crate::kernel::int32(OldMachineTerm::constant(value))
     }
 
     fn parameter_cell(offset: i64) -> Address {

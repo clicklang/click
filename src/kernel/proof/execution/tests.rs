@@ -248,7 +248,7 @@ fn constructor_partition_fixture_with_type(
         ProgramType::Int32,
         "entry",
         vec![],
-        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Int32(
+        ProgramStatement::Return(ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(algebraic_binder(0)),
         ))),
     );
@@ -395,7 +395,7 @@ fn case_binders_are_never_reissued_across_regions_of_a_session() {
         .unwrap();
     let escaped = issued_binders(&in_body)[0];
     let exit_state = ExecutionState::new()
-        .with_local("model", ProgramValue::Int32(OldMachineTerm::var(escaped)));
+        .with_local("model", crate::kernel::int32(OldMachineTerm::var(escaped)));
     let after_loop = ExecutionProofCore::at_entry(exit_state, ExecutionFrontier::default());
     let (_, after) = after_loop
         .algebraic_case_partition(&root, &value, &[], None, &binders)
@@ -418,7 +418,7 @@ fn case_binders_stay_above_every_written_binder_index() {
     value.node = crate::kernel::AlgebraicTermNode::Variable(algebraic_binder(1));
     let root = PureFactStore::from_ordered(&[Proposition::Equal(
         crate::kernel::Term::ProgramValue(
-            ProgramValue::Int32(OldMachineTerm::var(algebraic_binder(0))).into(),
+            crate::kernel::int32(OldMachineTerm::var(algebraic_binder(0))).into(),
         ),
         crate::kernel::Term::ProgramValue(int32(0).into()),
     )]);
@@ -946,7 +946,7 @@ fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
 #[test]
 fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
     use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
-    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(42)));
+    let value = crate::kernel::int32(OldMachineTerm::var(Variable(42)));
     let fact = Proposition::condition_is(
         StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::var(Variable(42))),
         true,
@@ -1449,7 +1449,7 @@ fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     let word = OldMachineTerm::var(Variable(42));
     let guard = StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0));
     let condition = SpecProposition::Comparison {
-        left: SpecExpression::value(ProgramValue::Int32(word)),
+        left: SpecExpression::value(crate::kernel::int32(word)),
         operator: ComparisonOperator::Equal,
         right: SpecExpression::value(int32(0)),
     };
@@ -1815,7 +1815,7 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
     let caller = ExecutionState::new()
         .with_memory(SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ))
         .with_observed_population_family("item");
     let entry_state = crate::kernel::program_function_entry_state(&caller, &function, &[])
@@ -1836,7 +1836,7 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
     );
 
     let changed_memory = caller.clone().with_memory(
-        SymbolicMemory::new().store(pointer, ProgramValue::Int32(OldMachineTerm::constant(2))),
+        SymbolicMemory::new().store(pointer, crate::kernel::int32(OldMachineTerm::constant(2))),
     );
     assert!(
         checked
@@ -2376,7 +2376,7 @@ fn interface_logical_read_does_not_establish_validity() {
 #[test]
 fn interface_assertion_requires_an_available_proof_not_derivability() {
     let term = OldMachineTerm::var(Variable(949_000));
-    let state = ExecutionState::new().with_local("x", ProgramValue::Int32(term.clone()));
+    let state = ExecutionState::new().with_local("x", crate::kernel::int32(term.clone()));
     let spec = SpecProposition::Comparison {
         left: SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
         operator: ComparisonOperator::GreaterEqual,
@@ -2942,10 +2942,12 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
     let slot = Address::symbolic(Variable(92_399));
     let ty = ProgramType::Int32Pointer;
     let entry = ExecutionState::new().begin_function_entry_memory();
-    let changed = entry
-        .memory()
-        .clone()
-        .store(slot.offset_by_bytes(4), ProgramValue::UInt32(0u32.into()));
+    let changed = entry.memory().clone().store(
+        slot.offset_by_bytes(4),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0u32.into(),
+        )),
+    );
     let before = entry.with_memory(changed);
     let point = before.program_point();
     assert!(point.ordinary_typed_version(&slot, ty).is_none());
@@ -3028,7 +3030,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     };
     assert_eq!(
         after.memory().known_value(&base),
-        Some(ProgramValue::Int32(name(&base, LoadKind::Int32)))
+        Some(crate::kernel::int32(name(&base, LoadKind::Int32)))
     );
     assert_eq!(after.memory().known_value(&base.offset_by_bytes(4)), None);
     let slot = base.offset_by_bytes(8);
@@ -3051,7 +3053,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(ProgramValue::Float32(OldMachineTerm::read_named(
+        Some(crate::kernel::float32(OldMachineTerm::read_named(
             point.for_exact_read(),
             Box::new(slot),
             LoadKind::Float32
@@ -3072,7 +3074,7 @@ fn interface_load_definition_checks_the_selected_read_without_exporting_the_pred
         .clone()
         .with_memory(state.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(17)),
+            crate::kernel::int32(OldMachineTerm::constant(17)),
         ))
         .program_point()
         .for_exact_read();

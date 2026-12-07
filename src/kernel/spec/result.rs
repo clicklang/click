@@ -161,7 +161,8 @@ impl SpecValue {
             return Ok(if left == right {
                 Some(Self::Native(left))
             } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
-                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
+                native_boolean_conditional(proposition, yes.old_form(), no.old_form())
+                    .map(Self::Native)
             } else {
                 None
             });
@@ -193,7 +194,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word))
+                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word.old_form()))
             };
             let (Some(left), Some(right)) = (truth(then_value), truth(else_value)) else {
                 return Ok(None);
@@ -508,7 +509,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+                Some(StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
             };
             let truth = KernelTerm::boolean_equal([
                 byte_truth(self).ok_or(ExecutionLimit::Paths)?,
@@ -529,6 +530,7 @@ impl SpecValue {
                 Some(root.clone())
             }
             Self::Native(ProgramValue::Bool(word)) => word
+                .old_form()
                 .bool_cast_operand()
                 .map(StoredConditionTerm::kernel_operand),
             _ => None,
@@ -603,8 +605,10 @@ impl SpecValue {
 
 /// Borrow a machine read's written atom for the native comparison rules.
 ///
-/// A `uint64` call whose argument is a complete pointer word has no native
-/// carrier yet; it is refused by name rather than exported.
+/// A `uint64` call whose argument is a complete pointer word, a 64-bit
+/// operation over a widened `match`, and an `int64` reading of an unsigned
+/// word over an unregistered memory read have no native carrier yet; each is
+/// refused by name rather than exported.
 fn native_comparison_operand(
     value: &SpecValue,
 ) -> ExecutionResult<Option<std::borrow::Cow<'_, ProgramValue>>> {
@@ -624,8 +628,79 @@ fn native_comparison_operand(
     match value.clone().try_into_native() {
         Ok(native) => Ok(Some(std::borrow::Cow::Owned(native))),
         Err(_) if calls_with_a_pointer_word(root) => Err(ExecutionLimit::PointerWordCallArgument),
+        Err(_) if widens_a_match_operand(root) => Err(ExecutionLimit::WidenedMatchOperand),
+        Err(_) if reads_memory_in_a_signed_wide_reading(root) => {
+            Err(ExecutionLimit::MemoryReadInSignedWideReading)
+        }
         Err(error) => panic!("machine expression result: {error:?}"),
     }
+}
+
+/// A 64-bit operation with a widened `match` as a direct operand,
+/// `w & (match c { .. } as uint64)`.
+fn widens_a_match_operand(root: &KernelTerm) -> bool {
+    let operands: &[KernelTerm] = match root.node() {
+        KernelTermNode::MachineBinary {
+            format, arguments, ..
+        } if format.format().bits() == 64 => arguments,
+        KernelTermNode::MachineUnary {
+            format, operand, ..
+        } if format.format().bits() == 64 => std::slice::from_ref(operand),
+        _ => return false,
+    };
+    operands.iter().any(|operand| {
+        matches!(
+            operand.node(),
+            KernelTermNode::MachineCast { operand, .. }
+                if matches!(operand.node(), KernelTermNode::Match(_))
+        )
+    })
+}
+
+/// An `int64` reading of an unsigned 64-bit word, `(w + x) as int64`, whose
+/// operands contain a memory read with no registered load. The same-width
+/// reading retypes the word's nodes (`with_machine_observation_type`): an
+/// operator keeps its `uint64` format, and a conditional's arms take the
+/// reading. This walks only the refused term, after its export has failed.
+fn reads_memory_in_a_signed_wide_reading(root: &KernelTerm) -> bool {
+    let int64 = KernelType::Program(ProgramType::Int64);
+    let unsigned_operator = |term: &KernelTerm| {
+        matches!(
+            term.node(),
+            KernelTermNode::MachineBinary { format, .. }
+            | KernelTermNode::MachineUnary { format, .. }
+                if *format == MachineIntegerType::UInt64
+        )
+    };
+    if root.ty() != &int64 {
+        return false;
+    }
+    // The reading's own nodes: the root, and the arms of its conditionals.
+    let mut readings = vec![root];
+    let mut operators = Vec::new();
+    while let Some(term) = readings.pop() {
+        match term.node() {
+            KernelTermNode::MachineIf { arguments } => {
+                readings.extend(arguments[1..].iter().filter(|arm| arm.ty() == &int64));
+            }
+            _ if unsigned_operator(term) => operators.push(term),
+            _ => {}
+        }
+    }
+    let mut pending = operators;
+    let mut seen = std::collections::HashSet::new();
+    while let Some(term) = pending.pop() {
+        if !seen.insert(term.id()) {
+            continue;
+        }
+        if matches!(term.node(), KernelTermNode::MemoryLoad { .. })
+            && term.node().written_word_slot().is_none()
+        {
+            return true;
+        }
+        pending.extend(term.children());
+    }
+    false
 }
 
 /// A `uint64` call with an argument that is a complete pointer word.
@@ -849,23 +924,32 @@ mod pointer_observation_tests {
         let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
             panic!("expected a C Boolean argument");
         };
-        assert_eq!(word.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            word.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let ProgramValue::Bool(returned) = SpecValue::Shared(call.clone()).into_native() else {
             panic!("expected a C Boolean result");
         };
-        assert_eq!(returned.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            returned.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let mut import = KernelTermImport::default();
         assert_eq!(import.argument(&argument), call);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             let machine = KernelTerm::boolean_cast(format, call.clone());
-            let recast = OldMachineTerm::bool_word_as(format, word);
+            let recast = OldMachineTerm::bool_word_as(format, word.old_form());
             assert_eq!(recast.bool_cast_operand().unwrap().root(), Some(&call));
             assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
             assert_eq!(import.machine(format, &recast), machine);
         }
         let replacement = OldMachineTerm::constant(7);
-        let mapped =
-            crate::kernel::reasoning::substitute_bitvector_variable(word, variable, &replacement);
+        let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
+            word.old_form(),
+            variable,
+            &replacement,
+        );
         let root = mapped.bool_cast_operand().unwrap().root().unwrap();
         let expected = KernelTerm::checked_call(
             KernelType::Bool,
@@ -879,8 +963,8 @@ mod pointer_observation_tests {
     fn shared_float_atoms_keep_mixed_call_roots() {
         let _session = crate::kernel::VerificationSession::enter();
         for value in [
-            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7f800123)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7f800123)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ] {
             let expected = PureFunctionArgument::Value(value.clone());
             let root = KernelTermImport::default().argument(&expected);
@@ -991,7 +1075,9 @@ mod condition_output_tests {
         );
         let state = entry.clone().with_memory(entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt32(OldMachineTerm::constant(7)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(7),
+            )),
         ));
         let ty = ProgramType::UInt32;
         let pointer = SpecValue::Native(ProgramValue::typed_pointer(
@@ -1033,7 +1119,8 @@ mod condition_output_tests {
                     panic!("one selected read")
                 };
                 let (_, word) = path.value.written_machine().unwrap();
-                assert_eq!(matches!(word, MachineOperandView::Shared(_)), !disabled);
+                assert!(matches!(word, MachineOperandView::Shared(_)));
+                assert_eq!(path.value.shared().is_some(), !disabled);
                 let (point, address, kind) = word.written_read_point().unwrap();
                 assert!(point.written_read_key() == selected.written_read_key());
                 assert_eq!((address, kind), (cell.clone(), LoadKind::UInt32));
@@ -1067,7 +1154,7 @@ mod condition_output_tests {
 
         for (input, expected) in [
             (ExecutionValue::Shared(selected.clone()), selected),
-            (ExecutionValue::Native(ProgramValue::Int32(word)), declared),
+            (ExecutionValue::Native(crate::kernel::int32(word)), declared),
         ] {
             let expression = SpecExpression::Value(input.clone().into());
             for disabled in [false, true] {
@@ -1204,7 +1291,8 @@ mod condition_output_tests {
         let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
         let root = KernelTermImport::for_exact_field_inputs().machine(format, &word);
         let read = SpecValue::Shared(root.clone());
-        let native_read = ProgramValue::UInt16(word);
+        let native_read =
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(word));
         let bound = crate::kernel::int32(1000);
         let retained_bound = SpecValue::Native(bound.clone());
         let exports = KernelTermExport::machine_export_count();
@@ -1240,12 +1328,12 @@ mod condition_output_tests {
         let root = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
             .expect("retained UInt16 read");
         let read = SpecValue::Shared(root.clone());
-        let written = ProgramValue::UInt16(OldMachineTerm::read_named(
-            point.clone(),
-            cell.clone(),
-            LoadKind::UInt16,
+        let written = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
         ));
-        let peer = ProgramValue::UInt16(OldMachineTerm::var(Variable(1_099_398)));
+        let peer = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+            OldMachineTerm::var(Variable(1_099_398)),
+        ));
         let other = SpecValue::Native(peer.clone());
         let exports = KernelTermExport::machine_export_count();
         for op in [ComparisonOperator::LessEqual, ComparisonOperator::NotEqual] {
@@ -1482,7 +1570,6 @@ mod condition_output_tests {
                     let written = operator.written(left.clone().into(), right.clone().into());
                     let expected = crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(written.producer_view(), true)
                         .filter(|(field, _)| field.producer_view().constant().is_none())
-                        .map(|spelling| crate::kernel::machine_integer::comparison::in_written_orientation(operator, spelling))
                         .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(
@@ -1539,7 +1626,7 @@ mod condition_output_tests {
         assert_eq!(argument.root(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
-        let native = ProgramValue::Int32(OldMachineTerm::written_binary(
+        let native = crate::kernel::int32(OldMachineTerm::written_binary(
             format,
             MachineBinaryOp::Add,
             OldMachineTerm::var(Variable(10993746)),

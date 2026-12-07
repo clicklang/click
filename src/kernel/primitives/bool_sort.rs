@@ -196,25 +196,28 @@ impl super::StoredConditionTerm {
             return Some(guard);
         }
         let is_zero = match value {
-            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
+            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word.old_form())),
             // An 8- or 16-bit integer is tested at its own format.
-            narrow @ (ProgramValue::Int8(word)
-            | ProgramValue::Int16(word)
-            | ProgramValue::UInt8(word)
-            | ProgramValue::UInt16(word)) => {
-                let format = MachineIntegerType::from_program_type(narrow.program_type())?;
-                crate::kernel::StoredConditionTerm::machine_compare(
+            narrow @ (ProgramValue::Int8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::UInt16(_)) => {
+                let (format, operand) = narrow.written_integer_operand()?;
+                let zero = format.constant_term(
+                    crate::kernel::MachineIntegerConstant::from_unsigned(format.format(), 0)?,
+                )?;
+                crate::kernel::StoredConditionTerm::machine_compare_views(
                     format,
                     crate::kernel::CompareRelation::Equal,
-                    word.clone(),
-                    format.constant_term(crate::kernel::MachineIntegerConstant::from_unsigned(
-                        format.format(),
-                        0,
-                    )?)?,
+                    [operand, crate::kernel::MachineOperandView::Old(&zero)],
                 )
             }
-            ProgramValue::Int32(word) | ProgramValue::UInt32(word) => {
-                StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0))
+            ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+                let (_, word) = value.written_integer_operand()?;
+                StoredConditionTerm::int32_equal(
+                    word.try_written_predicate_operand().ok()?.into_owned(),
+                    OldMachineTerm::constant(0),
+                )
             }
             ProgramValue::Int64(word) => {
                 let format = MachineIntegerType::Int64;
@@ -228,12 +231,10 @@ impl super::StoredConditionTerm {
             ProgramValue::UInt64(_) => {
                 StoredConditionTerm::pointer_word_is_zero(value.written_integer_operand()?.1)
             }
-            value @ (ProgramValue::Int128(word) | ProgramValue::UInt128(word)) => {
-                let source = MachineIntegerType::from_program_type(value.program_type())?;
-                crate::kernel::IntegerComparisonOperator::Equal.condition(
-                    IntegerTerm::from_machine(source, word.clone())?,
-                    IntegerTerm::constant_i64(0),
-                )
+            value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+                let (source, word) = value.written_integer_operand()?;
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(word.observe(source)?, IntegerTerm::constant_i64(0))
             }
             ProgramValue::Pointer(pointer) => {
                 crate::kernel::eval::pointer_is_null_condition(pointer.address().clone())
@@ -245,27 +246,24 @@ impl super::StoredConditionTerm {
 }
 
 impl crate::kernel::ProgramValue {
+    pub(crate) fn from_written_bool(word: super::OldMachineTerm) -> Self {
+        Self::Bool(super::RetainedBool::from_written_word(word))
+    }
+
     /// A Boolean program binder is the byte-sized cast of its logical variable.
     pub(crate) fn bool_variable(variable: super::Variable) -> Self {
-        Self::Bool(super::OldMachineTerm::BoolCast {
-            to: super::MachineIntegerType::UInt8,
-            value: super::StoredConditionTerm::variable(variable),
-        })
+        Self::Bool(super::RetainedBool::from_truth(
+            &super::StoredConditionTerm::variable(variable),
+        ))
     }
 
     pub(crate) fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
-        Self::Bool(super::OldMachineTerm::bool_cast_stored(
-            super::MachineIntegerType::UInt8,
-            value,
-        ))
+        Self::Bool(super::RetainedBool::from_truth(&value))
     }
 
     /// The C `bool` constant `value`: the `uint8` constant 1 or 0 (rule C1).
     pub(crate) fn bool_constant(value: bool) -> Self {
-        Self::Bool(super::OldMachineTerm::bool_literal_word(
-            super::MachineIntegerType::UInt8,
-            value,
-        ))
+        Self::Bool(super::RetainedBool::literal(value))
     }
 
     /// The scalar value of type `program_type` whose word is `term`; `None` for a
@@ -276,21 +274,22 @@ impl crate::kernel::ProgramValue {
     ) -> Option<Self> {
         use crate::kernel::ProgramType;
         Some(match program_type {
-            ProgramType::Bool => Self::Bool(term),
+            ProgramType::Bool => Self::from_written_bool(term),
             ProgramType::Int8 => crate::kernel::int8(term),
             ProgramType::Int16 => crate::kernel::int16(term),
-            ProgramType::Int32 => Self::Int32(term),
+            ProgramType::Int32 => crate::kernel::int32(term),
             ProgramType::UInt8 => crate::kernel::uint8(term),
             ProgramType::UInt16 => crate::kernel::uint16(term),
             ProgramType::UInt32 => crate::kernel::uint32(term),
-            ProgramType::Int64 | ProgramType::UInt64 => {
+            ProgramType::Int64
+            | ProgramType::UInt64
+            | ProgramType::Int128
+            | ProgramType::UInt128 => {
                 let format = super::MachineIntegerType::from_program_type(program_type)?;
                 return super::kernel_term::wrap_exact_machine_value(format, term);
             }
-            ProgramType::Int128 => Self::Int128(term),
-            ProgramType::UInt128 => Self::UInt128(term),
-            ProgramType::Float32 => Self::Float32(term),
-            ProgramType::Float64 => Self::Float64(term),
+            ProgramType::Float32 => crate::kernel::float32(term),
+            ProgramType::Float64 => crate::kernel::float64(term),
             _ => return None,
         })
     }

@@ -1,8 +1,8 @@
 use super::*;
 #[test]
 fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
-    let left = ProgramValue::Int128(OldMachineTerm::var(Variable(150_011)));
-    let right = ProgramValue::Int128(OldMachineTerm::var(Variable(150_012)));
+    let left = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_011));
+    let right = crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(150_012));
     let product = IntegerTerm::multiply(
         IntegerTerm::from_machine(
             MachineIntegerType::Int128,

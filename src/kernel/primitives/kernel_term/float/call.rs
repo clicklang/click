@@ -66,7 +66,7 @@ mod tests {
                 OldMachineTerm::constant(1),
             );
             let arguments = [
-                PureFunctionArgument::Value(ProgramValue::Int32(integer.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(integer.clone())),
                 PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
                     integer,
@@ -81,10 +81,10 @@ mod tests {
                             OldMachineTerm::ClickFunctionApplication {
                                 name: "float_seed".into(),
                                 arguments: vec![
-                                    PureFunctionArgument::Value(ProgramValue::Float32(
+                                    PureFunctionArgument::Value(crate::kernel::float32(
                                         OldMachineTerm::uint32_constant(0x7fc00123),
                                     )),
-                                    PureFunctionArgument::Value(ProgramValue::Float64(
+                                    PureFunctionArgument::Value(crate::kernel::float64(
                                         OldMachineTerm::uint64_constant(0x8000000000000000),
                                     )),
                                 ],

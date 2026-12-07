@@ -12,7 +12,9 @@ fn checked_loop_effect_range_keeps_its_wide_endpoint() {
     let base = Address::symbolic(Variable(984_501));
     let segment = MemorySegment::new(
         ProgramExpression::value(ProgramValue::pointer(base)),
-        ProgramExpression::value(ProgramValue::Int32(0u32.into())),
+        ProgramExpression::value(ProgramValue::Int32(
+            crate::kernel::RetainedInt32::from_written_word(0u32.into()),
+        )),
         ProgramExpression::value(ExecutionValue::Shared(end.clone())),
     );
     let exports = KernelTermExport::machine_export_count();

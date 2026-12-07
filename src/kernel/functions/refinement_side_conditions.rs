@@ -459,7 +459,9 @@ pub(in crate::kernel) fn spec_algebraic_expression_is_obligation_free(
     spec_tree_all(SpecNode::Algebraic(expression), obligation_free_node)
 }
 
-/// An algebraic match can retain total conditionals in its arms. Keep this
+/// An algebraic match can retain total conditionals in its arms, and an arm
+/// binder cast to its own payload type, which lowering writes where the
+/// binder fills a constructor field: that cast is the identity. Keep this
 /// separate from the datatype reflexivity shortcut, which skips evaluation.
 pub(in crate::kernel) fn spec_algebraic_match_can_retain_arms(
     expression: &SpecAlgebraicExpression,
@@ -480,11 +482,42 @@ pub(in crate::kernel) fn spec_algebraic_match_can_retain_arms(
                 if direct_operand(value))
     }
 
+    // Generated binders are lexically unique, so the binders of every arm the
+    // walk has entered identify their own payload types without scoping.
+    // A match is visited before its arms' bodies.
+    let mut arm_binders = BTreeSet::new();
     spec_tree_all(SpecNode::Algebraic(expression), |node| match node {
         SpecNode::Algebraic(SpecAlgebraicExpression {
             node: SpecAlgebraicExpressionNode::If { .. },
             ..
         }) => Visit::Descend,
+        SpecNode::Algebraic(
+            matched @ SpecAlgebraicExpression {
+                node: SpecAlgebraicExpressionNode::Match { arms, .. },
+                ..
+            },
+        ) => {
+            for arm in arms {
+                for (binding, binding_type) in arm.bindings.iter().zip(&arm.binding_types) {
+                    if let (
+                        BindingName::Generated(_),
+                        AlgebraicValueType::Program(program_type)
+                        | AlgebraicValueType::ObjectPointer(program_type, _),
+                    ) = (binding, binding_type)
+                    {
+                        arm_binders.insert((binding, program_type));
+                    }
+                }
+            }
+            obligation_free_node(SpecNode::Algebraic(matched))
+        }
+        SpecNode::Expression(SpecExpression::Cast(value, program_type))
+            if matches!(&**value, SpecExpression::ProgramExpression(
+                ProgramExpression::Variable(binding),
+            ) if arm_binders.contains(&(binding, program_type))) =>
+        {
+            Visit::Skip
+        }
         SpecNode::Proposition(SpecProposition::Truth(_)) => Visit::Skip,
         SpecNode::Proposition(SpecProposition::Comparison {
             left,
@@ -933,7 +966,7 @@ pub(super) fn spec_expression_constant(expression: &SpecExpression) -> Option<u3
         | ProgramValue::Float64(_)
         | ProgramValue::Pointer(_)
         | ProgramValue::Parameter(_) => None,
-        ProgramValue::Bool(term) => term.as_const(),
+        ProgramValue::Bool(term) => term.old_form().as_const(),
     }
 }
 

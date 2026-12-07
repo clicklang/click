@@ -1024,7 +1024,7 @@ mod range_list_equality_graph_tests {
         let (a, b) = (var(91), var(92));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         ));
         let base = Address::symbolic(Variable(9100));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
@@ -2810,7 +2810,16 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let numeric = value.numeric_value();
     let (format, bits) = match numeric {
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => {
             let (_, word) = numeric.written_integer_operand()?;
             if matches!(word, crate::kernel::MachineOperandView::Old(term)
                 if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
@@ -2821,21 +2830,18 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => {
-            let OldMachineTerm::RetainedLiteral(_) = term else {
+        ProgramValue::Bool(term) => term.written_literal_bits()?,
+        ProgramValue::Float32(term) => {
+            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
                 return None;
             };
-            term.written_literal_bits()?
+            term.old_form().written_literal_bits()?
+        }
+        ProgramValue::Float64(term) => {
+            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
+                return None;
+            };
+            term.old_form().written_literal_bits()?
         }
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
@@ -3158,7 +3164,7 @@ mod checked_proposition_index_tests {
             function: Box::new(function.clone()),
             arguments: Vec::new(),
             outcome: FunctionOutcome::Return {
-                value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+                value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
                 state: Box::new(state),
             },
         };
@@ -3217,11 +3223,11 @@ mod heap_status_equality_tests {
         assert!(!memories_definitionally_equal(&base, &other, &assumptions));
 
         let left = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(base)),
         };
         let right = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(other)),
         };
         assert!(

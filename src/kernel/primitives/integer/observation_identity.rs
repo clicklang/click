@@ -80,10 +80,22 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 roots.borrow_mut().insert(term.id(), observed);
                 continue;
             }
+            if let Some(observation) =
+                SharedMachineIntegerTerm::call_with_unsized_argument(format, &term)
+            {
+                let normalized = KernelTerm::machine_observation_leaf(format, observation);
+                roots.borrow_mut().insert(term.id(), normalized);
+                continue;
+            }
             if !finish {
-                let retained = term
-                    .written_machine_slot()
-                    .and_then(|slot| slot.retained_uint64_operand());
+                let retained = term.written_machine_slot().and_then(|slot| {
+                    match slot.program_type() {
+                        ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16 => {
+                            slot.root().cloned()
+                        }
+                        _ => slot.retained_uint64_operand(),
+                    }
+                });
                 let read = || {
                     let crate::kernel::WrittenWordSlot::Read(read, _) =
                         term.node().written_word_slot()?
@@ -596,7 +608,7 @@ mod recursive_call_tests {
             name: "exact_call_carriers".into(),
             arguments,
         };
-        let native_argument = PureFunctionArgument::Value(ProgramValue::Int32(argument));
+        let native_argument = PureFunctionArgument::Value(crate::kernel::int32(argument));
         let shared_argument = PureFunctionArgument::SharedMachine(retained);
         let marker = PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into());
         let native = call(vec![native_argument.clone(), marker.clone()]);
@@ -615,7 +627,9 @@ mod recursive_call_tests {
             SharedMachineIntegerTerm::intern(format, call(vec![marker, shared_argument]))
         );
         let different_argument_sort = call(vec![
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::constant(7))),
+            PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7)),
+            )),
             PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into()),
         ]);
         assert_ne!(

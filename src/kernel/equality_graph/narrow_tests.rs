@@ -144,10 +144,10 @@ mod scaling_tests {
 fn narrow_stored_value(format: Ty, bits: u128) -> ProgramValue {
     let value = constant(format, bits);
     match format {
-        Ty::Int8 => ProgramValue::Int8(value),
-        Ty::UInt8 => ProgramValue::UInt8(value),
-        Ty::Int16 => ProgramValue::Int16(value),
-        Ty::UInt16 => ProgramValue::UInt16(value),
+        Ty::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(value)),
+        Ty::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(value)),
+        Ty::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(value)),
+        Ty::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(value)),
         _ => unreachable!(),
     }
 }
