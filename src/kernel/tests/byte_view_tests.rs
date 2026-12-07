@@ -451,6 +451,79 @@ fn byte_stores_update_the_containing_uint64_cell_in_place() {
 }
 
 #[test]
+fn uint64_byte_update_keeps_the_selected_unsigned_byte_cold() {
+    use crate::kernel::eval::integer_cell_with_byte;
+    use crate::kernel::{
+        KernelMemoryRead, KernelTermExport, MachineCastSpelling, MachineOperandView, RetainedUInt8,
+        RetainedUInt64,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let selected = state.program_point().for_exact_read();
+    let source = Address::symbolic(Variable(7304));
+    let read = KernelMemoryRead::at(selected.clone(), &source).written_read(LoadKind::UInt8);
+    let stored = ProgramValue::UInt8(RetainedUInt8::from_read(read.clone()).unwrap());
+    let original = 0x8877_6655_4433_2211_u64;
+    let cell = ContainingIntegerCell {
+        pointer: word(0),
+        value: ProgramValue::UInt64(RetainedUInt64::literal(original)),
+        byte: 5,
+    };
+    let exports = KernelTermExport::machine_export_count();
+
+    let Some(ProgramValue::UInt64(updated)) = integer_cell_with_byte(&cell, &stored) else {
+        panic!("expected retained word");
+    };
+    let (_, MachineBinaryOp::BitwiseOr, [_, shifted]) =
+        MachineOperandView::Shared(updated.operand_root())
+            .binary()
+            .unwrap()
+    else {
+        panic!("expected byte and original word");
+    };
+    let (_, MachineBinaryOp::ShiftLeft, [widened, shift]) = shifted.binary().unwrap() else {
+        panic!("expected byte shift");
+    };
+    assert_eq!(
+        shift.written_literal_bits(),
+        Some((MachineIntegerType::UInt64, 40))
+    );
+    let (MachineCastSpelling::UInt64From32, _, _, widened) = widened.cast().unwrap() else {
+        panic!("expected unsigned extension");
+    };
+    let (_, MachineIntegerType::UInt8, MachineIntegerType::Int32, byte) = widened.cast().unwrap()
+    else {
+        panic!("expected unsigned byte widening");
+    };
+    let (point, pointer, kind) = byte.written_read_parts().expect("selected byte read");
+    assert!(point.written_read_key() == selected.written_read_key());
+    assert_eq!((pointer, kind), (&source, LoadKind::UInt8));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let native_byte = OldMachineTerm::machine_integer_cast(
+        MachineIntegerType::UInt8,
+        MachineIntegerType::Int32,
+        read.into_word(),
+    );
+    let expected = OldMachineTerm::uint64_bitwise_or(
+        OldMachineTerm::uint64_constant(original & !(0xff << 40)),
+        OldMachineTerm::uint64_shift_left(
+            OldMachineTerm::uint64_from_32(native_byte),
+            OldMachineTerm::uint64_constant(40),
+        ),
+    );
+    assert_eq!(updated, RetainedUInt64::from_exact_word(expected).unwrap());
+
+    let memory = SymbolicMemory::new().store(word(0), cell.value);
+    let after = store_byte(memory, 5, stored, ByteOrder::Little);
+    assert_eq!(
+        after.known_value(&word(0)),
+        Some(ProgramValue::UInt64(updated))
+    );
+}
+
+#[test]
 fn byte_stores_into_a_symbolic_uint32_cell_keep_the_other_bytes() {
     let value = OldMachineTerm::var(Variable(7304));
     let memory = SymbolicMemory::new().store(

@@ -471,19 +471,52 @@ pub(in crate::kernel) fn integer_cell_with_byte(
     if width <= 1 || cell.byte >= width {
         return None;
     }
-    let byte = byte_word(stored)?;
     let shift = 8 * cell.byte;
     // `byte < width <= 8`, so the 64-bit shift is in range; the 32-bit mask
     // is only used by cells of at most four bytes, where it is too.
     let mask32 = !0xFFu32.checked_shl(shift).unwrap_or(0);
     let mask64 = !(0xFFu64 << shift);
+    use crate::kernel::MachineIntegerType as Ty;
+    if let ProgramValue::UInt64(term) = cell.value.numeric_value() {
+        use crate::kernel::{KernelTerm, MachineBinaryOp as Op, RetainedUInt64};
+
+        let retained_byte = match stored {
+            ProgramValue::UInt8(bits) if bits.operand_root().is_shared_machine_operand() => {
+                let byte = bits
+                    .operand_root()
+                    .checking_machine_cast_preserving_sign_pairs(Ty::UInt8, Ty::Int32);
+                // The widened byte is nonnegative. Keep the same unsigned
+                // extension spelling that the byte-store path has always used.
+                let wide = byte.checking_legacy_machine_conversion(Ty::UInt32, Ty::UInt64);
+                RetainedUInt64::from_operator_result(wide).ok()
+            }
+            _ => None,
+        };
+        let byte = retained_byte.or_else(|| {
+            RetainedUInt64::from_exact_word(OldMachineTerm::uint64_from_32(byte_word(stored)?))
+        })?;
+        let literal = |bits| KernelTerm::machine_word(Ty::UInt64, bits);
+        let masked = term
+            .clone()
+            .operator_binary(Op::BitwiseAnd, literal(u128::from(mask64)))
+            .ok()?;
+        let shifted = byte
+            .operator_binary(Op::ShiftLeft, literal(u128::from(shift)))
+            .ok()?;
+        return Some(ProgramValue::UInt64(
+            masked
+                .operator_binary(Op::BitwiseOr, shifted.into_operator_root())
+                .ok()?,
+        ));
+    }
+
+    let byte = byte_word(stored)?;
     let update32 = |term: &OldMachineTerm| {
         OldMachineTerm::bitwise_or(
             OldMachineTerm::bitwise_and(term.clone(), OldMachineTerm::constant(mask32)),
             OldMachineTerm::unsigned_shift_left(byte.clone(), OldMachineTerm::constant(shift)),
         )
     };
-    use crate::kernel::MachineIntegerType as Ty;
     Some(match cell.value.numeric_value() {
         // A 16-bit cell is updated in its 32-bit widening and converted back.
         ProgramValue::UInt16(term) => {
@@ -504,23 +537,6 @@ pub(in crate::kernel) fn integer_cell_with_byte(
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(update32(
                 &term.export_written_word()?,
             )))
-        }
-        ProgramValue::UInt64(term) => {
-            use crate::kernel::{KernelTerm, MachineBinaryOp as Op, RetainedUInt64};
-            let literal = |bits| KernelTerm::machine_word(Ty::UInt64, bits);
-            let masked = term
-                .clone()
-                .operator_binary(Op::BitwiseAnd, literal(u128::from(mask64)))
-                .ok()?;
-            let byte = RetainedUInt64::from_exact_word(OldMachineTerm::uint64_from_32(byte))?;
-            let shifted = byte
-                .operator_binary(Op::ShiftLeft, literal(u128::from(shift)))
-                .ok()?;
-            ProgramValue::UInt64(
-                masked
-                    .operator_binary(Op::BitwiseOr, shifted.into_operator_root())
-                    .ok()?,
-            )
         }
         ProgramValue::Int16(term) => {
             let value = MachineOperandView::Shared(term.operand_root())
