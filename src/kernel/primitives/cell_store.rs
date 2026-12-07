@@ -3343,8 +3343,8 @@ impl CellStore {
         point: Option<(&Address, &Address, &PureFactContext)>,
         runs_only: bool,
         mut found: impl FnMut(&Address, &ProgramValue) -> bool,
-        mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
-    ) -> (Option<ExecutionValue>, usize) {
+        mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer, bool),
+    ) -> (Option<(ExecutionValue, bool)>, usize) {
         let (concrete_gaps, run_gaps, restored) = if let Some((pointer, normalized, facts)) = point
         {
             let concrete_gaps = if pointer == normalized {
@@ -3358,7 +3358,7 @@ impl CellStore {
             (Vec::new(), Vec::new(), Vec::new())
         };
         let mut visited = 0usize;
-        let mut best: Option<(Address, ExecutionValue)> = if runs_only {
+        let mut best: Option<(Address, ExecutionValue, bool)> = if runs_only {
             None
         } else {
             candidates
@@ -3367,11 +3367,11 @@ impl CellStore {
                     visited += 1;
                     found(pointer, value.native())
                 })
-                .map(|(pointer, value)| (pointer.clone(), value.value().clone()))
+                .map(|(pointer, value)| (pointer.clone(), value.value().clone(), false))
         };
         for (_, run) in candidates.entries_excluding(&self.runs, &run_gaps, &restored) {
             visited += 1;
-            let (decision, answer) = run_rule(run);
+            let (decision, answer, through_alias) = run_rule(run);
             #[cfg(debug_assertions)]
             if answer == RuleAnswer::Exact {
                 crate::instrumentation::uncharged_debug_check(|| {
@@ -3381,16 +3381,19 @@ impl CellStore {
             let _ = answer;
             for index in decision.live_indexes(run, &mut visited) {
                 let pointer = run.slot_pointer(index);
-                if best.as_ref().is_some_and(|(best, _)| *best <= pointer) {
+                if best.as_ref().is_some_and(|(best, _, _)| *best <= pointer) {
                     continue;
                 }
                 let value = run.value(index);
                 if found(&pointer, &value) {
-                    best = Some((pointer, value.into()));
+                    best = Some((pointer, value.into(), through_alias));
                 }
             }
         }
-        (best.map(|(_, value)| value), visited)
+        (
+            best.map(|(_, value, through_alias)| (value, through_alias)),
+            visited,
+        )
     }
 
     /// On a normalized constant or parameter line the equality rule sees

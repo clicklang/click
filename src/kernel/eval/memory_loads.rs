@@ -1468,6 +1468,23 @@ fn read_value_equation(
     })
 }
 
+/// An ordinary LP64 word, with a view that does not open an imported argument.
+fn plain_wide_cell_operand(
+    value: &ExecutionValue,
+    value_type: ProgramType,
+) -> Option<MachineOperandView<'_>> {
+    let (format, operand) = value.machine()?;
+    if !matches!(
+        format,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+    ) || format.program_type() != value_type
+        || matches!(operand, MachineOperandView::Shared(root) if !root.is_shared_machine_operand())
+    {
+        return None;
+    }
+    Some(operand)
+}
+
 /// Adds the side equation between a C read kept at its written address and
 /// the cell the facts selected for it through an alias: the cell's value is
 /// converted to the read's type as a direct read of it would be.
@@ -2199,7 +2216,7 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
-    } else if let Some(value) = crate::instrumentation::measure_operation(
+    } else if let Some((value, selected_alias_slot)) = crate::instrumentation::measure_operation(
         "kernel",
         "memory load",
         "memory load: equal-cell scan",
@@ -2281,32 +2298,91 @@ fn evaluate_retained_memory_load_case(
                     let chosen =
                         run_slots_equal_to_load(run, &pointer, &normalized_without_facts, split);
                     if !matches!(chosen.0, SlotSet::Nothing) {
-                        if matches!(run_access(run, &pointer), RunAccess::Other) {
+                        let through_alias = matches!(run_access(run, &pointer), RunAccess::Other);
+                        if through_alias {
                             selected_through_alias.set(true);
                         }
-                        return chosen;
+                        return (chosen.0, chosen.1, through_alias);
                     }
                     // A slot only the facts select (an index they fix to a
                     // constant, or an alias they state) does not choose the
                     // term either: the read keeps its written address and
                     // the slot's value enters as a side equation.
                     let answer = run_slots_equal_to_load(run, &pointer, &normalized, assumptions);
-                    if !matches!(answer.0, SlotSet::Nothing) {
+                    let through_alias = !matches!(answer.0, SlotSet::Nothing);
+                    if through_alias {
                         selected_through_alias.set(true);
                         selected_by_facts.set(true);
                     }
-                    answer
+                    (answer.0, answer.1, through_alias)
                 },
             );
             crate::instrumentation::record_deterministic_work(visited);
             found
         },
     ) {
-        // A 64-bit word read still takes the slot's value, chosen by its
-        // declared type alone. This keeps the old behavior only until a
-        // certified equation between two words carries what the facts know
-        // of the slot's bits to the written read in condition decisions;
-        // then the exclusion goes.
+        // The winning slot was checked equal on this path. Keep the written
+        // address for an ordinary word and publish the slot's numeric value
+        // as an equation, without transferring its representation record.
+        if reads_written_state
+            && selected_alias_slot
+            && let Some(selected) = plain_wide_cell_operand(&value, value_type)
+        {
+            let mut path = if let Some(origin) = origin
+                && let Some(version) = origin.entry_cell_version(&pointer, value_type)
+            {
+                evaluate_retained_indexed_read(
+                    version,
+                    origin,
+                    pointer.clone(),
+                    value_type,
+                    facts.clone(),
+                    obligations.clone(),
+                )
+            } else {
+                let mut read_facts = facts.clone();
+                let read = symbolic_value(written, &mut read_facts, assumptions);
+                ExpressionPath {
+                    outcome: read.map_or_else(
+                        || {
+                            ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                                pointer: pointer.clone(),
+                                value_type,
+                                stored: None,
+                            })
+                        },
+                        ExpressionOutcome::Value,
+                    ),
+                    facts: read_facts,
+                    obligations: obligations.clone(),
+                }
+            };
+            let numeric = match &path.outcome {
+                ExpressionOutcome::Value(ExecutionValue::Native(value)) => value
+                    .numeric_value()
+                    .written_integer_operand()
+                    .filter(|(format, _)| format.program_type() == value_type)
+                    .map(|(_, word)| word),
+                ExpressionOutcome::Value(read) => plain_wide_cell_operand(read, value_type),
+                _ => None,
+            };
+            if let Some(word) = numeric
+                && word.read_point().is_some_and(|(_, address, kind)| {
+                    address == &pointer && LoadKind::of_type(value_type) == Some(kind)
+                })
+            {
+                let condition = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [word, selected],
+                );
+                path.facts.push(ExecutionPureFact {
+                    logical_read_equation: true,
+                    ..ExecutionPureFact::certified(Proposition::condition_is(condition, true))
+                });
+                return vec![path];
+            }
+        }
         let keeps_written_type = value_type.pointee_type().is_some()
             || MachineIntegerType::from_program_type(value_type)
                 .is_some_and(|format| format.format().bits() < 64);
