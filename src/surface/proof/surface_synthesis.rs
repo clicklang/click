@@ -2040,12 +2040,10 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
     }
 }
 
+/// Re-lower a spelling through the ordinary fixed-state path and require
+/// the complete proposition to retain its shared alpha/load identity: a
+/// context-free round-trip check for tests.
 #[cfg(test)]
-/// Re-lower one candidate through the ordinary fixed-state path and require
-/// the complete proposition to retain its shared alpha/load identity.  This
-/// is intentionally a small, context-free validation used only for the
-/// arithmetic guard fallback; callers with state- or proof-local context
-/// still perform their own authoritative re-lowering.
 fn synthesized_surface_matches_proposition(
     candidate: &SyntaxProposition,
     proposition: &Proposition,
