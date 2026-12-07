@@ -44,8 +44,22 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
         return apply_spec_shift(op, left, right, facts, inherited);
     }
     let (left, right) = promote_program_bool_scalar_operands(left.clone(), right.clone());
-    if scalar_width(&left, &right) == Some(ScalarWidth::UInt64) {
-        return retained_uint64_spec_arithmetic(op, division, left, right, facts, inherited);
+    match scalar_width(&left, &right)? {
+        ScalarWidth::UInt64 => {
+            return retained_uint64_spec_arithmetic(op, division, left, right, facts, inherited);
+        }
+        ScalarWidth::Int64 => {
+            let (result, required) =
+                crate::kernel::spec::logical_int64_binary(op, division, &left, &right)?;
+            let mut obligations = inherited.to_vec();
+            obligations.extend(required);
+            return Some(ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
+                facts: facts.clone(),
+                obligations,
+            });
+        }
+        ScalarWidth::Int32 | ScalarWidth::UInt32 => {}
     }
     let (left, right, width) = apply_program_scalar_terms(left, right)?;
     let format = width.format();
@@ -85,8 +99,9 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
         outcome: ExpressionOutcome::Value(match width {
             ScalarWidth::Int32 => ProgramValue::Int32(term),
             ScalarWidth::UInt32 => ProgramValue::UInt32(term),
-            ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
-            ScalarWidth::UInt64 => unreachable!("retained logical UInt64 result"),
+            ScalarWidth::Int64 | ScalarWidth::UInt64 => {
+                unreachable!("retained logical wide result")
+            }
         }),
         facts: facts.clone(),
         obligations,

@@ -15,7 +15,7 @@ mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
     ShiftOperands, bitwise_not, bitwise_tag_equation, execution_machine_cast,
     execution_narrow_binary, execution_narrow_not, execution_rust_shift,
-    execution_rust_shift_with_uint64_count, promoted_machine_operands,
+    execution_rust_shift_with_uint64_count, logical_int64_binary, promoted_machine_operands,
 };
 mod operation_defined;
 mod pointer_index;

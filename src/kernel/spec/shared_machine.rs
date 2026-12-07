@@ -136,7 +136,13 @@ pub(super) fn apply_values(
         return wide::apply(operator, a, left, b, right, budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
-    Some(apply(format, operator, left, right, budget))
+    Some(apply(
+        format,
+        operator,
+        left,
+        right,
+        SpecDivision::of(budget),
+    ))
 }
 
 /// C's usual arithmetic conversions over written machine operands. Each source
@@ -298,7 +304,7 @@ pub(super) fn prepare(
             Prepared::Binary(format, op) => {
                 let right = values.pop().unwrap();
                 let left = values.pop().unwrap();
-                let result = apply(format, op, left, right, budget);
+                let result = apply(format, op, left, right, SpecDivision::of(budget));
                 obligations.extend(result.obligations);
                 values.push(result.value);
             }
@@ -309,6 +315,25 @@ pub(super) fn prepare(
         .map(|value| PreparedExpression { value, obligations }))
 }
 
+/// Evaluate a boxed signed word using the same logical domain as a shared result.
+pub(in crate::kernel) fn logical_int64_binary(
+    op: MachineBinaryOp,
+    division: SpecDivision,
+    left: &ProgramValue,
+    right: &ProgramValue,
+) -> Option<(RetainedInt64, Vec<ProofObligation>)> {
+    let (format, [left, right]) = promoted_machine_operands(
+        left.written_integer_operand()?,
+        right.written_integer_operand()?,
+    )?;
+    debug_assert_eq!(format, MachineIntegerType::Int64);
+    let result = apply(format, op, left, right, division);
+    Some((
+        RetainedInt64::from_operator_result(result.value).ok()?,
+        result.obligations,
+    ))
+}
+
 /// Construct one result and its domain from already evaluated operands. Both
 /// eager preparation and deferred path evaluation use this operation.
 pub(super) fn apply(
@@ -316,7 +341,7 @@ pub(super) fn apply(
     op: MachineBinaryOp,
     left: KernelTerm,
     right: KernelTerm,
-    budget: &SpecEvaluation<'_>,
+    division: SpecDivision,
 ) -> PreparedExpression {
     let mut obligations = Vec::new();
     let left_view = MachineOperandView::Shared(&left);
@@ -355,7 +380,7 @@ pub(super) fn apply(
             ));
         }
     } else if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
-        if SpecDivision::of(budget) == SpecDivision::CDefined {
+        if division == SpecDivision::CDefined {
             let zero =
                 crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
             domain.push(Proposition::condition_is(
