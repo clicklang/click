@@ -937,9 +937,8 @@ impl PureFactContext {
         }
         witnesses.iter().any(|witness| {
             conjuncts.iter().all(|conjunct| {
-                let instantiated =
-                    substitute_bitvector_variable_in_proposition(conjunct, var, witness);
-                self.proves_atomic_without_search(&instantiated)
+                try_substitute_bitvector_variable_in_proposition(conjunct, var, witness)
+                    .is_some_and(|instantiated| self.proves_atomic_without_search(&instantiated))
             })
         })
     }
@@ -997,11 +996,13 @@ impl PureFactContext {
                 None => BTreeSet::new(),
             };
             for argument in candidates {
-                let mut conclusion = substitute_bitvector_variable_in_proposition(
+                let Some(mut conclusion) = try_substitute_bitvector_variable_in_proposition(
                     body,
                     **var,
                     argument.operand_view(),
-                );
+                ) else {
+                    break;
+                };
                 let mut guards = Vec::new();
                 while let Proposition::Implies(guard, body) = conclusion {
                     conjuncts(&guard, &mut guards);
@@ -1902,11 +1903,13 @@ impl SelectedFacts<'_> {
                 .fold(PureFactContext::new(), |context, premise| {
                     context.assume_proposition(premise.clone())
                 });
-            let mut conclusion = substitute_bitvector_variable_in_proposition(
+            let Some(mut conclusion) = try_substitute_bitvector_variable_in_proposition(
                 body,
                 **var,
                 selected.argument.operand_view(),
-            );
+            ) else {
+                return false;
+            };
             while let Proposition::Implies(guard, body) = conclusion {
                 let mut conjuncts = Vec::new();
                 collect_proposition_conjuncts(&guard, &mut conjuncts);
@@ -3256,11 +3259,12 @@ impl PureFactContext {
                 unreachable!()
             };
             if check_antecedent
-                && !self.proves_without_prop_facts(&substitute_bitvector_variable_in_proposition(
+                && !try_substitute_bitvector_variable_in_proposition(
                     source_antecedent,
                     **source_var,
                     &OldMachineTerm::var(var),
-                ))
+                )
+                .is_some_and(|antecedent| self.proves_without_prop_facts(&antecedent))
             {
                 continue;
             }
@@ -3289,8 +3293,12 @@ impl PureFactContext {
         };
         Self::guided_forall_condition_candidates(**var, body, condition)
             .into_iter()
-            .map(|candidate| {
-                substitute_bitvector_variable_in_proposition(body, **var, candidate.operand_view())
+            .map_while(|candidate| {
+                try_substitute_bitvector_variable_in_proposition(
+                    body,
+                    **var,
+                    candidate.operand_view(),
+                )
             })
             .collect()
     }

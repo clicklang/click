@@ -1499,7 +1499,8 @@ impl super::ProofSearch<PureFactContext> {
                 return None;
             }
             let witness = OldMachineTerm::var(variable);
-            let instantiated = substitute_bitvector_variable_in_proposition(body, var, &witness);
+            let instantiated =
+                try_substitute_bitvector_variable_in_proposition(body, var, &witness)?;
             let derivation = crate::kernel::search::ProofSearch::derive_proposition_using(
                 context,
                 &instantiated,
@@ -1729,11 +1730,14 @@ impl super::ProofSearch<PureFactContext> {
         if values.len() == variables.len() {
             let mut instantiated = body.clone();
             for (variable, value) in variables.iter().zip(values.iter()) {
-                instantiated = substitute_bitvector_variable_in_proposition(
+                let Some(next) = try_substitute_bitvector_variable_in_proposition(
                     &instantiated,
                     *variable,
                     &signed_i64_bitvector_constant(*value),
-                );
+                ) else {
+                    return false;
+                };
+                instantiated = next;
             }
             return crate::kernel::search::ProofSearch::proves(context, &instantiated);
         }
