@@ -184,8 +184,24 @@ fn execute_program_lvalue_assignment_paths_with_source(
 
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
-        for value_path in evaluate_expression_value_paths(state, value, &value_assumptions, budget)?
-        {
+        let value_paths = {
+            // A local can carry a comparison's 0-or-1 value without
+            // splitting execution. A later condition test can still split.
+            let _condition_value = (target_lvalue.value_type == ProgramType::Int32
+                && matches!(target_lvalue.storage, LValueStorage::Local { .. })
+                && matches!(
+                    value,
+                    ProgramExpression::Equal(..)
+                        | ProgramExpression::NotEqual(..)
+                        | ProgramExpression::LessThan(..)
+                        | ProgramExpression::LessEqual(..)
+                        | ProgramExpression::GreaterThan(..)
+                        | ProgramExpression::GreaterEqual(..)
+                ))
+            .then(super::ConditionValueScope::enter);
+            evaluate_expression_value_paths(state, value, &value_assumptions, budget)?
+        };
+        for value_path in value_paths {
             let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
                 &target_facts,
                 &target_obligations,
