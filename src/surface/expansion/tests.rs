@@ -1096,6 +1096,22 @@ fn trace_target_selects_only_the_arm_containing_its_source_position() {
 }
 
 #[test]
+fn nested_tactic_position_follows_intro_bodies_as_one_arm() {
+    // The verifier addresses an `intro` body as its one arm: the `intro`'s
+    // index, arm 0, then the position in the body.
+    let source = "theorem t(j: int32) {\n    ensures forall (k: int32) { k < j implies true } by {\n        intro() {\n            intro() {\n                have true;\n                close();\n            }\n        }\n    }\n}\n";
+    let index = ProofSourceIndex::new(source).unwrap();
+    let outer = position_at_offset(source, source.find("intro").unwrap());
+    let inner = position_at_offset(source, source.rfind("intro").unwrap());
+    let have = position_at_offset(source, source.find("have").unwrap());
+    let close = position_at_offset(source, source.find("close").unwrap());
+    assert_eq!(index.nested_position(&outer, &[0, 0]).unwrap(), inner);
+    assert_eq!(index.nested_position(&outer, &[0, 0, 0, 0]).unwrap(), have);
+    assert_eq!(index.nested_position(&outer, &[0, 0, 0, 1]).unwrap(), close);
+    assert_eq!(index.arm_containing(&outer, &have).unwrap(), Some(0));
+}
+
+#[test]
 fn nested_tactic_position_follows_have_and_open_bodies() {
     let source = "resource cell(p: int32*) { owns *p; }\nvoid f(int32* p) {\n    owns r: cell(p);\n} by {\nhave true by {\n    with(cell(p)) {\n        have true by {\n            close();\n        }\n    }\n}\n}\n";
     let have = position_at_offset(source, source.find("have").unwrap());
