@@ -2774,6 +2774,25 @@ impl StoredConditionTerm {
         ))
     }
 
+    pub(in crate::kernel) fn written_read_equality(
+        format: MachineIntegerType,
+        read: &WrittenMachineRead,
+        other: MachineOperandView<'_>,
+    ) -> Self {
+        let (_, address, _) = read.written_read_parts();
+        let operand = if address.base.block_payload().is_none() {
+            read.producer(format)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, read.clone()));
+        Self::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [MachineOperandView::Shared(&operand), other],
+        )
+    }
+
     /// Store an exact comparison without folding, retaining structure when the
     /// arithmetic importer can round-trip both operands.
     pub fn from_written_machine_comparison(
