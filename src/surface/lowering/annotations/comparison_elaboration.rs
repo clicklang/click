@@ -3335,13 +3335,19 @@ impl Elaborator<'_> {
         };
         match term {
             SyntaxTerm::Subtract(left, right) => {
-                // A struct with no known layout steps by no width: the
-                // term stays untyped, as lowering refuses it.
-                let (Ok(left_width), Ok(right_width)) = (
-                    self.contract_pointer_element_width(&left, typing),
-                    self.contract_pointer_element_width(&right, typing),
-                ) else {
-                    return SurfaceTerm::Untyped(SyntaxTerm::Subtract(left, right));
+                // A struct with no known layout steps by no width, which
+                // lowering refuses. As there, the right operand's width is
+                // read only when the left steps.
+                let left_width = match self.contract_pointer_element_width(&left, typing) {
+                    Ok(width) => width,
+                    Err(message) => return SurfaceTerm::Refused { message },
+                };
+                let right_width = match left_width {
+                    Some(_) => match self.contract_pointer_element_width(&right, typing) {
+                        Ok(width) => width,
+                        Err(message) => return SurfaceTerm::Refused { message },
+                    },
+                    None => None,
                 };
                 match (left_width, right_width) {
                     (Some(element_width), None) => SurfaceTerm::PointerStep {
@@ -3685,8 +3691,8 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::ResourceField { access }
             }
-            // C types an unsuffixed decimal constant by its value. One too
-            // large for `uint64` stays `Untyped`: lowering refuses it.
+            // C types an unsuffixed decimal constant by its value. Lowering
+            // refuses one too large for `uint64`.
             SyntaxTerm::IntegerLiteral(text) => match text.parse::<u64>() {
                 Ok(value) => SurfaceTerm::IntegerLiteral {
                     text,
@@ -3698,7 +3704,9 @@ impl Elaborator<'_> {
                         ProgramType::UInt64
                     }),
                 },
-                Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
+                Err(_) => SurfaceTerm::Refused {
+                    message: "an arbitrary Integer literal requires Integer context".to_string(),
+                },
             },
             // A state reference's operand is typed where it is read, in
             // that point's scope.
@@ -5859,16 +5867,16 @@ impl Elaborator<'_> {
             (pointer.clone(), elements.clone(), element_width)
         };
         let chosen = match self.call_pointer_element_width(left, typing) {
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
             Ok(Some(width)) => Some(step(left, right, width)),
             Ok(None) => match self.call_pointer_element_width(right, typing) {
-                Err(_) => return SurfaceTerm::Untyped(term),
+                Err(message) => return SurfaceTerm::Refused { message },
                 Ok(Some(width)) => Some(step(right, left, width)),
                 Ok(None) => match self.contract_pointer_element_width(left, typing) {
-                    Err(_) => return SurfaceTerm::Untyped(term),
+                    Err(message) => return SurfaceTerm::Refused { message },
                     Ok(Some(width)) => Some(step(left, right, width)),
                     Ok(None) => match self.contract_pointer_element_width(right, typing) {
-                        Err(_) => return SurfaceTerm::Untyped(term),
+                        Err(message) => return SurfaceTerm::Refused { message },
                         Ok(width) => width.map(|width| step(right, left, width)),
                     },
                 },
