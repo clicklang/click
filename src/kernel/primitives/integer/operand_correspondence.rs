@@ -965,8 +965,16 @@ mod tests {
                 variant: "Arm".into(),
                 fields: vec![
                     AlgebraicValue::Program(ProgramValue::Int32(nested)),
-                    AlgebraicValue::Program(ProgramValue::Int128(variable(1))),
-                    AlgebraicValue::Program(ProgramValue::UInt128(variable(2))),
+                    AlgebraicValue::Program(
+                        MachineIntegerType::Int128
+                            .value_from_term(variable(1))
+                            .unwrap(),
+                    ),
+                    AlgebraicValue::Program(
+                        MachineIntegerType::UInt128
+                            .value_from_term(variable(2))
+                            .unwrap(),
+                    ),
                 ],
             };
             let native = |bits| OldMachineTerm::AlgebraicMatch {
@@ -976,8 +984,16 @@ mod tests {
                         "Arm",
                         vec![
                             AlgebraicValue::Program(ProgramValue::Int32(variable(3))),
-                            AlgebraicValue::Program(ProgramValue::Int128(variable(4))),
-                            AlgebraicValue::Program(ProgramValue::UInt128(variable(5))),
+                            AlgebraicValue::Program(
+                                MachineIntegerType::Int128
+                                    .value_from_term(variable(4))
+                                    .unwrap(),
+                            ),
+                            AlgebraicValue::Program(
+                                MachineIntegerType::UInt128
+                                    .value_from_term(variable(5))
+                                    .unwrap(),
+                            ),
                         ],
                         OldMachineTerm::constant(bits),
                     ),
@@ -985,7 +1001,11 @@ mod tests {
                         "Later",
                         (0..arity)
                             .map(|index| {
-                                AlgebraicValue::Program(ProgramValue::UInt128(variable(6 + index)))
+                                AlgebraicValue::Program(
+                                    MachineIntegerType::UInt128
+                                        .value_from_term(variable(6 + index))
+                                        .unwrap(),
+                                )
                             })
                             .collect(),
                         variable(6),

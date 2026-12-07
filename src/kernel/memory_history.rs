@@ -519,7 +519,7 @@ fn canonicalize_retained_word128<const SIGNED: bool>(
     }
     let written = view.written_predicate_operand();
     let canonical = canonicalize_atomic_loads(&written);
-    RetainedWord128::from_exact_word(canonical).unwrap_or_else(|| word.clone())
+    RetainedWord128::from_written_word(canonical)
 }
 
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {

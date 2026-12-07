@@ -178,10 +178,7 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             ),
         ] {
             assert!(IntegerTerm::from_machine(ty, term.clone()).is_none());
-            assert!(ty.value_from_term(term.clone()).is_none());
-            let value = crate::kernel::ExecutionValue::Shared(
-                crate::kernel::KernelTerm::owned_written_machine_operand(ty, term),
-            );
+            let value = ty.value_from_term(term).expect("written wrong-format word");
             assert_mismatch(ProgramExpression::value(value));
         }
     }

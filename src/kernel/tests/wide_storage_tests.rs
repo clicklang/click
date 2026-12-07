@@ -154,10 +154,9 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
         );
         assert!(!machine.accepts_wide_term(&raw));
         assert!(IntegerTerm::from_machine(machine, raw.clone()).is_none());
-        assert!(machine.value_from_term(raw.clone()).is_none());
-        let wrapped = crate::kernel::ExecutionValue::Shared(
-            crate::kernel::KernelTerm::owned_written_machine_operand(machine, raw),
-        );
+        let wrapped = machine
+            .value_from_term(raw)
+            .expect("written wrong-kind read");
         assert!(matches!(
             paths(&state, &ProgramExpression::value(wrapped))[0].outcome,
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)

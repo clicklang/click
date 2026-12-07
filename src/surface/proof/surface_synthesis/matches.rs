@@ -267,7 +267,7 @@ mod tests {
         };
         let mut values = vec![
             ProgramValue::Int32(word.clone()),
-            ProgramValue::Int128(word.clone()),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             ProgramValue::Float32(word.clone()),
             ProgramValue::Bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),

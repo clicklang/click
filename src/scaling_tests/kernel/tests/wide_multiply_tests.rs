@@ -80,7 +80,7 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
             );
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
                 crate::kernel::eval::apply_program_multiply(
-                    ProgramValue::Int128(widened),
+                    MachineIntegerType::Int128.value_from_term(widened).unwrap(),
                     MachineIntegerType::Int128
                         .constant_value(
                             MachineIntegerConstant::from_signed(

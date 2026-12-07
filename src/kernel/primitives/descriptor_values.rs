@@ -21,7 +21,7 @@ pub struct StoredMachineTerm(RetainedProgramValue);
 #[derive(Clone, Debug)]
 pub struct RetainedWord128<const SIGNED: bool> {
     root: KernelTerm,
-    written: crate::kernel::execution_value::storage_keys::ScalarStorageKey,
+    written: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
 }
 
 pub type RetainedInt128 = RetainedWord128<true>;
@@ -35,16 +35,23 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
     };
 
     fn from_admitted_root(root: KernelTerm) -> Self {
-        let written = root.scalar_storage_key();
-        Self { root, written }
+        Self {
+            root,
+            written: Default::default(),
+        }
     }
 
-    pub(in crate::kernel) fn from_exact_word(word: OldMachineTerm) -> Option<Self> {
-        if !Self::FORMAT.accepts_wide_term(&word) {
-            return None;
-        }
-        let root = KernelTerm::owned_written_machine_operand(Self::FORMAT, word);
-        Some(Self::from_admitted_root(root))
+    /// Box exact syntax from a compatibility caller. Numeric consumers check
+    /// the wide observation profile separately from this written envelope.
+    pub(in crate::kernel) fn from_written_word(word: OldMachineTerm) -> Self {
+        Self::from_admitted_root(KernelTerm::owned_written_machine_operand(
+            Self::FORMAT,
+            word,
+        ))
+    }
+
+    fn written_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
+        self.written.get_or_init(|| self.root.scalar_storage_key())
     }
 
     pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
@@ -81,7 +88,7 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
 
 impl<const SIGNED: bool> PartialEq for RetainedWord128<SIGNED> {
     fn eq(&self, other: &Self) -> bool {
-        self.written == other.written
+        self.written_key() == other.written_key()
     }
 }
 
@@ -95,13 +102,13 @@ impl<const SIGNED: bool> PartialOrd for RetainedWord128<SIGNED> {
 
 impl<const SIGNED: bool> Ord for RetainedWord128<SIGNED> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.written.cmp(&other.written)
+        self.written_key().cmp(other.written_key())
     }
 }
 
 impl<const SIGNED: bool> std::hash::Hash for RetainedWord128<SIGNED> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.written.hash_word_operand(state);
+        self.written_key().hash_word_operand(state);
     }
 }
 
@@ -133,7 +140,7 @@ fn retained_128_bit_fields_keep_exact_written_order_without_export() {
         let exports = KernelTermExport::machine_export_count();
         let retained = written
             .each_ref()
-            .map(|word| RetainedWord128::<SIGNED>::from_exact_word(word.clone()).unwrap());
+            .map(|word| RetainedWord128::<SIGNED>::from_written_word(word.clone()));
         let hash = |value: &RetainedWord128<SIGNED>| {
             let mut hasher = DefaultHasher::new();
             value.hash(&mut hasher);

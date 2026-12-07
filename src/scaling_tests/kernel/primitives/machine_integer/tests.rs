@@ -40,7 +40,9 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
         assert_eq!(work, 3, "size {size}");
         let (accepted, validation_work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                MachineIntegerType::Int128.accepts_wide_term(&term)
+                MachineIntegerType::Int128.accepts_wide_operand(
+                    crate::kernel::MachineOperandView::Shared(term.operand_root()),
+                )
             });
         assert!(accepted);
         assert_eq!(validation_work, 2);
