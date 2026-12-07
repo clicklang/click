@@ -4771,17 +4771,72 @@ fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static 
 /// from its touch-index version as the 64-bit rule above reads it, against the
 /// cited conditions only. The store a frame ends at must write the read's whole
 /// width: `t[j + 1] = 0` under a cited `j == 2` is the value `t[3]` reads.
-pub(crate) fn narrow_read_has_recorded_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+pub(crate) fn narrow_read_has_recorded_value<'a>(
+    left: impl Into<MachineOperandView<'a>>,
+    right: impl Into<MachineOperandView<'a>>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let operands = [left.into(), right.into()];
+    let selected_read = |operand: MachineOperandView<'_>| {
+        operand
+            .written_read_parts()
+            .is_some_and(|(point, _, _)| point.read_version_id().is_some())
+    };
+    let compatibility = operands.map(|operand| {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let small_word = matches!(
+            root.ty(),
+            KernelType::Program(
+                ProgramType::Int8
+                    | ProgramType::UInt8
+                    | ProgramType::Int16
+                    | ProgramType::UInt16
+                    | ProgramType::Int32
+                    | ProgramType::UInt32
+            )
+        );
+        let atom = matches!(
+            root.node(),
+            KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_)
+        );
+        // Other producers use their existing written projection.
+        let supported = small_word
+            && (atom
+                || selected_read(operand)
+                || operand
+                    .narrow_widening32_operand()
+                    .is_some_and(|(source, read)| {
+                        read.written_read_parts().is_some_and(|(point, _, kind)| {
+                            point.read_version_id().is_some()
+                                && LoadKind::of_type(source.program_type()) == Some(kind)
+                        })
+                    }));
+        (!supported).then(|| operand.written_predicate_operand())
+    });
+    let [mut left, mut right] = std::array::from_fn(|i| {
+        compatibility[i]
+            .as_deref()
+            .map_or(operands[i], MachineOperandView::Old)
+    });
     // Identical conversions preserve equality of the selected raw reads.
     // Signed narrow reads are represented by an unsigned read wrapped in
     // a machine conversion. Walk only the two explicitly named terms.
-    let (mut left, mut right) = (left, right);
+    fn unary(
+        operand: MachineOperandView<'_>,
+    ) -> Option<(BitvectorUnaryOp, MachineOperandView<'_>)> {
+        if let MachineOperandView::Old(word) = operand {
+            return word
+                .as_unary()
+                .map(|(op, child)| (op, MachineOperandView::Old(child)));
+        }
+        operand.cast().map(|(spelling, from, to, child)| {
+            (BitvectorUnaryOp::Cast { spelling, from, to }, child)
+        })
+    }
     while let (Some((left_op, left_value)), Some((right_op, right_value))) =
-        (left.as_unary(), right.as_unary())
+        (unary(left), unary(right))
     {
         if left_op != right_op {
             break;
@@ -4790,32 +4845,32 @@ pub(crate) fn narrow_read_has_recorded_value(
         left = left_value;
         right = right_value;
     }
-    let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_read_for_variable(variable)
-        }
-        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
-        _ => None,
-    };
     // A read compared through its 32-bit widening (as C promotes it) has
     // its stored value compared through the same widening.
-    let stored_value_matches = |term: &OldMachineTerm, other: &OldMachineTerm| {
-        let (term, widening) = match term {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
+    let stored_value_matches = |term: MachineOperandView<'_>, other: MachineOperandView<'_>| {
+        let (term, widening) = match unary(term) {
+            Some((
+                BitvectorUnaryOp::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    from: source,
+                    to: destination,
+                },
                 value,
-                from: source,
-                to: destination,
-            } if source.format().bits() < 32 && destination.format().bits() == 32 => {
-                (value.as_ref(), Some((*source, *destination)))
+            )) if crate::kernel::is_narrow_widening32(source, destination) => {
+                (value, Some((source, destination)))
             }
-            term => (term, None),
+            _ => (term, None),
         };
-        let Some(read) = origin(term) else {
+        let named = term
+            .variable()
+            .and_then(crate::kernel::eval::registered_load_origin_read_for_variable);
+        let Some((point, pointer, kind)) = named
+            .as_ref()
+            .map(WrittenMachineRead::written_read_parts)
+            .or_else(|| term.written_read_parts())
+        else {
             return false;
         };
-        let (point, pointer, kind) = read.written_read_parts();
         if !matches!(
             kind,
             LoadKind::Int8 | LoadKind::UInt8 | LoadKind::Int16 | LoadKind::UInt16 | LoadKind::Int32
@@ -4871,7 +4926,6 @@ pub(crate) fn narrow_read_has_recorded_value(
             (None, LoadKind::UInt16) => (word, MachineIntegerType::UInt16),
             (None, _) => (word, MachineIntegerType::Int32),
         };
-        let other = MachineOperandView::Old(other);
         word.same_predicate_operand(other)
             || assumptions.decide_boolean_operand(
                 StoredConditionTerm::written_machine_comparison(
@@ -7760,6 +7814,43 @@ mod opaque_pointer_frame_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn narrow_widening_checks_a_selected_read_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(192));
+        let state = after_store(
+            &crate::kernel::ExecutionState::new(),
+            field.clone(),
+            ProgramValue::UInt8(RetainedUInt8::literal(129)),
+        );
+        let source = MachineIntegerType::UInt8;
+        let destination = MachineIntegerType::Int32;
+        let read =
+            crate::kernel::KernelMemoryRead::at(state.program_point().for_exact_read(), &field)
+                .scalar_operand(source, LoadKind::UInt8);
+        let promoted = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            source,
+            destination,
+            read.clone(),
+        );
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        for (bits, expected) in [(129, true), (7, false)] {
+            let value = KernelTerm::written_machine_literal(destination, bits);
+            assert_eq!(
+                narrow_read_has_recorded_value(
+                    MachineOperandView::Shared(&promoted),
+                    MachineOperandView::Shared(&value),
+                    &context,
+                ),
+                expected,
+            );
+        }
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

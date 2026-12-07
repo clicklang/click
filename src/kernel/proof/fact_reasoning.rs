@@ -601,12 +601,11 @@ fn normalize_condition_selection(
         && let Some((format, CompareRelation::Equal, operands)) = field.producer_view().comparison()
         && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
     {
+        let [left, right] = operands;
         let recorded = if format == MachineIntegerType::Int64 {
-            let [left, right] = operands;
             crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
         } else {
-            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-            crate::kernel::memory_history::narrow_read_has_recorded_value(&left, &right, &selected)
+            crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
         };
         if recorded {
             return Ok(());
