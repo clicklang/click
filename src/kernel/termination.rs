@@ -2875,7 +2875,7 @@ impl RankingMachineTerm {
                 };
                 return Some(Self {
                     machine_type: RankingMachineType::Int32,
-                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word),
+                    term: OldMachineTerm::bool_word_as(MachineIntegerType::Int32, word.old_form()),
                 });
             }
             ProgramType::Int128 | ProgramType::UInt128 => return None,

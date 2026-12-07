@@ -31,7 +31,7 @@ fn join(
 #[test]
 fn retained_raw_bool_join_preserves_the_word_and_uses_a_shared_guard() {
     let _session = VerificationSession::enter();
-    let raw = ProgramValue::Bool(OldMachineTerm::var(Variable(10993757)));
+    let raw = ProgramValue::from_written_bool(OldMachineTerm::var(Variable(10993757)));
     let word = SpecValue::Shared(
         KernelTermImport::default().argument(&PureFunctionArgument::Value(raw.clone())),
     );
@@ -200,10 +200,9 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
     )
     .unwrap();
     assert_eq!(result.into_native(), expected);
-    let boolean = SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-        MachineIntegerType::UInt8,
-        guard.clone(),
-    )));
+    let boolean = SpecValue::Native(ProgramValue::from_written_bool(
+        OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, guard.clone()),
+    ));
     assert!(matches!(
         SpecValue::conditional(
             &Proposition::condition_is(guard, true),

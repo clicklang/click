@@ -6721,7 +6721,7 @@ pub(super) fn describe_program_value(
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u128")
         }
         ProgramValue::Bool(value) => {
-            describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
+            describe_program_bool_word(value.operand_view(), parameter_binding)
         }
         value @ ProgramValue::Int8(_) => {
             let (_, word) = value.written_integer_operand().expect("Int8 word");
@@ -10000,7 +10000,7 @@ mod boolean_value_diagnostic_tests {
         let written = OldMachineTerm::read_named(point, cell.clone(), LoadKind::UInt8);
         let expected = crate::kernel::scalar_read_observation(MachineOperandView::Old(&written))
             .expect("a written byte read");
-        let raw_bool = ProgramValue::Bool(written.clone());
+        let raw_bool = ProgramValue::from_written_bool(written.clone());
         let mut import = KernelTermImport::default();
         let raw_read = import.argument(&PureFunctionArgument::Value(raw_bool.clone()));
         let written_match = OldMachineTerm::AlgebraicMatch {
@@ -10025,7 +10025,7 @@ mod boolean_value_diagnostic_tests {
         );
         for (root, written) in [
             (&raw_read, raw_bool),
-            (&raw_match, ProgramValue::Bool(written_match)),
+            (&raw_match, ProgramValue::from_written_bool(written_match)),
         ] {
             let binding = ParameterBinding::default();
             assert_eq!(
@@ -10096,7 +10096,7 @@ mod boolean_value_diagnostic_tests {
         assert_eq!(
             describe_execution_value(&ExecutionValue::Shared(guard), unnamed),
             describe_program_value(
-                &ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                &ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
                     held
                 )),

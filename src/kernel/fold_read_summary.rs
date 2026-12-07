@@ -534,7 +534,7 @@ impl BodyChecker<'_> {
                 let ProgramValue::Bool(term) = value.old_form() else {
                     unreachable!()
                 };
-                self.bitvector(term, scope)
+                self.bitvector(term.old_form(), scope)
             }
             SpecExpression::Value(_) => Err(Self::unsupported("a non-int32 value")),
             SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => {

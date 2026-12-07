@@ -1725,7 +1725,7 @@ fn diagnostic_arithmetic_word(
         return Some(word);
     }
     match value {
-        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Bool(word) => Some(word.operand_view()),
         value => FloatOperandView::from_value(value)?
             .written_input()
             .map(MachineOperandView::Old),

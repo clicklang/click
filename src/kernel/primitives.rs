@@ -304,7 +304,7 @@ pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
     KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode, KernelType,
-    KernelWrittenMachine, Pointer, RetainedFloat, SubobjectBounds,
+    KernelWrittenMachine, Pointer, RetainedBool, RetainedFloat, SubobjectBounds,
 };
 #[allow(unused_imports)]
 pub(crate) use kernel_term::{
@@ -3541,7 +3541,7 @@ pub enum ProgramValue {
     /// C `_Bool` values are represented by a 32-bit term whose value is
     /// always normalized to zero or one.  The storage width remains the
     /// ABI-defined one byte width exposed by `ProgramType::Bool`.
-    Bool(OldMachineTerm),
+    Bool(RetainedBool),
     Int8(RetainedInt8),
     Int16(RetainedInt16),
     Int32(RetainedInt32),
@@ -5345,7 +5345,7 @@ impl AlgebraicTerm {
                     ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
                     ProgramValue::Parameter(term) => pending.push(Node::Algebraic(term)),
                     ProgramValue::Void => {}
-                    ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
+                    ProgramValue::Bool(v) => visit(v.operand_view()),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
                     ProgramValue::Float32(v) => visit(MachineOperandView::Old(v.old_form())),
                     ProgramValue::Float64(v) => visit(MachineOperandView::Old(v.old_form())),

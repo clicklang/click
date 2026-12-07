@@ -161,7 +161,8 @@ impl SpecValue {
             return Ok(if left == right {
                 Some(Self::Native(left))
             } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
-                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
+                native_boolean_conditional(proposition, yes.old_form(), no.old_form())
+                    .map(Self::Native)
             } else {
                 None
             });
@@ -193,7 +194,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word))
+                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word.old_form()))
             };
             let (Some(left), Some(right)) = (truth(then_value), truth(else_value)) else {
                 return Ok(None);
@@ -508,7 +509,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+                Some(StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
             };
             let truth = KernelTerm::boolean_equal([
                 byte_truth(self).ok_or(ExecutionLimit::Paths)?,
@@ -529,6 +530,7 @@ impl SpecValue {
                 Some(root.clone())
             }
             Self::Native(ProgramValue::Bool(word)) => word
+                .old_form()
                 .bool_cast_operand()
                 .map(StoredConditionTerm::kernel_operand),
             _ => None,
@@ -922,23 +924,32 @@ mod pointer_observation_tests {
         let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
             panic!("expected a C Boolean argument");
         };
-        assert_eq!(word.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            word.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let ProgramValue::Bool(returned) = SpecValue::Shared(call.clone()).into_native() else {
             panic!("expected a C Boolean result");
         };
-        assert_eq!(returned.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            returned.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let mut import = KernelTermImport::default();
         assert_eq!(import.argument(&argument), call);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             let machine = KernelTerm::boolean_cast(format, call.clone());
-            let recast = OldMachineTerm::bool_word_as(format, word);
+            let recast = OldMachineTerm::bool_word_as(format, word.old_form());
             assert_eq!(recast.bool_cast_operand().unwrap().root(), Some(&call));
             assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
             assert_eq!(import.machine(format, &recast), machine);
         }
         let replacement = OldMachineTerm::constant(7);
-        let mapped =
-            crate::kernel::reasoning::substitute_bitvector_variable(word, variable, &replacement);
+        let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
+            word.old_form(),
+            variable,
+            &replacement,
+        );
         let root = mapped.bool_cast_operand().unwrap().root().unwrap();
         let expected = KernelTerm::checked_call(
             KernelType::Bool,

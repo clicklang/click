@@ -38,8 +38,8 @@ fn proof_binder_names_require_the_selected_declaration() {
         None
     );
 
-    let raw = ProgramValue::Bool(OldMachineTerm::var(boolean));
-    let cast = ProgramValue::Bool(OldMachineTerm::BoolCast {
+    let raw = ProgramValue::from_written_bool(OldMachineTerm::var(boolean));
+    let cast = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
         to: MachineIntegerType::UInt8,
         value: StoredConditionTerm::variable(boolean),
     });
@@ -63,9 +63,9 @@ fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
         .written_cell()
         .expect("a written read");
     let mut import = KernelTermImport::default();
-    let read = import.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
-        written.clone(),
-    )));
+    let read = import.argument(&PureFunctionArgument::Value(
+        ProgramValue::from_written_bool(written.clone()),
+    ));
     let matched = import.boolean_word_match(&OldMachineTerm::AlgebraicMatch {
         scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
         arms: vec![AlgebraicBitvectorMatchArm {

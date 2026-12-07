@@ -2996,7 +2996,7 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term, variable),
+        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term.old_form(), variable),
         ProgramValue::Float32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
         ProgramValue::Float64(term) => integer_carrier_in_bitvector(term.old_form(), variable),
     }
@@ -8686,7 +8686,7 @@ fn evaluate_spec_pure_function_application_paths_in(
                 // Keep the native byte result while retaining the Boolean call and its written arguments.
                 let application =
                     SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
-                ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
                     StoredConditionTerm::from_written_call(&application),
                 ))
@@ -9283,7 +9283,7 @@ pub(in crate::kernel) fn program_value_bitvector_input(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
-        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Bool(word) => Some(word.operand_view()),
         ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
         ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
@@ -11194,7 +11194,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, &yes, &no)
+            native_boolean_conditional(proposition, yes.old_form(), no.old_form())
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
@@ -11377,7 +11377,10 @@ fn bool_word_truth_proposition(word: &ProgramValue, value: bool) -> Option<Propo
     // A word that is not a cast (a havocked carrier) holds C's test
     // `w != 0` at `uint8`: the claim is that test, the very condition the
     // program's own test of the local decides, so the two are one fact.
-    Some(StoredConditionTerm::bool_word_truth_claim(term, value))
+    Some(StoredConditionTerm::bool_word_truth_claim(
+        term.old_form(),
+        value,
+    ))
 }
 
 /// A comparison with a `bool` operand (Stage 5). `Bool` has equality and
@@ -11412,7 +11415,10 @@ fn bool_comparison_proposition(
         unreachable!("both operands are `bool`");
     };
     let literal = OldMachineTerm::bool_constant_value;
-    match (literal(left_term), literal(right_term)) {
+    match (
+        literal(left_term.old_form()),
+        literal(right_term.old_form()),
+    ) {
         // Two literals keep their comparison; checking decides it
         // (`closed_condition_value`).
         (Some(left), Some(right)) => {
@@ -11441,10 +11447,13 @@ fn bool_comparison_proposition(
     // inside its test for that reduction.
     let mut import = KernelTermImport::for_exact_field_inputs();
     let words = [left_term, right_term];
-    let operands = if words.iter().all(|word| word.bool_cast_operand().is_some()) {
-        words.map(|word| import.truth_of_bool_word(word))
+    let operands = if words
+        .iter()
+        .all(|word| word.old_form().bool_cast_operand().is_some())
+    {
+        words.map(|word| import.truth_of_bool_word(word.old_form()))
     } else {
-        words.map(|word| StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+        words.map(|word| StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
     };
     let condition = KernelTerm::boolean_equal(operands);
     Some(Ok(Proposition::condition_is(
@@ -11888,7 +11897,7 @@ fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
             .map(OldMachineTerm::uint64_from_32),
         ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
             MachineIntegerType::UInt64,
-            word,
+            word.old_form(),
         )),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::Int16(_)

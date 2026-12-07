@@ -37,7 +37,8 @@ fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
                         ),
                         PureFunctionArgument::Value(value) => {
                             if value.written_integer_operand().is_some()
-                                && let Some(term) = crate::kernel::spec::program_value_bitvector_term(value)
+                                && let Some(term) =
+                                    crate::kernel::spec::program_value_bitvector_term(value)
                             {
                                 PureFunctionArgument::Value(
                                     MachineIntegerType::from_program_type(value.program_type())
@@ -171,8 +172,12 @@ fn common_call_arithmetic_preserves_native_values_and_domains() {
             let r = call(b, "right_call");
             // The parity oracle needs fully materialized native inputs;
             // production handoffs intentionally retain argument handles.
-            let native_l = a.value_from_term(KernelTermExport::machine(&l).unwrap()).expect("written test value");
-            let native_r = b.value_from_term(KernelTermExport::machine(&r).unwrap()).expect("written test value");
+            let native_l = a
+                .value_from_term(KernelTermExport::machine(&l).unwrap())
+                .expect("written test value");
+            let native_r = b
+                .value_from_term(KernelTermExport::machine(&r).unwrap())
+                .expect("written test value");
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -768,7 +773,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
         Some(&call)
     );
     let right = KernelTerm::checked_call(KernelType::Bool, "other_guard".into(), vec![]);
-    let other = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+    let other = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
         MachineIntegerType::UInt8,
         StoredConditionTerm::from_root(right.clone()).unwrap(),
     ));
@@ -790,7 +795,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
     let wide = crate::kernel::int32(OldMachineTerm::bool_word_as(
         MachineIntegerType::Int32,
         match &value {
-            ProgramValue::Bool(word) => word,
+            ProgramValue::Bool(word) => word.old_form(),
             _ => unreachable!(),
         },
     ));
@@ -811,7 +816,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
 fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     let _session = VerificationSession::enter();
     let condition = crate::kernel::StoredConditionTerm::variable(Variable(999440));
-    let native = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+    let native = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
         MachineIntegerType::UInt8,
         condition.clone(),
     ));
@@ -855,11 +860,12 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
     }
     for right in [
         right,
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::var(Variable(999443)))),
-        SpecValue::Native(ProgramValue::Bool(OldMachineTerm::bool_literal_word(
-            MachineIntegerType::UInt8,
-            true,
+        SpecValue::Native(ProgramValue::from_written_bool(OldMachineTerm::var(
+            Variable(999443),
         ))),
+        SpecValue::Native(ProgramValue::from_written_bool(
+            OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
+        )),
         SpecValue::Shared(KernelTerm::boolean_literal(false)),
         SpecValue::Native(crate::kernel::int32(OldMachineTerm::constant(1))),
     ] {

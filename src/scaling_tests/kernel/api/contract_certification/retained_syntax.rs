@@ -164,10 +164,9 @@ fn logical_argument_refusals_do_not_convert_growing_boolean_or_algebraic_trees()
         }
         let boolean = condition.kernel_operand();
         let root = crate::kernel::KernelTermImport::default().algebraic(&algebraic);
-        let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-            MachineIntegerType::UInt8,
-            condition,
-        )));
+        let native = A::Value(ProgramValue::from_written_bool(
+            OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
+        ));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(!Comparison::default().call_argument(
                 CallArgument::Shared(&boolean),

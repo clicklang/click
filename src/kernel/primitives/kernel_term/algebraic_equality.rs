@@ -272,7 +272,7 @@ mod tests {
             let field = StoredConditionTerm::from_written_call(&application);
             model.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::Bool(
+                fields: vec![AlgebraicValue::Program(ProgramValue::from_written_bool(
                     OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field),
                 ))],
             };
@@ -291,16 +291,13 @@ mod tests {
                 let AlgebraicTermNode::Constructor { fields, .. } = &left.node else {
                     panic!("expected constructor")
                 };
-                let [
-                    AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::BoolCast {
-                        value,
-                        ..
-                    })),
-                ] = fields.as_slice()
-                else {
+                let [AlgebraicValue::Program(ProgramValue::Bool(word))] = fields.as_slice() else {
                     panic!("expected Boolean field")
                 };
-                let call = value.producer_view().written_call().expect("Boolean call");
+                let (_, condition) = word.cast_operand().expect("written Boolean cast");
+                let call = crate::kernel::BooleanOperandView::Shared(condition)
+                    .written_call()
+                    .expect("Boolean call");
                 assert!(matches!(
                     (shared, call.arguments()),
                     (true, [PureFunctionArgument::SharedMachine(_)])

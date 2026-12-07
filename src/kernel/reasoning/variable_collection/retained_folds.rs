@@ -709,11 +709,11 @@ mod tests {
             SymbolicMemory::new()
                 .store(
                     address.clone(),
-                    ProgramValue::Bool(OldMachineTerm::var(stored)),
+                    ProgramValue::from_written_bool(OldMachineTerm::var(stored)),
                 )
                 .store(
                     Address::symbolic(base),
-                    ProgramValue::Bool(OldMachineTerm::var(unrelated)),
+                    ProgramValue::from_written_bool(OldMachineTerm::var(unrelated)),
                 ),
         );
         let point = ProgramPoint::at(&memory);
@@ -1861,9 +1861,9 @@ mod float_call_tests {
                         ))],
                     },
                 )),
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(
-                    1008208,
-                )))),
+                PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
+                    Variable(1008208),
+                ))),
             ],
         };
         let root = crate::kernel::KernelTermImport::default()
@@ -1942,15 +1942,17 @@ mod mixed_argument_tests {
                 pointer,
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
-                    "bool_variables".into(),
-                    vec![PureFunctionArgument::Integer(
-                        IntegerTerm::Variable(Variable(1008513)).into(),
-                    )],
-                )),
-            ))),
+            PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    StoredConditionTerm::from_written_call(&SharedPureApplication::intern(
+                        "bool_variables".into(),
+                        vec![PureFunctionArgument::Integer(
+                            IntegerTerm::Variable(Variable(1008513)).into(),
+                        )],
+                    )),
+                ),
+            )),
         ];
         for connection in [false, true] {
             struct Restore(bool);

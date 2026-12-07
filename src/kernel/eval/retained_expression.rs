@@ -2918,7 +2918,11 @@ mod tests {
                 .into_iter()
                 .map(ExecutionValuePath::into_native)
                 .collect::<Vec<_>>(),
-            apply_program_bitwise_not(ProgramValue::Bool(written), ExecutionFacts::new(), vec![]),
+            apply_program_bitwise_not(
+                ProgramValue::from_written_bool(written),
+                ExecutionFacts::new(),
+                vec![]
+            ),
         );
     }
 
@@ -2940,7 +2944,7 @@ mod tests {
                         OldMachineTerm::var(Variable(991_110)),
                     ));
                 let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
-                let mut native = [ProgramValue::Bool(written), unsigned];
+                let mut native = [ProgramValue::from_written_bool(written), unsigned];
                 if reversed {
                     retained.reverse();
                     native.reverse();
@@ -4734,7 +4738,7 @@ mod tests {
             relation,
             [&value, &value],
         );
-        let word = ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+        let word = ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::UInt8,
             written,
         ));

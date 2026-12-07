@@ -4492,7 +4492,9 @@ fn scalar_model_field_lookup_keeps_the_selected_integer_declaration() {
                 .symbolic_value(selected)
                 .complete_word(Address::symbolic(selected)),
         ),
-        boxed(ProgramValue::Bool(OldMachineTerm::var(selected))),
+        boxed(ProgramValue::from_written_bool(OldMachineTerm::var(
+            selected,
+        ))),
     ]);
 
     assert_eq!(fields.retained_program_slot(0).unwrap().root(), Some(&root));
@@ -5159,10 +5161,11 @@ fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition(
     };
     let _session = VerificationSession::enter();
     let inner = KernelTerm::checked_call(KernelType::Bool, "ready".into(), vec![]);
-    let word = PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-        to: MachineIntegerType::UInt32,
-        value: StoredConditionTerm::from_root(inner.clone()).unwrap(),
-    }));
+    let word =
+        PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt32,
+            value: StoredConditionTerm::from_root(inner.clone()).unwrap(),
+        }));
     let outer = KernelTerm::checked_call(
         KernelType::Bool,
         "accepts".into(),
@@ -7417,7 +7420,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
     let ProgramValue::Bool(word) = value else {
         panic!("the typed source read is a Boolean");
     };
-    let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(&word);
+    let condition = crate::kernel::StoredConditionTerm::truth_of_bool_word(word.old_form());
     let root = condition.kernel_operand();
     let captured = crate::kernel::StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(
         root.clone(),
@@ -9063,7 +9066,7 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         crate::kernel::uint8(word.clone()),
         MachineIntegerType::Int16.symbolic_value(variable),
         MachineIntegerType::UInt16.symbolic_value(variable),
-        ProgramValue::Bool(word),
+        ProgramValue::from_written_bool(word),
         int32(7),
         ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
             OldMachineTerm::uint32_constant(7),
@@ -12054,7 +12057,7 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     for (index, (root, written)) in [
         (&logical, &guard),
         (&raw, &raw_word),
-        (&literal, &one),
+        (&literal, one.old_form()),
         (&raw_match, &matched),
     ]
     .into_iter()
@@ -12070,7 +12073,7 @@ fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
     }
     assert!(
         points
-            .call_result_naming_integer(MachineOperandView::Old(&zero))
+            .call_result_naming_integer(MachineOperandView::Old(zero.old_form()))
             .is_none()
     );
 }
@@ -13240,7 +13243,7 @@ fn an_integer_comparison_in_a_boolean_call_argument_round_trips() {
     let word = OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, field.clone());
     let facts = std::collections::HashMap::new();
     let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(&facts);
-    let argument = ProgramValue::Bool(rewrite.bits(&word));
+    let argument = ProgramValue::from_written_bool(rewrite.bits(&word));
     let application = crate::kernel::SharedPureApplication::intern(
         "accepts".into(),
         vec![crate::kernel::PureFunctionArgument::Value(argument)],

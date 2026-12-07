@@ -1534,7 +1534,7 @@ impl TermClasses {
                     };
                     if let Some((ty, term, width)) = scalar {
                         pending.push(Work::Wrap(ArgumentTag::Value(ty)));
-                        pending.push(Work::Machine(term, width));
+                        pending.push(Work::Machine(term.old_form(), width));
                         continue;
                     }
                     if let ProgramValue::Pointer(pointer) = value {

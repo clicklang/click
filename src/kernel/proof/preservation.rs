@@ -472,8 +472,8 @@ fn observation_equality(
         (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
             let mut import = KernelTermImport::for_exact_field_inputs();
             let root = KernelTerm::boolean_equal([
-                import.truth_of_bool_word(a),
-                import.truth_of_bool_word(b),
+                import.truth_of_bool_word(a.old_form()),
+                import.truth_of_bool_word(b.old_form()),
             ]);
             StoredConditionTerm::from_root(root).expect("Boolean equality")
         }
@@ -1172,12 +1172,12 @@ mod tests {
             typed_reads::record_at(
                 &footprint.before_point,
                 &address,
-                &ProgramValue::Bool(before.clone()),
+                &ProgramValue::from_written_bool(before.clone()),
             );
             typed_reads::record_at(
                 &footprint.after_point,
                 &address,
-                &ProgramValue::Bool(word.clone()),
+                &ProgramValue::from_written_bool(word.clone()),
             );
             let kind = ReadType::Boolean;
             let Some(Proposition::ConditionIs(condition, true)) =

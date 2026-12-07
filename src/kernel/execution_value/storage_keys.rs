@@ -18,6 +18,10 @@ enum BooleanKeyKind {
 }
 
 impl BooleanStorageKey {
+    pub(in crate::kernel) fn written(root: &KernelTerm) -> Self {
+        root.scalar_storage_key().into_boolean()
+    }
+
     pub(super) fn native(word: &OldMachineTerm) -> Self {
         Self(match word {
             OldMachineTerm::BoolCast { to, value } => {
@@ -39,7 +43,7 @@ impl BooleanStorageKey {
                     else {
                         unreachable!("raw Boolean argument");
                     };
-                    Self::native(word)
+                    word.written_key()
                 }
                 _ => unreachable!("raw Boolean carrier"),
             };
@@ -293,7 +297,7 @@ impl ProgramStorageKey {
             ProgramValue::Float64(word) => {
                 Self::Scalar(value.program_type(), word.root().scalar_storage_key())
             }
-            ProgramValue::Bool(word) => Self::Boolean(BooleanStorageKey::native(word)),
+            ProgramValue::Bool(word) => Self::Boolean(word.written_key()),
             ProgramValue::Pointer(pointer) => Self::Pointer(PointerStorageKey::native(pointer)),
             ProgramValue::Parameter(value) => Self::Algebraic(AlgebraicStorageKey::native(value)),
             ProgramValue::Void => Self::Void,

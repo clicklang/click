@@ -2830,12 +2830,7 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
-        ProgramValue::Bool(term) => {
-            let OldMachineTerm::RetainedLiteral(_) = term else {
-                return None;
-            };
-            term.written_literal_bits()?
-        }
+        ProgramValue::Bool(term) => term.written_literal_bits()?,
         ProgramValue::Float32(term) => {
             let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
                 return None;

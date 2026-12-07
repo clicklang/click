@@ -380,7 +380,7 @@ impl ExecutionValue {
     pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
         match self {
             Self::Native(value) => match value.numeric_value() {
-                ProgramValue::Bool(word) => word == term,
+                ProgramValue::Bool(word) => word.matches_written(term),
                 value => match value.written_integer_operand() {
                     Some((_, MachineOperandView::Old(word))) => word == term,
                     Some((_, MachineOperandView::Shared(root))) => {
@@ -526,9 +526,7 @@ impl ExecutionValue {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => Some(root.clone()),
             Self::Shared(root) => root.boolean_match_truth(),
-            Self::Native(ProgramValue::Bool(word)) => {
-                Some(KernelTermImport::default().truth_of_bool_word(word))
-            }
+            Self::Native(ProgramValue::Bool(word)) => Some(word.truth()),
             _ => None,
         }
     }
@@ -1703,15 +1701,17 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!(
-                    word.bool_cast_operand()
-                        .and_then(crate::kernel::StoredConditionTerm::root),
+                    word.cast_operand().map(|(_, condition)| condition),
                     Some(&root)
                 );
             }
             assert_eq!(hash(&cell), hash(&StoredMemoryValue::from(native.clone())));
             for other in [
                 ProgramValue::Void,
-                ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+                ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+                    MachineIntegerType::UInt8,
+                    2,
+                )),
                 native.clone(),
             ] {
                 assert_eq!(
@@ -1734,7 +1734,10 @@ mod tests {
             );
             assert_eq!(memory.known_value(&address), Some(native));
         }
-        let raw = ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2));
+        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        ));
         let cell = StoredMemoryValue::from(raw.clone());
         assert_eq!(cell.native(), &raw);
         assert!(cell.value().shared().is_none());

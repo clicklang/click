@@ -364,7 +364,7 @@ fn rust_bool_values_do_not_split_paths() {
         let Some(ProgramValue::Bool(word)) = local_native_output_324.as_deref() else {
             panic!("{size}: `c_0` is a `Bool`");
         };
-        assert!(word.bool_cast_operand().is_some(), "{size}: {word:?}");
+        assert!(word.cast_operand().is_some(), "{size}: {word:?}");
         if let Some((previous_size, previous_work)) = previous {
             assert!(
                 work <= previous_work * 2 * size / previous_size + 64,

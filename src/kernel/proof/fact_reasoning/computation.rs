@@ -1107,10 +1107,11 @@ fn constructor_payload_variable(field: &AlgebraicValue) -> Option<Variable> {
             node: AlgebraicTermNode::Variable(variable),
             ..
         }) => Some(*variable),
-        AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value,
-        })) => value.operand_view().variable().copied(),
+        AlgebraicValue::Program(ProgramValue::Bool(word))
+            if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand() =>
+        {
+            BooleanOperandView::Shared(condition).variable().copied()
+        }
         AlgebraicValue::Program(value) => written_constructor_machine_payload(value)?
             .1
             .variable()
@@ -2100,7 +2101,7 @@ mod tests {
             ),
             None
         );
-        let boolean = ProgramValue::Bool(OldMachineTerm::BoolCast {
+        let boolean = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
             value: StoredConditionTerm::variable(variable),
         });

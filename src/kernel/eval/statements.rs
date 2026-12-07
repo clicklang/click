@@ -2570,7 +2570,11 @@ fn allocation_size_value(
 ) -> Option<RequestedAllocationSize> {
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(term, true, false)),
+        ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(
+            term.old_form().clone(),
+            true,
+            false,
+        )),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)

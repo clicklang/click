@@ -2222,7 +2222,8 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        Some(MachineOperandView::Old(term))
+        // RecordedInteger uses native syntax to index compound Boolean words.
+        Some(MachineOperandView::Old(term.old_form()))
     } else {
         numeric
             .written_integer_operand()
@@ -2693,6 +2694,9 @@ impl LocalEnvironment {
         term: &'t OldMachineTerm,
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(Some(held_term_fingerprint(term)), move |held| {
+            if let Some(ProgramValue::Bool(word)) = held.native_payload() {
+                return word.matches_written(term);
+            }
             if let Some(root) = held.shared() {
                 if root.ty() == &KernelType::Program(ProgramType::Int64)
                     && matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(..)))

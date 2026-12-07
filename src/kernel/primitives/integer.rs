@@ -296,11 +296,9 @@ impl PureApplicationArgumentKey {
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
-        if let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value,
-        })) = argument
-            && let Some(identity) = value.operand_view().call_identity()
+        if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument
+            && let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
+            && let Some(identity) = BooleanOperandView::Shared(condition).call_identity()
         {
             return Self::BooleanCall(identity);
         }

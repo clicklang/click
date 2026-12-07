@@ -76,7 +76,7 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         state = state.with_local("z_bool", value.clone());
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_bitvector(
-                term,
+                term.old_form(),
                 ParameterBinding::default(),
                 &state,
                 &BTreeMap::new(),

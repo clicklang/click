@@ -1437,7 +1437,7 @@ impl StoredMachineTerm {
                 .expect("written retained machine descriptor");
         }
         match self.0.old_form() {
-            ProgramValue::Bool(v) => v,
+            ProgramValue::Bool(v) => v.old_form(),
             _ => unreachable!("machine descriptor operand"),
         }
     }
@@ -3577,7 +3577,7 @@ mod protocol_value_tests {
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(7),
             )),
-            ProgramValue::Bool(OldMachineTerm::constant(2)),
+            ProgramValue::from_written_bool(OldMachineTerm::constant(2)),
             crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
             crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ];

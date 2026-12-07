@@ -218,7 +218,7 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
         ProgramValue::bool_constant(false),
         ProgramValue::bool_constant(true),
         // A symbolic `Bool` carrier is kept in range by rule C1.
-        ProgramValue::Bool(OldMachineTerm::var(Variable(15))),
+        ProgramValue::from_written_bool(OldMachineTerm::var(Variable(15))),
     ] {
         assert_eq!(
             narrow_constant_out_of_range(&in_range),
@@ -227,14 +227,14 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
         );
         assert_eq!(value_mismatch(&in_range), None, "{in_range:?}");
     }
-    let out_of_range = ProgramValue::Bool(byte(2));
+    let out_of_range = ProgramValue::from_written_bool(byte(2));
     assert!(narrow_constant_out_of_range(&out_of_range).is_some());
     assert!(value_mismatch(&out_of_range).is_some());
     // A narrow value's constant is native: a 32-bit word in an 8- or 16-bit
     // value, a `Bool` among them, is a width mismatch, whatever its bits.
     let c = OldMachineTerm::constant;
     for word in [
-        ProgramValue::Bool(c(1)),
+        ProgramValue::from_written_bool(c(1)),
         ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(c(127))),
         ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(c(255))),
         ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(c(

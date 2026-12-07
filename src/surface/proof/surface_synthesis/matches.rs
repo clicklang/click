@@ -272,7 +272,7 @@ mod tests {
             crate::kernel::int32(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             crate::kernel::float32(word.clone()),
-            ProgramValue::Bool(word.clone()),
+            ProgramValue::from_written_bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
             crate::kernel::int32(OldMachineTerm::constant(0)),
         ];
@@ -281,25 +281,29 @@ mod tests {
                 OldMachineTerm::constant(0),
                 OldMachineTerm::uint32_constant(0),
             ] {
-                values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::written_machine_comparison(
-                        format,
-                        CompareRelation::Equal,
-                        [
-                            crate::kernel::MachineOperandView::Old(&word),
-                            crate::kernel::MachineOperandView::Old(&zero),
-                        ],
-                    )
-                    .negated(),
-                )));
+                values.push(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::UInt8,
+                        crate::kernel::StoredConditionTerm::written_machine_comparison(
+                            format,
+                            CompareRelation::Equal,
+                            [
+                                crate::kernel::MachineOperandView::Old(&word),
+                                crate::kernel::MachineOperandView::Old(&zero),
+                            ],
+                        )
+                        .negated(),
+                    ),
+                ));
             }
         }
         for width in [MachineIntegerType::UInt8, MachineIntegerType::UInt32] {
-            values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                width,
-                crate::kernel::StoredConditionTerm::variable(variable),
-            )));
+            values.push(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
+                    width,
+                    crate::kernel::StoredConditionTerm::variable(variable),
+                ),
+            ));
         }
         for value in values {
             let native = crate::kernel::AlgebraicValue::Program(value.clone());
@@ -334,10 +338,12 @@ mod tests {
         for (ty, value) in [
             (
                 AlgebraicValueType::Program(ProgramType::Bool),
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::variable(variable),
-                ))),
+                PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::UInt8,
+                        crate::kernel::StoredConditionTerm::variable(variable),
+                    ),
+                )),
             ),
             (
                 AlgebraicValueType::Algebraic {

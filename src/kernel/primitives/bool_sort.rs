@@ -196,7 +196,7 @@ impl super::StoredConditionTerm {
             return Some(guard);
         }
         let is_zero = match value {
-            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
+            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word.old_form())),
             // An 8- or 16-bit integer is tested at its own format.
             narrow @ (ProgramValue::Int8(_)
             | ProgramValue::Int16(_)
@@ -246,27 +246,24 @@ impl super::StoredConditionTerm {
 }
 
 impl crate::kernel::ProgramValue {
+    pub(crate) fn from_written_bool(word: super::OldMachineTerm) -> Self {
+        Self::Bool(super::RetainedBool::from_written_word(word))
+    }
+
     /// A Boolean program binder is the byte-sized cast of its logical variable.
     pub(crate) fn bool_variable(variable: super::Variable) -> Self {
-        Self::Bool(super::OldMachineTerm::BoolCast {
-            to: super::MachineIntegerType::UInt8,
-            value: super::StoredConditionTerm::variable(variable),
-        })
+        Self::Bool(super::RetainedBool::from_truth(
+            &super::StoredConditionTerm::variable(variable),
+        ))
     }
 
     pub(crate) fn of_stored_bool(value: super::StoredConditionTerm) -> Self {
-        Self::Bool(super::OldMachineTerm::bool_cast_stored(
-            super::MachineIntegerType::UInt8,
-            value,
-        ))
+        Self::Bool(super::RetainedBool::from_truth(&value))
     }
 
     /// The C `bool` constant `value`: the `uint8` constant 1 or 0 (rule C1).
     pub(crate) fn bool_constant(value: bool) -> Self {
-        Self::Bool(super::OldMachineTerm::bool_literal_word(
-            super::MachineIntegerType::UInt8,
-            value,
-        ))
+        Self::Bool(super::RetainedBool::literal(value))
     }
 
     /// The scalar value of type `program_type` whose word is `term`; `None` for a
@@ -277,7 +274,7 @@ impl crate::kernel::ProgramValue {
     ) -> Option<Self> {
         use crate::kernel::ProgramType;
         Some(match program_type {
-            ProgramType::Bool => Self::Bool(term),
+            ProgramType::Bool => Self::from_written_bool(term),
             ProgramType::Int8 => crate::kernel::int8(term),
             ProgramType::Int16 => crate::kernel::int16(term),
             ProgramType::Int32 => crate::kernel::int32(term),

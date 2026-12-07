@@ -123,7 +123,7 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
             );
         }
         let expression = SpecExpression::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Bool(OldMachineTerm::BoolCast {
+            ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: condition,
             }),

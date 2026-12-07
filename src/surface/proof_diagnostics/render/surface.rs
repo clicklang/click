@@ -3172,9 +3172,7 @@ impl Printer<'_> {
         }
         if !self.source_mode() {
             return match value {
-                ProgramValue::Bool(value) => {
-                    self.bool_cvalue(MachineOperandView::Old(value), depth)
-                }
+                ProgramValue::Bool(value) => self.bool_cvalue(value.operand_view(), depth),
                 ProgramValue::Pointer(pointer) => {
                     let naming = self.labels.naming.clone()?;
                     self.exact_pointer_value(pointer, &naming).map(atom)
@@ -3186,7 +3184,7 @@ impl Printer<'_> {
             ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             ProgramValue::Parameter(term) => self.algebraic(term, depth),
             ProgramValue::Void => Some(atom("void")),
-            ProgramValue::Bool(value) => self.bool_cvalue(MachineOperandView::Old(value), depth),
+            ProgramValue::Bool(value) => self.bool_cvalue(value.operand_view(), depth),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
                 if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>

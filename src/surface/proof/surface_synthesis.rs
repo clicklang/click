@@ -1862,7 +1862,7 @@ pub(in crate::surface) fn synthesize_surface_value(
         )));
     }
     let operand = match value {
-        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Bool(word) => Some(word.operand_view()),
         ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
         ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
@@ -5564,13 +5564,11 @@ fn raise_constructor_field(
     {
         return raise_kernel_term(term, parameter_binding, state, bound_variables);
     }
-    let ProgramValue::Bool(OldMachineTerm::RetainedVariable(variable)) =
-        term.old_boolean_value()?
-    else {
+    let ProgramValue::Bool(word) = term.old_boolean_value()? else {
         return None;
     };
     synthesize_surface_bitvector(
-        &OldMachineTerm::var(*variable.variable()),
+        &OldMachineTerm::var(*word.written_variable()?),
         parameter_binding,
         state,
         bound_variables,
@@ -10363,7 +10361,7 @@ fn synthesize_legacy_call_argument(
             }
         }
         crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-            synthesize_bool_word(word, parameter_binding, state, bound_variables)?
+            synthesize_bool_word(word.old_form(), parameter_binding, state, bound_variables)?
         }
         crate::kernel::PureFunctionArgument::Value(
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)),

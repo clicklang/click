@@ -5231,7 +5231,7 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             return (pointer == cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
-        ProgramValue::Bool(bits) => bits,
+        ProgramValue::Bool(bits) => bits.old_form(),
         ProgramValue::Float32(bits) => bits.old_form(),
         ProgramValue::Float64(bits) => bits.old_form(),
         // A pointer cell is a materialization when it holds the pointer a

@@ -8,6 +8,7 @@ use crate::kernel::execution_value::{WrittenOperandLeaf, storage_keys::ScalarSto
 mod boolean;
 pub(crate) use boolean::BooleanOperandView;
 pub use boolean::KernelPointerEquality;
+pub use boolean::RetainedBool;
 pub use pointer_observations::KernelObservedPointer;
 // Scoped payloads shared by evaluation, checking, and Surface synthesis.
 mod folds;
@@ -390,7 +391,7 @@ impl KernelImportedScalar {
             return None;
         };
         let word = match value {
-            ProgramValue::Bool(word) => word,
+            ProgramValue::Bool(word) => word.old_form(),
             _ => value.legacy_numeric_scalar_word()?,
         };
         Some((value.program_type(), word))
@@ -2343,7 +2344,7 @@ impl KernelTerm {
             Some(format.value(term))
         } else {
             debug_assert_eq!(input.carrier, ProgramType::Bool);
-            Some(ProgramValue::Bool(term))
+            Some(ProgramValue::from_written_bool(term))
         }
     }
 
@@ -2464,7 +2465,7 @@ impl KernelTermImport {
             return root;
         }
         if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument {
-            return KernelTerm::imported_scalar(ProgramType::Bool, word);
+            return KernelTerm::imported_scalar(ProgramType::Bool, word.old_form());
         }
         let descriptor = match argument {
             PureFunctionArgument::Value(ProgramValue::Void | ProgramValue::PointerInteger(_))
@@ -2502,25 +2503,24 @@ impl KernelTermImport {
                 ),
                 ProgramValue::Float32(bits) => bits.root().clone(),
                 ProgramValue::Float64(bits) => bits.root().clone(),
-                ProgramValue::Bool(word) => match word {
-                    OldMachineTerm::AlgebraicMatch { .. } => self.boolean_word_match(word),
-                    word if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) =
-                        word.written_literal_bits() =>
-                    {
-                        KernelTerm::boolean_literal(bits != 0)
-                    }
-                    OldMachineTerm::RetainedVariable(variable) => {
-                        let variable = variable.variable();
+                ProgramValue::Bool(word) => {
+                    if let Some(bit) = word.bool_constant_value() {
+                        KernelTerm::boolean_literal(bit)
+                    } else if let Some(variable) = word.written_variable() {
                         KernelTerm::variable(KernelType::Program(ProgramType::Bool), *variable)
+                    } else if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
+                        && BooleanOperandView::Shared(condition).constant().is_none()
+                    {
+                        condition.clone()
+                    } else if let MachineOperandView::Shared(root) = word.operand_view()
+                        && matches!(root.node(), KernelTermNode::Match(_))
+                    {
+                        root.clone()
+                    } else {
+                        // Raw C words preserve their own width and syntax.
+                        return None;
                     }
-                    OldMachineTerm::BoolCast {
-                        to: MachineIntegerType::UInt8,
-                        value,
-                    } if value.operand_view().constant().is_none() => self.stored_condition(value),
-                    // Other C-word carriers retain their original width and
-                    // bits. Importing an argument must not normalize its truth.
-                    _ => return None,
-                },
+                }
                 ProgramValue::Parameter(value) => {
                     KernelTerm::program_parameter(self.algebraic(value))
                 }
@@ -3462,12 +3462,8 @@ impl KernelTermExport {
                 .map(PureFunctionArgument::Value)
                 .ok_or("unsupported imported scalar argument");
         }
-        if term.ty() == &KernelType::Program(ProgramType::Bool)
-            && let KernelTermNode::Match(matched) = term.node()
-        {
-            return Ok(PureFunctionArgument::Value(ProgramValue::Bool(
-                matched.export_machine(self)?,
-            )));
+        if let Some(word) = RetainedBool::from_match(term) {
+            return Ok(PureFunctionArgument::Value(ProgramValue::Bool(word)));
         }
         if FloatOperandView::from_shared(term).is_some() {
             return Self::float(term).map(PureFunctionArgument::Value);
