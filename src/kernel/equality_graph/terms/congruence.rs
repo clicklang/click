@@ -659,6 +659,7 @@ impl TermClasses {
             Machine(&'a T, W),
             RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
             CommonMachine(&'a crate::kernel::KernelTerm, W),
+            RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             OpaqueCount(&'a T),
             Argument(&'a A),
             Value(&'a ProgramValue),
@@ -1047,23 +1048,31 @@ impl TermClasses {
                     continue;
                 }
                 Work::CommonMachine(root, width) => {
-                    // Keep mixed calls and their typed arguments on this worklist.
-                    // Reentering shared registration here would recurse for every
-                    // nested boxed argument.
-                    if let Some(WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot() {
-                        let (name, slots) = call.parts();
-                        pending.push(Work::Application(
-                            CallInput::WrittenMachine(name, slots),
-                            CallHead::Machine(width),
-                        ));
-                    } else if let Some(application) = root.captured_machine_application() {
-                        pending.push(Work::Application(
-                            CallInput::Captured(application),
-                            CallHead::Machine(width),
-                        ));
+                    if let Some((_, class)) = self.shared_machine_classes.get(&(root.id(), width)) {
+                        values.push(*class);
+                        continue;
+                    }
+                    // Retain the shared class memo while keeping mixed calls
+                    // and their typed arguments on the same worklist.
+                    let call = match root.node().written_word_slot() {
+                        Some(WrittenWordSlot::MixedCall(call)) => {
+                            let (name, slots) = call.parts();
+                            Some(CallInput::WrittenMachine(name, slots))
+                        }
+                        _ => root.captured_machine_application().map(CallInput::Captured),
+                    };
+                    if let Some(call) = call {
+                        pending.push(Work::RememberCommonMachine(root, width));
+                        pending.push(Work::Application(call, CallHead::Machine(width)));
                     } else {
                         values.push(self.intern_shared_machine(root, width));
                     }
+                    continue;
+                }
+                Work::RememberCommonMachine(root, width) => {
+                    let class = *values.last().expect("registered machine call");
+                    self.shared_machine_classes
+                        .insert((root.id(), width), (root.clone(), class));
                     continue;
                 }
                 Work::RetainedMachine(term, width) => {

@@ -2258,7 +2258,10 @@ impl KernelTerm {
         let carrier = match application.argument_slot(index).expect("written call slot") {
             ApplicationArgumentView::Scalar(producer)
                 if producer.is_pointer_integer()
-                    || producer.program_type() == ProgramType::UInt64 =>
+                    || matches!(
+                        producer.program_type(),
+                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+                    ) =>
             {
                 let ty = KernelType::Program(producer.program_type());
                 return Self::intern(ty, KernelTermNode::CallArgument(slot));
@@ -2479,6 +2482,8 @@ impl KernelTermImport {
             PureFunctionArgument::Value(ProgramValue::UInt8(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int16(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt16(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::Int32(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::UInt32(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
