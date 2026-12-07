@@ -11320,7 +11320,41 @@ pub(super) fn proposition_as_stored_single_condition(
 /// context, so a specification `if` lowers to the same shape wherever it is
 /// written and wherever it is applied; a condition that holds only under
 /// ambient facts is chosen by a proof step, not by lowering.
+///
+/// A compound condition, `and`, `or` and `not`, is settled part by part:
+/// each part is decided once, as written, as a single condition is, and the
+/// parts combine as their connective does. An `and` is false when one part
+/// is false and true when every part is; an `or` mirrors it. Work is linear
+/// in the condition's size, however deeply it nests.
 pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option<bool> {
+    crate::instrumentation::record_deterministic_work(1);
+    match proposition {
+        Proposition::And(left, right) => connective_value(left, right, false),
+        Proposition::Or(left, right) => connective_value(left, right, true),
+        Proposition::Not(body) => constant_spec_condition_value(body).map(|value| !value),
+        _ => single_spec_condition_value(proposition),
+    }
+}
+
+/// The value of a connective over `left` and `right` whose parts are each
+/// settled once: `deciding` is the value one part settles the whole to
+/// (`false` for `and`, `true` for `or`), and the whole is the other value
+/// when both parts are.
+fn connective_value(left: &Proposition, right: &Proposition, deciding: bool) -> Option<bool> {
+    let left = constant_spec_condition_value(left);
+    if left == Some(deciding) {
+        return left;
+    }
+    let right = constant_spec_condition_value(right);
+    if right == Some(deciding) {
+        return right;
+    }
+    (left == Some(!deciding) && right == Some(!deciding)).then_some(!deciding)
+}
+
+/// [`constant_spec_condition_value`] of one condition that is no `and`,
+/// `or` or `not`.
+fn single_spec_condition_value(proposition: &Proposition) -> Option<bool> {
     // An opaque logical call needs a premise or an explicit unfold. Its
     // truth alone cannot select a branch during context-free lowering.
     if let Proposition::ConditionIs(condition, _) = proposition
