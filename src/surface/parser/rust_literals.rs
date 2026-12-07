@@ -235,16 +235,14 @@ impl IntegerLiteral {
                         0u32.wrapping_sub(magnitude as u32),
                     ))
                 } else if magnitude <= 1 << 63 {
-                    ProgramValue::Int64(OldMachineTerm::int64_constant(
-                        0u64.wrapping_sub(magnitude) as i64,
-                    ))
+                    ProgramValue::int64_literal(0u64.wrapping_sub(magnitude) as i64)
                 } else {
                     return Err("negative integer literal does not fit i64".into());
                 }
             } else if magnitude <= i32::MAX as u64 {
                 ProgramValue::Int32(OldMachineTerm::constant(magnitude as u32))
             } else if magnitude <= i64::MAX as u64 {
-                ProgramValue::Int64(OldMachineTerm::int64_constant(magnitude as i64))
+                ProgramValue::int64_literal(magnitude as i64)
             } else {
                 return Ok(CExpression::UInt64Literal(magnitude));
             }
@@ -288,7 +286,8 @@ impl IntegerLiteral {
             }
             ProgramValue::Int64(literal_word)
                 if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                    literal_word.written_literal_bits() =>
+                    crate::kernel::MachineOperandView::Shared(literal_word.operand_root())
+                        .written_literal_bits() =>
             {
                 CExpression::Int64Literal(constant_i64(value))
             }

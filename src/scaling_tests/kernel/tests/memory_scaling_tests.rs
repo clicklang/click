@@ -695,7 +695,10 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
                 ProgramType::UInt8Pointer,
             ))),
             Box::new(ProgramExpression::value(ProgramValue::Int64(
-                OldMachineTerm::int64_multiply(index.clone(), OldMachineTerm::int64_constant(8)),
+                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_multiply(
+                    index.clone(),
+                    OldMachineTerm::int64_constant(8),
+                )),
             ))),
         );
         let statement = ProgramStatement::TypedStore {
@@ -1594,10 +1597,9 @@ fn a_call_rechecks_cached_members_after_ownership_withdrawal_or_width_change() {
     // Re-admission must classify a formerly unowned cached cell too.
     memory.prepare_parameter_store_partition(&ResourceContext::new(), &assumptions);
     let writes = [external_range(3_000_000, 0, 16)];
-    let changed = memory.clone().store(
-        pointer.clone(),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(9)),
-    );
+    let changed = memory
+        .clone()
+        .store(pointer.clone(), ProgramValue::int64_literal(9));
     for (before, residual, retained) in
         [
             (memory.clone(), full.clone(), true),

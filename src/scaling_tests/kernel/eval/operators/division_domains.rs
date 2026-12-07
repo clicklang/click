@@ -28,15 +28,7 @@ fn division_domain_checks_do_not_scan_unrelated_assumptions() {
                 ));
             }
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
-                apply_nonzero(
-                    MachineIntegerType::Int32,
-                    left,
-                    right,
-                    ExecutionFacts::new(),
-                    vec![],
-                    &facts,
-                    result,
-                )
+                apply_nonzero(left, right, ExecutionFacts::new(), vec![], &facts, result)
             });
             assert_eq!(paths.len(), if established { 1 } else { 2 });
             costs.push(work);

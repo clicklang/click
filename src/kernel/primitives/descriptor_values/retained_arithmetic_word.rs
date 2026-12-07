@@ -26,13 +26,14 @@ enum Key {
 
 impl RetainedArithmeticWord {
     pub(in crate::kernel::primitives) fn from_root(root: KernelTerm) -> Result<Self, KernelTerm> {
-        if root.ty() != &KernelType::Program(ProgramType::UInt64)
-            || !matches!(
-                root.node(),
-                KernelTermNode::MachineBinary { format, .. }
-                | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
-            )
-        {
+        if !matches!(
+            root.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        ) || !matches!(
+            root.node(),
+            KernelTermNode::MachineBinary { format, .. }
+            | KernelTermNode::MachineUnary { format, .. } if format.format().bits() == 64
+        ) {
             return Err(root);
         }
         Self::from_cast_source(root)
@@ -127,6 +128,8 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
             | KernelTermNode::ThreadHandle(_)
             | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::IntegerToMachine { .. } => {}
+            KernelTermNode::BoolCast { operand, .. }
+                if RetainedWord64::<false>::accepts_boolean_guard(operand) => {}
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}

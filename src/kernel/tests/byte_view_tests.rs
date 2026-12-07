@@ -217,7 +217,7 @@ fn byte_loads_read_each_little_endian_byte_of_constant_64_bit_cells() {
     let bits = 0x8877_6655_4433_2211_u64;
     for cell in [
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(bits)),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(bits as i64)),
+        ProgramValue::int64_literal(bits as i64),
     ] {
         let memory = SymbolicMemory::new().store(word(0), cell.clone());
         for offset in 0..8 {
@@ -618,9 +618,7 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
         u64::MAX,
     ] {
         assert_eq!(
-            ProgramType::UInt64.read_cell(&ProgramValue::Int64(OldMachineTerm::int64_constant(
-                word as i64
-            ))),
+            ProgramType::UInt64.read_cell(&ProgramValue::int64_literal(word as i64)),
             Some(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::literal(word)
             ))
@@ -629,9 +627,7 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
             ProgramType::Int64.read_cell(&ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::literal(word)
             )),
-            Some(ProgramValue::Int64(OldMachineTerm::int64_constant(
-                word as i64
-            )))
+            Some(ProgramValue::int64_literal(word as i64))
         );
     }
     let variable = OldMachineTerm::var(Variable(613_002));
@@ -651,12 +647,17 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
     };
     assert_eq!(round_trip, variable);
     let Some(ProgramValue::Int64(round_trip)) = ProgramType::UInt64
-        .read_cell(&ProgramValue::Int64(variable.clone()))
+        .read_cell(&ProgramValue::Int64(
+            crate::kernel::RetainedInt64::from_test_word(variable.clone()),
+        ))
         .and_then(|value| ProgramType::Int64.read_cell(&value))
     else {
         panic!("a 64-bit round trip reads a signed word");
     };
-    assert_eq!(round_trip, variable);
+    assert_eq!(
+        round_trip,
+        crate::kernel::RetainedInt64::from_test_word(variable)
+    );
 }
 
 /// The execution load path applies the rule: a cell stored as `signed char`

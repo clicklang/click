@@ -1122,7 +1122,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         for index in 1..=count {
             memory = memory.store(
                 address.offset_by_bytes(index * 8),
-                ProgramValue::Int64(OldMachineTerm::int64_constant(i64::from(index))),
+                ProgramValue::int64_literal(i64::from(index)),
             );
         }
         memory = memory.store(

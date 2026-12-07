@@ -743,7 +743,7 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
         (
             MachineIntegerType::Int64,
             BigInt::from(i64::MIN),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
+            ProgramValue::int64_literal(i64::MIN),
         ),
         (
             MachineIntegerType::UInt64,
@@ -873,9 +873,11 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
         assert_eq!(paths.len(), 1);
         assert!(paths[0].facts.is_empty());
         let converted = paths[0].value.clone().into_native();
-        let conversion_matches = if let ProgramValue::UInt64(word) = &converted {
+        let conversion_matches = if let Some((_, crate::kernel::MachineOperandView::Shared(root))) =
+            converted.written_integer_operand()
+        {
             matches!(
-                word.operand_root().node(),
+                root.node(),
                 KernelTermNode::IntegerToMachine { destination: carrier, .. } if *carrier == destination
             )
         } else {
@@ -886,7 +888,6 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
                 | ProgramValue::UInt8(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt16(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt32(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                | ProgramValue::Int64(OldMachineTerm::IntegerToMachine { destination: d, .. })
                     if *d == destination
             )
         };

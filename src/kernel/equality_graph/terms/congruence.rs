@@ -1444,6 +1444,11 @@ impl TermClasses {
                 }
                 Work::Value(value) => {
                     let value = value.numeric_value();
+                    if let ProgramValue::Int64(word) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Int64)));
+                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
                     if let ProgramValue::UInt64(word) = value {
                         pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::UInt64)));
                         pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
@@ -1459,7 +1464,6 @@ impl TermClasses {
                         ProgramValue::UInt16(t) => Some((ProgramType::UInt16, t, W::Bits16)),
                         ProgramValue::Int32(t) => Some((ProgramType::Int32, t, W::Bits32)),
                         ProgramValue::UInt32(t) => Some((ProgramType::UInt32, t, W::Bits32)),
-                        ProgramValue::Int64(t) => Some((ProgramType::Int64, t, W::Bits64)),
                         ProgramValue::Int128(t) => Some((ProgramType::Int128, t, W::Bits128)),
                         ProgramValue::UInt128(t) => Some((ProgramType::UInt128, t, W::Bits128)),
                         _ => None,

@@ -210,10 +210,8 @@ mod tests {
         let exact = point.clone().for_exact_read();
         let indexed = point.clone().for_indexed_cell_read();
         let address = Address::symbolic(Variable(998911));
-        let native = ProgramValue::Int64(OldMachineTerm::read_named(
-            exact.clone(),
-            address.clone(),
-            LoadKind::Bits64,
+        let native = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+            OldMachineTerm::read_named(exact.clone(), address.clone(), LoadKind::Bits64),
         ));
         let root = KernelTerm::shared_scalar_read_descriptor(
             MachineIntegerType::UInt64,

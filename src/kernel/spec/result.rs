@@ -269,7 +269,7 @@ impl SpecValue {
         // producer payload; extending a shared prefix visits only new nodes.
         if matches!(
             self,
-            Self::Shared(_) | Self::Native(ProgramValue::UInt64(_))
+            Self::Shared(_) | Self::Native(ProgramValue::Int64(_) | ProgramValue::UInt64(_))
         ) {
             let (format, view) = self.machine()?;
             let observed = view.observe(format)?;
@@ -687,12 +687,12 @@ impl SpecCallArgument {
                         Err(root) => Self::Shared(root),
                     };
                 }
-                Self::Native(PureFunctionArgument::Value(ProgramValue::Int64(
-                    value
-                        .machine_conversion_leaf()
-                        .expect("address observation")
-                        .clone(),
-                )))
+                match crate::kernel::RetainedInt64::from_operator_result(value) {
+                    Ok(word) => {
+                        Self::Native(PureFunctionArgument::Value(ProgramValue::Int64(word)))
+                    }
+                    Err(root) => Self::Shared(root),
+                }
             }
             SpecValue::Shared(value) => Self::Shared(value),
         }

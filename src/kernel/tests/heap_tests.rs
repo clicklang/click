@@ -31,10 +31,7 @@ fn free_keeps_an_uncertain_block_only_with_ownership_of_the_whole_cell() {
     let memory = SymbolicMemory::new()
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(12))
         .unwrap()
-        .store(
-            cell.clone(),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(7)),
-        );
+        .store(cell.clone(), ProgramValue::int64_literal(7));
     let assumptions = PureFactContext::new();
     for owned_bytes in [0u32, 4, 8] {
         let mut ownership = ResourceContext::new();
@@ -55,7 +52,7 @@ fn free_keeps_an_uncertain_block_only_with_ownership_of_the_whole_cell() {
         assert_eq!(
             freed.load(&cell),
             if owned_bytes == 8 {
-                ExpressionOutcome::Value(ProgramValue::Int64(OldMachineTerm::int64_constant(7)))
+                ExpressionOutcome::Value(ProgramValue::int64_literal(7))
             } else {
                 ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory)
             },

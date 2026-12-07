@@ -1087,7 +1087,10 @@ impl MachineIntegerType {
             Self::UInt8 => ProgramValue::UInt8(word()),
             Self::UInt16 => ProgramValue::UInt16(word()),
             Self::UInt32 => ProgramValue::UInt32(word()),
-            Self::Int64 => ProgramValue::Int64(word()),
+            Self::Int64 => ProgramValue::Int64(
+                RetainedInt64::from_declared_variable(variable)
+                    .expect("a symbolic declaration has no load identity"),
+            ),
             Self::UInt64 => ProgramValue::UInt64(
                 RetainedUInt64::from_declared_variable(variable)
                     .expect("a symbolic declaration has no load identity"),

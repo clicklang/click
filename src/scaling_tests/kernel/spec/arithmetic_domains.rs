@@ -274,7 +274,9 @@ fn wide_logical_product_keeps_operands_when_equalities_grow() {
         apply_spec_arithmetic(
             crate::kernel::MachineBinaryOp::Multiply,
             ProgramValue::Int128(OldMachineTerm::var(Variable(698_001))),
-            ProgramValue::Int64(operand.clone()),
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                operand.clone(),
+            )),
             ExecutionFacts::default(),
             Vec::new(),
             context,

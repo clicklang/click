@@ -5190,10 +5190,9 @@ impl StoreByteInterval {
 fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
     let bits = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::UInt64(word) => {
+        numeric @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
             let (point, pointer, kind) =
-                crate::kernel::MachineOperandView::Shared(word.operand_root())
-                    .written_read_point()?;
+                numeric.written_integer_operand()?.1.written_read_point()?;
             return (pointer == *cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
@@ -5203,7 +5202,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt8(bits)
-        | ProgramValue::Int64(bits)
         | ProgramValue::Int128(bits)
         | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)

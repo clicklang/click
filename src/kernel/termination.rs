@@ -6118,13 +6118,8 @@ mod ranking_member_tests {
     /// member, and a reading that grows fails the decrease.
     #[test]
     fn an_int64_component_ranks_by_signed_order_and_owes_its_lower_bound() {
-        let state = |value: i64| {
-            typed_state(
-                "x",
-                ProgramValue::Int64(OldMachineTerm::int64_constant(value)),
-                ProgramType::Int64,
-            )
-        };
+        let state =
+            |value: i64| typed_state("x", ProgramValue::int64_literal(value), ProgramType::Int64);
         let x = || ProgramExpression::Variable(("x".to_string()).into());
         let holds = |value| {
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(value), true)

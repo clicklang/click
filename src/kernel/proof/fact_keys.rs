@@ -2595,8 +2595,9 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 ProgramValue::UInt8(term) => (ProgramType::UInt8, term),
                 ProgramValue::UInt16(term) => (ProgramType::UInt16, term),
                 ProgramValue::UInt32(term) => (ProgramType::UInt32, term),
-                ProgramValue::Int64(term) => (ProgramType::Int64, term),
-                ProgramValue::UInt64(_) => unreachable!("written UInt64 operand"),
+                ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
+                    unreachable!("written wide operand")
+                }
                 ProgramValue::Float32(term) => (ProgramType::Float32, term),
                 ProgramValue::Float64(term) => (ProgramType::Float64, term),
                 ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {

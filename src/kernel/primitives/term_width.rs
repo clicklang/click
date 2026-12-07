@@ -482,11 +482,16 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
 
 /// Check retained arithmetic without naming any read. The outer option
 /// indicates whether the borrowed walk handled every operand.
-pub(in crate::kernel) fn retained_uint64_width_mismatch(
+pub(in crate::kernel) fn retained_word64_width_mismatch(
     root: &KernelTerm,
 ) -> Option<Option<WidthMismatch>> {
     use CarrierWidth::{Bits32, Bits64};
-    let mut pending = vec![(root, Bits64, "ProgramValue::UInt64")];
+    let site = match root.ty() {
+        KernelType::Program(ProgramType::Int64) => "ProgramValue::Int64",
+        KernelType::Program(ProgramType::UInt64) => "ProgramValue::UInt64",
+        _ => return None,
+    };
+    let mut pending = vec![(root, Bits64, site)];
     let mut visited = std::collections::HashSet::new();
     while let Some((node, expected, site)) = pending.pop() {
         let node = node.retained_observation_producer();

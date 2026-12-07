@@ -783,7 +783,7 @@ fn evaluate_binary_paths(
                         }
                         let (_, operands) =
                             crate::kernel::spec::promoted_machine_operands(left, right)?;
-                        Some(operands.map(ExecutionValue::from))
+                        Some(operands.map(|root| retain_read_for_signed_widening(root).into()))
                     });
             let [a, b] = promoted
                 .as_ref()
@@ -1278,7 +1278,35 @@ pub(super) fn c_shift_paths(
     }
 }
 
-fn retained_binary(
+/// Carry the original selected read when program evaluation consumes it in
+/// a signed widening. Standalone reads and descriptor inspection stay cold.
+pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
+    let KernelTermNode::MachineCast {
+        encoding,
+        source: MachineIntegerType::Int32,
+        destination: MachineIntegerType::Int64,
+        operand,
+    } = root.node()
+    else {
+        return root;
+    };
+    let Some((point, address, LoadKind::Int32)) = operand.written_read_descriptor() else {
+        return root;
+    };
+    if point.read_version_id().is_none() || crate::kernel::fact_stability::shadowing() {
+        return root;
+    }
+    let read =
+        crate::kernel::KernelMemoryRead::at(point.clone(), &address).written_read(LoadKind::Int32);
+    KernelTerm::machine_cast_shared(
+        *encoding,
+        MachineIntegerType::Int32,
+        MachineIntegerType::Int64,
+        KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read),
+    )
+}
+
+pub(super) fn retained_binary(
     op: Op,
     left: &ExecutionValue,
     right: &ExecutionValue,
@@ -3029,7 +3057,11 @@ mod tests {
                 OldMachineTerm::int64_constant(3),
             ),
         ] {
-            let expr = |word| Box::new(ProgramExpression::value(ProgramValue::Int64(word)));
+            let expr = |word| {
+                Box::new(ProgramExpression::value(ProgramValue::Int64(
+                    crate::kernel::RetainedInt64::from_test_word(word),
+                )))
+            };
             for build in [
                 ProgramExpression::Add,
                 ProgramExpression::Subtract,
@@ -3314,7 +3346,9 @@ mod tests {
         let one = || Box::new(ProgramExpression::value(int32(1)));
         let min = || {
             Box::new(ProgramExpression::value(ProgramValue::Int64(
-                OldMachineTerm::int64_constant(i64::MIN),
+                crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(
+                    i64::MIN,
+                )),
             )))
         };
         for expression in [
@@ -3410,7 +3444,7 @@ mod tests {
         for left in [
             variable(T::Int32, 998350),
             variable(T::UInt64, 998351),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(-1)),
+            ProgramValue::int64_literal(-1),
             ProgramValue::Int32(OldMachineTerm::constant(i32::MAX as u32)),
             ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 3)),
         ] {
