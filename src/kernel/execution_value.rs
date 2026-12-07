@@ -2335,6 +2335,8 @@ impl StoredProgramPayload {
             ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
             ProgramValue::Int16(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
+            ProgramValue::Int32(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt32(word) => return Self::from_retained_integer(word),
             ProgramValue::Int128(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt128(word) => return Self::from_retained_integer(word),
             value => value,
