@@ -2475,6 +2475,8 @@ impl KernelTermImport {
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
             PureFunctionArgument::Value(ProgramValue::Int64(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt64(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::Int8(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::UInt8(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int16(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt16(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int128(word)) => word.operand_root().clone(),

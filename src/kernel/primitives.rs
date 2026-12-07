@@ -389,9 +389,9 @@ pub(in crate::kernel) use descriptor_values::{
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedInt16, RetainedInt64, RetainedInt128, RetainedUInt16, RetainedUInt64, RetainedUInt128,
-    StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
-    StoredPointerOffset, StoredProgramValue,
+    RetainedInt8, RetainedInt16, RetainedInt64, RetainedInt128, RetainedUInt8, RetainedUInt16,
+    RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm,
+    StoredMachineTerm, StoredPointerOffset, StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3540,10 +3540,10 @@ pub enum ProgramValue {
     /// always normalized to zero or one.  The storage width remains the
     /// ABI-defined one byte width exposed by `ProgramType::Bool`.
     Bool(OldMachineTerm),
-    Int8(OldMachineTerm),
+    Int8(RetainedInt8),
     Int16(RetainedInt16),
     Int32(OldMachineTerm),
-    UInt8(OldMachineTerm),
+    UInt8(RetainedUInt8),
     UInt16(RetainedUInt16),
     UInt32(OldMachineTerm),
     Int64(RetainedInt64),
@@ -5345,13 +5345,13 @@ impl AlgebraicTerm {
                     ProgramValue::Void => {}
                     ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Int8(v)
-                    | ProgramValue::UInt8(v)
-                    | ProgramValue::Int32(v)
+                    ProgramValue::Int32(v)
                     | ProgramValue::UInt32(v)
                     | ProgramValue::Float32(v)
                     | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
-                    value @ (ProgramValue::Int16(_)
+                    value @ (ProgramValue::Int8(_)
+                    | ProgramValue::UInt8(_)
+                    | ProgramValue::Int16(_)
                     | ProgramValue::UInt16(_)
                     | ProgramValue::Int64(_)
                     | ProgramValue::UInt64(_)

@@ -9229,7 +9229,8 @@ impl ProgramPoint {
     /// one unsigned read ([`OldMachineTerm::memory_read`]).
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int8_load(&self, pointer: &Address) -> ProgramValue {
-        int8(self.symbolic_scalar_read(pointer, LoadKind::Int8))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int8);
+        ProgramValue::Int8(RetainedInt8::from_read(read).expect("selected Int8 read"))
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9242,7 +9243,8 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint8_load(&self, pointer: &Address) -> ProgramValue {
-        uint8(self.symbolic_scalar_read(pointer, LoadKind::UInt8))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt8);
+        ProgramValue::UInt8(RetainedUInt8::from_read(read).expect("selected UInt8 read"))
     }
 
     #[cfg_attr(test, track_caller)]

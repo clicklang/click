@@ -378,9 +378,8 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
     );
     let partial = written.clone().with_memory(written.memory().clone().store(
         object.offset_by_bytes(4),
-        ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt8,
-            0,
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
         )),
     ));
     assert!(

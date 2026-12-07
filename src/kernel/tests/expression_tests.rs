@@ -5090,7 +5090,7 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
 
 fn checked_term(value: &ProgramValue) -> OldMachineTerm {
     match value {
-        ProgramValue::Int8(term) => term.clone(),
+        ProgramValue::Int8(term) => term.export_written_word().expect("written byte"),
         other => panic!("{other:?}"),
     }
 }

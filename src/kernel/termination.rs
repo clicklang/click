@@ -6058,7 +6058,13 @@ mod ranking_member_tests {
     #[test]
     fn a_narrow_unsigned_component_is_promoted_to_int32() {
         let value = OldMachineTerm::var(Variable(22));
-        let state = typed_state("x", ProgramValue::UInt8(value.clone()), ProgramType::UInt8);
+        let state = typed_state(
+            "x",
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                value.clone(),
+            )),
+            ProgramType::UInt8,
+        );
         let members = ranking_members(
             &state,
             &state,

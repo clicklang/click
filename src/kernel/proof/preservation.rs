@@ -363,11 +363,15 @@ fn preserve_field(
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(b)),
         ) => integer_equality(MachineIntegerType::Int32, a.clone(), b.clone())?,
-        // An 8-bit field value is native: its equality is at its own format.
+        // The byte equality uses the written unsigned carrier.
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(b)),
-        ) => integer_equality(MachineIntegerType::UInt8, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::UInt8,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(b)),
@@ -486,11 +490,10 @@ fn observation_equality(
 
 fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
     match value {
-        ProgramValue::Int8(t)
-        | ProgramValue::UInt8(t)
-        | ProgramValue::Int32(t)
-        | ProgramValue::UInt32(t) => Some(t),
-        value @ (ProgramValue::Int16(_)
+        ProgramValue::Int32(t) | ProgramValue::UInt32(t) => Some(t),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -1330,18 +1333,16 @@ mod tests {
             LoadKind::Int8,
             MachineIntegerType::Int8,
             1,
-            ProgramValue::Int8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::Int8,
-                0x80,
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::Int8, 0x80),
             )),
         );
         check_indexed_preservation(
             LoadKind::UInt8,
             MachineIntegerType::UInt8,
             1,
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                0x80,
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0x80),
             )),
         );
     }

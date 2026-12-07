@@ -1788,10 +1788,9 @@ fn collect_program_value_bound_identities(
                 collect_bitvector_integer_variables(count, variables);
             }
         }
-        ProgramValue::Int8(bits) => {
-            collect_bitvector_integer_variables(bits, variables);
-        }
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -1803,7 +1802,6 @@ fn collect_program_value_bound_identities(
             collect_bitvector_integer_variables(operand, variables);
         }
         ProgramValue::Bool(bits)
-        | ProgramValue::UInt8(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Float32(bits)
@@ -3463,10 +3461,9 @@ fn collect_program_value_integer_variables(
             );
         }
         ProgramValue::Void => {}
-        ProgramValue::Int8(value) => {
-            collect_bitvector_integer_variables_seen(value, variables, seen)
-        }
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -3484,7 +3481,6 @@ fn collect_program_value_integer_variables(
             }
         }
         ProgramValue::Bool(value)
-        | ProgramValue::UInt8(value)
         | ProgramValue::Int32(value)
         | ProgramValue::UInt32(value)
         | ProgramValue::Float32(value)
@@ -4472,10 +4468,9 @@ fn collect_capture_variables_in_program_value(
             collect_capture_variables_in_algebraic_term(term, variables, integer_seen)
         }
         ProgramValue::Void => {}
-        ProgramValue::Int8(bits) => {
-            collect_bitvector_capture_variables_seen(bits, variables, integer_seen)
-        }
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -4487,7 +4482,6 @@ fn collect_capture_variables_in_program_value(
             collect_machine_capture_variables_seen(operand, variables, integer_seen)
         }
         ProgramValue::Bool(bits)
-        | ProgramValue::UInt8(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Float32(bits)
@@ -5542,8 +5536,9 @@ fn collect_program_value_scope_summary(
         }
         ProgramValue::Parameter(term) => collect_algebraic_scope_summary(term, summaries),
         ProgramValue::Void => IntegerScopeSummary::default(),
-        ProgramValue::Int8(term) => collect_bitvector_scope_summary(term, summaries),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -5555,7 +5550,6 @@ fn collect_program_value_scope_summary(
             collect_machine_operand_scope_summary(operand, summaries)
         }
         ProgramValue::Bool(term)
-        | ProgramValue::UInt8(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
@@ -6317,13 +6311,9 @@ fn collect_binder_variables_in_program_value(
             integer_seen,
         ),
         ProgramValue::Void => {}
-        ProgramValue::Int8(bits) => collect_bitvector_binder_variables_seen(
-            bits,
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -6340,7 +6330,6 @@ fn collect_binder_variables_in_program_value(
             )
         }
         ProgramValue::Bool(bits)
-        | ProgramValue::UInt8(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Float32(bits)
@@ -7821,8 +7810,9 @@ pub(crate) fn collect_program_value_bitvector_variables(
             collect_algebraic_term_bitvector_variables(term, variables)
         }
         ProgramValue::Void => {}
-        ProgramValue::Int8(bits) => collect_bitvector_variables(bits, variables),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -7835,7 +7825,6 @@ pub(crate) fn collect_program_value_bitvector_variables(
         }
         ProgramValue::Bool(bits)
         | ProgramValue::Int32(bits)
-        | ProgramValue::UInt8(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_variables(bits, variables),

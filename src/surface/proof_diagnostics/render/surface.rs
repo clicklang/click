@@ -4909,7 +4909,7 @@ mod resource_tests {
         });
         let slots = reads.clone().map(RetainedProgramValue::from);
         let literal =
-            ProgramValue::UInt8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
+            crate::kernel::uint8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
         let token = |arguments| {
             ResourceFact::View(Resource::Token {
                 name: "pair".into(),

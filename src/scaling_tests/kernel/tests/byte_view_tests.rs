@@ -17,7 +17,9 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
         for byte in 0..3 {
             memory = memory.store(
                 word(byte),
-                ProgramValue::UInt8(OldMachineTerm::var(Variable(8000 + byte as u64))),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::var(Variable(8000 + byte as u64)),
+                )),
             );
         }
         for index in 0..size {
@@ -29,7 +31,9 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
                 ProgramValue::UInt32(index.into()),
             );
         }
-        let incoming = ProgramValue::UInt8(OldMachineTerm::var(Variable(8003)));
+        let incoming = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::var(Variable(8003)),
+        ));
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             assemble(&memory, &word(3), &incoming, Some(ByteOrder::Little))
         });

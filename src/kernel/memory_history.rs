@@ -172,26 +172,12 @@ pub(crate) fn resources_directly_match(
                 || int32_values_proven_equal_for_memory_resolution(left, right, assumptions),
             )
         }
-        (ProgramValue::UInt8(left), ProgramValue::UInt8(right)) => {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "resource context equality",
-                "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
-            )
-        }
-        (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "resource context equality",
-                "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
-            )
-        }
-        (ProgramValue::Int16(_), ProgramValue::Int16(_))
+        (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
+        | (ProgramValue::Int8(_), ProgramValue::Int8(_))
+        | (ProgramValue::Int16(_), ProgramValue::Int16(_))
         | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
-            let (_, left) = left.written_integer_operand().expect("16-bit operand");
-            let (_, right) = right.written_integer_operand().expect("16-bit operand");
+            let (_, left) = left.written_integer_operand().expect("narrow operand");
+            let (_, right) = right.written_integer_operand().expect("narrow operand");
             crate::instrumentation::measure_operation(
                 "kernel",
                 "resource context equality",
@@ -562,10 +548,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
         ProgramValue::Void => ProgramValue::Void,
         ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
-        ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
+        ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
         ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
         ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
-        ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
+        ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_retained_integer(term, true)),
         ProgramValue::UInt16(term) => {
             ProgramValue::UInt16(canonicalize_retained_integer(term, true))
         }
@@ -663,12 +649,16 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_atomic_loads(term)),
-            ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_atomic_loads(term)),
+            ProgramValue::Int8(term) => {
+                ProgramValue::Int8(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::Int16(term) => {
                 ProgramValue::Int16(canonicalize_retained_integer(term, false))
             }
             ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_atomic_loads(term)),
+            ProgramValue::UInt8(term) => {
+                ProgramValue::UInt8(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::UInt16(term) => {
                 ProgramValue::UInt16(canonicalize_retained_integer(term, false))
             }
@@ -6648,7 +6638,10 @@ mod exact_load_normalization_tests {
         let source = SymbolicMemory::new().with_block("kind-checked-cell", 4);
         let materialized = source.clone().store(
             pointer.clone(),
-            ProgramValue::Int8(load(&source, LoadKind::Int8)),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(load(
+                &source,
+                LoadKind::Int8,
+            ))),
         );
         assert!(memory_materializes_atomic_load(
             &materialized,

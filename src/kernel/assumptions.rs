@@ -1006,17 +1006,15 @@ pub(in crate::kernel) fn memory_range_anchor(range: &MemoryRange) -> Option<Addr
 
 pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resource) -> bool {
     let values_match = |left: &ProgramValue, right: &ProgramValue| match (left, right) {
-        (ProgramValue::Int32(left), ProgramValue::Int32(right))
-        | (ProgramValue::UInt8(left), ProgramValue::UInt8(right)) => {
+        (ProgramValue::Int32(left), ProgramValue::Int32(right)) => {
             terms_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
         }
-        (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
-            terms_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
-        }
-        (ProgramValue::Int16(_), ProgramValue::Int16(_))
+        (ProgramValue::Int8(_), ProgramValue::Int8(_))
+        | (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
+        | (ProgramValue::Int16(_), ProgramValue::Int16(_))
         | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
-            let (_, left) = left.written_integer_operand().expect("16-bit operand");
-            let (_, right) = right.written_integer_operand().expect("16-bit operand");
+            let (_, left) = left.written_integer_operand().expect("narrow operand");
+            let (_, right) = right.written_integer_operand().expect("narrow operand");
             terms_equal_with_load_atoms(
                 &left.written_predicate_operand(),
                 &right.written_predicate_operand(),
@@ -3836,23 +3834,17 @@ fn collect_cvalue_memory_loads(
             collect_algebraic_memory_loads(term, current_memory, loads, seen_integers)
         }
         ProgramValue::Void => Ok(()),
-        ProgramValue::Bool(term) | ProgramValue::UInt8(term) => {
-            collect_bitvector_memory_loads_with_width(
-                term,
-                current_memory,
-                loads,
-                Some(1),
-                seen_integers,
-            )
-        }
-        ProgramValue::Int8(term) => collect_bitvector_memory_loads_with_width(
+        ProgramValue::Bool(term) => collect_bitvector_memory_loads_with_width(
             term,
             current_memory,
             loads,
             Some(1),
             seen_integers,
         ),
-        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)) => {
             let (_, MachineOperandView::Shared(root)) = value
                 .written_integer_operand()
                 .expect("retained 16-bit operand")

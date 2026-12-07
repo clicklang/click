@@ -329,7 +329,7 @@ pub(crate) fn convert_value(
                     .ok()
                     .map(ProgramValue::UInt64),
                 _ => {
-                    if let Some(value) = ProgramValue::from_narrow16_root(&result) {
+                    if let Some(value) = ProgramValue::from_narrow_root(&result) {
                         return Some(value);
                     }
                     let word = result

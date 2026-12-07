@@ -2810,7 +2810,9 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let numeric = value.numeric_value();
     let (format, bits) = match numeric {
-        ProgramValue::Int16(_)
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -2827,9 +2829,7 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
         ProgramValue::Bool(term)
-        | ProgramValue::Int8(term)
         | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => {

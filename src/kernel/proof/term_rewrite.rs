@@ -352,16 +352,16 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     }
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
-        ProgramValue::Int8(term) => Some(TypedProgramValueReplacement::Bitvector(term.clone())),
         ProgramValue::Bool(term)
-        | ProgramValue::UInt8(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => {
             Some(TypedProgramValueReplacement::Bitvector(term.clone()))
         }
-        ProgramValue::Int16(_)
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -1435,14 +1435,14 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         }
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
-        ProgramValue::Int8(term) => collect_bitvector_carriers(term, variables),
         ProgramValue::Bool(term)
-        | ProgramValue::UInt8(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => collect_bitvector_carriers(term, variables),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -5418,11 +5418,11 @@ impl<'a> TermRewrite<'a> {
             }
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(v) => ProgramValue::Bool(self.bits(v)),
-            ProgramValue::Int8(v) => ProgramValue::Int8(self.bits(v)),
-            ProgramValue::UInt8(v) => ProgramValue::UInt8(self.bits(v)),
             ProgramValue::Int32(v) => ProgramValue::Int32(self.bits(v)),
             ProgramValue::UInt32(v) => ProgramValue::UInt32(self.bits(v)),
-            value @ (ProgramValue::Int16(_)
+            value @ (ProgramValue::Int8(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::Int16(_)
             | ProgramValue::UInt16(_)
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
@@ -5445,7 +5445,7 @@ impl<'a> TermRewrite<'a> {
                         .ok()
                         .map(ProgramValue::UInt64),
                     MachineIntegerType::Int16 | MachineIntegerType::UInt16 => {
-                        ProgramValue::from_narrow16_root(&root)
+                        ProgramValue::from_narrow_root(&root)
                     }
                     _ => ProgramValue::from_wide_root(&root),
                 }) {

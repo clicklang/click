@@ -6723,19 +6723,19 @@ pub(super) fn describe_program_value(
         ProgramValue::Bool(value) => {
             describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
         }
-        ProgramValue::Int8(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i8",
-        ),
+        value @ ProgramValue::Int8(_) => {
+            let (_, word) = value.written_integer_operand().expect("Int8 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i8")
+        }
         value @ ProgramValue::Int16(_) => {
             let (_, word) = value.written_integer_operand().expect("Int16 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i16")
         }
         ProgramValue::Int32(value) => describe_bitvector_with_context(value, parameter_binding),
-        ProgramValue::UInt8(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u8",
-        ),
+        value @ ProgramValue::UInt8(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt8 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u8")
+        }
         ProgramValue::UInt32(literal_word)
             if let Some(value) = &literal_word.written_word32_bits() =>
         {
@@ -10052,12 +10052,12 @@ mod boolean_value_diagnostic_tests {
         .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
         let arguments = [
             ProgramValue::UInt32(OldMachineTerm::var(variable)),
-            ProgramValue::UInt8(OldMachineTerm::var(variable)),
+            crate::kernel::uint8(OldMachineTerm::var(variable)),
             ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt32,
                 held.clone(),
             )),
-            ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+            crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 held.clone(),
             )),
@@ -10149,7 +10149,7 @@ mod boolean_value_diagnostic_tests {
         let names = ["left_flag", "right_flag"]
             .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
         let arguments = guards.each_ref().map(|guard| {
-            ProgramExpression::value(ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+            ProgramExpression::value(crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 guard.clone(),
             )))

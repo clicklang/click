@@ -1741,12 +1741,16 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ))),
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_term(term)),
-            ProgramValue::Int8(term) => ProgramValue::Int8(rewrite_term(term)),
+            ProgramValue::Int8(term) => {
+                ProgramValue::Int8(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::Int16(term) => {
                 ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
             }
             ProgramValue::Int32(term) => ProgramValue::Int32(rewrite_term(term)),
-            ProgramValue::UInt8(term) => ProgramValue::UInt8(rewrite_term(term)),
+            ProgramValue::UInt8(term) => {
+                ProgramValue::UInt8(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::UInt16(term) => {
                 ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
             }

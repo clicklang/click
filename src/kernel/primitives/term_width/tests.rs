@@ -235,8 +235,8 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
     let c = OldMachineTerm::constant;
     for word in [
         ProgramValue::Bool(c(1)),
-        ProgramValue::Int8(c(127)),
-        ProgramValue::UInt8(c(255)),
+        ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(c(127))),
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(c(255))),
         ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(c(
             -32768i32 as u32,
         ))),
