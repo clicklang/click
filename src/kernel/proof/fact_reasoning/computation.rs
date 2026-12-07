@@ -1129,7 +1129,7 @@ fn written_constructor_machine_payload(
     }
     let format = MachineIntegerType::from_program_type(value.program_type())?;
     let word = crate::kernel::spec::program_value_bitvector_input(value)?;
-    Some((format, word.into()))
+    Some((format, word))
 }
 
 fn same_constructor_payload_type(left: &AlgebraicValue, right: &AlgebraicValue) -> bool {
@@ -1749,7 +1749,7 @@ fn integer_monomial(
     constants: &std::collections::HashMap<u64, num_bigint::BigInt>,
 ) -> Option<(num_bigint::BigInt, Vec<(u64, num_bigint::BigInt)>)> {
     use num_bigint::BigInt;
-    use num_traits::{One, Pow, ToPrimitive};
+    use num_traits::{One, ToPrimitive};
     let mut seen = std::collections::HashSet::new();
     let mut order = Vec::new();
     let mut pending = vec![(root, false)];

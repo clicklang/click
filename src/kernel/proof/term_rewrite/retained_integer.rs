@@ -280,20 +280,20 @@ impl TermRewrite<'_> {
             } else {
                 None
             };
-            if let Some((source, replacement)) = &exact {
-                if source.matches(&term, exact_observation.as_ref()) {
-                    let work = match replacement.node() {
-                        KernelTermNode::IntegerLiteral(value) => value.bits() as usize + 1,
-                        _ => 1,
-                    };
-                    self.charge_rewrite_work(work);
-                    if self.checked_work_exhausted() {
-                        return None;
-                    }
-                    self.changed = true;
-                    memo.borrow_mut().insert(key(&term), replacement.clone());
-                    continue;
+            if let Some((source, replacement)) = &exact
+                && source.matches(&term, exact_observation.as_ref())
+            {
+                let work = match replacement.node() {
+                    KernelTermNode::IntegerLiteral(value) => value.bits() as usize + 1,
+                    _ => 1,
+                };
+                self.charge_rewrite_work(work);
+                if self.checked_work_exhausted() {
+                    return None;
                 }
+                self.changed = true;
+                memo.borrow_mut().insert(key(&term), replacement.clone());
+                continue;
             }
             let value = match term.node() {
                 KernelTermNode::IntegerLiteral(value) => {

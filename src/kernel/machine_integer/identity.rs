@@ -267,7 +267,7 @@ pub(crate) fn machine_operation_of_integer_value(
 
 #[test]
 fn explicit_operation_identity_keeps_its_read_operands() {
-    use crate::kernel::{Address, LoadKind, ProgramValue, SymbolicMemory, Variable};
+    use crate::kernel::{Address, LoadKind, SymbolicMemory, Variable};
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
     let x = OldMachineTerm::var(Variable(989_773));

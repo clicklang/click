@@ -1475,6 +1475,7 @@ impl ExecutionBudget {
     /// A rewrite that eliminates a binder asks this before substituting: any
     /// other variable is a free variable of some execution or producer, and
     /// substituting it would be a capture rather than a binder elimination.
+    #[cfg(test)]
     pub(in crate::kernel) fn is_match_binder_variable(variable: Variable) -> bool {
         variable.is_match_binder()
     }

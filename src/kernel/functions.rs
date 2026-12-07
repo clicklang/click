@@ -5,7 +5,7 @@ use super::borrows::{
     CompositeProjectionEvidence, StableViewTransferPlan, append_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence, plan_stable_view_transfer_with_protocol_effect,
 };
-use super::model_fields::{ModelFieldOrigin, ModelMint, algebraic_value_variable};
+use super::model_fields::{ModelMint, algebraic_value_variable};
 use super::population_authority::storage_creation::CreationEvents;
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, spec_tree_all};

@@ -3852,7 +3852,7 @@ fn lower_checked_proof_proposition(
                 Err(_) => crate::kernel::fact_stability::FactFree::Refused,
             }
         };
-        let fact_free = crate::kernel::fact_stability::shadow(&lower_fact_free);
+        let fact_free = crate::kernel::fact_stability::shadow(lower_fact_free);
         let site = if assumed_interface {
             "assumed interface proposition"
         } else {
@@ -3867,7 +3867,7 @@ fn lower_checked_proof_proposition(
         // The same fact-free lowering with each read kept as written: a
         // difference is a lowering that resolved a read to a stored value.
         let reads_as_written = crate::kernel::fact_stability::shadow(|| {
-            crate::kernel::assumptions::with_reads_as_written(&lower_fact_free)
+            crate::kernel::assumptions::with_reads_as_written(lower_fact_free)
         });
         crate::kernel::fact_stability::compare_read_resolution(site, &fact_free, &reads_as_written);
     }

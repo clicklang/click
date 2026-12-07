@@ -1434,17 +1434,16 @@ fn rewrite_term(
                             .is_some()
                     })
                 };
-                if !op.is_bitvector32() {
-                    op.build(left, right)
-                } else if matches!(
-                    op,
-                    crate::kernel::BitvectorBinaryOp::Machine(
-                        _,
-                        MachineBinaryOp::Divide
-                            | MachineBinaryOp::Remainder
-                            | MachineBinaryOp::ShiftRight,
-                    )
-                ) && written_words()
+                if !op.is_bitvector32()
+                    || (matches!(
+                        op,
+                        crate::kernel::BitvectorBinaryOp::Machine(
+                            _,
+                            MachineBinaryOp::Divide
+                                | MachineBinaryOp::Remainder
+                                | MachineBinaryOp::ShiftRight,
+                        )
+                    ) && written_words())
                 {
                     op.build(left, right)
                 } else {

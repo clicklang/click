@@ -1,6 +1,6 @@
-use super::api::{
-    int8, int16, int32, normalize_exact_memory_loads_in_pointer_offset, uint8, uint16, uint32,
-};
+use super::api::normalize_exact_memory_loads_in_pointer_offset;
+#[cfg(test)]
+use super::api::{int16, int32, uint8};
 use super::assumptions::NumericWordKey;
 use super::memory_history::{AddressOffsetEqualityEvidence, AtomicMemoryLoadEqualityEvidence};
 use super::reasoning::{
@@ -386,7 +386,7 @@ mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
-    ConditionFacts, RetainedWord64, RetainedWord128, RetainedWrittenInteger, WrittenConditionKey,
+    ConditionFacts, RetainedWord64, RetainedWrittenInteger, WrittenConditionKey,
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
@@ -697,6 +697,7 @@ impl Variable {
     }
 
     /// Whether this is a match arm's binder.
+    #[cfg(test)]
     pub(in crate::kernel) fn is_match_binder(&self) -> bool {
         !self.element_count && self.origin == VariableOrigin::MatchBinder
     }
@@ -17773,6 +17774,7 @@ pub(in crate::kernel) enum CertifiedStoreValue {
 
 impl CertifiedStoreValue {
     /// Match the exact stored carrier and read without flattening its producer.
+    #[cfg(test)]
     pub(in crate::kernel) fn held_read_identity(
         &self,
     ) -> Option<(MachineIntegerType, &Load, LoadKind)> {
@@ -17788,6 +17790,7 @@ impl CertifiedStoreValue {
     }
 
     /// The legacy equivalence graph still consumes native values.
+    #[cfg(test)]
     pub(in crate::kernel) fn native_for_equivalence(&self) -> &ProgramValue {
         match self {
             Self::Native(value) => value,

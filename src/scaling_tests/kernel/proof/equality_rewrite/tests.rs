@@ -396,7 +396,7 @@ fn native_integer_bound_rewrite_is_dag_linear_and_budget_checked() {
         panic!("an exhausted rewrite must not emit a partial refinement");
     };
     assert!(
-        format!("{refusal}").contains("exhausted its work budget"),
+        refusal.to_string().contains("exhausted its work budget"),
         "an exhausted rewrite reports its budget, not an absent equality: {refusal}"
     );
 }

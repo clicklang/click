@@ -2710,6 +2710,7 @@ impl PureFactContext {
     /// Check the full unsigned value's range through its own bound index.
     /// This proves that taking its low word preserves its nonnegative signed
     /// value; a bound on the low word alone supplies no evidence here.
+    #[cfg(test)]
     pub(in crate::kernel) fn uint64_index_fits_int32(&self, term: &OldMachineTerm) -> bool {
         self.uint64_index_fits_int32_view(MachineOperandView::Old(term))
     }

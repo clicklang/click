@@ -4830,8 +4830,8 @@ mod wide_range_reader_tests {
 mod resource_detail_tests {
     use super::*;
     use crate::kernel::{
-        IteratedGuard, IteratedMemory, ProgramType, ProgramValue, PublicationRight,
-        PublicationSide, ResourceDescription, ResourceFieldSchema,
+        IteratedGuard, IteratedMemory, ProgramType, PublicationRight, PublicationSide,
+        ResourceDescription, ResourceFieldSchema,
     };
 
     #[test]

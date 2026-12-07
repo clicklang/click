@@ -7144,7 +7144,7 @@ fn resource_clause_to_resource_spec_for_body(
 fn resource_clause_to_resource_spec_with_metadata(
     resource: &ResourceClause,
     parameters: &[crate::languages::interface::ImportedParameter],
-    result_type: Option<crate::kernel::ProgramType>,
+    _result_type: Option<crate::kernel::ProgramType>,
     role: crate::kernel::ResourceTransferRole,
     retained_state: crate::kernel::ResourceStateSource,
 ) -> Result<ResourceSpec, ClickError> {
@@ -7156,7 +7156,7 @@ fn resource_clause_to_resource_spec_with_metadata(
             let inner = resource_clause_to_resource_spec_with_metadata(
                 resource,
                 parameters,
-                result_type,
+                _result_type,
                 role,
                 retained_state,
             )?;
@@ -7184,7 +7184,7 @@ fn resource_clause_to_resource_spec_with_metadata(
             let inner = resource_clause_to_resource_spec_with_metadata(
                 resource,
                 parameters,
-                result_type,
+                _result_type,
                 role,
                 retained_state,
             )?;
@@ -7316,7 +7316,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                 let protected_spec = resource_clause_to_resource_spec_with_metadata(
                     &anchor_clause,
                     parameters,
-                    result_type,
+                    _result_type,
                     role,
                     retained_state,
                 )?
@@ -7398,7 +7398,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                         resource_clause_to_resource_spec_with_metadata(
                             payload,
                             parameters,
-                            result_type,
+                            _result_type,
                             role,
                             retained_state,
                         )?
@@ -7434,7 +7434,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                         protected: resource_type_arguments.first().map(|resource| {
                             let ResourceClause::Declared { type_schema: Some(schema), .. } = resource else { return Err(ClickError::new("protected resource type has no checked schema")); };
                             Ok(Box::new(crate::kernel::ResourceTypeSpec {
-                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, result_type, role, retained_state,
+                                resource: Box::new(resource_clause_to_resource_spec_with_metadata(resource, parameters, _result_type, role, retained_state,
 )?.with_source_arguments(match resource {
                                     ResourceClause::Declared { arguments, .. } => arguments.iter().map(crate::surface::diagnostics::describe_contract_expression).collect(),
                                     _ => unreachable!(),

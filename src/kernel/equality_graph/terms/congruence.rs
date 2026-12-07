@@ -1020,7 +1020,7 @@ impl TermClasses {
                             let node = self.opaque_argument(&A::algebraic(term.clone()));
                             if let Some(matched) = crate::kernel::KernelMatch::import_algebraic(
                                 &mut crate::kernel::KernelTermImport::default(),
-                                &term,
+                                term,
                             ) {
                                 self.queue_constructor_match(
                                     node,

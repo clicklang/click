@@ -2690,6 +2690,7 @@ impl CellStore {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn candidate_cell_widths<'a>(
         &'a self,
         candidates: &'a AliasCandidates,

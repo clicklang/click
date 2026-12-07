@@ -668,21 +668,18 @@ fn structural_form_of(
                     )? {
                         return Ok(None);
                     }
+                    let cited = used.premises.len();
+                    let cleared = tag_bound_citing(form.tag.operand_view(), assumptions, used)
+                        .is_some_and(|mask| mask & constant == 0);
+                    if cleared && used.premises.len() > cited {
+                        crate::kernel::fact_stability::chosen_by_facts(
+                            "tag cleared by a fact bound",
+                        );
+                    }
                     Some(TaggedAddress {
                         pointer: form.pointer,
                         object_class: form.object_class,
-                        tag: if {
-                            let cited = used.premises.len();
-                            let cleared =
-                                tag_bound_citing(form.tag.operand_view(), assumptions, used)
-                                    .is_some_and(|mask| mask & constant == 0);
-                            if cleared && used.premises.len() > cited {
-                                crate::kernel::fact_stability::chosen_by_facts(
-                                    "tag cleared by a fact bound",
-                                );
-                            }
-                            cleared
-                        } {
+                        tag: if cleared {
                             tag_constant(0)
                         } else {
                             tag_binary(
@@ -927,6 +924,7 @@ pub(in crate::kernel) fn discharge_word_tag_check(
     .ok_or_else(|| format!("{context}; it is refuted"))
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn cast_tagged_address_to_pointer(
     term: &OldMachineTerm,
     assumptions: &PureFactContext,

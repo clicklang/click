@@ -1176,7 +1176,8 @@ fn cpp_mdtest_audit_inventories_imported_semantics() {
         VerificationInput::PreparedProgram(_)
     ));
     assert!(source.project.is_some());
-    let sites = inventory_sites(&[path.clone()]).expect("inventory C++ smart proof sites");
+    let sites =
+        inventory_sites(std::slice::from_ref(&path)).expect("inventory C++ smart proof sites");
     let caller = claim_in(&path, &source, "ensures result == 7;\n}");
     assert!(sites.iter().any(|site| site.claim == caller));
 }

@@ -1092,7 +1092,7 @@ mod tests {
     fn fold_atom_identity_retains_the_exact_memory_state() {
         use crate::kernel::{
             Address, AddressOffset, IntegerRangeFoldIndex, MachineIntegerType, OldMachineTerm,
-            ProgramValue, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
+            SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
         };
         let pointer = Address::new(
             "affine-fold-retained_state".into(),

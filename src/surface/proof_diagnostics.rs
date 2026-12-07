@@ -1176,7 +1176,7 @@ mod tests {
 
     #[test]
     fn unspelled_premises_keep_entry_names_after_the_session_unwinds() {
-        use crate::kernel::{OldMachineTerm, ProgramExpression, ProgramValue, Variable};
+        use crate::kernel::{OldMachineTerm, ProgramExpression, Variable};
         use crate::languages::interface::{ImportedParameter, InterfaceType};
 
         let variable = Variable(786_901);

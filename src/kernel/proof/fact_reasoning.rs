@@ -2883,8 +2883,7 @@ mod tests {
     use crate::kernel::proof::facts::PureFactStore;
     use crate::kernel::proof::quantified_equivalence_index_key;
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, ProgramValue, Resource, SymbolicMemory, Variable,
-        intern_memory,
+        Address, AddressOffset, MemoryRange, Resource, SymbolicMemory, Variable, intern_memory,
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
@@ -3874,8 +3873,8 @@ mod integer_reflexivity_tests {
     use crate::kernel::proof::PureFactStore;
     use crate::kernel::{
         Address, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-        OldMachineTerm, ProgramValue, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm,
-        SymbolicMemory, Variable,
+        OldMachineTerm, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
+        Variable,
     };
 
     #[test]
