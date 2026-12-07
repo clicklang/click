@@ -1,3 +1,4 @@
+use super::memory_conditions::ResolvedMemoryLoad;
 use super::*;
 use crate::kernel::MachineCastSpelling;
 #[cfg(test)]
@@ -1194,11 +1195,17 @@ impl PureFactContext {
             return Some((a.min(c), b.max(d)));
         }
         if let MachineOperandView::Old(term) = term
-            && let Some(resolved) = self.resolve_memory_load_term(term)
-            && resolved != *term
-            && let Some((lo, hi)) = self
-                .checked_order_bounds
-                .interval_with_strict(&crate::kernel::eval::canonical_term(&resolved))
+            && let Some(resolved) = self.resolve_memory_load_operand(term)
+            && let Some((lo, hi)) = match resolved {
+                ResolvedMemoryLoad::Retained(root) => self
+                    .checked_order_bounds
+                    .interval_with_strict_view(MachineOperandView::Shared(&root)),
+                ResolvedMemoryLoad::Native(word) => self
+                    .checked_order_bounds
+                    .interval_with_strict_view(MachineOperandView::Old(
+                        &crate::kernel::eval::canonical_term(&word),
+                    )),
+            }
         {
             lower = lower.max(lo);
             upper = upper.min(hi);

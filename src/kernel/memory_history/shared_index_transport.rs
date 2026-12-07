@@ -112,40 +112,20 @@ fn normalize_stored_index_read(root: &KernelTerm) -> Option<KernelTerm> {
         return None;
     };
     let (point, address, kind) = root.borrowed_read_descriptor()?;
-    let decoding = match kind {
-        LoadKind::Int32 => Int32,
-        LoadKind::UInt32 => UInt32,
-        _ => return None,
-    };
+    if !kind.is_word32() {
+        return None;
+    }
     let stored = point.seen_memory().known_retained_value(address)?;
-    if stored.is_pointer_integer() {
-        return None;
-    }
-    let (source @ (Int32 | UInt32), MachineOperandView::Shared(operand)) =
-        stored.written_machine()?
-    else {
-        return None;
-    };
-    if stored.program_type() != source.program_type() {
-        return None;
-    }
-    let normalized = match operand.node() {
-        KernelTermNode::MachineLiteral(_) if source == decoding => operand.clone(),
-        KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(
-            &stored,
-            decoding,
-            crate::kernel::IntegerCastMode::Modulo,
-        )?,
-        KernelTermNode::Variable(variable)
-            if source == decoding && !crate::kernel::is_load_variable(variable) =>
-        {
+    let normalized = kind.read_retained_word32_cell(&stored)?;
+    let normalized = match normalized.node() {
+        KernelTermNode::Variable(variable) => {
             KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
         }
-        _ => return None,
+        _ => normalized.with_machine_observation_type(format),
     };
     // The exact-load walker visits the read and then the terminal value.
     crate::instrumentation::record_deterministic_work(2);
-    Some(normalized.with_machine_observation_type(format))
+    Some(normalized)
 }
 
 /// Native syntax equality without materializing a shared arithmetic tree.
