@@ -256,6 +256,13 @@ derived from it, `integer::power_of_two_positive`,
 proved from one another in the library; the two final laws are applied in
 [`a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md`](a_low_bit_mask_keeps_a_small_value_and_reduces_any_value.md).
 
+The bitwise `|` definition `integer::uint64_or_bits` and the laws derived from
+it, `integer::uint64_or_low_bits_bit`, `integer::uint64_or_low_bits_step`,
+`integer::uint64_or_low_bits_base`, `integer::uint64_or_low_bits_split` and
+`integer::uint64_or_low_bits`, are proved from one another in the library;
+the final law is applied in
+[`an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md`](an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md).
+
 ```c filename=stdlib_every_symbol.c
 int32 docs_identity(int32 value) {
     return value;
