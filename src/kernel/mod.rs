@@ -136,7 +136,6 @@ mod spec;
 #[cfg(test)]
 pub(crate) use spec::pure_slice_application_value;
 pub use spec::required_constructions::is_required_construction;
-pub(crate) use spec::scalar_match_has_pure_int32_arms;
 pub(crate) use spec::{LOOP_ITERATIONS_VARIABLE, LoweredTermPath};
 pub(crate) use spec::{
     SpecCaptureRefusal, algebraic_argument_evaluation_guards, capture_spec_algebraic_value,
@@ -328,7 +327,6 @@ pub(crate) mod planning_api {
         signed_i64_bitvector_constant,
     };
     pub(crate) use super::reasoning::path_facts::solve_builtin_prop;
-    pub(crate) use super::reasoning::substitute_bitvector_variable_in_proposition;
     pub(crate) use super::reasoning::substitute_machine_constant_in_pure_proposition;
     pub(crate) use super::reasoning::try_substitute_bitvector_variable_in_proposition;
 

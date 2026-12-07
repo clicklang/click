@@ -44,8 +44,9 @@ Use `origin` for the fork and `upstream` for the organization repository. In an
 existing checkout whose `origin` points to `clicklang/click`, rename that
 remote to `upstream` and add the fork as `origin` before pushing. Verify both
 destinations with `git remote -v`. The push settings above send ordinary
-pushes to the fork even when a local branch tracks upstream. Agents use the
-`codex/` branch prefix by default; humans can choose a descriptive branch name.
+pushes to the fork even when a local branch tracks upstream. Agents use a branch
+prefix indicating their harness, such as `codex/` or `agy/`; humans can choose a
+descriptive branch name.
 
 Perform edits, experiments, tests, and commits in the task worktree. Keep the
 shared primary checkout clean. Follow the isolation and tooling rules in

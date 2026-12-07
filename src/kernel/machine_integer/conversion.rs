@@ -34,7 +34,7 @@ use crate::kernel::MachineCastSpelling;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::{
-    ExecutionValue, IntegerCastMode, IntegerTerm, KernelTerm, KernelTermExport, MachineIntegerType,
+    ExecutionValue, IntegerCastMode, IntegerTerm, KernelTermExport, MachineIntegerType,
     MachineOperandView, OldMachineTerm, ProgramValue, RetainedUInt64,
 };
 

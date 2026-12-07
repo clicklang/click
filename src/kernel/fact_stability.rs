@@ -174,6 +174,7 @@ pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> boo
 
 /// Records `site` when its lowering under facts differs from its fact-free
 /// lowering.
+#[cfg(test)]
 pub(crate) fn compare(site: &str, with_facts: &Proposition, fact_free: &FactFree) {
     compare_with_choices(site, with_facts, fact_free, &[]);
 }
@@ -588,7 +589,10 @@ int32 g(int32 x) {
             )
         };
         assert_eq!(cause(&[value("1")], &[value("1"), value("2")]), "prune");
-        assert_eq!(cause(&[value("1")], &[undefined.clone()]), "definedness");
+        assert_eq!(
+            cause(&[value("1")], std::slice::from_ref(&undefined)),
+            "definedness"
+        );
         assert_eq!(
             cause(
                 &[value("T { id: 3, fingerprint: 7 }")],

@@ -168,7 +168,7 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     let cases = evaluate_retained_memory_load_cases(
         point,
         pointer.clone(),
-        value_type.clone(),
+        value_type,
         facts,
         obligations.clone(),
         assumptions,
@@ -1434,7 +1434,7 @@ fn read_value_equation(
     let condition = match (&written, &selected) {
         (ProgramValue::Int128(_), ProgramValue::Int128(_))
         | (ProgramValue::UInt128(_), ProgramValue::UInt128(_)) => {
-            wide_integer_comparison_condition(ComparisonOperator::Equal, &written, &selected)?
+            wide_integer_comparison_condition(ComparisonOperator::Equal, written, selected)?
         }
         _ => {
             let format = MachineIntegerType::from_program_type(written.program_type())?;
@@ -2704,7 +2704,7 @@ fn evaluate_retained_memory_load_case(
                     purpose,
                     origin,
                     &read_point,
-                    &symbolic_value,
+                    symbolic_value,
                 )
             });
         *compact = Some(admission);
@@ -7989,7 +7989,7 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        let previous = registry.insert(key.clone(), (point, pointer.as_ref().clone()));
+        let previous = registry.insert(key, (point, pointer.as_ref().clone()));
         crate::kernel::fact_stability::undo_when_shadow_ends(move || {
             WIDE_LOAD_OBSERVATIONS.with(|registry| {
                 let mut registry = registry.borrow_mut();
@@ -8505,7 +8505,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
             let kind = LoadKind::of_type(program_type)?;
             let version = at.point_for_read(pointer, kind)?;
             let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
-            return match program_type {
+            match program_type {
                 ProgramType::Int8 => {
                     crate::kernel::RetainedInt8::from_read(read).map(ProgramValue::Int8)
                 }
@@ -8519,7 +8519,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
                     crate::kernel::RetainedUInt16::from_read(read).map(ProgramValue::UInt16)
                 }
                 _ => unreachable!("narrow scalar read"),
-            };
+            }
         }
         ProgramType::Int32 | ProgramType::UInt32 => {
             let kind = LoadKind::of_type(program_type)?;
@@ -8531,7 +8531,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
             let kind = LoadKind::of_type(program_type)?;
             let version = at.point_for_read(pointer, kind)?;
             let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
-            return if program_type == ProgramType::Int64 {
+            if program_type == ProgramType::Int64 {
                 crate::kernel::RetainedInt64::from_read(read)
                     .ok()
                     .map(ProgramValue::Int64)
@@ -8539,15 +8539,15 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
                 crate::kernel::RetainedUInt64::from_read(read)
                     .ok()
                     .map(ProgramValue::UInt64)
-            };
+            }
         }
         _ if program_type.is_object_pointer() => {
             let version = at.unchanged_since(pointer, program_type.byte_width())?;
-            return Some(ProgramValue::Pointer(Pointer::from_point_read(
+            Some(ProgramValue::Pointer(Pointer::from_point_read(
                 version,
                 program_type,
                 pointer,
-            )));
+            )))
         }
         _ => None,
     }

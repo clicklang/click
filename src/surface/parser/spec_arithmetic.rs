@@ -970,16 +970,18 @@ impl Parser {
                         .then_some(self.current_result_interface_type)
                         .flatten()
                 }),
-            SyntaxTerm::CUnary { op, .. } => match op {
-                CUnaryOp::Cast(CastShape {
-                    target_type: value_type,
-                    ..
-                })
-                | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }) => Some(
-                    crate::surface::generics::interface_type_from_program_type(*value_type),
-                ),
-                _ => None,
-            },
+            SyntaxTerm::CUnary {
+                op:
+                    CUnaryOp::Cast(CastShape {
+                        target_type: value_type,
+                        ..
+                    })
+                    | CUnaryOp::TypedLoad(TypedLoadShape { value_type, .. }),
+                ..
+            } => Some(crate::surface::generics::interface_type_from_program_type(
+                *value_type,
+            )),
+            SyntaxTerm::CUnary { .. } => None,
             SyntaxTerm::ProgramExpression(lowered) => {
                 match lowered {
                     ProgramExpression::Variable(name) if name.named().is_none() => name

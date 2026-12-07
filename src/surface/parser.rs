@@ -6524,11 +6524,7 @@ impl Parser {
 
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
-            requirement_object_alignment_facts(
-                requirement,
-                &self.struct_layouts,
-                &mut object_alignment_facts,
-            );
+            requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
         }
         let mut requires = requires;
         requires.extend(
@@ -20513,10 +20509,7 @@ fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProp
 /// `fact aligned(p, n)`): a function may return an object it received
 /// inside a resource without knowing its alignment, and a generated body
 /// fact would make a counted population require a positive witness.
-fn object_alignment_fact(
-    clause: &ResourceClause,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-) -> Option<SyntaxProposition> {
+fn object_alignment_fact(clause: &ResourceClause) -> Option<SyntaxProposition> {
     let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
         return None;
     };
@@ -20534,13 +20527,9 @@ fn object_alignment_fact(
     (alignment >= 2).then(|| aligned_proposition(segment.base.clone(), alignment))
 }
 
-fn requirement_object_alignment_facts(
-    requirement: &Requirement,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-    out: &mut Vec<SyntaxProposition>,
-) {
+fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<SyntaxProposition>) {
     match requirement {
-        Requirement::Resource(clause) => out.extend(object_alignment_fact(clause, struct_layouts)),
+        Requirement::Resource(clause) => out.extend(object_alignment_fact(clause)),
         Requirement::LoadableSegment { .. } | Requirement::Proposition(_) => {}
     }
 }

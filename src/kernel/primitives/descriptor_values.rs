@@ -3005,6 +3005,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_multiply_overflows(
         left: OldMachineTerm,
         right: OldMachineTerm,

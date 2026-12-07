@@ -147,7 +147,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     }
     for (offset, clause) in nested_loop_clauses.into_iter().enumerate() {
         current_loop_clauses.push(
-            typed_clause(&clause, loop_index + offset + 1)
+            typed_clause(clause, loop_index + offset + 1)
                 .with_scope(scope_for(loop_index + offset + 1))
                 .bound_to_loop(loop_index + offset + 1),
         );

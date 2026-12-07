@@ -194,9 +194,7 @@ mod tests {
     /// fact once per cell would format sixteen million cells.
     #[test]
     fn a_memory_fact_is_classified_without_formatting_its_memory() {
-        use crate::kernel::{
-            Address, AddressBase, AddressOffset, ProgramType, ProgramValue, SymbolicMemory,
-        };
+        use crate::kernel::{Address, AddressBase, AddressOffset, ProgramType, SymbolicMemory};
         const CELLS: u32 = 4096;
         let _session = crate::kernel::VerificationSession::enter();
         let block = AddressBase::Concrete("census_cells".into());

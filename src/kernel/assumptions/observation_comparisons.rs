@@ -55,13 +55,13 @@ impl ResourceKey {
             .iter()
             .map(|argument| {
                 crate::instrumentation::record_deterministic_work(1);
-                if let crate::kernel::ResourceFieldValue::Program(value) = argument {
-                    if let Some((format, operand)) = value.written_integer_operand() {
-                        return ResourceArgumentKey::Machine(
-                            format,
-                            ScalarOperandKey::for_format(format, operand),
-                        );
-                    }
+                if let crate::kernel::ResourceFieldValue::Program(value) = argument
+                    && let Some((format, operand)) = value.written_integer_operand()
+                {
+                    return ResourceArgumentKey::Machine(
+                        format,
+                        ScalarOperandKey::for_format(format, operand),
+                    );
                 }
                 ResourceArgumentKey::Exact(argument.into_native())
             })

@@ -1393,6 +1393,7 @@ impl PureFactStore {
         self.opened_forall_body(binder, &Sort::Algebraic(algebraic_type.clone()), body)
     }
 
+    #[cfg(test)]
     pub(crate) fn reserves_variable(&self, variable: Variable) -> bool {
         self.reserved_variables.contains(&variable)
     }
@@ -3892,8 +3893,8 @@ mod integer_equality_fact_index_tests {
     use super::*;
     use crate::kernel::{
         Address, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-        OldMachineTerm, ProgramValue, SharedIntegerRangeEndpoint, SharedIntegerTerm,
-        SharedMachineIntegerTerm, Sort, SymbolicMemory, Variable,
+        OldMachineTerm, SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedMachineIntegerTerm,
+        Sort, SymbolicMemory, Variable,
     };
 
     #[test]

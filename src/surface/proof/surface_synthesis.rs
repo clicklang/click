@@ -4712,8 +4712,6 @@ fn compares_unsigned_bits_to_address(operands: [MachineOperandView<'_>; 2]) -> b
         })
 }
 
-/// Opaque specification applications retain their source boundary.
-
 fn raise_integer_comparison(
     operator: crate::kernel::IntegerComparisonOperator,
     operands: &[crate::kernel::SharedIntegerTerm; 2],
@@ -5143,7 +5141,7 @@ fn synthesize_pointer_equality_proposition(
                 | OffsetView::Int64Scaled { byte_width, .. } => Some(byte_width),
                 _ => None,
             };
-            if let [Some(left), Some(right)] = pair.each_ref().map(|offset| stride(offset))
+            if let [Some(left), Some(right)] = pair.each_ref().map(stride)
                 && left != right
             {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -7587,9 +7585,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 }
             }
         });
-        let Some(selector) = selector else {
-            return None;
-        };
+        let selector = selector?;
         return Some(ResourceSubject::At {
             selector,
             resource: Box::new(current),
@@ -7898,9 +7894,7 @@ fn synthesize_member_array_range(
         // as the program expression it lowers to.
         let address = ProgramExpression::AddressOf(Box::new(ProgramExpression::Index(
             Box::new(member),
-            Box::new(crate::kernel::program_expression::int32_literal(
-                index.into(),
-            )),
+            Box::new(crate::kernel::program_expression::int32_literal(index)),
         )));
         let zero = crate::kernel::program_expression::int32_literal(0);
         let one = crate::kernel::program_expression::int32_literal(1);
@@ -11953,9 +11947,6 @@ fn synthesize_pointer_equality_operand(
 
 /// A historic read's point wraps the complete cast, which Surface parses
 /// as a C expression at that point. A literal mask can move with the read.
-/// The struct a pointer's declared object class names, which a written
-/// conversion spells as `(struct tag *)`.
-
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
@@ -12841,7 +12832,6 @@ fn spell_minted_model_field(
         &crate::kernel::ResourceInstance,
     ) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
-    use crate::kernel::model_fields::ModelMint;
     let refuse = |reason: String| {
         crate::surface::proof::raise_lower_audit::note_reason(|| reason);
         None

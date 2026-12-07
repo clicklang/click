@@ -3685,7 +3685,7 @@ pub(in crate::surface) fn loadable_base_and_bytes(
 /// padding. `None` is every byte, which a range whose length is not a
 /// constant gets.
 pub(in crate::surface) fn contract_segment_value_runs(
-    parameters: &[crate::languages::interface::ImportedParameter],
+    _parameters: &[crate::languages::interface::ImportedParameter],
     segment: &ContractSegment,
 ) -> Option<std::sync::Arc<[(u32, u32)]>> {
     const OBJECT_LIMIT: u32 = 4096;

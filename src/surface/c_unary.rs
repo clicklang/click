@@ -139,7 +139,7 @@ impl CUnaryOp {
                 pointer,
             ),
             ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-                (Self::PointerOffsetBytes(bytes.clone()), pointer)
+                (Self::PointerOffsetBytes(*bytes), pointer)
             }
             ProgramExpression::Subobject { pointer, width } => {
                 (Self::Subobject { width: *width }, pointer)
@@ -189,7 +189,7 @@ impl CUnaryOp {
             },
             Self::PointerOffsetBytes(bytes) => ProgramExpression::PointerOffsetBytes {
                 pointer: operand,
-                bytes: bytes.clone(),
+                bytes: *bytes,
             },
             Self::Subobject { width } => ProgramExpression::Subobject {
                 pointer: operand,
