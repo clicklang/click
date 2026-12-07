@@ -7135,24 +7135,9 @@ impl<'a> TermRewrite<'a> {
         }
         let view = value.operand_view();
         if self.resolve_registered_loads
-            && let MachineOperandView::Shared(root) = view
-            && matches!(root.node(), KernelTermNode::MachineLiteral(_))
-            && let Some((format, bits)) = view.written_literal_bits()
+            && let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide)
         {
-            let displacement = match (wide, format) {
-                (None, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
-                    Some(i64::from(bits as i32) * byte_width)
-                }
-                (Some(false), MachineIntegerType::Int64) => (bits as i64).checked_mul(byte_width),
-                (Some(true), MachineIntegerType::UInt64) => i64::try_from(bits as u64)
-                    .ok()
-                    .and_then(|index| index.checked_mul(byte_width)),
-                _ => None,
-            };
-            if let Some(displacement) = displacement {
-                crate::instrumentation::record_deterministic_work(1);
-                return AddressOffset::constant(displacement);
-            }
+            return offset;
         }
         // Native input and fixed-size leaves use the existing constant policy.
         let native = view
@@ -10468,6 +10453,20 @@ mod tests {
             let root = KernelTerm::machine_word(format, bits);
             let native = root.retained_machine_leaf().unwrap();
             let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+            let expected = match wide {
+                None => AddressOffset::scale_int32(native.clone(), width),
+                Some(unsigned) => AddressOffset::scale_int64(native.clone(), width, unsigned),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                crate::kernel::memory_history::rebuild_scaled_pointer_index(
+                    index.clone(),
+                    width,
+                    wide,
+                ),
+                expected,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
             for resolve_reads in [false, true] {
                 let mut rewrite = TermRewrite::for_conditions(&empty);
                 if resolve_reads {
