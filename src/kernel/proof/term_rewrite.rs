@@ -74,7 +74,7 @@ fn collect_machine_operand_carriers(
             return;
         }
     };
-    if !variables.shared_machine_operands.insert(root.id()) {
+    if variables.pointer_terms.is_none() && !variables.shared_machine_operands.insert(root.id()) {
         return;
     }
     if let Some(leaves) = shared_machine_conversion_leaves(root, || variables.visit()) {
@@ -8986,10 +8986,10 @@ impl<'a> TermRewrite<'a> {
                     .memory()
                     .known_value(&rewritten)
                     .and_then(|value| kind.read_cell(&value))
-                    .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+                    .and_then(|value| RewrittenScalarRead::from_value(&value, operand))
             {
                 self.changed = true;
-                return Some(RewrittenScalarRead::Value(value));
+                return Some(value);
             }
             return Some(exact(
                 &memory.clone().for_exact_read(),
@@ -9027,10 +9027,10 @@ impl<'a> TermRewrite<'a> {
                 .memory()
                 .known_value(&rewritten)
                 .and_then(|value| kind.read_cell(&value))
-                .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+                .and_then(|value| RewrittenScalarRead::from_value(&value, operand))
         {
             self.changed = true;
-            return Some(RewrittenScalarRead::Value(value));
+            return Some(value);
         }
         // The new cell is read at the producer's point, named as lowering
         // names a read there: by the version the point's indexes select.

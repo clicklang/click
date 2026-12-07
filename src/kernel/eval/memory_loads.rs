@@ -5840,13 +5840,30 @@ pub(crate) fn scalar_read_for_exact_cell_at(
 pub(in crate::kernel) enum RewrittenScalarRead {
     Cell(crate::kernel::KernelMemoryRead, LoadKind),
     Value(OldMachineTerm),
+    Producer(KernelTerm),
 }
 
 impl RewrittenScalarRead {
+    pub(in crate::kernel) fn from_value(
+        value: &ProgramValue,
+        source: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        if matches!(source, MachineOperandView::Shared(_))
+            && let Some((
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                MachineOperandView::Shared(root),
+            )) = value.written_integer_operand()
+        {
+            return Some(Self::Producer(root.clone()));
+        }
+        crate::kernel::spec::program_value_bitvector_term(value).map(Self::Value)
+    }
+
     pub(in crate::kernel) fn written(self) -> OldMachineTerm {
         match self {
             Self::Cell(cell, kind) => cell.written_scalar(kind),
             Self::Value(value) => value,
+            Self::Producer(_) => unreachable!("native read replay requests a written value"),
         }
     }
 
@@ -5856,6 +5873,7 @@ impl RewrittenScalarRead {
             Self::Value(value) => {
                 KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&value))
             }
+            Self::Producer(root) => root.with_machine_observation_type(format),
         }
     }
 }
