@@ -2467,12 +2467,12 @@ impl Elaborator<'_> {
         };
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it, and its reduction
-        // elaborated here. One whose reduction fails stays `Untyped`, so
-        // lowering refuses it as before.
+        // elaborated here. One whose reduction fails is refused with that
+        // failure, as lowering refuses it.
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.integer_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
         // An application lowering inlines, because it passes a callback or
         // returns a proposition, is its specialized body, elaborated here
@@ -2564,18 +2564,24 @@ impl Elaborator<'_> {
                     self.contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
                 });
                 match (declared, self.native_operand(&value, typing)) {
-                    (Some(declared), Some(term)) => SurfaceTerm::IntegerLet {
+                    (declared, Some(term)) => SurfaceTerm::IntegerLet {
+                        body: Box::new(self.integer_surface_term(
+                            *body,
+                            &match declared.or_else(|| native_literal_click_type(&term)) {
+                                Some(declared) => typing.with_declared(name.clone(), declared),
+                                // Lowering binds the C value though its type
+                                // is not known here, so the name is not
+                                // unbound.
+                                None => typing.with_bound_value(name.clone()),
+                            },
+                        )),
                         value: Box::new(crate::surface::SurfaceLetValue::Native {
                             term,
                             click_type,
                         }),
-                        body: Box::new(self.integer_surface_term(
-                            *body,
-                            &typing.with_declared(name.clone(), declared),
-                        )),
                         name,
                     },
-                    _ => SurfaceTerm::Untyped(SyntaxTerm::Let {
+                    (_, None) => SurfaceTerm::Untyped(SyntaxTerm::Let {
                         name,
                         click_type,
                         value,
@@ -3978,16 +3984,7 @@ impl Elaborator<'_> {
                 self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
                     .filter(|click_type| click_type.interface_type().is_some())
             })
-            // A literal has the type C gives its value, in any scope.
-            .or_else(|| match &term {
-                SurfaceTerm::IntegerLiteral {
-                    ty: LeafType::Program(ty),
-                    ..
-                } => Some(ClickType::Program(
-                    generics::interface_type_from_program_type(*ty),
-                )),
-                _ => None,
-            });
+            .or_else(|| native_literal_click_type(&term));
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -4300,7 +4297,28 @@ impl Elaborator<'_> {
                         },
                     }
                 }
-                _ => crate::surface::SurfaceArgument::Untyped(argument),
+                // A pure function takes no `Prop`, function-valued or
+                // `Resource` argument, and an instantiated definition no
+                // argument of a type parameter, as lowering refuses them.
+                ClickType::Proposition | ClickType::Function { .. } => {
+                    crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                        message: "specification function parameters are not supported yet"
+                            .to_string(),
+                    })
+                }
+                ClickType::Resource => {
+                    crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                        message: "Resource function parameters are not supported".to_string(),
+                    })
+                }
+                ClickType::Parameter(name) => {
+                    crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                        message: format!(
+                            "function `{}` has unresolved type parameter `{name}`",
+                            definition.name()
+                        ),
+                    })
+                }
             })
             .collect()
     }
@@ -5897,4 +5915,17 @@ impl Elaborator<'_> {
 /// The refusal of an Integer binder read as a C value, which has none.
 fn integer_binding_as_c_value(name: &str) -> String {
     format!("Integer binding `{name}` is not valid in a C-valued expression")
+}
+
+/// The type C gives a native literal, from its value alone, in any scope.
+fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
+    match term {
+        SurfaceTerm::IntegerLiteral {
+            ty: LeafType::Program(ty),
+            ..
+        } => Some(ClickType::Program(
+            generics::interface_type_from_program_type(*ty),
+        )),
+        _ => None,
+    }
 }
