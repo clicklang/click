@@ -3474,9 +3474,10 @@ profiling charges the produced body.
 `release_view(*p);` gives up a directly held memory view produced by a
 call. Write the whole range held by the view. If this ends the borrow,
 write access the caller lent becomes available again. The tactic runs at
-the current C frontier or on a returned path. After return, `result` can
-name the pointer whose view that path still holds. See
-[Releasing a view after return](https://github.com/clicklang/click/blob/master/mdtests/release_view_after_return.md) and
+the current C frontier or on a returned or thrown path that still holds the
+view. After return, `result` can name the pointer. See
+[Releasing a view after return](https://github.com/clicklang/click/blob/master/mdtests/release_view_after_return.md),
+[Releasing a view after a throw](https://github.com/clicklang/click/blob/master/mdtests/release_view_after_throw.md), and
 [Producing a view](../../concepts/resources.md#producing-a-view).
 
 ### Folding resources

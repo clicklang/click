@@ -342,16 +342,18 @@ impl<'a> Proof<'a> {
             ))
         };
         let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
+            let result = (!goal.data.core.is_exceptional)
+                .then_some(FixedStateResult::Retained(&goal.data.core.result));
             let view = crate::surface::lowering::lower_resource_clause_at_state_with_assumptions(
                 resource,
                 context.parameter_binding(),
                 &goal.data.core.state,
-                Some(FixedStateResult::Retained(&goal.data.core.result)),
+                result,
                 facts.assumptions(),
             )?;
             let after = execution
                 .core
-                .record_return_view_release(goal.path_index, &goal.data.core, facts, &view)
+                .record_outcome_view_release(goal.path_index, &goal.data.core, facts, &view)
                 .map_err(refuse)?;
             let mut goal = goal.clone();
             Arc::make_mut(&mut goal.data).core.state = after.into();

@@ -10638,13 +10638,7 @@ impl ExecutionProofCore {
             opened.accept_environment(environment)?;
         }
         if let Some((path, outcome)) = outcome {
-            if self.evidence_completed
-                && outcome.is_exceptional
-                && self.return_producers.get(&path).is_none()
-            {
-                self.open_outcome_rewrite_producer(path, outcome, before_facts);
-            }
-            if !self.evidence_completed || !self.has_return_producer(path, &outcome.identity) {
+            if !self.ensure_outcome_rewrite_producer(path, outcome, before_facts) {
                 return Err("a tactic application requires the selected checked outcome".into());
             }
         } else if self.evidence_completed {
