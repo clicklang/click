@@ -4664,3 +4664,31 @@ fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
         assert!(line.starts_with("same\t"), "the range round-trips: {line}");
     }
 }
+
+/// A memory a resolved thread create made is spelled at the statement that
+/// resolved it: the resolution continues from the create's own point, so the
+/// points it replays lie between the create's entry and that statement's
+/// exit, which names them. `viewable(cell[0..1])` round-trips there instead
+/// of finding no recorded point holding its memory.
+#[test]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/modeled_pthread_composite_resource_transfer.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let ranges = lines
+        .iter()
+        .filter(|line| line.contains("viewable(cell[0..1])"))
+        .collect::<Vec<_>>();
+    assert!(!ranges.is_empty(), "the range is audited: {lines:#?}");
+    for line in &ranges {
+        assert!(line.starts_with("same\t"), "the range round-trips: {line}");
+    }
+}

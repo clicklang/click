@@ -5780,6 +5780,42 @@ impl RecordedStates {
         );
     }
 
+    /// Names the points a statement's path passed on its way to the point
+    /// recorded at `selector`, its effect or its exit, since the last point
+    /// this path named: a read whose version is one of them, such as a write
+    /// a call made inside its atomic region, is spelled at that transition
+    /// when its state there selects that version. The walk ends at a named
+    /// point, not at the statement's entry, since a resolved thread create
+    /// continues from the create's own point rather than from the entry the
+    /// path recorded after it. Each point is named once, by the first
+    /// transition recorded after it: a contract call's effect before its
+    /// exit, a nested statement before the one holding it. Runs before the
+    /// recorded point itself is named. Costs the points named.
+    fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+        }) = selector
+        else {
+            return;
+        };
+        // A point already named, such as the statement's entry when the
+        // statement made no new point, ends at a transition recorded before.
+        if state
+            .program_point_id()
+            .is_none_or(|id| self.point_names.contains_key(&id))
+        {
+            return;
+        }
+        let points = state
+            .path_link()
+            .points_back_to_named(|id| self.point_names.contains_key(&id));
+        for id in points {
+            crate::instrumentation::record_deterministic_work(1);
+            self.point_names.insert(id, selector.clone());
+        }
+    }
+
     /// A loop's head is recorded before its entry, so that names the entry
     /// shares with it stay the entry's. Recording the entry names the mints
     /// the head and exit already recorded on this path made since it.
@@ -6229,6 +6265,7 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
+        self.name_region_points(&selector, &state);
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
         }
