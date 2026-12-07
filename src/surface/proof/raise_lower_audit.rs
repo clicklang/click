@@ -2075,6 +2075,28 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.57s in the parallel gate"]
+    fn an_algebraic_parameter_shadowed_by_an_intro_round_trips() {
+        // Under `intro(n)`, a fact about the algebraic parameter `n` raised
+        // as `n`, which lowers to the introduced binder: its retained
+        // `outer.n` alias was not read for an algebraic declaration.
+        let lines = round_trips(
+            "intro_name_shadows_outer_binding.md",
+            include_str!("../../../mdtests/intro_name_shadows_outer_binding.md"),
+        );
+        let shadowed = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Outcome::Zero"))
+            .collect::<Vec<_>>();
+        assert!(!shadowed.is_empty(), "{lines:#?}");
+        assert!(
+            shadowed.iter().all(|(outcome, _)| outcome == "same"),
+            "{shadowed:#?}"
+        );
+    }
+
+    #[test]
     fn a_narrow_library_call_result_round_trips() {
         // A `uint8` result of a Click function raised to nothing, with no
         // reason noted: a narrow machine observation was refused before its
