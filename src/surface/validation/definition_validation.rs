@@ -3692,8 +3692,8 @@ mod read_authority_tests {
                 true,
             ));
         let values = ProgramValueBindings::from([
-            ("index".to_string(), ProgramValue::Int32(index_value)),
-            ("bound".to_string(), ProgramValue::Int32(bound_value)),
+            ("index".to_string(), crate::kernel::int32(index_value)),
+            ("bound".to_string(), crate::kernel::int32(bound_value)),
         ]);
         let result = analysis(&read(base, index), &[clause], &assumptions, &values);
         assert!(

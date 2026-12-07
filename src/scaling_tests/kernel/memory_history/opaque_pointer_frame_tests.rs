@@ -20,7 +20,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             let block = format!("local:irrelevant-{index}");
             memory = memory.with_block(block.clone(), 4).store(
                 Address::new(AddressBase::Concrete(block), AddressOffset::constant(0)),
-                ProgramValue::Int32(OldMachineTerm::constant(1)),
+                crate::kernel::int32(OldMachineTerm::constant(1)),
             );
             context = context.assume_condition_field(
                 StoredConditionTerm::address_equal(
@@ -446,7 +446,7 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
             before
                 .memory()
                 .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
+                .store(field.offset_by_bytes(4), ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(0u32.into()))),
         );
         let changed = Address::loaded_value(&overwritten, &field);
         let (refused, work) = crate::instrumentation::measure_deterministic_work(|| {

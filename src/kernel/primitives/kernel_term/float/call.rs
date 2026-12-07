@@ -66,7 +66,7 @@ mod tests {
                 OldMachineTerm::constant(1),
             );
             let arguments = [
-                PureFunctionArgument::Value(ProgramValue::Int32(integer.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(integer.clone())),
                 PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                     MachineIntegerType::Int32,
                     integer,

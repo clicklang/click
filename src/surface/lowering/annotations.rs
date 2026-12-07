@@ -12034,7 +12034,7 @@ mod integer_source_quantifier_tests {
             .with_block(heap_pointer.base.clone(), 4)
             .store(
                 heap_pointer,
-                ProgramValue::Int32(OldMachineTerm::var(unrelated_heap_variable)),
+                crate::kernel::int32(OldMachineTerm::var(unrelated_heap_variable)),
             );
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),

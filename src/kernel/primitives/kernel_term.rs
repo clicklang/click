@@ -2799,7 +2799,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let value = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "opaque_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Box::new(Address::symbolic(Variable(87654328))),
@@ -3035,7 +3035,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "closed_arguments".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
                 PureFunctionArgument::Integer(IntegerTerm::constant(0.into()).into()),
             ],
         );
@@ -3150,8 +3150,9 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(70))));
+        let input = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(70))),
+        ));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "foo".into(),
             vec![input],

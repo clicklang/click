@@ -44,7 +44,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 application.payload_id()
             );
             let key = storage_keys::ProgramStorageKey::for_value(&ExecutionValue::from(root));
-            let expected = storage_keys::ProgramStorageKey::native(&ProgramValue::Int32(
+            let expected = storage_keys::ProgramStorageKey::native(&crate::kernel::int32(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stored_capture".into(),
                     arguments,
@@ -168,7 +168,7 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
             let base = SymbolicMemory::new();
             let [first, sibling] = words.map(|word| base.clone().store(target.clone(), word));
             assert_eq!(first, sibling);
-            let sibling = sibling.store(extra, ProgramValue::Int32(OldMachineTerm::constant(0)));
+            let sibling = sibling.store(extra, crate::kernel::int32(OldMachineTerm::constant(0)));
             for (branch, exact) in [(&sibling, !exact_first), (&first, exact_first)] {
                 let point = ProgramPoint::starting_at(branch);
                 let seen_memory = point.seen_memory();
@@ -433,7 +433,7 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            ProgramValue::Int32(OldMachineTerm::written_unary(
+            crate::kernel::int32(OldMachineTerm::written_unary(
                 MachineIntegerType::Int32,
                 MachineUnaryOp::BitwiseNot,
                 OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32),
@@ -473,7 +473,9 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         assert_eq!(first, second);
         let second = second.store(
             unrelated,
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(1),
+            )),
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
@@ -503,7 +505,7 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
             left,
             right,
         );
-        let original = ProgramValue::UInt32(word);
+        let original = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word));
         let stored = RetainedProgramValue::from(original.clone());
         let StoredProgramPayload::Machine {
             carrier: MachineIntegerType::UInt32,
@@ -662,7 +664,7 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
             .unwrap(),
         OldMachineTerm::PureApplicationCount(SharedPureApplication::intern(
             "bytes_of".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::constant(8),
             ))],
         )),
@@ -845,15 +847,17 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
         let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Integer]);
         let binding = IntegerTerm::Variable(Variable(998939));
         let make = |name: &str| {
-            ProgramValue::UInt32(OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee.clone()),
-                arms: vec![AlgebraicBitvectorMatchArm {
-                    variant: "Arm".into(),
-                    bindings: vec![AlgebraicValue::Integer(binding.clone())],
-                    body: OldMachineTerm::var(Variable(998940)),
-                    binding_names: BindingNames::written(&[name.to_owned()]),
-                }],
-            })
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.clone()),
+                    arms: vec![AlgebraicBitvectorMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![AlgebraicValue::Integer(binding.clone())],
+                        body: OldMachineTerm::var(Variable(998940)),
+                        binding_names: BindingNames::written(&[name.to_owned()]),
+                    }],
+                },
+            ))
         };
         let address = Address::symbolic(Variable(998941));
         let base = SymbolicMemory::new();
@@ -864,7 +868,9 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
         let other_address = Address::symbolic(Variable(998950));
         let second = second.store(
             other_address,
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(8)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(8),
+            )),
         );
         for (branch, name) in [(&second, names[1]), (&first, names[0])] {
             let point = ProgramPoint::starting_at(branch);
@@ -1023,7 +1029,9 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
         assert_eq!(first, second);
         let second = second.store(
             unrelated_cell.clone(),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(1),
+            )),
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
@@ -1740,7 +1748,9 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(998610));
     let arguments = [
-        PureFunctionArgument::Value(ProgramValue::UInt32(word.clone())),
+        PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+        )),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::UInt32,
             word,
@@ -1819,7 +1829,7 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
         let unrelated = Address::symbolic(Variable(998_615));
         let base = SymbolicMemory::new();
         let [first, second] = inputs.map(|value| base.clone().store(location.clone(), value));
-        let second = second.store(unrelated, ProgramValue::Int32(OldMachineTerm::constant(1)));
+        let second = second.store(unrelated, crate::kernel::int32(OldMachineTerm::constant(1)));
         for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
@@ -2243,7 +2253,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
     }
     let word = OldMachineTerm::var(Variable(998735));
     for arg in [
-        PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+        PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
             word,
@@ -2528,13 +2538,15 @@ fn memory_numeric_keys_keep_native_syntax_instead_of_local_observations() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(998795));
     let call = |arg| {
-        ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-            name: "memory_carrier_key".into(),
-            arguments: vec![arg],
-        })
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::ClickFunctionApplication {
+                name: "memory_carrier_key".into(),
+                arguments: vec![arg],
+            },
+        ))
     };
     let a = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-        word.clone(),
+        crate::kernel::RetainedUInt32::from_written_word(word.clone()),
     )));
     let b = call(PureFunctionArgument::SharedMachine(
         SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),

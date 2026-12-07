@@ -1064,7 +1064,9 @@ mod condition_output_tests {
         );
         let state = entry.clone().with_memory(entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt32(OldMachineTerm::constant(7)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(7),
+            )),
         ));
         let ty = ProgramType::UInt32;
         let pointer = SpecValue::Native(ProgramValue::typed_pointer(
@@ -1140,7 +1142,7 @@ mod condition_output_tests {
 
         for (input, expected) in [
             (ExecutionValue::Shared(selected.clone()), selected),
-            (ExecutionValue::Native(ProgramValue::Int32(word)), declared),
+            (ExecutionValue::Native(crate::kernel::int32(word)), declared),
         ] {
             let expression = SpecExpression::Value(input.clone().into());
             for disabled in [false, true] {
@@ -1612,7 +1614,7 @@ mod condition_output_tests {
         assert_eq!(argument.root(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
-        let native = ProgramValue::Int32(OldMachineTerm::written_binary(
+        let native = crate::kernel::int32(OldMachineTerm::written_binary(
             format,
             MachineBinaryOp::Add,
             OldMachineTerm::var(Variable(10993746)),

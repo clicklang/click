@@ -193,7 +193,7 @@ mod tests {
             variant: "Arm".into(),
             fields: vec![
                 AlgebraicValue::Program(ProgramValue::Pointer(pointer)),
-                AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::add(
+                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::add(
                     OldMachineTerm::var(Variable(999671)),
                     OldMachineTerm::constant(1),
                 ))),
@@ -257,7 +257,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(999674));
         let arguments = [
-            PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 word,

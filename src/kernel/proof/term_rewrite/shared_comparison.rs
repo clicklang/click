@@ -1251,7 +1251,7 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
     let memory = crate::kernel::intern_memory(
         SymbolicMemory::new()
             .with_block("opaque-comparison", 64)
-            .store(pointer(index.clone()), ProgramValue::Int32(value)),
+            .store(pointer(index.clone()), crate::kernel::int32(value)),
     );
     let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
     let written = OldMachineTerm::written_binary(
@@ -2478,7 +2478,7 @@ mod call_tests {
             OldMachineTerm::ClickFunctionApplication {
                 name: "observed_value_descriptor".into(),
                 arguments: vec![
-                    PureFunctionArgument::Value(ProgramValue::Int32(word)),
+                    PureFunctionArgument::Value(crate::kernel::int32(word)),
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
                 ],
             },
@@ -2581,7 +2581,7 @@ mod call_tests {
         };
         let application = SharedPureApplication::intern(
             "binder_call".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(fold))],
+            vec![PureFunctionArgument::Value(crate::kernel::int32(fold))],
         );
         let root =
             KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);

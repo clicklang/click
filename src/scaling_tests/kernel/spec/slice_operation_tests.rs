@@ -108,7 +108,7 @@ fn reading_a_typed_application_count_does_not_walk_its_arguments() {
         let application = SharedPureApplication::intern(
             "bytes_of".into(),
             (0..size)
-                .map(|id| PureFunctionArgument::Value(ProgramValue::Int32(count(id))))
+                .map(|id| PureFunctionArgument::Value(crate::kernel::int32(count(id))))
                 .collect(),
         );
         let pointer = pure_slice_application_value(&application, SliceElement::UInt8, bytes());

@@ -7,10 +7,10 @@ fn memory_load_queries_retain_growing_shared_arithmetic() {
     for size in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
         let memory =
-            SymbolicMemory::new().store(pointer(), ProgramValue::Int32((size as u32).into()));
+            SymbolicMemory::new().store(pointer(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word((size as u32).into())));
         let other = memory
             .clone()
-            .store(pointer(), ProgramValue::Int32(1u32.into()));
+            .store(pointer(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())));
         let format = MachineIntegerType::Int32;
         let mut root = conversion_root(load_payload(&memory, format), format);
         let exports = KernelTermExport::machine_export_count();

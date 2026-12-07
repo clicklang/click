@@ -1126,7 +1126,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(
                 "exact_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
                     from.clone(),
                 ))],
             );
@@ -1307,7 +1307,7 @@ mod tests {
         let pointer = SymbolicMemory::global_pointer("opaque-canonical");
         let later = intern_memory(memory.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1006433))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1006433))),
         ));
         let sum = |memory: SharedMemory, literal| {
             OldMachineTerm::written_binary(

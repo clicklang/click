@@ -622,7 +622,7 @@ fn cached_read_definedness_checks_only_the_selected_typed_cell() {
         AddressBase::Concrete("local:other-definedness-read".into()),
         AddressOffset::constant(0),
     );
-    let int32 = |value| ProgramValue::Int32(OldMachineTerm::constant(value));
+    let int32 = |value| crate::kernel::int32(OldMachineTerm::constant(value));
     let before = SymbolicMemory::new()
         .with_block(selected.base.clone(), 4096)
         .with_block(unrelated.base.clone(), 4096);
@@ -739,7 +739,7 @@ fn computation_refusal_is_independent_of_memory_history() {
         for _ in 0..size {
             after = after.store(
                 other.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
         }
         let after = crate::kernel::intern_memory(after);

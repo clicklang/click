@@ -23,10 +23,12 @@ fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) 
 fn typed_load(memory: &SymbolicMemory, pointer: &Address) -> ProgramValue {
     match memory.load(pointer) {
         ExpressionOutcome::Value(value) => value,
-        _ => ProgramValue::UInt32(crate::kernel::eval::canonical_form_of_load(
-            crate::kernel::intern_memory(memory.clone()),
-            pointer.clone(),
-            crate::kernel::primitives::LoadKind::UInt32,
+        _ => ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            crate::kernel::eval::canonical_form_of_load(
+                crate::kernel::intern_memory(memory.clone()),
+                pointer.clone(),
+                crate::kernel::primitives::LoadKind::UInt32,
+            ),
         )),
     }
 }
@@ -71,7 +73,10 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
         (source.offset_by_bytes(1), SymbolicMemory::new()),
         (
             source.clone(),
-            SymbolicMemory::new().store(source.clone(), ProgramValue::Int32(1.into())),
+            SymbolicMemory::new().store(
+                source.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into())),
+            ),
         ),
         (
             Address::new("local:uninitialized".into(), AddressOffset::constant(0)),
@@ -103,7 +108,9 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
                 &target,
                 ProgramType::UInt32,
                 0,
-                ProgramValue::UInt32(1u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    1u32.into()
+                )),
                 true,
                 false,
                 &context

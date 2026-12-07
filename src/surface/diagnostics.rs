@@ -10053,11 +10053,12 @@ mod boolean_value_diagnostic_tests {
         ]
         .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
         let arguments = [
-            ProgramValue::UInt32(OldMachineTerm::var(variable)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(variable),
+            )),
             crate::kernel::uint8(OldMachineTerm::var(variable)),
-            ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt32,
-                held.clone(),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt32, held.clone()),
             )),
             crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
@@ -10185,10 +10186,10 @@ mod float_diagnostic_tests {
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "scale".into(),
             arguments: vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(3),
                 )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(4),
                 )),
             ],
@@ -10785,7 +10786,7 @@ mod wide_pointer_description_tests {
                 .unwrap();
                 let arguments = cells.each_ref().map(|address| {
                     ProgramExpression::value(if ty == ProgramType::Int32 {
-                        ProgramValue::Int32(OldMachineTerm::read_named(
+                        crate::kernel::int32(OldMachineTerm::read_named(
                             point.clone(),
                             address.clone(),
                             LoadKind::Int32,

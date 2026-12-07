@@ -95,10 +95,10 @@ fn algebraic_constructor_injectivity_ignores_unrelated_facts() {
     );
     let source = Proposition::Equal(
         Term::Algebraic(
-            maybe_constructor(&algebraic_type, "Some", vec![ProgramValue::Int32(left)]).into(),
+            maybe_constructor(&algebraic_type, "Some", vec![crate::kernel::int32(left)]).into(),
         ),
         Term::Algebraic(
-            maybe_constructor(&algebraic_type, "Some", vec![ProgramValue::Int32(right)]).into(),
+            maybe_constructor(&algebraic_type, "Some", vec![crate::kernel::int32(right)]).into(),
         ),
     );
     let samples = [16, 64, 256]
@@ -814,7 +814,7 @@ fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
     let state = ExecutionState::new();
     let increment = |value: OldMachineTerm, assumptions: &PureFactContext| {
         let expression = crate::kernel::program_expression::add(
-            ProgramExpression::value(ProgramValue::Int32(value)),
+            ProgramExpression::value(crate::kernel::int32(value)),
             crate::kernel::program_expression::int32_literal(1),
         );
         crate::instrumentation::measure_deterministic_work(|| {
@@ -2324,7 +2324,7 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                             maybe_constructor(
                                 &ty,
                                 "Some",
-                                vec![ProgramValue::Int32(OldMachineTerm::var(Variable(
+                                vec![crate::kernel::int32(OldMachineTerm::var(Variable(
                                     100_000 + index,
                                 )))],
                             )
@@ -2346,7 +2346,7 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                     crate::kernel::AlgebraicIntegerMatchArm {
                         binding_names: Default::default(),
                         variant: "Some".into(),
-                        bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                        bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                             OldMachineTerm::var(Variable(200_000)),
                         ))],
                         body: crate::kernel::IntegerTerm::constant_i64(1).into(),

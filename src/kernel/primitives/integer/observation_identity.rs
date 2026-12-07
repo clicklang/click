@@ -608,7 +608,7 @@ mod recursive_call_tests {
             name: "exact_call_carriers".into(),
             arguments,
         };
-        let native_argument = PureFunctionArgument::Value(ProgramValue::Int32(argument));
+        let native_argument = PureFunctionArgument::Value(crate::kernel::int32(argument));
         let shared_argument = PureFunctionArgument::SharedMachine(retained);
         let marker = PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into());
         let native = call(vec![native_argument.clone(), marker.clone()]);
@@ -627,7 +627,9 @@ mod recursive_call_tests {
             SharedMachineIntegerTerm::intern(format, call(vec![marker, shared_argument]))
         );
         let different_argument_sort = call(vec![
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::constant(7))),
+            PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7)),
+            )),
             PureFunctionArgument::Integer(IntegerTerm::constant(9.into()).into()),
         ]);
         assert_ne!(

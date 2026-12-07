@@ -3504,7 +3504,9 @@ mod compact_index_read_tests {
     use crate::kernel::primitives::ConstantRun;
 
     fn value(bits: u32) -> ProgramValue {
-        ProgramValue::UInt32(OldMachineTerm::uint32_constant(bits))
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::uint32_constant(bits),
+        ))
     }
 
     fn run(offset: u32, count: u32, bits: u32) -> ConstantRun {
@@ -8860,7 +8862,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let seed =
             canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
-        let seeded = memory.materialize_named_cell(cell.clone(), ProgramValue::Int32(seed));
+        let seeded = memory.materialize_named_cell(cell.clone(), crate::kernel::int32(seed));
         let read = |context: &PureFactContext| {
             let paths = evaluate_memory_load_paths(
                 &seeded,
@@ -9201,7 +9203,9 @@ mod tests {
             .with_materialized_memory_at_current_point(observed);
         let overwritten = observed.memory().clone().store(
             cell.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = observed.clone().with_memory(overwritten);
         for read in [
@@ -9381,7 +9385,7 @@ mod tests {
         );
         let written = next.clone().with_memory(next.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         assert!(
             written
@@ -10350,7 +10354,7 @@ mod tests {
                 AddressOffset::constant(16),
             ),
         );
-        let expected = ProgramValue::Int32(OldMachineTerm::constant(7));
+        let expected = crate::kernel::int32(OldMachineTerm::constant(7));
         let memory = SymbolicMemory::new().store(pointer.clone(), expected.clone());
         let paths = evaluate_logical_memory_load_paths(
             &memory,
@@ -10443,7 +10447,7 @@ mod tests {
             );
             let cached = canonicalized_pointer_value_from_int_cell(
                 &cell,
-                &ProgramValue::Int32(bits),
+                &crate::kernel::int32(bits),
                 value_type,
                 &mut ExecutionFacts::new(),
                 &assumptions,
@@ -11505,7 +11509,7 @@ mod tests {
             for bits in 0..count {
                 state = state.clone().with_memory(state.memory().clone().store(
                     other.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(bits)),
+                    crate::kernel::int32(OldMachineTerm::constant(bits)),
                 ));
             }
             let load = read(&state, value_type);
@@ -11600,12 +11604,12 @@ mod tests {
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
         );
-        let partial = state.clone().with_memory(
-            state
-                .memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-        );
+        let partial = state.clone().with_memory(state.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         assert!(!context.pointer_provenance_match(&read(&partial).0, &stored));
     }
 
@@ -11770,7 +11774,9 @@ mod tests {
         );
         let overwritten = state.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = state.with_memory(overwritten);
         let changed = read(&overwritten, &field);
@@ -11875,7 +11881,9 @@ mod tests {
         let before = read(&memory);
         let overwritten = memory.store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         assert!(
             overwritten.known_value(&field).is_some(),
@@ -12050,7 +12058,7 @@ mod tests {
         let (variable, _) = load_variable_for_term(&source_word).unwrap();
         let cached = base.store(
             destination.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(variable)),
+            crate::kernel::int32(OldMachineTerm::var(variable)),
         );
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
@@ -12116,7 +12124,10 @@ mod tests {
         let memory = SymbolicMemory::new()
             .store(slot.clone(), ProgramValue::Pointer(stored.clone()))
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
-            .store(write.clone(), ProgramValue::Int32(7u32.into()));
+            .store(
+                write.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            );
         assert!(memory.known_value(&slot).is_none());
         let variable = load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(intern_memory_ref(&memory).memory()),
@@ -12124,7 +12135,7 @@ mod tests {
             LoadKind::Int32,
             8,
         );
-        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -12197,7 +12208,7 @@ mod tests {
             LoadKind::Int32,
         );
         let variable = load_variable_for_term(&read).unwrap().0;
-        let value = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let value = crate::kernel::int32(OldMachineTerm::var(variable));
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&source, &destination.clone()),
@@ -12394,7 +12405,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
                 &slot,
-                &ProgramValue::Int32(OldMachineTerm::var(variable)),
+                &crate::kernel::int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
                 &mut facts,
                 &context,
@@ -12497,7 +12508,7 @@ mod tests {
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &ProgramValue::Int32(OldMachineTerm::var(variable)),
+            &crate::kernel::int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12559,7 +12570,7 @@ mod tests {
             LoadKind::Int32,
         ))
         .unwrap();
-        let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
+        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
                 &address,
@@ -12615,7 +12626,9 @@ mod tests {
         );
         let overwritten = observed.memory().clone().store(
             address.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         );
         let overwritten = observed.with_memory(overwritten);
         let changed = read(&overwritten, &context);
@@ -12645,7 +12658,7 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &ProgramValue::Int32(OldMachineTerm::var(variable)),
+            &crate::kernel::int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12874,7 +12887,7 @@ mod tests {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &empty)
             .store(
                 address.offset_by_bytes(4),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             );
         let changed = read(changed, &address, 99_104, 8);
         assert!(
@@ -13437,7 +13450,7 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     ));
     let changed = SymbolicMemory::new().store(
         pointer(index.clone()),
-        ProgramValue::Int32(OldMachineTerm::constant(17)),
+        crate::kernel::int32(OldMachineTerm::constant(17)),
     );
     let different_state = equality(original, read(crate::kernel::intern_memory(changed), index));
     assert!(!crate::kernel::proposition_holds_without_facts(
@@ -13614,7 +13627,7 @@ mod structural_read_connective_tests {
             name: "opaque_read".into(),
             arguments: vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
             ],
         };
         assert!(term_mentions_a_memory_load(&word));
@@ -13691,9 +13704,12 @@ mod structural_read_connective_tests {
         use crate::kernel::{KernelType, StoredConditionTerm};
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_031));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
@@ -13812,9 +13828,12 @@ mod structural_read_connective_tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let address = Address::symbolic(Variable(989_038));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = OldMachineTerm::read_named(ProgramPoint::at(&memory), address, LoadKind::Int32);
         let right = OldMachineTerm::constant(3);
         let source = StoredConditionTerm::written_overflow(
@@ -13950,9 +13969,12 @@ mod structural_read_connective_tests {
     fn exact_read_occurrences_match_names_before_stored_value_folding() {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_032));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let name = load_variable_for_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
@@ -13983,9 +14005,12 @@ mod structural_read_connective_tests {
     fn stored_structural_reads_compare_inside_logical_connectives() {
         let _session = VerificationSession::enter();
         let address = Address::symbolic(Variable(989_031));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             address,

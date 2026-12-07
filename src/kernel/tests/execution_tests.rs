@@ -1471,7 +1471,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "indexed",
         Vec::new(),
-        program_return(ProgramExpression::value(ProgramValue::Int32(
+        program_return(ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(reserved),
         ))),
     );
@@ -1513,7 +1513,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "changed",
         Vec::new(),
-        program_return(ProgramExpression::value(ProgramValue::Int32(
+        program_return(ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(Variable(1_000_001)),
         ))),
     ));
@@ -1574,7 +1574,7 @@ fn environment_variable_scans_do_not_multiply_by_statement_count() {
             body = program_seq(
                 program_assign(
                     "symbolic",
-                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                    ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
                         1_000_000 + index,
                     )))),
                 ),

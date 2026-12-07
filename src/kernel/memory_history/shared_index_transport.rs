@@ -369,13 +369,13 @@ mod tests {
             SymbolicMemory::new().with_block("call-retained_state", 8),
         );
         let address = SymbolicMemory::global_pointer("call-retained_state");
-        let after = before
-            .memory()
-            .clone()
-            .store(address.clone(), ProgramValue::Int32(7u32.into()));
+        let after = before.memory().clone().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
         let application = SharedPureApplication::intern(
             "state_call".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(ProgramPoint::at(&before), address, LoadKind::Int32),
             ))],
         );
@@ -678,7 +678,7 @@ mod tests {
             .with_block("transport-index", 16)
             .store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
@@ -691,11 +691,11 @@ mod tests {
             before.clone(),
             before.clone().store(
                 pointer.offset_by_bytes(8),
-                ProgramValue::Int32(OldMachineTerm::constant(9)),
+                crate::kernel::int32(OldMachineTerm::constant(9)),
             ),
             before.clone().store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(9)),
+                crate::kernel::int32(OldMachineTerm::constant(9)),
             ),
             before.clone().with_loop_memory_havoc_preserving_borrows(
                 Variable(1018911),
@@ -733,7 +733,7 @@ mod tests {
             OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
         let after = before.clone().store(
             pointer.offset_by_bytes(8),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         );
         let facts = PureFactContext::new();
         parity(
@@ -942,7 +942,7 @@ mod tests {
         let initial = SymbolicMemory::new().with_block("exact-index", 16);
         let stored = initial.clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let empty = PureFactContext::new();
         for memory in [
@@ -950,11 +950,11 @@ mod tests {
             stored.clone(),
             stored.clone().store(
                 pointer.offset_by_bytes(8),
-                ProgramValue::Int32(OldMachineTerm::constant(9)),
+                crate::kernel::int32(OldMachineTerm::constant(9)),
             ),
             stored.clone().store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(9)),
+                crate::kernel::int32(OldMachineTerm::constant(9)),
             ),
             stored.with_loop_memory_havoc_preserving_borrows(
                 Variable(1018950),
@@ -991,7 +991,7 @@ mod tests {
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(
                 &(crate::kernel::intern_memory(
-                    initial.store(pointer, ProgramValue::Int32(OldMachineTerm::constant(5))),
+                    initial.store(pointer, crate::kernel::int32(OldMachineTerm::constant(5))),
                 )),
             ),
             Box::new(query),

@@ -505,14 +505,18 @@ mod tests {
     #[test]
     fn logical_shift_value_agrees_with_program_for_defined_mixed_width_operands() {
         let values = [
-            ProgramValue::Int32(OldMachineTerm::constant(8)),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(8)),
+            crate::kernel::int32(OldMachineTerm::constant(8)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(8),
+            )),
             ProgramValue::int64_literal(8),
             ProgramValue::uint64_literal(8),
         ];
         let counts = [
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(2),
+            )),
             ProgramValue::int64_literal(2),
             ProgramValue::uint64_literal(2),
         ];
@@ -644,15 +648,15 @@ mod tests {
             let path = apply_spec_machine_arithmetic(
                 op,
                 SpecDivision::Total,
-                &ProgramValue::Int32(left.clone()),
-                &ProgramValue::Int32(right.clone()),
+                &crate::kernel::int32(left.clone()),
+                &crate::kernel::int32(right.clone()),
                 &ExecutionFacts::default(),
                 &[],
             )
             .unwrap();
             assert_eq!(
                 path.outcome,
-                ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::written_binary(
+                ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::written_binary(
                     MachineIntegerType::Int32,
                     op,
                     left,

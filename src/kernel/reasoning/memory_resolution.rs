@@ -1846,7 +1846,7 @@ fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     };
     let after = crate::kernel::intern_memory(before.memory().clone().store(
         address(scalar(1)),
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
+        crate::kernel::int32(OldMachineTerm::constant(9)),
     ));
     let left = AddressOffset::scale_int32(loaded(&before, scalar(1)), 4);
     let right = AddressOffset::scale_int32(loaded(&before, scalar(2)), 4);
@@ -3480,11 +3480,11 @@ fn unrelated_forgotten_states_do_not_prove_their_loads_equal() {
     let shell = SymbolicMemory::new().with_block("unrelated-forgotten", 4);
     let left_source = crate::kernel::intern_memory_ref(&shell.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(1)),
+        crate::kernel::int32(OldMachineTerm::constant(1)),
     ));
     let right_source = crate::kernel::intern_memory_ref(&shell.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(2)),
+        crate::kernel::int32(OldMachineTerm::constant(2)),
     ));
     let mut left = shell.clone();
     left.mark_forgotten_from(&left_source);
@@ -5488,7 +5488,10 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
     .map(|block| Address::new(block, AddressOffset::constant(0)));
     let mut memory = SymbolicMemory::new();
     for pointer in &pointers {
-        memory = memory.store(pointer.clone(), ProgramValue::Int32(7u32.into()));
+        memory = memory.store(
+            pointer.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
     }
     for load in [&pointers[1], &pointers[2]] {
         let projected = canonical_memory_for_pointer_load(&memory, load);
@@ -5500,13 +5503,16 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
             );
         }
     }
-    let updated = memory
-        .clone()
-        .store(pointers[0].clone(), ProgramValue::Int32(9u32.into()));
+    let updated = memory.clone().store(
+        pointers[0].clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(9u32.into())),
+    );
     let projected = canonical_memory_for_pointer_load(&updated, &pointers[1]);
     assert_eq!(
         projected.known_value(&pointers[0]),
-        Some(ProgramValue::Int32(9u32.into()))
+        Some(ProgramValue::Int32(
+            crate::kernel::RetainedInt32::from_written_word(9u32.into())
+        ))
     );
     let removed = updated.without_cell(&pointers[0]);
     let projected = canonical_memory_for_pointer_load(&removed, &pointers[1]);
@@ -5514,7 +5520,9 @@ fn external_load_projection_retains_aliases_across_cell_updates() {
     let original = canonical_memory_for_pointer_load(&memory, &pointers[1]);
     assert_eq!(
         original.known_value(&pointers[0]),
-        Some(ProgramValue::Int32(7u32.into()))
+        Some(ProgramValue::Int32(
+            crate::kernel::RetainedInt32::from_written_word(7u32.into())
+        ))
     );
 }
 
@@ -5638,7 +5646,9 @@ mod retained_run_access_tests {
                 ProgramType::Int32,
                 8,
                 crate::kernel::intern_memory(SymbolicMemory::new()),
-                crate::kernel::primitives::RunValueMode::Constant(ProgramValue::Int32(7u32.into())),
+                crate::kernel::primitives::RunValueMode::Constant(ProgramValue::Int32(
+                    crate::kernel::RetainedInt32::from_written_word(7u32.into()),
+                )),
                 Default::default(),
             );
             let pointer = base.with_offset(if ty == MachineIntegerType::Int32 {
@@ -5665,7 +5675,9 @@ mod retained_run_access_tests {
             );
             assert_eq!(
                 run_value_at_equal_displaced_pointer(&run, &pointer, &base.offset, &pinned),
-                Some(ProgramValue::Int32(7u32.into()))
+                Some(ProgramValue::Int32(
+                    crate::kernel::RetainedInt32::from_written_word(7u32.into())
+                ))
             );
             let mut holes = run.holes().clone();
             holes.insert(2);

@@ -3993,7 +3993,7 @@ fn an_if_arms_local_stops_existing_when_the_arm_is_left() {
         ),
     );
     let state =
-        ExecutionState::new().with_local("c", ProgramValue::Int32(OldMachineTerm::constant(1)));
+        ExecutionState::new().with_local("c", crate::kernel::int32(OldMachineTerm::constant(1)));
     let theorem = prove_symbolic_program_execution(state, statement, PureFactContext::new())
         .expect("the taken arm is the only path");
     let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition() else {
@@ -4222,7 +4222,7 @@ fn an_outer_locals_address_survives_an_inner_scope() {
         ),
     );
     let state =
-        ExecutionState::new().with_local("c", ProgramValue::Int32(OldMachineTerm::constant(1)));
+        ExecutionState::new().with_local("c", crate::kernel::int32(OldMachineTerm::constant(1)));
     let theorem = prove_symbolic_program_execution(state, statement, PureFactContext::new())
         .expect("the taken arm is the only path");
     let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition() else {
@@ -4233,7 +4233,7 @@ fn an_outer_locals_address_survives_an_inner_scope() {
     };
     assert_eq!(
         value.native().as_ref(),
-        &ProgramValue::Int32(OldMachineTerm::constant(5))
+        &crate::kernel::int32(OldMachineTerm::constant(5))
     );
 }
 

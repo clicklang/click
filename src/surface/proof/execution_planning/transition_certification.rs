@@ -1470,7 +1470,7 @@ mod condition_transition_tests {
     #[test]
     fn failed_typed_load_publishes_no_source_event() {
         let statement = ProgramStatement::Return(ProgramExpression::TypedLoad {
-            pointer: Box::new(ProgramExpression::value(ProgramValue::Int32(
+            pointer: Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))),
             value_type: ProgramType::Int32,

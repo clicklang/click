@@ -1695,13 +1695,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let argument = OldMachineTerm::var(Variable(998319));
         let call = |argument| {
-            ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                name: "payload_identity".into(),
-                arguments: vec![argument],
-            })
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "payload_identity".into(),
+                    arguments: vec![argument],
+                },
+            ))
         };
         let native_argument = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            argument.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
         )));
         let shared_argument = call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, argument),
@@ -1740,7 +1742,9 @@ mod tests {
             OldMachineTerm::var(Variable(998320)),
             OldMachineTerm::uint32_constant(3),
         );
-        let native = ExecutionValue::from(ProgramValue::UInt32(term.clone()));
+        let native = ExecutionValue::from(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(term.clone()),
+        ));
         let root = KernelTermImport::default().machine(MachineIntegerType::UInt32, &term);
         let shared = ExecutionValue::from(root.clone());
         assert_ne!(native, shared, "producer equality stays exact");
@@ -1854,7 +1858,7 @@ mod tests {
 
     #[test]
     fn execution_outcomes_preserve_native_values_and_refusals() {
-        let value = ProgramValue::Int32(OldMachineTerm::constant(7));
+        let value = crate::kernel::int32(OldMachineTerm::constant(7));
         let outcome = ExpressionOutcome::Value(value.clone()).map_value(ExecutionValue::from);
         assert_eq!(
             outcome.map_value(ExecutionValue::into_native),

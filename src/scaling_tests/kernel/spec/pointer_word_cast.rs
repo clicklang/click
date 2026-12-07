@@ -15,7 +15,7 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         for index in 0..unrelated {
             let name = format!("global:unrelated-checked-word-{index}");
             let cell = Address::new(name.into(), AddressOffset::constant(0));
-            memory = memory.store(cell, ProgramValue::Int32(index.into()));
+            memory = memory.store(cell, ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(index.into())));
             assumptions = assumptions.assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
                     OldMachineTerm::var(Variable(1_100_000 + u64::from(index))),

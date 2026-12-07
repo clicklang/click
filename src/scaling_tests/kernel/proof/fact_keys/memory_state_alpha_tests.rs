@@ -215,7 +215,7 @@ fn algebraic_read_fold_alpha_keys_ignore_unrelated_cells() {
                     AddressBase::Heap(993_000 + index),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(0u32.into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
             );
         }
         let memory = crate::kernel::intern_memory(memory);

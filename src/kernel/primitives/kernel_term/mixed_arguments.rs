@@ -365,7 +365,9 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
     let read = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt32);
     let application = SharedPureApplication::intern(
         "read_input".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::UInt32(read))],
+        vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(read),
+        ))],
     );
     let argument = KernelTerm::written_call_argument(&application, 0);
     let root = KernelTerm::boolean_comparison_raw(
@@ -405,7 +407,9 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
         let application = SharedPureApplication::intern(
             "selected_argument".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::UInt32(inner.clone())),
+                PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(inner.clone()),
+                )),
                 PureFunctionArgument::Value(ProgramValue::UInt16(
                     crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::read_named(
                         point.clone(),
@@ -444,7 +448,9 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
         assert!(!sibling.has_native_output());
         assert_eq!(
             KernelTermExport::default().argument(&descriptor).unwrap(),
-            PureFunctionArgument::Value(ProgramValue::UInt32(inner)),
+            PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(inner)
+            )),
         );
         work
     });

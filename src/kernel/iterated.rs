@@ -792,7 +792,7 @@ mod tests {
         let entry = entry.with_function_entry_memory(memory);
         let written = entry.clone().with_memory(entry.memory().clone().store(
             guard.offset_by_bytes(4),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let read = guard_cell_value(
             &written,

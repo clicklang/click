@@ -3123,7 +3123,7 @@ fn recorded_states_find_the_point_reading_a_memory() {
         let pointer = Address::symbolic(Variable(97_400 + u64::from(index)));
         crate::kernel::intern_memory(SymbolicMemory::new().store(
             pointer,
-            ProgramValue::Int32(OldMachineTerm::constant(index)),
+            crate::kernel::int32(OldMachineTerm::constant(index)),
         ))
     };
     let state = |memory: &crate::kernel::SharedMemory| {

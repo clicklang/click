@@ -1263,7 +1263,7 @@ fn candidate_repeated_token_requirement_reports_the_demanded_quantity() {
         vec![requirement("first"), requirement("second")],
         Vec::new(),
     );
-    let token = ProgramValue::Int32(OldMachineTerm::constant(5));
+    let token = crate::kernel::int32(OldMachineTerm::constant(5));
     let caller =
         ExecutionState::new().with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_token("can_complete".to_string(), vec![token.clone()]),
@@ -2761,7 +2761,7 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
         .with_resource_context(base.resources().clone().unchecked_with_fact(unit.clone()));
     let arguments = vec![
         ProgramValue::pointer(pointer.clone()),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(4242))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(4242))),
     ];
     let assumptions = nonnegative_quantity(Variable(4242));
     let callee = bind_program_function_arguments(&caller, &function, &arguments)

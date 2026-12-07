@@ -6,12 +6,12 @@ fn c_expression_handoffs_retain_growing_arithmetic_without_exports() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut expression =
-            ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::var(Variable(998270))));
+            ProgramExpression::value(ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(998270)))));
         for _ in 0..size {
             expression = ProgramExpression::Multiply(
                 Box::new(expression),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::uint32_constant(3),
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(3)),
                 ))),
             );
         }
@@ -49,7 +49,7 @@ fn c_conditional_handoffs_keep_machine_results_without_exporting_prefixes() {
         );
         for _ in 0..size {
             expression = ProgramExpression::Ternary {
-                condition: Box::new(ProgramExpression::value(ProgramValue::Int32(
+                condition: Box::new(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
                 then_branch: Box::new(expression),
@@ -101,7 +101,7 @@ fn rust_expression_handoffs_retain_growing_narrow_and_shift_results() {
                     ProgramExpression::RustShiftRight(
                         Box::new(expression),
                         Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                            OldMachineTerm::uint32_constant(1),
+                            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(1)),
                         ))),
                     )
                 };
@@ -111,7 +111,7 @@ fn rust_expression_handoffs_retain_growing_narrow_and_shift_results() {
                     ProgramExpression::ShiftLeft(
                         Box::new(expression),
                         Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                            OldMachineTerm::uint32_constant(1),
+                            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(1)),
                         ))),
                     ),
                     ProgramType::UInt8,
@@ -146,14 +146,14 @@ fn retained_local_assignment_and_readback_scale_without_prefix_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut state = ExecutionState::new().with_local(
             "held",
-            ProgramValue::UInt32(OldMachineTerm::var(Variable(998321))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(998321)))),
         );
         let assignment = ProgramStatement::Assign {
             name: "held".into(),
             expression: ProgramExpression::Multiply(
                 Box::new(ProgramExpression::Variable("held".into())),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::uint32_constant(3),
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(3)),
                 ))),
             ),
             source: Default::default(),
@@ -307,7 +307,7 @@ fn retained_pointer_step_receipts_do_not_walk_dags_or_sibling_results() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut state = ExecutionState::new();
         for n in 0..unrelated {
-            state.set_step_result(1000 + n, ProgramValue::Int32(OldMachineTerm::constant(n)));
+            state.set_step_result(1000 + n, crate::kernel::int32(OldMachineTerm::constant(n)));
         }
         for size in [16, 64, 256] {
             let mut argument =
@@ -365,7 +365,7 @@ fn click_negation_handoffs_retain_integer_operands_without_exports() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut expression =
-            ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::var(Variable(998270))));
+            ProgramExpression::value(ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(998270)))));
         for _ in 0..size {
             expression = ProgramExpression::Negate(Box::new(expression));
         }

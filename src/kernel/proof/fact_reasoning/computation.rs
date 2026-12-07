@@ -2393,7 +2393,7 @@ mod tests {
             let mut memory = empty.clone().store_union(
                 destination.clone(),
                 ProgramType::Int32,
-                ProgramValue::Int32(copied.clone()),
+                crate::kernel::int32(copied.clone()),
             );
             for i in 0..count {
                 let other = Address::new(

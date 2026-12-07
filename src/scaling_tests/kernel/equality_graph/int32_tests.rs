@@ -67,7 +67,7 @@ fn resolved_four_byte_load_graph_queries_scale_without_fact_index() {
         let memory = intern_memory(
             SymbolicMemory::new()
                 .with_block("resolved-int32-scale", 4)
-                .store(pointer.clone(), ProgramValue::Int32(sum(var(0)))),
+                .store(pointer.clone(), crate::kernel::int32(sum(var(0)))),
         );
         let load = OldMachineTerm::var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -106,8 +106,8 @@ fn two_resolved_four_byte_load_queries_scale_without_fact_index() {
         let memory = intern_memory(
             SymbolicMemory::new()
                 .with_block("two-resolved-int32-scale", 8)
-                .store(pointer(0), ProgramValue::Int32(sum(var(0))))
-                .store(pointer(4), ProgramValue::Int32(sum(var(size)))),
+                .store(pointer(0), crate::kernel::int32(sum(var(0))))
+                .store(pointer(4), crate::kernel::int32(sum(var(size)))),
         );
         let load = |offset| {
             OldMachineTerm::var(load_variable_for_cell_with_origin(
@@ -182,9 +182,9 @@ fn resource_instance_int32_argument_graph_queries_scale_without_fact_index() {
                 ResourceInstance::new(
                     InstanceId::from_variable(Variable(6200)),
                     "instance-value-scale".into(),
-                    vec![ProgramValue::Int32(sum(value)).into()].into(),
+                    vec![crate::kernel::int32(sum(value)).into()].into(),
                     schema.clone(),
-                    vec![ProgramValue::Int32(OldMachineTerm::constant(3)).into()].into(),
+                    vec![crate::kernel::int32(OldMachineTerm::constant(3)).into()].into(),
                 )
                 .unwrap(),
             )
@@ -215,7 +215,7 @@ fn typed_int32_value_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
-        let left = ProgramValue::Int32(sum(var(0)));
+        let left = crate::kernel::int32(sum(var(0)));
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(eq(&var(index), &var(index + 1)), true);
@@ -224,7 +224,7 @@ fn typed_int32_value_graph_queries_scale_without_fact_index() {
         PureFactContext::reset_bitvector_equality_index_fact_visits();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 1..=size {
-                let right = ProgramValue::Int32(sum(var(index)));
+                let right = crate::kernel::int32(sum(var(index)));
                 assert!(crate::kernel::reasoning::memory_resolution::program_values_proven_equal_for_memory_resolution(
                     &left, &right, &context,
                 ));
@@ -348,7 +348,7 @@ fn scalar_support_tracking_does_not_compare_unrelated_state_contents_across_aren
             }
             let memory = intern_memory(memory.store(
                 address.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             ));
             let load = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),

@@ -2749,7 +2749,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         *memory = memory.clone().store(
             Address::symbolic(Variable(900_000 + index as u64)),
-            ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(index as u32)),
         );
         states.insert(
             point(index, ProgramPointKind::Exit),
@@ -2768,7 +2768,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         let memory = memory.store(
             Address::symbolic(Variable(900_000 + size as u64)),
-            ProgramValue::Int32(OldMachineTerm::constant(size as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(size as u32)),
         );
         let state = ExecutionState::new().with_memory(memory.clone());
         let exit = crate::kernel::intern_memory_ref(&memory);
@@ -7779,7 +7779,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut memory =
-            SymbolicMemory::new().store(index_cell.clone(), ProgramValue::Int32(index.clone()));
+            SymbolicMemory::new().store(index_cell.clone(), crate::kernel::int32(index.clone()));
         let mut context = PureFactContext::new();
         for i in 0..size {
             let value = OldMachineTerm::var(Variable(491_000 + i as u64));
@@ -7788,7 +7788,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
                     format!("other-cell-{i}").as_str().into(),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(value.clone()),
+                crate::kernel::int32(value.clone()),
             );
             context = context.assume_proposition(Proposition::condition_is(
                 raw_machine_comparison(
@@ -11884,13 +11884,13 @@ fn volatile_read_results_use_selected_event_indexes() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 let value =
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(800000 + index as u64)));
+                    crate::kernel::int32(OldMachineTerm::var(Variable(800000 + index as u64)));
                 points.record_read_event_values(index, std::iter::once(&value));
                 assert!(points.read_event_naming_value(&value).is_some());
             }
         });
         samples.push(work);
-        let first = ProgramValue::Int32(OldMachineTerm::var(Variable(800000)));
+        let first = crate::kernel::int32(OldMachineTerm::var(Variable(800000)));
         let branch = points.clone();
         points.record_read_event_values(0, std::iter::empty());
         assert!(points.read_event_naming_value(&first).is_none());

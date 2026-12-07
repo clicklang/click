@@ -443,7 +443,7 @@ fn selected_unfold_frame_restoration_does_not_visit_unrelated_owners() {
                 ResourceFieldType::Program(ProgramType::Int32),
             )])
             .unwrap(),
-            vec![ProgramValue::Int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
         )
         .unwrap();
         let owner = |id| {

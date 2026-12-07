@@ -438,7 +438,7 @@ mod tests {
         let before = crate::kernel::SymbolicMemory::new().with_block("shared-key-load", 16);
         let after = before.clone().store(
             address.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let make = |memory| {
             pointer(AddressOffset::int32_scaled(

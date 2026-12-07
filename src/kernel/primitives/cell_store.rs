@@ -4129,11 +4129,11 @@ mod tests {
         assert_eq!(store.value_width_at(&shifted(28)), None);
         store.insert(
             shifted(20),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         assert_eq!(
             store.get(&shifted(20)),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(7)))
+            Some(crate::kernel::int32(OldMachineTerm::constant(7)))
         );
         assert_eq!(store.len(), 3);
         let below = run(shifted(-4), 4, 3, &source(1));
@@ -4360,11 +4360,11 @@ mod tests {
         let written = constant(&global, 20);
         forward_stored.insert(
             written.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         backward_stored.insert(
             written.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         assert!(forward_stored == backward_stored);
         assert!(forward_stored != forward);
@@ -4386,7 +4386,7 @@ mod tests {
         for index in 0..3 {
             restored.insert(
                 seeded.slot_pointer(index),
-                ProgramValue::Int32(OldMachineTerm::constant(index)),
+                crate::kernel::int32(OldMachineTerm::constant(index)),
             );
         }
         for index in 0..3 {
@@ -4401,7 +4401,7 @@ mod tests {
         let mut other_value = restored.clone();
         other_value.insert(
             seeded.slot_pointer(1),
-            ProgramValue::Int32(OldMachineTerm::constant(41)),
+            crate::kernel::int32(OldMachineTerm::constant(41)),
         );
         assert!(!other_value.same_cells_as(&store));
         assert!(!store.same_cells_as(&other_value));
@@ -4414,7 +4414,7 @@ mod tests {
         let mut extra = restored.clone();
         extra.insert(
             constant(&global, 400),
-            ProgramValue::Int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(OldMachineTerm::constant(0)),
         );
         assert!(!extra.same_cells_as(&store));
         assert!(!store.same_cells_as(&extra));
@@ -4439,7 +4439,7 @@ mod tests {
         for index in 0..2 {
             concrete.insert(
                 seeded.slot_pointer(index),
-                ProgramValue::Int32(OldMachineTerm::constant(9)),
+                crate::kernel::int32(OldMachineTerm::constant(9)),
             );
         }
         for index in 0..2 {
@@ -4490,7 +4490,7 @@ mod tests {
         for index in 0..3 {
             written.insert(
                 seeded.slot_pointer(index),
-                ProgramValue::Int32(OldMachineTerm::constant(index)),
+                crate::kernel::int32(OldMachineTerm::constant(index)),
             );
         }
         assert_eq!(written.run_count(), 0);
@@ -4548,9 +4548,9 @@ mod tests {
         for pointer in [constant(&global, 4), constant(&global, 5)] {
             left.insert(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(1)),
+                crate::kernel::int32(OldMachineTerm::constant(1)),
             );
-            left_model.insert(pointer, ProgramValue::Int32(OldMachineTerm::constant(1)));
+            left_model.insert(pointer, crate::kernel::int32(OldMachineTerm::constant(1)));
         }
         assert_eq!(logical_model(&left), left_model);
         assert_eq!(
@@ -4676,7 +4676,7 @@ mod tests {
             let samples = [1usize, 10, 100, 1000].map(|runs| {
                 let (store, pointers) = many_runs(runs, layout.as_ref());
                 let probe = pointers[runs / 2].clone();
-                let value = ProgramValue::Int32(OldMachineTerm::constant(3));
+                let value = crate::kernel::int32(OldMachineTerm::constant(3));
                 // Loads of a run slot and of a pointer no run holds.
                 let missing = constant(&one_block, -8);
                 let loads = work(|| {

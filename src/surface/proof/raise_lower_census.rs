@@ -206,7 +206,7 @@ mod tests {
         for index in 0..CELLS {
             memory = memory.store(
                 cell(index),
-                ProgramValue::Int32(OldMachineTerm::constant(index)),
+                crate::kernel::int32(OldMachineTerm::constant(index)),
             );
         }
         let fact = Proposition::MemoryReadDefined {

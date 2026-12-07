@@ -85,7 +85,7 @@ fn loaded_quantifier_matches_shared_guard_but_keeps_exact_read_and_binder() {
     }
     let changed_memory = intern_memory(memory.as_ref().clone().store(
         Address::new("loaded-quantifier".into(), AddressOffset::constant(0)),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     ));
     assert!(!quantified_binder_equivalent(
         &native,

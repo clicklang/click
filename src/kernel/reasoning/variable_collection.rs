@@ -7879,7 +7879,7 @@ mod integer_expression_tests {
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
             Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(variable))),
+                SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(variable))),
             ))),
         )));
         let mut variables = BTreeSet::new();

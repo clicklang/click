@@ -1486,7 +1486,7 @@ mod tests {
         };
         let application = SharedPureApplication::intern(
             "static_load_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(variable),
             ))],
         );

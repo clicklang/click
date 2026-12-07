@@ -3789,12 +3789,12 @@ mod tests {
         let source = SharedPureApplication::intern(
             "rebuild_mixed_slots".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(read)),
+                PureFunctionArgument::Value(crate::kernel::int32(read)),
                 PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(1 << 63),
                 )),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(5))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(5))),
             ],
         );
         let keep = source
@@ -3949,7 +3949,7 @@ mod tests {
                     algebraic_type: algebraic_type.clone(),
                     node: AlgebraicTermNode::Constructor {
                         variant: "Arm".into(),
-                        fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                        fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                             OldMachineTerm::read_named(
                                 point.clone(),
                                 address.clone(),
@@ -4763,10 +4763,10 @@ mod tests {
         let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "counted".to_string(),
             vec![
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(start),
                 )),
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(end),
                 )),
             ],
@@ -5176,7 +5176,7 @@ mod tests {
             );
             let call = SharedPureApplication::intern(
                 "stable_hash_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(912_002)),
                 ))],
             );
@@ -5184,7 +5184,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stable_hash_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::var(Variable(912_002)),
                     ))],
                 },

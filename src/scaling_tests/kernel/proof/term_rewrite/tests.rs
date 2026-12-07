@@ -172,7 +172,7 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
             };
             let observed = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "observe_fold".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(fold))],
+                vec![PureFunctionArgument::Value(crate::kernel::int32(fold))],
             ));
             let body = IntegerTerm::Add(observed.into(), expression.into());
             expression = IntegerTerm::AlgebraicMatch {
@@ -183,7 +183,7 @@ fn nested_c_folds_and_adt_matches_reserve_actual_nodes_linearly() {
                 arms: vec![AlgebraicIntegerMatchArm {
                     binding_names: Default::default(),
                     variant: "Case".into(),
-                    bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(binding),
                     ))],
                     body: body.into(),
@@ -672,7 +672,7 @@ fn checked_fold_collectors_bound_mixed_carrier_payloads_and_opaque_states() {
         for offset in 0..depth {
             memory = memory.store(
                 Address::new(block.clone(), AddressOffset::constant(offset as i64)),
-                ProgramValue::Int32(OldMachineTerm::constant(offset as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(offset as u32)),
             );
         }
         crate::kernel::intern_memory(memory)
@@ -1259,7 +1259,7 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
     for index in 0..unrelated {
         memory = memory.store(
             Address::symbolic(Variable(998_500 + index)),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
     }
     let memory = memory.store(to.address().clone(), stored.clone());
@@ -1334,7 +1334,7 @@ fn numeric_pointer_read_rewrite_work(
                 },
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
     }
     let memory = memory.store(address(to.clone()), ProgramValue::pointer(Address::null()));
@@ -2255,7 +2255,7 @@ fn resource_read_collection_scales_with_selected_arguments() {
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let arguments = (0..size)
             .map(|index| {
-                AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::read_named(
+                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     Box::new(Address::symbolic(Variable(3_219_100 + index as u64))),
                     LoadKind::Int32,
@@ -2394,7 +2394,7 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
         name: "compound_exact_call".into(),
         arguments: vec![argument],
     };
-    let native_call = call(PureFunctionArgument::Value(ProgramValue::Int32(
+    let native_call = call(PureFunctionArgument::Value(crate::kernel::int32(
         argument.clone(),
     )));
     let shared_call = call(PureFunctionArgument::SharedMachine(
@@ -2448,10 +2448,10 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
                 name: "many".into(),
                 arguments: vec![
                     PureFunctionArgument::Value(ProgramValue::UInt32(
-                        OldMachineTerm::legacy_cast(
+                        crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::legacy_cast(
                             MachineCastSpelling::UInt32From64,
                             Box::new(value.clone())
-                        )
+                        ))
                     ));
                     size
                 ],
@@ -2485,7 +2485,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
-                    PureFunctionArgument::Value(ProgramValue::Int32(
+                    PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::If {
                             condition: condition.clone(),
                             then_term: Box::new(OldMachineTerm::constant(7)),
@@ -2501,7 +2501,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
-                    PureFunctionArgument::Value(ProgramValue::Int32(
+                    PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::constant(7),
                     ));
                     size
@@ -2555,7 +2555,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
         let _session = crate::kernel::VerificationSession::enter();
         let from = OldMachineTerm::var(Variable(1_006_501));
         let to = OldMachineTerm::constant(8);
-        let mut args = vec![PureFunctionArgument::Value(ProgramValue::Int32(
+        let mut args = vec![PureFunctionArgument::Value(crate::kernel::int32(
             from.clone(),
         ))];
         args.extend(std::iter::repeat_n(
@@ -2583,7 +2583,7 @@ fn pointer_count_rewrite_reads_written_application_slots_directly() {
         let application = pointer.counted_application().expect("retained count");
         assert_eq!(
             application.argument(0),
-            &PureFunctionArgument::Value(ProgramValue::Int32(to.clone()))
+            &PureFunctionArgument::Value(crate::kernel::int32(to.clone()))
         );
         assert_eq!(application.arity(), arity);
         assert!(rewrite.refusal().is_none());

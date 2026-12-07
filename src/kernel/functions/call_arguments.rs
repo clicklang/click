@@ -1774,7 +1774,7 @@ mod pointer_argument_tests {
         .unwrap();
         assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
         // Changed-type coercion uses the existing native conversion result.
-        let converted = ProgramValue::Int32(OldMachineTerm::bool_literal_word(
+        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
             true,
         ));

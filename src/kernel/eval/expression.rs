@@ -5318,7 +5318,11 @@ mod packed_word_contract_tests {
                 word.clone(),
                 MachineIntegerType::UInt32
             ),
-            Some(ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)))
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    1
+                ))
+            ))
         );
         assert_eq!(
             crate::kernel::machine_integer::conversion::convert_value(
@@ -5410,7 +5414,7 @@ mod packed_word_contract_tests {
         };
         let tagged = value_of(super::super::operators::apply_program_bitwise_binary(
             word,
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
             ExecutionFacts::new(),
             Vec::new(),
             &context,
@@ -5428,7 +5432,7 @@ mod packed_word_contract_tests {
         );
         let cleared = value_of(super::super::operators::apply_program_bitwise_binary(
             tagged,
-            ProgramValue::Int32(OldMachineTerm::constant(!1)),
+            crate::kernel::int32(OldMachineTerm::constant(!1)),
             ExecutionFacts::new(),
             Vec::new(),
             &context,

@@ -9601,7 +9601,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "counted_bytes".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(machine))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(machine))),
                 PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
             ],
         );
@@ -9715,7 +9715,7 @@ mod tests {
         let call = |number| OldMachineTerm::ClickFunctionApplication {
             name: "captured_mixed".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(number).into()),
             ],
         };
@@ -10045,7 +10045,7 @@ mod tests {
         };
         for size in [16, 64, 256] {
             let argument = |value: &AlgebraicTerm| {
-                PureFunctionArgument::Value(ProgramValue::Int32(
+                PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::ClickFunctionApplication {
                         name: "observe".into(),
                         arguments: vec![PureFunctionArgument::algebraic(value.clone())],
@@ -10581,7 +10581,7 @@ mod tests {
             let mut right = OldMachineTerm::var(source);
             for index in 0..depth as u64 {
                 let mut arguments = Vec::with_capacity(fanout + 1);
-                arguments.push(PureFunctionArgument::Value(ProgramValue::Int32(right)));
+                arguments.push(PureFunctionArgument::Value(crate::kernel::int32(right)));
                 arguments.extend((0..fanout).map(|_| {
                     PureFunctionArgument::Value(ProgramValue::Int32(
                         crate::kernel::RetainedInt32::literal(0),
@@ -10729,7 +10729,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 fields: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(field_integer)),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(field_c))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(field_c))),
                 ],
             },
         };
@@ -10737,7 +10737,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(bound_integer).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(bound_c))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(bound_c))),
             ],
         ));
         let input = IntegerTerm::AlgebraicMatch {
@@ -10757,7 +10757,7 @@ mod tests {
                     variant: "Wrapped".into(),
                     bindings: vec![
                         AlgebraicValue::Integer(IntegerTerm::var(bound_integer)),
-                        AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(bound_c))),
+                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(bound_c))),
                     ],
                     body: body.clone().into(),
                 },
@@ -10777,7 +10777,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(field_integer).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(field_c))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(field_c))),
             ],
         ));
         assert_eq!(output, expected);
@@ -10813,7 +10813,7 @@ mod tests {
         let IntegerTerm::AlgebraicMatch { arms, .. } = &mut malformed_input else {
             unreachable!()
         };
-        arms[1].bindings[1] = AlgebraicValue::Program(ProgramValue::Int32(binary_node!(
+        arms[1].bindings[1] = AlgebraicValue::Program(crate::kernel::int32(binary_node!(
             Int32,
             Add,
             OldMachineTerm::var(bound_c),
@@ -10861,7 +10861,7 @@ mod tests {
             algebraic_type,
             node: AlgebraicTermNode::Constructor {
                 variant: "Wrapped".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::constant(7),
                 ))],
             },
@@ -10871,7 +10871,7 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 binding_names: Default::default(),
                 variant: "Wrapped".into(),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::var(bound),
                 ))],
                 body: OldMachineTerm::var(bound),
@@ -10947,7 +10947,7 @@ mod tests {
             node: std::sync::Arc::new(node),
         };
         let native = sequence(SequenceTermNode::Literal(
-            [ProgramValue::Int32(read_a.clone())].into(),
+            [crate::kernel::int32(read_a.clone())].into(),
         ));
         let retained = sequence(SequenceTermNode::Literal(SequenceValues::from_values([
             ExecutionValue::Shared(read_b.clone()),
@@ -11164,7 +11164,11 @@ mod tests {
         assert_eq!(pointers(nested.clone()), [address.clone(), address.clone()]);
 
         let written = PureFunctionArgument::Value(ProgramValue::UInt32(
-            OldMachineTerm::read_named(point, address.clone(), LoadKind::UInt32),
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::read_named(
+                point,
+                address.clone(),
+                LoadKind::UInt32,
+            )),
         ));
         let application =
             SharedPureApplication::intern("same_reads".into(), vec![written.clone(), written]);
@@ -11767,7 +11771,7 @@ mod tests {
                                 word.clone(),
                             ))
                         } else {
-                            PureFunctionArgument::Value(ProgramValue::Int32(word.clone()))
+                            PureFunctionArgument::Value(crate::kernel::int32(word.clone()))
                         }
                     })
                     .collect();
@@ -11891,7 +11895,7 @@ mod tests {
         let a = Address::symbolic(Variable(9911));
         let b = Address::symbolic(Variable(9912));
         let read = KernelTerm::float_read(format, point.clone(), a.shared().clone());
-        let word = PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::read_named(
+        let word = PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::read_named(
             point,
             b.clone(),
             LoadKind::Int32,
@@ -12058,7 +12062,7 @@ mod tests {
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(c_source))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_source))),
                 PureFunctionArgument::algebraic(algebraic_from),
             ],
         ));
@@ -12080,7 +12084,7 @@ mod tests {
             &[
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(replacement))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(replacement))),
                 PureFunctionArgument::algebraic(algebraic_to.clone()),
             ]
         );
@@ -12163,7 +12167,7 @@ mod tests {
             )];
             arguments.extend(
                 (1..arity)
-                    .map(|_| PureFunctionArgument::Value(ProgramValue::Int32(source.clone()))),
+                    .map(|_| PureFunctionArgument::Value(crate::kernel::int32(source.clone()))),
             );
             let application = SharedPureApplication::intern("checked_call".into(), arguments);
             let mut rewrite = TermRewrite::for_bits(&source, MachineOperandView::Old(&target));
@@ -12769,7 +12773,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(collision_integer)),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(collision_c))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(collision_c))),
                 ],
                 body: match_body().into(),
             }],
@@ -12883,7 +12887,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(collision_integer)),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(collision_c))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(collision_c))),
                 ],
                 body: IntegerTerm::range_fold(
                     crate::kernel::IntegerRangeFoldIndex::Integer {
@@ -13065,15 +13069,15 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(integer_x)),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(c_x))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(c_x))),
                 ],
                 body: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "observe_typed_capture".into(),
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_x).into()),
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_y).into()),
-                        PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(c_x))),
-                        PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(c_y))),
+                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_x))),
+                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_y))),
                     ],
                 ))
                 .into(),
@@ -14086,7 +14090,7 @@ mod comparison_read_batch_tests {
                 arms: vec![AlgebraicBitvectorMatchArm {
                     binding_names: Default::default(),
                     variant: "Bound".into(),
-                    bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(binder),
                     ))],
                     body: read.clone(),
@@ -14133,7 +14137,7 @@ mod comparison_read_batch_tests {
         let pointer = Address::symbolic(Variable(402_002));
         let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(source)),
+            crate::kernel::int32(OldMachineTerm::var(source)),
         ));
         let untouched = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),

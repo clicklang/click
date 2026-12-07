@@ -1024,7 +1024,7 @@ mod range_list_equality_graph_tests {
         let (a, b) = (var(91), var(92));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         ));
         let base = Address::symbolic(Variable(9100));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
@@ -3157,7 +3157,7 @@ mod checked_proposition_index_tests {
             function: Box::new(function.clone()),
             arguments: Vec::new(),
             outcome: FunctionOutcome::Return {
-                value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+                value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
                 state: Box::new(state),
             },
         };
@@ -3216,11 +3216,11 @@ mod heap_status_equality_tests {
         assert!(!memories_definitionally_equal(&base, &other, &assumptions));
 
         let left = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(base)),
         };
         let right = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(other)),
         };
         assert!(

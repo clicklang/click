@@ -374,7 +374,7 @@ mod tests {
             .with_block("overflow-other", 4);
         let after = before.clone().store(
             crate::kernel::SymbolicMemory::global_pointer("overflow-other"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let memories = [before, after].map(crate::kernel::intern_memory);
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {

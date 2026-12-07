@@ -138,7 +138,7 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     assert!(!equal(&left, &right, &empty));
     let partial = base
         .clone()
-        .store(address.offset_by_bytes(4), ProgramValue::Int32(0u32.into()));
+        .store(address.offset_by_bytes(4), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())));
     let changed = read(&partial, &address, LoadPurpose::Logical);
     assert!(!equal(&left, &changed, &facts));
     let replaced = base.clone().store(
@@ -206,7 +206,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         .with_block(field.base.clone(), 16)
         .store(
             field.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
     let range = MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 4u32.into(), 1);
     let memory =
@@ -286,7 +286,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
         true,
     );
-    for value in [ProgramValue::Int32(7u32.into()), crate::kernel::uint8(7u32)] {
+    for value in [ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())), crate::kernel::uint8(7u32)] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
             &changed,
@@ -826,7 +826,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
         &address,
     )
     .written_scalar(LoadKind::Int32);
-    let cached = ProgramValue::Int32(bits);
+    let cached = crate::kernel::int32(bits);
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {
         let mut context = PureFactContext::new().assume_condition_field(
@@ -1155,7 +1155,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &context)
             .store(
                 address.offset_by_bytes(4),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
         context.register_pointer_read_at(&changed_read, &at(changed), &address);
@@ -2041,7 +2041,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 sibling.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(value)),
+                crate::kernel::int32(OldMachineTerm::constant(value)),
             ));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2075,7 +2075,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
     );
     let partial = written.clone().with_memory(written.memory().clone().store(
         object.offset_by_bytes(4),
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
     ));
     assert!(
         partial
@@ -2260,7 +2260,7 @@ fn comparison_form_lookups_do_not_depend_on_memo_contents() {
     fn fact(index: u64) -> Proposition {
         let address = Address::symbolic(Variable(989_500 + index));
         let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
+            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(37u32.into()))),
         );
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),

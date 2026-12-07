@@ -12024,7 +12024,7 @@ mod assumed_arithmetic_domain_tests {
         let evaluate = |assumptions: &PureFactContext| {
             apply_spec_arithmetic(
                 crate::kernel::MachineBinaryOp::Multiply,
-                ProgramValue::Int32(OldMachineTerm::var(Variable(994_020))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(994_020))),
                 crate::kernel::int32(OldMachineTerm::constant(4)),
                 ExecutionFacts::default(),
                 vec![inherited.clone()],

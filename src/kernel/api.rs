@@ -9289,10 +9289,10 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(999992)),
                 ))),
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),

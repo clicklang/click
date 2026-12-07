@@ -1974,7 +1974,7 @@ fn restricted_condition_rebuild_keeps_only_the_checked_pointer_read() {
         .clone()
         .with_memory(state.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(17)),
+            crate::kernel::int32(OldMachineTerm::constant(17)),
         ))
         .program_point()
         .for_exact_read();
@@ -2487,7 +2487,7 @@ mod exact_materialization_tests {
     fn load_chain(length: usize, tail: u32) -> OldMachineTerm {
         let pointer = Address::new("exact-load-chain".into(), AddressOffset::constant(0));
         (0..length).fold(OldMachineTerm::constant(tail), |value, _| {
-            let memory = SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(value));
+            let memory = SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(value));
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory))),
                 pointer.clone(),
@@ -2526,10 +2526,12 @@ mod exact_materialization_tests {
         let pointer = Address::new("exact-kind-control".into(), AddressOffset::constant(0));
         let unsigned = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(
-                &(intern_memory(
-                    SymbolicMemory::new()
-                        .store(pointer.clone(), ProgramValue::UInt32(17u32.into())),
-                )),
+                &(intern_memory(SymbolicMemory::new().store(
+                    pointer.clone(),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        17u32.into(),
+                    )),
+                ))),
             ),
             pointer,
             LoadKind::UInt32,
@@ -2576,9 +2578,12 @@ mod exact_materialization_tests {
         };
         for (after, expected) in [
             (
-                before
-                    .clone()
-                    .store(pointer.clone(), ProgramValue::Int32(9u32.into())),
+                before.clone().store(
+                    pointer.clone(),
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        9u32.into(),
+                    )),
+                ),
                 false,
             ),
             (before.clone().with_block("havoc:994554", 0), false),
@@ -13040,9 +13045,10 @@ mod dynamic_current_load_tests {
         ] {
             let _session = VerificationSession::enter();
             let memory = SymbolicMemory::new();
-            let other = memory
-                .clone()
-                .store(pointer(), ProgramValue::Int32(1u32.into()));
+            let other = memory.clone().store(
+                pointer(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+            );
             let root = conversion_root(load_payload(&memory, format), MachineIntegerType::Int32);
             let root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
@@ -14827,7 +14833,7 @@ mod execution_variable_ceiling_tests {
     fn fact_over_state_holding(variable: Variable) -> StoredConditionTerm {
         let memory = SymbolicMemory::new()
             .with_block("a", 8)
-            .store(word(0), ProgramValue::Int32(OldMachineTerm::var(variable)));
+            .store(word(0), crate::kernel::int32(OldMachineTerm::var(variable)));
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
@@ -14879,7 +14885,7 @@ mod execution_variable_ceiling_tests {
         let memory =
             crate::kernel::intern_memory_ref(&SymbolicMemory::new().with_block("a", 8).store(
                 word(0),
-                ProgramValue::Int32(OldMachineTerm::var(execution_variable(71))),
+                crate::kernel::int32(OldMachineTerm::var(execution_variable(71))),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),
@@ -16296,7 +16302,7 @@ mod shared_read_memory_collection_tests {
         };
         let changed = memory
             .clone()
-            .store(pointer, ProgramValue::Int32(OldMachineTerm::constant(9)));
+            .store(pointer, crate::kernel::int32(OldMachineTerm::constant(9)));
         let opaque = OldMachineTerm::PureFunctionApplication {
             name: "opaque".into(),
             arguments: vec![],
@@ -16489,7 +16495,7 @@ mod pointer_index_walk_tests {
             let old = intern_memory(memory.clone());
             let changed = memory.clone().store(
                 address.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
             let mut fingerprints = Vec::new();
             let mut previous = None;

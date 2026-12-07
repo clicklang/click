@@ -213,7 +213,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&from_raw_parts(
             pointer(&thin(975_026)),
-            value(ProgramValue::Int32(count(975_027)))
+            value(crate::kernel::int32(count(975_027)))
         )),
         ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
     );
@@ -229,7 +229,7 @@ fn a_slice_data_pointer_steps_by_its_element() {
     let _session = VerificationSession::enter();
     let data = thin_of(975_030, ProgramType::UInt32Pointer);
     let slice = data.clone().with_element_count(count(975_031));
-    let one = value(ProgramValue::Int32(OldMachineTerm::constant(1)));
+    let one = value(crate::kernel::int32(OldMachineTerm::constant(1)));
     let through_slice = ProgramExpression::Add(
         Box::new(ProgramExpression::SliceData(pointer(&slice))),
         one.clone(),

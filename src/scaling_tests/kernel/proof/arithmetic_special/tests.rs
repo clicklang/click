@@ -73,7 +73,7 @@ fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
         for index in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(895_000 + index)),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
         }
         let memory = intern_memory(memory);

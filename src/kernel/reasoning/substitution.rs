@@ -2786,7 +2786,7 @@ mod resource_frame_substitution_tests {
             ),
         );
         let retained_state = crate::kernel::intern_memory(
-            base.store(metadata, ProgramValue::Int32(OldMachineTerm::constant(7))),
+            base.store(metadata, crate::kernel::int32(OldMachineTerm::constant(7))),
         );
         let rewritten = substitute_bitvector_variable_in_memory(
             retained_state.memory(),
@@ -6132,7 +6132,7 @@ mod spec_carrier_substitution_binder_tests {
     use super::*;
 
     fn int32_value(variable: Variable) -> SpecExpression {
-        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(variable)))
+        SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(variable)))
     }
 
     fn fold_body(item: Variable, source: Variable) -> SpecIntegerExpression {
@@ -6155,7 +6155,7 @@ mod spec_carrier_substitution_binder_tests {
                 names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
                     start: Box::new(int32_value(source)),
-                    end: Box::new(SpecExpression::value(ProgramValue::Int32(
+                    end: Box::new(SpecExpression::value(crate::kernel::int32(
                         OldMachineTerm::constant(8),
                     ))),
                 },
@@ -6235,7 +6235,7 @@ mod spec_carrier_substitution_binder_tests {
         };
         assert_eq!(
             *start,
-            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(5)))
+            SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(5)))
         );
         let SpecIntegerExpression::Add(bound_item, machine_source) = *body else {
             panic!("the fold body changed shape")
@@ -6297,7 +6297,7 @@ mod spec_carrier_substitution_binder_tests {
             body: Box::new(SpecProposition::Comparison {
                 left: int32_value(source),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(8))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(8))),
             }),
         };
         let rewritten = substitute_bitvector_variable_in_spec_proposition(
@@ -7517,7 +7517,7 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
     let call = SharedPureApplication::intern(
         "rows".into(),
         vec![
-            PureFunctionArgument::Value(ProgramValue::Int32(first)),
+            PureFunctionArgument::Value(crate::kernel::int32(first)),
             PureFunctionArgument::SharedMachine(
                 crate::kernel::SharedMachineIntegerTerm::from_shared(
                     MachineIntegerType::Int32,
@@ -9657,7 +9657,7 @@ mod integer_function_traversal_tests {
             IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "observed".into(),
                 vec![
-                    PureFunctionArgument::Value(ProgramValue::Int32(machine.clone())),
+                    PureFunctionArgument::Value(crate::kernel::int32(machine.clone())),
                     PureFunctionArgument::Integer(
                         IntegerTerm::from_machine(MachineIntegerType::Int32, machine)
                             .unwrap()
@@ -9929,7 +9929,7 @@ mod integer_match_substitution_scope_tests {
     fn symbolic_match(body: IntegerTerm, binding: Variable) -> IntegerTerm {
         symbolic_match_with_binding(
             body,
-            AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(binding))),
+            AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(binding))),
         )
     }
 
@@ -9960,7 +9960,7 @@ mod integer_match_substitution_scope_tests {
                 AlgebraicIntegerMatchArm {
                     binding_names: Default::default(),
                     variant: "Left".into(),
-                    bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(binding),
                     ))],
                     body: body.clone().into(),
@@ -9968,7 +9968,7 @@ mod integer_match_substitution_scope_tests {
                 AlgebraicIntegerMatchArm {
                     binding_names: Default::default(),
                     variant: "Right".into(),
-                    bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(binding),
                     ))],
                     body: body.into(),
@@ -9989,7 +9989,7 @@ mod integer_match_substitution_scope_tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 binding_names: BindingNames::written(&["payload".into()]),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::var(variable),
                 ))],
                 body: OldMachineTerm::add(
@@ -10027,9 +10027,9 @@ mod integer_match_substitution_scope_tests {
         let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "observe".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(y))),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(x))),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(y))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(x))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(Variable(
                     9003,
                 )))),
             ],
@@ -10122,7 +10122,7 @@ mod integer_match_substitution_scope_tests {
         let z = Variable(9011);
         let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "observe".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(y),
             ))],
         ));
@@ -10136,14 +10136,14 @@ mod integer_match_substitution_scope_tests {
         };
         assert_eq!(
             arms[0].bindings[0],
-            AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(y),))
+            AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(y),))
         );
         let IntegerTerm::PureFunctionApplication(application) = arms[0].body.as_ref() else {
             panic!("expected application body")
         };
         assert_eq!(
             application.arguments(),
-            &[PureFunctionArgument::Value(ProgramValue::Int32(
+            &[PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(y),
             ))]
         );
@@ -10161,14 +10161,16 @@ mod integer_match_substitution_scope_tests {
             ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
                 OldMachineTerm::var(replacement),
             )),
-            ProgramValue::Int32(OldMachineTerm::var(replacement)),
+            crate::kernel::int32(OldMachineTerm::var(replacement)),
             ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
                 OldMachineTerm::var(replacement),
             )),
             ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
                 OldMachineTerm::var(replacement),
             )),
-            ProgramValue::UInt32(OldMachineTerm::var(replacement)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(replacement),
+            )),
             ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
                 OldMachineTerm::var(replacement),
             )),
@@ -10181,7 +10183,7 @@ mod integer_match_substitution_scope_tests {
         for carrier in carriers {
             let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                 "observe".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(source),
                 ))],
             ));
@@ -10235,7 +10237,7 @@ mod integer_mixed_quantifier_tests {
             "opaque".into(),
             vec![
                 PureFunctionArgument::Integer(integer.into()),
-                PureFunctionArgument::Value(ProgramValue::Int32(machine)),
+                PureFunctionArgument::Value(crate::kernel::int32(machine)),
             ],
         ))
     }
@@ -11189,12 +11191,12 @@ mod resource_reference_substitution_tests {
             InstanceId::from_variable(Variable(200)),
             "cell".into(),
             vec![
-                AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(100)))),
+                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(100)))),
                 AlgebraicValue::Program(ProgramValue::pointer(Address::symbolic(Variable(101)))),
             ]
             .into(),
             schema.clone(),
-            vec![AlgebraicValue::Program(ProgramValue::Int32(
+            vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(Variable(102)),
             ))]
             .into(),
@@ -11646,9 +11648,11 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         crate::kernel::uint8(0xff),
         crate::kernel::int16(u32::MAX),
         crate::kernel::uint16(0xffff),
-        ProgramValue::Int32(OldMachineTerm::constant(16_777_217)),
-        ProgramValue::Int32(OldMachineTerm::constant(i32::MIN as u32)),
-        ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
+        crate::kernel::int32(OldMachineTerm::constant(16_777_217)),
+        crate::kernel::int32(OldMachineTerm::constant(i32::MIN as u32)),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::uint32_constant(u32::MAX),
+        )),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(u64::MAX),
         ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
@@ -11704,7 +11708,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
     }
     let nested = evaluate_cast(
         evaluate_cast(
-            ProgramValue::Int32(OldMachineTerm::var(variable)),
+            crate::kernel::int32(OldMachineTerm::var(variable)),
             ProgramType::Float32,
         ),
         ProgramType::Float64,
@@ -11720,7 +11724,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         )),
         evaluate_cast(
             evaluate_cast(
-                ProgramValue::Int32(OldMachineTerm::constant(16_777_217)),
+                crate::kernel::int32(OldMachineTerm::constant(16_777_217)),
                 ProgramType::Float32
             ),
             ProgramType::Float64

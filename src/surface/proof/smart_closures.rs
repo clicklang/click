@@ -5601,7 +5601,7 @@ mod synthesized_literal_tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(before.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let read =
             |memory, pointer, kind| OldMachineTerm::read_named(memory, Box::new(pointer), kind);
@@ -5653,7 +5653,7 @@ mod synthesized_literal_tests {
             before
                 .memory()
                 .clone()
-                .store(pointer.clone(), ProgramValue::Int32(sum.clone())),
+                .store(pointer.clone(), crate::kernel::int32(sum.clone())),
         );
         let read =
             |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);

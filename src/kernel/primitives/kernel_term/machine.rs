@@ -1513,7 +1513,7 @@ mod word_call_tests {
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern(
             "slice".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 source.clone(),
             ))],
         );
@@ -1818,13 +1818,14 @@ mod tests {
         }
         // The result's unsigned type does not retag a sign-free word node,
         // or change the exact constant representation used by its operand.
-        let source =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::written_binary(
+        let source = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::written_binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 OldMachineTerm::constant(1),
                 OldMachineTerm::uint32_constant(1),
-            )));
+            )),
+        ));
         let term = KernelTermImport::default().argument(&source);
         assert_ne!(term.children()[0], term.children()[1]);
         assert_eq!(KernelTermExport::default().argument(&term).unwrap(), source);

@@ -267,7 +267,7 @@ mod tests {
         let entry = ExecutionState::new();
         let exit = entry.clone().with_memory(SymbolicMemory::new().store(
             Address::symbolic(Variable(998_920)),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let [before, after] = [entry, exit].map(|state| state.program_point());
         assert!(before.observation_key() != after.observation_key());
@@ -277,7 +277,7 @@ mod tests {
             record_at(
                 point,
                 address,
-                &ProgramValue::Int32(OldMachineTerm::read_named(
+                &crate::kernel::int32(OldMachineTerm::read_named(
                     point.clone(),
                     address.clone(),
                     LoadKind::Int32,

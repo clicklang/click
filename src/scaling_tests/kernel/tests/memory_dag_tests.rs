@@ -74,7 +74,7 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
             state
                 .memory()
                 .clone()
-                .store(address, ProgramValue::Int32(OldMachineTerm::constant(bits))),
+                .store(address, crate::kernel::int32(OldMachineTerm::constant(bits))),
         )
     };
     let mut samples = Vec::new();
@@ -914,7 +914,7 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         for index in 0..size {
             memory = memory.store(
                 SymbolicMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
-                ProgramValue::Int32(index.into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(index.into())),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);

@@ -1443,7 +1443,9 @@ mod store_source_tests {
             let state = ExecutionState::new().begin_function_entry_memory();
             let memory = state.memory().clone().store(
                 address.clone(),
-                ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(7),
+                )),
             );
             state
                 .with_memory(memory)

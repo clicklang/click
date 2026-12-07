@@ -176,11 +176,12 @@ fn integer_existential_scopes_definedness_with_its_witness() {
 #[test]
 fn from_machine_keeps_signed_and_unsigned_values_distinct() {
     let signed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
-        ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)),
+        crate::kernel::int32(OldMachineTerm::constant(u32::MAX)),
     )));
-    let unsigned = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
-        ProgramValue::UInt32(OldMachineTerm::constant(u32::MAX)),
-    )));
+    let unsigned =
+        SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(u32::MAX)),
+        ))));
     let evaluate = |expression| {
         evaluate_spec_integer_expression_paths_in(
             SpecScope::unbound(&ExecutionState::default(), None),
@@ -233,7 +234,7 @@ fn bitvector_substitution_reaches_machine_integer_proposition() {
     );
 
     let expression = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     )));
     let paths = evaluate_spec_integer_expression_paths_in(
         SpecScope::unbound(&ExecutionState::default(), None),
@@ -557,7 +558,7 @@ fn defined_memory_load_retains_typed_validity_for_an_already_known_cell() {
     let proposition = SpecProposition::Defined(SpecExpression::MemoryLoad {
         point: SpecPoint::At(ProgramPoint::of_memory(&SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ))),
         pointer: Box::new(SpecExpression::value(ProgramValue::Pointer(Pointer::new(
             pointer,
@@ -605,10 +606,10 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
     let expression = SpecIntegerExpression::RangeFold {
         names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
-            start: Box::new(SpecExpression::value(ProgramValue::Int32(
+            start: Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(4),
             ))),
-            end: Box::new(SpecExpression::value(ProgramValue::Int32(
+            end: Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(4),
             ))),
         },
@@ -657,7 +658,7 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
             ),
             ProgramType::Int32Pointer,
         )))),
-        elements: Box::new(SpecExpression::value(ProgramValue::Int32(
+        elements: Box::new(SpecExpression::value(crate::kernel::int32(
             OldMachineTerm::var(item),
         ))),
         byte_width: 4,
@@ -671,10 +672,10 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
     let expression = SpecIntegerExpression::RangeFold {
         names: Default::default(),
         index: SpecIntegerRangeFoldIndex::Int32 {
-            start: Box::new(SpecExpression::value(ProgramValue::Int32(
+            start: Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(0),
             ))),
-            end: Box::new(SpecExpression::value(ProgramValue::Int32(
+            end: Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(4),
             ))),
         },
@@ -723,7 +724,7 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
         (
             MachineIntegerType::Int32,
             BigInt::from(i32::MIN),
-            ProgramValue::Int32(OldMachineTerm::constant(i32::MIN as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(i32::MIN as u32)),
         ),
         (
             MachineIntegerType::UInt8,
@@ -738,7 +739,9 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
         (
             MachineIntegerType::UInt32,
             BigInt::from(u32::MAX),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(u32::MAX),
+            )),
         ),
         (
             MachineIntegerType::Int64,

@@ -140,7 +140,7 @@ mod tests {
         ));
         let composite = Resource::Composite {
             name: "rb_child_links".into(),
-            arguments: Vec::from([AlgebraicValue::Program(ProgramValue::Int32(
+            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))])
             .into(),

@@ -104,7 +104,7 @@ fn quantified_loadable_alpha_query_ignores_unrelated_state_size() {
             ),
             // A value the binder does not name, as the alpha query compares
             // the retained state exactly.
-            ProgramValue::Int32(OldMachineTerm::var(Variable(209_900))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(209_900))),
         );
         let source = loadable_forall(
             &source_memory,
@@ -442,7 +442,7 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
                 Address::new("same-bucket-facts".into(), AddressOffset::constant(0)),
                 // Distinct states without contradictory literal
                 // premises: each read may consistently equal zero.
-                ProgramValue::Int32(OldMachineTerm::var(Variable(986_000 + value as u64))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(986_000 + value as u64))),
             );
             memories.push(crate::kernel::intern_memory(memory));
         }
@@ -573,7 +573,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
             .map(|index| {
                 SharedPureApplication::intern(
                     "unrelated_call_key".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    vec![PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::var(Variable(998_800 + index)),
                     ))],
                 )
@@ -622,7 +622,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
                 true,
             )
         };
-        let source = fact(call(PureFunctionArgument::Value(ProgramValue::Int32(
+        let source = fact(call(PureFunctionArgument::Value(crate::kernel::int32(
             inner,
         ))));
         let requested = fact(call(PureFunctionArgument::SharedMachine(retained)));

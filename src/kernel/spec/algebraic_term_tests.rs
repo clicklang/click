@@ -884,7 +884,7 @@ fn match_on_known_constructor_keeps_the_written_match() {
     assert_eq!(variant, "Some");
     assert_eq!(
         fields,
-        &vec![AlgebraicValue::Program(ProgramValue::Int32(
+        &vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::constant(7)
         ))]
     );
@@ -975,7 +975,7 @@ fn pure_function_application_is_not_eagerly_evaluated() {
                 _ => panic!("common integer call result"),
             })
             .unwrap(),
-        PureFunctionArgument::Value(ProgramValue::Int32(
+        PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::ClickFunctionApplication {
                 name: "increment".to_string(),
                 arguments: vec![PureFunctionArgument::Value(int32(41))],
@@ -1201,7 +1201,7 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "Some".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::Subtract(
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(90_001)),
                 ))),
                 Box::new(SpecExpression::value(int32(1))),
@@ -1522,7 +1522,7 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let point = state.program_point().for_exact_read();
     let cell = Address::symbolic(Variable(999_763));
     let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
-    let witnessed = maybe_constructor(Some(ProgramValue::Int32(word.clone())));
+    let witnessed = maybe_constructor(Some(crate::kernel::int32(word.clone())));
     let construct = |field| {
         crate::kernel::KernelConstructor {
             algebraic_type: witnessed.algebraic_type.clone(),
@@ -1539,8 +1539,8 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let application = SharedPureApplication::intern(
         "enum_field_read".into(),
         vec![
-            PureFunctionArgument::Value(ProgramValue::Int32(word)),
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(23))),
+            PureFunctionArgument::Value(crate::kernel::int32(word)),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(23))),
         ],
     );
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);

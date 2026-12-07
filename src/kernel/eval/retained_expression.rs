@@ -1827,7 +1827,9 @@ mod tests {
         .into_term();
         let state = ExecutionState::new().with_local(
             "held",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(1),
+            )),
         );
         let statement = ProgramStatement::Update {
             target: crate::kernel::program_expression::variable("held"),
@@ -2208,10 +2210,10 @@ mod tests {
             ProgramType::Int32Pointer,
         )));
         let index = ProgramExpression::Add(
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(1023001)),
             ))),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(2),
             ))),
         );
@@ -2237,13 +2239,13 @@ mod tests {
                     Address::null(),
                     ProgramType::Int32Pointer,
                 ))),
-                Box::new(ProgramExpression::value(ProgramValue::Int32(
+                Box::new(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),
             ProgramExpression::Add(
                 Box::new(ProgramExpression::FunctionAddress("f".into())),
-                Box::new(ProgramExpression::value(ProgramValue::Int32(
+                Box::new(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),
@@ -2358,7 +2360,7 @@ mod tests {
         let mut state = ExecutionState::new();
         state
             .locals
-            .set("x", ProgramValue::Int32(OldMachineTerm::constant(7)));
+            .set("x", crate::kernel::int32(OldMachineTerm::constant(7)));
         let array = Address::symbolic(Variable(1022001));
         state
             .locals
@@ -2620,7 +2622,7 @@ mod tests {
         assert_ne!(read, declared);
         for (input, expected) in [
             (ExecutionValue::Shared(read.clone()), read),
-            (ExecutionValue::Native(ProgramValue::Int32(word)), declared),
+            (ExecutionValue::Native(crate::kernel::int32(word)), declared),
         ] {
             let paths = evaluate(&ProgramExpression::value(input));
             assert!(
@@ -2703,7 +2705,9 @@ mod tests {
             }
         }
         // A stored unsigned word can retain the signed spelling of its bits.
-        let value = ProgramValue::UInt32(OldMachineTerm::constant(u32::MAX));
+        let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(u32::MAX),
+        ));
         let result = ExecutionValue::retain_native(value.clone());
         assert_eq!(
             result.machine().unwrap().1.written_leaf(),
@@ -2763,15 +2767,19 @@ mod tests {
     #[test]
     fn retained_execution_conditional_keeps_selected_value_without_export() {
         let expression = ProgramExpression::Ternary {
-            condition: Box::new(ProgramExpression::value(ProgramValue::Int32(
+            condition: Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(1),
             ))),
             then_branch: Box::new(ProgramExpression::BitwiseXor(
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::var(Variable(991103)),
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
+                        Variable(991103),
+                    )),
                 ))),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::uint32_constant(7),
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(7),
+                    ),
                 ))),
             )),
             else_branch: Box::new(ProgramExpression::Variable("not_evaluated".into())),
@@ -2798,7 +2806,7 @@ mod tests {
             ProgramType::Int32Pointer,
         ));
         let expression = ProgramExpression::Ternary {
-            condition: Box::new(ProgramExpression::value(ProgramValue::Int32(
+            condition: Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(1026202)),
             ))),
             then_branch: Box::new(ProgramExpression::value(left)),
@@ -2925,7 +2933,10 @@ mod tests {
                 let _session = crate::kernel::VerificationSession::enter();
                 let written = written_boolean_match();
                 let matched = KernelTermImport::default().boolean_word_match(&written);
-                let unsigned = ProgramValue::UInt32(OldMachineTerm::var(Variable(991_110)));
+                let unsigned =
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::var(Variable(991_110)),
+                    ));
                 let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
                 let mut native = [ProgramValue::Bool(written), unsigned];
                 if reversed {
@@ -3017,8 +3028,12 @@ mod tests {
                     ProgramExpression::GreaterEqual,
                 ),
             ] {
-                let left = ProgramValue::UInt32(OldMachineTerm::uint32_constant(left));
-                let right = ProgramValue::UInt32(OldMachineTerm::uint32_constant(right));
+                let left = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(left),
+                ));
+                let right = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(right),
+                ));
                 let result = evaluate(&expression(
                     Box::new(ProgramExpression::value(left.clone())),
                     Box::new(ProgramExpression::value(right.clone())),
@@ -3053,7 +3068,11 @@ mod tests {
             left = retained_binary(
                 Op::Multiply,
                 &left,
-                &ExecutionValue::from(ProgramValue::UInt32(OldMachineTerm::uint32_constant(3))),
+                &ExecutionValue::from(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(3),
+                    ),
+                )),
             )
             .unwrap();
         }
@@ -3062,7 +3081,11 @@ mod tests {
             retained_comparison(
                 ComparisonOperator::LessThan,
                 &left,
-                &ExecutionValue::from(ProgramValue::UInt32(OldMachineTerm::uint32_constant(10)))
+                &ExecutionValue::from(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(10)
+                    )
+                ))
             )
             .is_some()
         );
@@ -3354,10 +3377,10 @@ mod tests {
     #[test]
     fn retained_execution_preserves_signed_overflow_and_unbound_errors() {
         let overflow = ProgramExpression::Add(
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(i32::MAX as u32),
             ))),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(1),
             ))),
         );
@@ -3369,7 +3392,9 @@ mod tests {
         let missing = ProgramExpression::Multiply(
             Box::new(ProgramExpression::Variable("missing".into())),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                OldMachineTerm::uint32_constant(2),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    2,
+                )),
             ))),
         );
         assert!(matches!(&evaluate(&missing)[0].outcome,
@@ -3377,8 +3402,11 @@ mod tests {
         assert!(
             retained_binary(
                 Op::Add,
-                &ProgramValue::Int32(OldMachineTerm::constant(1)).into(),
-                &ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)).into()
+                &crate::kernel::int32(OldMachineTerm::constant(1)).into(),
+                &ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(1)
+                ))
+                .into()
             )
             .is_none()
         );
@@ -3491,8 +3519,8 @@ mod tests {
                     T::Int32,
                     (1 << 96) + 3,
                 )),
-                ProgramValue::Int32(OldMachineTerm::constant(3)).into(),
-                ProgramValue::Int32(OldMachineTerm::uint32_constant(3)).into(),
+                crate::kernel::int32(OldMachineTerm::constant(3)).into(),
+                crate::kernel::int32(OldMachineTerm::uint32_constant(3)).into(),
                 ProgramValue::uint64_literal(3).into(),
             ] {
                 let expression = narrow_expression(
@@ -3704,7 +3732,7 @@ mod tests {
             variable(T::Int32, 998350),
             variable(T::UInt64, 998351),
             ProgramValue::int64_literal(-1),
-            ProgramValue::Int32(OldMachineTerm::constant(i32::MAX as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(i32::MAX as u32)),
             ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
                 OldMachineTerm::narrow_constant(T::UInt8, 3),
             )),
@@ -3713,8 +3741,10 @@ mod tests {
                 variable(T::Int64, 998352),
                 variable(T::UInt32, 998353),
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)),
-                ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)),
-                ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+                crate::kernel::int32(OldMachineTerm::constant(u32::MAX)),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(1),
+                )),
             ] {
                 for build in [ProgramExpression::ShiftLeft, ProgramExpression::ShiftRight] {
                     let expression = build(
@@ -3761,9 +3791,11 @@ mod tests {
                 .expect("written test value");
             for right in [
                 ExecutionValue::Shared(count.clone()),
-                ProgramValue::Int32(OldMachineTerm::constant(1)).into(),
-                ProgramValue::UInt32(OldMachineTerm::uint32_constant(format.format().bits()))
-                    .into(),
+                crate::kernel::int32(OldMachineTerm::constant(1)).into(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(format.format().bits()),
+                ))
+                .into(),
                 ProgramValue::uint64_literal(1).into(),
                 narrow.clone().into(),
             ] {
@@ -3825,7 +3857,7 @@ mod tests {
                     .expect("written test value"),
             );
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
-                let right = ProgramExpression::value(ProgramValue::Int32(
+                let right = ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(count as u32),
                 ));
                 for expression in [
@@ -3869,8 +3901,8 @@ mod tests {
                 format
                     .value_from_term(OldMachineTerm::var(Variable(998301)))
                     .expect("written test value"),
-                ProgramValue::Int32(OldMachineTerm::constant(3)),
-                ProgramValue::Int32(OldMachineTerm::constant(70000)),
+                crate::kernel::int32(OldMachineTerm::constant(3)),
+                crate::kernel::int32(OldMachineTerm::constant(70000)),
                 ProgramValue::uint64_literal(3),
             ] {
                 let expression = narrow_expression(
@@ -3917,7 +3949,9 @@ mod tests {
                     998303,
                 ))),
             ))),
-            Box::new(ProgramExpression::value(ProgramValue::UInt32(count))),
+            Box::new(ProgramExpression::value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(count),
+            ))),
         );
         let empty = PureFactContext::new();
         let valid = empty.clone().assume_condition_field(bound.clone(), true);
@@ -4075,10 +4109,14 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let statement = ProgramStatement::Return(ProgramExpression::Multiply(
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                OldMachineTerm::var(Variable(998330)),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                    998330,
+                ))),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                OldMachineTerm::uint32_constant(3),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    3,
+                )),
             ))),
         ));
         let exports = KernelTermExport::machine_export_count();
@@ -4156,7 +4194,9 @@ mod tests {
         let saved = state.locals.binding("source").unwrap().clone();
         state.locals.set(
             "source",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(7),
+            )),
         );
         state.locals.restore_binding("source", saved);
         let paths = evaluate_expression_value_paths(
@@ -4180,7 +4220,9 @@ mod tests {
         );
         state.locals.set_typed_with_all_qualifiers(
             "target",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(0),
+            )),
             ProgramType::UInt32,
             false,
             false,
@@ -4963,7 +5005,7 @@ mod tests {
             steps: vec![11],
             expression: ProgramExpression::Add(
                 Box::new(ProgramExpression::Variable("p".into())),
-                Box::new(ProgramExpression::value(ProgramValue::Int32(
+                Box::new(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),

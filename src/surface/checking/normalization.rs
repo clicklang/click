@@ -1437,7 +1437,7 @@ mod tests {
             .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 4));
         let written = start.clone().with_memory(start.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let point = written
             .program_point()
@@ -1603,7 +1603,7 @@ mod tests {
         let state = ExecutionState::at_point(&ProgramPoint::starting_at(&SymbolicMemory::new()));
         let next = state.clone().with_memory(state.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ));
         let states = [&state, &next];
         let points = states.map(|state| state.program_point().id().expect("recorded test point"));
@@ -1883,11 +1883,11 @@ mod tests {
                     .clone()
                     .store(
                         target.clone(),
-                        ProgramValue::Int32(OldMachineTerm::constant(17)),
+                        crate::kernel::int32(OldMachineTerm::constant(17)),
                     )
                     .store(
                         target.clone(),
-                        ProgramValue::Int32(OldMachineTerm::constant(stored)),
+                        crate::kernel::int32(OldMachineTerm::constant(stored)),
                     ),
             );
             let load = crate::kernel::load_variable_for_cell_with_origin(
@@ -2302,13 +2302,13 @@ mod tests {
         let first_memory = crate::kernel::intern_memory(
             SymbolicMemory::new().with_block("rewrite-cell", 4).store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             ),
         );
         let second_memory = crate::kernel::intern_memory(
             SymbolicMemory::new().with_block("rewrite-cell", 4).store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             ),
         );
         assert_ne!(first_memory, second_memory);

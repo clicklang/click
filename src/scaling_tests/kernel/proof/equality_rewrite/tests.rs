@@ -773,7 +773,7 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(100_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::var(Variable(200_000 + i))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(200_000 + i))),
             );
         }
         let equality = Proposition::condition_is(
@@ -814,7 +814,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(300000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
             );
         }
         let array = PureFunctionArgument::ArrayRef {
@@ -1020,7 +1020,7 @@ fn pointer_read_chain_rewrite_work(
                 AddressBase::Temporary(999_000 + index),
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
     }
     let site = crate::kernel::ExecutionState::new()

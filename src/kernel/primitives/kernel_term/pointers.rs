@@ -702,7 +702,7 @@ mod tests {
         let application = |id| {
             SharedPureApplication::intern(
                 "bytes_of".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(count(id)))],
+                vec![PureFunctionArgument::Value(crate::kernel::int32(count(id)))],
             )
         };
         let calls = [

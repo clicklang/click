@@ -431,7 +431,7 @@ fn separate_round_trips_without_generating_span_obligations() {
                 if wide {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(end.clone()))
                 } else {
-                    ProgramValue::Int32(end.clone())
+                    crate::kernel::int32(end.clone())
                 },
             );
         let parameters = vec![
@@ -455,7 +455,7 @@ fn separate_round_trips_without_generating_span_obligations() {
             ProgramExpression::value(if wide {
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(end))
             } else {
-                ProgramValue::Int32(end)
+                crate::kernel::int32(end)
             }),
         ];
         let raised = synthesize_surface_proposition_with_names(
@@ -505,7 +505,7 @@ fn observed_and_bare_conditional_reads_keep_the_written_comparison_on_replay() {
         )
         .with_local(
             "x",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_913))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1_099_913))),
         );
     let lower = |text: &str| {
         let parsed = parser::parse(&format!(
@@ -549,7 +549,7 @@ fn masked_cell_conditional_replays_the_selected_machine_or_integer_guard() {
         )
         .with_local(
             "x",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_918))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1_099_918))),
         );
     let lower = |source: &str| {
         let parsed = parser::parse(&format!(
@@ -661,7 +661,7 @@ fn a_wide_equality_with_a_narrow_operand_round_trips() {
         )
         .with_local(
             "narrow",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(910_102))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(910_102))),
         );
     let original = relower_written_proposition(&written, &state).unwrap();
     let raised = synthesize_surface_proposition(&original, ParameterBinding::default(), &state)
@@ -992,7 +992,7 @@ fn qualified_names_in(proposition: &SyntaxProposition) -> BTreeSet<String> {
 fn spelling_validation_cannot_defer_its_debts_to_a_statement_probe() {
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::Int32(OldMachineTerm::var(Variable(894321))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(894321))),
     );
     let candidate = SyntaxProposition::Comparison {
         left: SyntaxTerm::Call {
@@ -1135,7 +1135,7 @@ fn ordinary_entry_cell_read_round_trips_after_overwrite() {
         .begin_function_entry_memory();
     let post = entry.clone().with_memory(entry.memory().clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     ));
     let parsed =
         crate::surface::parse("theorem probe(p: int32*) { requires old(*p) < 6; ensures true; }")
@@ -1406,7 +1406,7 @@ fn external_byte_range_caller() -> (
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 1),
     );
     let pointer = ProgramValue::typed_pointer(pointer, ProgramType::UInt8Pointer);
-    let length = ProgramValue::Int32(OldMachineTerm::var(Variable(1)));
+    let length = crate::kernel::int32(OldMachineTerm::var(Variable(1)));
     let parameters = vec![
         crate::languages::interface::ImportedParameter::new(
             InterfaceType::UInt8Pointer,
@@ -1611,7 +1611,7 @@ fn external_symbolic_element_context(
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 1),
     );
     let pointer = ProgramValue::typed_pointer(pointer, ProgramType::UInt8Pointer);
-    let index = ProgramValue::Int32(OldMachineTerm::var(Variable(100_001)));
+    let index = crate::kernel::int32(OldMachineTerm::var(Variable(100_001)));
     let parameters = vec![
         crate::languages::interface::ImportedParameter::new(
             InterfaceType::UInt8Pointer,
@@ -2098,7 +2098,7 @@ fn non_external_named_range_still_uses_general_synthesis() {
         ),
         ProgramType::UInt8Pointer,
     );
-    let start = ProgramValue::Int32(OldMachineTerm::var(Variable(100_001)));
+    let start = crate::kernel::int32(OldMachineTerm::var(Variable(100_001)));
     let state = ExecutionState::new()
         .with_memory(memory.clone())
         .with_local("elements", pointer)
@@ -2336,18 +2336,18 @@ fn external_element_range_context(
     .collect();
     let arguments = vec![
         ProgramExpression::value(pointer.clone()),
-        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(100_001)))),
-        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(100_002)))),
+        ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(100_001)))),
+        ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(100_002)))),
     ];
     let state = ExecutionState::new()
         .with_local("elements", pointer)
         .with_local(
             "start",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(100_001))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(100_001))),
         )
         .with_local(
             "end",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(100_002))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(100_002))),
         );
     (parameters, arguments, state)
 }
@@ -2702,7 +2702,9 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
     let bound = BTreeMap::new();
     let arguments = vec![
         PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-        PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(8))),
+        PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(8)),
+        )),
         PureFunctionArgument::Value(int32(3)),
     ];
     let expected = synthesize_surface_call(
@@ -2796,7 +2798,7 @@ fn mixed_calls_raise_boxed_word_arguments_without_export() {
     };
     let arguments = vec![
         PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
-        PureFunctionArgument::Value(ProgramValue::Int32(word)),
+        PureFunctionArgument::Value(crate::kernel::int32(word)),
     ];
     let format = MachineIntegerType::UInt32;
     let word = OldMachineTerm::ClickFunctionApplication {
@@ -3135,7 +3137,10 @@ fn load_defining_equation_uses_entry_state() {
         crate::kernel::LoadKind::Int32,
     );
     let (variable, defining_load) = crate::kernel::load_variable_for_term(&load).unwrap();
-    let entry = entry.with_local("result", ProgramValue::Int32(OldMachineTerm::var(variable)));
+    let entry = entry.with_local(
+        "result",
+        crate::kernel::int32(OldMachineTerm::var(variable)),
+    );
     let requirement = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,
@@ -3190,8 +3195,10 @@ fn load_defining_equation_uses_saved_state() {
         crate::kernel::LoadKind::Int32,
     );
     let (variable, defining_load) = crate::kernel::load_variable_for_term(&load).unwrap();
-    let retained_state =
-        base.with_local("result", ProgramValue::Int32(OldMachineTerm::var(variable)));
+    let retained_state = base.with_local(
+        "result",
+        crate::kernel::int32(OldMachineTerm::var(variable)),
+    );
     let entry = retained_state.clone().with_memory(
         SymbolicMemory::new()
             .with_block("load-definition-saved", 4)
@@ -3298,7 +3305,10 @@ fn example_load_defining_requirement(
 fn bounded_pool_load_equation_round_trips_without_internal_names() {
     let (state, requirement, variable) =
         example_load_defining_requirement("bounded-pool:pool", "pool", 4);
-    let state = state.with_local("result", ProgramValue::Int32(OldMachineTerm::var(variable)));
+    let state = state.with_local(
+        "result",
+        crate::kernel::int32(OldMachineTerm::var(variable)),
+    );
     let spelled = synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
         .expect("bounded-pool call load equation must be spellable");
     let SyntaxProposition::Comparison { left, right, .. } = &spelled else {
@@ -3317,7 +3327,10 @@ fn bounded_pool_load_equation_round_trips_without_internal_names() {
 fn owned_string_load_equation_round_trips_without_internal_names() {
     let (state, requirement, variable) =
         example_load_defining_requirement("owned-string:owner", "owner", 0);
-    let state = state.with_local("result", ProgramValue::Int32(OldMachineTerm::var(variable)));
+    let state = state.with_local(
+        "result",
+        crate::kernel::int32(OldMachineTerm::var(variable)),
+    );
     let spelled = synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
         .expect("owned-string call load equation must be spellable");
     let SyntaxProposition::Comparison { left, right, .. } = &spelled else {
@@ -3503,7 +3516,10 @@ fn actual_struct_field_load_equation(
             parameter.name(),
             ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
         )
-        .with_local("result", ProgramValue::Int32(OldMachineTerm::var(variable)));
+        .with_local(
+            "result",
+            crate::kernel::int32(OldMachineTerm::var(variable)),
+        );
     let parameters = [parameter];
     let arguments = [ProgramExpression::value(ProgramValue::typed_pointer(
         base,
@@ -3964,7 +3980,10 @@ fn a_local_indexes_only_addresses_formed_from_it() {
 #[test]
 fn unsigned_comparison_is_spelled_over_uint32_operands() {
     let x = OldMachineTerm::var(Variable(300_000));
-    let state = ExecutionState::new().with_local("x", ProgramValue::UInt32(x.clone()));
+    let state = ExecutionState::new().with_local(
+        "x",
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(x.clone())),
+    );
     for (condition, spelling) in [
         (
             StoredConditionTerm::unsigned_less_than(x.clone(), OldMachineTerm::constant(4)),
@@ -3992,7 +4011,7 @@ fn unsigned_comparison_is_spelled_over_uint32_operands() {
             );
         }
     }
-    let signed = ExecutionState::new().with_local("y", ProgramValue::Int32(x.clone()));
+    let signed = ExecutionState::new().with_local("y", crate::kernel::int32(x.clone()));
     // The signed local's unsigned reading is σ, a node of its own.
     let fact = Proposition::condition_is(
         StoredConditionTerm::unsigned_less_than(
@@ -4015,9 +4034,9 @@ fn synthesized_unsigned_operations_and_computed_orders_relower_exactly() {
     let [x, divisor, result] =
         [300_010, 300_011, 300_012].map(|id| OldMachineTerm::var(Variable(id)));
     let state = ExecutionState::new()
-        .with_local("x", ProgramValue::Int32(x.clone()))
-        .with_local("divisor", ProgramValue::Int32(divisor.clone()))
-        .with_local("result", ProgramValue::Int32(result.clone()));
+        .with_local("x", crate::kernel::int32(x.clone()))
+        .with_local("divisor", crate::kernel::int32(divisor.clone()))
+        .with_local("result", crate::kernel::int32(result.clone()));
     // The signed locals' unsigned readings are σ, a node of its own.
     let unsigned = |value| {
         OldMachineTerm::sign_cast32(MachineIntegerType::Int32, MachineIntegerType::UInt32, value)
@@ -4200,7 +4219,7 @@ fn synthesized_uint32_cast_preserves_its_state() {
         left: expression,
         operator: ComparisonOperator::Equal,
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
-            OldMachineTerm::constant(u32::MAX),
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(u32::MAX)),
         ))),
     };
     let before = ExecutionState::new().with_local("x", int32(u32::MAX));
@@ -4519,7 +4538,7 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
         schema,
         vec![
             AlgebraicValue::Algebraic(model.clone()),
-            AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(size))),
+            AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(size))),
         ]
         .into(),
     )
@@ -4681,7 +4700,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
             "object".into(),
             vec![].into(),
             schema.clone(),
-            vec![AlgebraicValue::Program(ProgramValue::Int32(
+            vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(value),
             ))]
             .into(),
@@ -4805,7 +4824,7 @@ fn a_variable_a_later_mint_draws_again_is_spelled_by_the_instance_that_holds_it_
         "object".into(),
         vec![].into(),
         schema,
-        vec![AlgebraicValue::Program(ProgramValue::Int32(
+        vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::var(value),
         ))]
         .into(),
@@ -4895,11 +4914,11 @@ fn recorded_cells_offer_the_points_that_held_a_value_newest_first() {
         .store(cell.clone(), int32(1));
     let first = entry
         .clone()
-        .store(cell.clone(), ProgramValue::Int32(value.clone()));
+        .store(cell.clone(), crate::kernel::int32(value.clone()));
     let overwritten = first.clone().store(cell.clone(), int32(9));
     let again = overwritten
         .clone()
-        .store(cell, ProgramValue::Int32(value.clone()));
+        .store(cell, crate::kernel::int32(value.clone()));
     let mut recorded_states = RecordedStates::new();
     for (index, memory) in [entry, first, overwritten, again].into_iter().enumerate() {
         recorded_states.insert(point(index), ExecutionState::new().with_memory(memory));
@@ -5083,7 +5102,7 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let x = OldMachineTerm::var(Variable(9002));
     let state = ExecutionState::new()
         .with_local("flag", ProgramValue::of_stored_bool(flag.clone()))
-        .with_local("x", ProgramValue::Int32(x.clone()));
+        .with_local("x", crate::kernel::int32(x.clone()));
     use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
     let x = KernelTermImport::default().machine(MachineIntegerType::Int32, &x);
     let flag = flag.kernel_operand();
@@ -5179,11 +5198,11 @@ fn generic_call_spelling_reparses_to_the_same_concrete_and_nested_instance() {
         let file = parser::parse(&source).unwrap();
         let state = ExecutionState::new().with_local(
             "x",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(99001))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(99001))),
         );
         let values = ProgramValueBindings::from([(
             "x".to_string(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(99001))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(99001))),
         )]);
         let lower = |proposition: &SyntaxProposition| {
             crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
@@ -5633,8 +5652,10 @@ fn local_read_test_store(
             OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, u128::from(bits & 0xffff)),
         )
         .expect("typed halfword fixture"),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(bits)),
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(bits)),
+        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(bits)),
+        ProgramType::UInt32 => ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(bits)),
+        ),
         ProgramType::Int64 => ProgramValue::int64_literal(i64::from(bits)),
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(bits)),
         ProgramType::Int128 | ProgramType::UInt128 => {
@@ -5658,7 +5679,9 @@ fn local_read_test_store(
 
 fn local_read_test_claim(value_type: ProgramType) -> SyntaxProposition {
     let limit = match value_type {
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(20)),
+        ProgramType::UInt32 => ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(20)),
+        ),
         ProgramType::Int64 => ProgramValue::int64_literal(20),
         ProgramType::UInt64 => ProgramValue::uint64_literal(20),
         _ => int32(20),
@@ -6271,7 +6294,7 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     let values = [
-        ProgramValue::Int32(OldMachineTerm::var(Variable(762001))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(762001))),
         ProgramValue::typed_pointer(
             Address::symbolic(Variable(762002)),
             ProgramType::Int32Pointer,
@@ -6345,8 +6368,8 @@ fn volatile_read_event_results_follow_state_branches() {
         region: CodeRegionRef::Region(3),
         kind: ProgramPointKind::Exit,
     };
-    let old = ProgramValue::Int32(OldMachineTerm::var(Variable(762010)));
-    let next = ProgramValue::Int32(OldMachineTerm::var(Variable(762011)));
+    let old = crate::kernel::int32(OldMachineTerm::var(Variable(762010)));
+    let next = crate::kernel::int32(OldMachineTerm::var(Variable(762011)));
     let mut ancestor = RecordedStates::new();
     ancestor.insert(point.clone(), ExecutionState::new());
     ancestor.record_read_event_values(3, std::iter::once(&old));
@@ -6409,10 +6432,10 @@ fn shared_arithmetic_raising_does_not_export_operand_trees() {
     );
     let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
     let state =
-        ExecutionState::new().with_local("x", ProgramValue::Int32(OldMachineTerm::var(variable)));
+        ExecutionState::new().with_local("x", crate::kernel::int32(OldMachineTerm::var(variable)));
     let named_state = state
         .clone()
-        .with_local("current", ProgramValue::Int32(native.clone()));
+        .with_local("current", crate::kernel::int32(native.clone()));
     let named_exports = KernelTermExport::machine_export_count();
     assert_eq!(
         raise_kernel_term(
@@ -6441,9 +6464,9 @@ fn shared_arithmetic_raising_does_not_export_operand_trees() {
     let collision_state = named_state
         .with_local(
             "a_collision",
-            ProgramValue::Int32(outer(outer(OldMachineTerm::var(Variable(993499))))),
+            crate::kernel::int32(outer(outer(OldMachineTerm::var(Variable(993499))))),
         )
-        .with_local("current_nested", ProgramValue::Int32(nested));
+        .with_local("current_nested", crate::kernel::int32(nested));
     assert_eq!(
         raise_kernel_term(
             &nested_root,
@@ -6522,7 +6545,7 @@ fn check_common_machine_call_formats(formats: &[(MachineIntegerType, &str)]) {
             "function inner(x: int32) -> int32 {{ x }} function outer(x: int32) -> {spelling} {{ x as {spelling} }}"
         );
         let file = parser::parse(&declarations).unwrap();
-        let variable = ProgramValue::Int32(OldMachineTerm::var(Variable(995900)));
+        let variable = crate::kernel::int32(OldMachineTerm::var(Variable(995900)));
         let state = ExecutionState::new().with_local("x", variable.clone());
         let values = ProgramValueBindings::from([("x".to_string(), variable)]);
         let parse_expression = |text: &str, result_type: &str| {
@@ -6621,11 +6644,11 @@ fn range_fold_surface_preserves_scope_and_alpha_identity() {
     let state = ExecutionState::new()
         .with_local(
             "n",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(710003))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(710003))),
         )
         .with_local(
             "__click_binder_0",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(710004))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(710004))),
         );
     for expression in [
         "(0..n).fold(0, |acc, item| { acc })",
@@ -6676,11 +6699,11 @@ fn range_fold_surface_keeps_written_binder_names() {
     let state = ExecutionState::new()
         .with_local(
             "n",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(710007))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(710007))),
         )
         .with_local(
             "total",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(710008))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(710008))),
         );
     // The second fold's accumulator name is a local in scope, so it is
     // spelled fresh; its item keeps its name.
@@ -6713,7 +6736,7 @@ fn range_fold_surface_separates_integer_and_machine_binder_ids() {
     let _session = crate::kernel::VerificationSession::enter();
     let id = Variable(710005);
     let n = OldMachineTerm::var(Variable(710006));
-    let state = ExecutionState::new().with_local("n", ProgramValue::Int32(n.clone()));
+    let state = ExecutionState::new().with_local("n", crate::kernel::int32(n.clone()));
     let fold = IntegerTerm::RangeFold {
         index: IntegerRangeFoldIndex::Int32 {
             start: SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0)),
@@ -6770,14 +6793,14 @@ fn common_match_surface_preserves_typed_binders_and_relowers_nested_results() {
         ),
         (
             "n".to_string(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(991951))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(991951))),
         ),
     ]);
     let state = ExecutionState::new()
         .with_local("payload", ProgramValue::Parameter(Box::new(scrutinee)))
         .with_local(
             "n",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(991951))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(991951))),
         );
     let declarations = "spec enum MatchScope { Arm(int32) }
         function wrapped(x: int32) -> int32 { x }
@@ -7819,18 +7842,22 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     for value in [
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
-        ProgramValue::Int32(OldMachineTerm::constant(0x80000000)),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(981002))),
-        ProgramValue::UInt32(OldMachineTerm::constant(1)),
-        ProgramValue::UInt32(OldMachineTerm::var(Variable(981003))),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0x80000000)),
+        crate::kernel::int32(OldMachineTerm::var(Variable(981002))),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(1),
+        )),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::var(Variable(981003)),
+        )),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
             OldMachineTerm::var(Variable(981004)),
         )),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(1),
     ] {
-        let zero = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0)));
+        let zero = SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0)));
         let operand = SpecExpression::value(value.clone());
         let expressions = [
             SpecExpression::Negate(Box::new(operand.clone())),
@@ -7841,7 +7868,7 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         let previous = [
             SpecExpression::Subtract(Box::new(zero), Box::new(operand)),
             SpecExpression::ProgramExpression(ProgramExpression::Subtract(
-                Box::new(ProgramExpression::value(ProgramValue::Int32(
+                Box::new(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(0),
                 ))),
                 Box::new(ProgramExpression::value(value)),
@@ -8247,15 +8274,17 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
         ),
         (
             "int32",
-            ProgramValue::Int32(OldMachineTerm::constant(16_777_217)),
+            crate::kernel::int32(OldMachineTerm::constant(16_777_217)),
         ),
         (
             "int32",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(999940))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(999940))),
         ),
         (
             "uint32",
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::MAX)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(u32::MAX),
+            )),
         ),
         ("int64", ProgramValue::int64_literal(i64::MIN)),
         ("uint64", ProgramValue::uint64_literal(u64::MAX)),
@@ -8366,8 +8395,8 @@ fn numeric_float_casts_read_historical_and_current_operands() {
     else {
         panic!("cast postcondition")
     };
-    let entry = ProgramValue::Int32(OldMachineTerm::constant(1));
-    let current = ProgramValue::Int32(OldMachineTerm::constant(3));
+    let entry = crate::kernel::int32(OldMachineTerm::constant(1));
+    let current = crate::kernel::int32(OldMachineTerm::constant(3));
     let state = ExecutionState::new().with_local("x", entry.clone());
     let spec = crate::surface::lowering::elaborate_fixed_state_expression(
         expression,
@@ -8889,8 +8918,10 @@ fn comparison_over_named_word_round_trip(
     let state = ExecutionState::new().with_local(
         "x",
         match local_type {
-            MachineIntegerType::Int32 => ProgramValue::Int32(word.clone()),
-            MachineIntegerType::UInt32 => ProgramValue::UInt32(word.clone()),
+            MachineIntegerType::Int32 => crate::kernel::int32(word.clone()),
+            MachineIntegerType::UInt32 => ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(word.clone()),
+            ),
             _ => unreachable!(),
         },
     );
@@ -8949,7 +8980,12 @@ fn unsigned_small_bound_produces_round_tripping_signed_facts() {
         true,
     );
     assert!(!small.contains_assumed_exact(&raw_signed_bound));
-    let state = ExecutionState::new().with_local("x", ProgramValue::UInt32(word.clone()));
+    let state = ExecutionState::new().with_local(
+        "x",
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            word.clone(),
+        )),
+    );
     let signed_word = OldMachineTerm::sign_cast32(
         MachineIntegerType::UInt32,
         MachineIntegerType::Int32,
@@ -9012,8 +9048,10 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
     let state = ExecutionState::new();
     let word = OldMachineTerm::var(variable);
     for value in [
-        ProgramValue::Int32(word.clone()),
-        ProgramValue::UInt32(word.clone()),
+        crate::kernel::int32(word.clone()),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            word.clone(),
+        )),
         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
         crate::kernel::int8(word.clone()),
@@ -9022,7 +9060,9 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         MachineIntegerType::UInt16.symbolic_value(variable),
         ProgramValue::Bool(word),
         int32(7),
-        ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::uint32_constant(7),
+        )),
         ProgramValue::uint64_literal(0),
         ProgramValue::bool_constant(true),
         ProgramValue::bool_constant(false),
@@ -9178,8 +9218,9 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
     );
 
     let mixed = Proposition::condition_is(mixed_bool, false);
-    let expected =
-        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(unsigned)));
+    let expected = SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+        crate::kernel::RetainedUInt32::from_written_word(unsigned),
+    )));
     let defined = synthesize_surface_atomic_proposition(
         &mixed,
         ParameterBinding::default(),
@@ -9530,8 +9571,18 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
     let left = OldMachineTerm::var(Variable(992731));
     let right = OldMachineTerm::var(Variable(992732));
     let state = ExecutionState::new()
-        .with_local("first", ProgramValue::UInt32(left.clone()))
-        .with_local("second", ProgramValue::UInt32(right.clone()));
+        .with_local(
+            "first",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                left.clone(),
+            )),
+        )
+        .with_local(
+            "second",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                right.clone(),
+            )),
+        );
     let field = raw_machine_comparison(
         MachineIntegerType::UInt32,
         CompareRelation::GreaterEqual,
@@ -9693,7 +9744,9 @@ fn closed_machine_orders_round_trip_after_checked_rewrite() {
         (
             "uint32",
             "u32",
-            ProgramValue::UInt32(OldMachineTerm::var(Variable(999701))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(999701)),
+            )),
         ),
         (
             "int64",
@@ -11611,7 +11664,7 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
         ));
     let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
     let term = OldMachineTerm::var(Variable(977_921));
-    let value = ProgramValue::Int32(term.clone());
+    let value = crate::kernel::int32(term.clone());
     let state = ExecutionState::new().with_local(&capture, value.clone());
     let mut points = RecordedStates::new().with_source_layout(layout);
     let expected = SyntaxTerm::RegionResult(CodeRegionRef::Path(vec![SourcePathStep::Call(
@@ -11633,7 +11686,7 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
     // The same static call runs again and its capture is assigned a new
     // symbolic value. The earlier value is still named at the proof mark.
     let newer = OldMachineTerm::var(Variable(977_922));
-    let newer_value = ProgramValue::Int32(newer.clone());
+    let newer_value = crate::kernel::int32(newer.clone());
     let current = state.clone().with_local(&capture, newer_value.clone());
     points.record_call_result(0, Some(newer_value.clone()));
     let historical = SyntaxTerm::At {
@@ -11672,7 +11725,12 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
     };
     assert!(lower(&missing).unwrap_err().contains("at `before`"));
 
-    points.record_call_result(0, Some(ProgramValue::UInt32(term.clone())));
+    points.record_call_result(
+        0,
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(term.clone()),
+        )),
+    );
     assert_ne!(raise(&points, &term, &state), Some(expected));
 }
 
@@ -12057,7 +12115,7 @@ fn recorded_algebraic_call_names_keep_the_selected_read_without_export() {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::PureFunctionApplication {
                 name: name.into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::read_named(point.clone(), address.clone(), *kind),
                 ))],
             },
@@ -12125,7 +12183,7 @@ fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export()
         Some(expected_event.clone())
     );
     assert_eq!(
-        recorded.read_event_naming_value(&ProgramValue::Int32(written.clone())),
+        recorded.read_event_naming_value(&crate::kernel::int32(written.clone())),
         Some(expected_event.clone())
     );
     assert_eq!(
@@ -12706,7 +12764,7 @@ fn declared_predicate_array_raises_and_lowers_its_entry_point() {
         .begin_function_entry_memory();
     let post = entry.clone().with_memory(entry.memory().clone().store(
         address.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
+        crate::kernel::int32(OldMachineTerm::constant(9)),
     ));
     let entry_view = entry.clone().with_materialized_memory_at_current_point(
         entry.memory().clone().materialize_cell_at(
@@ -12781,7 +12839,7 @@ fn declared_predicate_array_raises_at_its_write_point() {
     let write = |state: &ExecutionState| {
         state.clone().with_memory(state.memory().clone().store(
             address.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ))
     };
     let first = write(&entry);
@@ -12981,7 +13039,7 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         entry
             .memory()
             .clone()
-            .store(left, ProgramValue::Int32(OldMachineTerm::constant(9))),
+            .store(left, crate::kernel::int32(OldMachineTerm::constant(9))),
     );
     let file = crate::surface::parse(
         "theorem probe<GenericEntryRead>(p: GenericEntryRead*, q: GenericEntryRead*) {
@@ -13044,9 +13102,9 @@ fn nested_operand_definedness_round_trips() {
     let b = OldMachineTerm::var(Variable(973_002));
     let c = OldMachineTerm::var(Variable(973_003));
     let state = ExecutionState::new()
-        .with_local("a", ProgramValue::Int32(a.clone()))
-        .with_local("b", ProgramValue::Int32(b.clone()))
-        .with_local("c", ProgramValue::Int32(c.clone()));
+        .with_local("a", crate::kernel::int32(a.clone()))
+        .with_local("b", crate::kernel::int32(b.clone()))
+        .with_local("c", crate::kernel::int32(c.clone()));
     let inner = OldMachineTerm::machine_binary(format, MachineBinaryOp::Add, a, b);
     let range = Proposition::signed_arithmetic_domain(format, MachineBinaryOp::Add, &inner, &c);
     let flat_atom = Proposition::condition_is(
@@ -13307,7 +13365,7 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     let application = crate::kernel::SharedPureApplication::intern(
         "bytes_of".into(),
         vec![crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         )],
     );
     let count = raise_kernel_term(
@@ -13333,7 +13391,7 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     assert_eq!(
         values.as_slice(),
         &[SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ))]
     );
     let value = crate::kernel::pure_slice_application_value(
@@ -13401,7 +13459,7 @@ fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments
     let _session = crate::kernel::VerificationSession::enter();
     let word = OldMachineTerm::constant(3);
     let descriptors = [
-        PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+        PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
         PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
             word,
@@ -13729,11 +13787,11 @@ fn conjunct_observations_keep_a_raised_signed_arithmetic_observation() {
     let state = ExecutionState::new()
         .with_local(
             "x",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_921))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1_099_921))),
         )
         .with_local(
             "y",
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_922))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1_099_922))),
         );
     let lower = |text: &str| {
         let parsed = parser::parse(&format!(

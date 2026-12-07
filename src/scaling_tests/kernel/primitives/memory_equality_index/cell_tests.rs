@@ -1623,7 +1623,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         for i in 0..size {
             memory = memory.store(
                 Address::new(AddressBase::Heap(i), AddressOffset::constant(0)),
-                ProgramValue::Int32(1u32.into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);

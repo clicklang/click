@@ -13,7 +13,7 @@ fn construction_recording_cost_is_independent_of_state_size() {
         for i in 0..size {
             memory = memory.store(
                 Address::new("local:scale".into(), AddressOffset::constant(i * 4)),
-                ProgramValue::Int32((i as u32).into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word((i as u32).into())),
             );
         }
         let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {

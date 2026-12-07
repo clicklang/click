@@ -3543,8 +3543,10 @@ mod protocol_value_tests {
     fn protocol_native_values_keep_exact_identity_and_scalar_conditions_round_trip() {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(7),
+            )),
             ProgramValue::Bool(OldMachineTerm::constant(2)),
             ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc00123)),
             ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
