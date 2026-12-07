@@ -64,6 +64,20 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
                 KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
             }
+            OldMachineTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } if BITS == 32 => KernelFold::from_owned_machine_parts(
+                accumulator,
+                item,
+                [start, end, initial, body].map(|word| *word),
+            )
+            .into_term()
+            .with_machine_observation_type(Self::FORMAT),
             word @ OldMachineTerm::Cast { spelling, .. }
                 if BITS == 32 && spelling != MachineCastSpelling::Generic =>
             {

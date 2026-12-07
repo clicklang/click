@@ -81,7 +81,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 continue;
             }
             if let Some(observation) =
-                SharedMachineIntegerTerm::narrow_call_with_unsized_read(format, &term)
+                SharedMachineIntegerTerm::call_with_unsized_argument(format, &term)
             {
                 let normalized = KernelTerm::machine_observation_leaf(format, observation);
                 roots.borrow_mut().insert(term.id(), normalized);

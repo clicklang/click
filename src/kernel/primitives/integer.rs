@@ -1540,18 +1540,19 @@ impl SharedMachineIntegerTerm {
         )))
     }
 
-    fn narrow_call_with_unsized_read(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
-        if !crate::kernel::eval::is_narrow_format(ty) {
+    fn call_with_unsized_argument(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
+        let word32 = matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32);
+        if !word32 && !crate::kernel::eval::is_narrow_format(ty) {
             return None;
         }
         let (name, slots) = root.node().written_word_slots()?;
-        // These reads have a selected cell and load kind, but lack the
-        // argument format required by the native arithmetic-call importer.
-        if !slots
-            .iter()
-            .any(|slot| matches!(slot, WrittenWordSlot::Read(..)))
-            || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
-                .is_some()
+        // The arithmetic importer requires an argument format. Selected reads
+        // and nested word calls in these slots lack one.
+        if !slots.iter().any(|slot| {
+            matches!(slot, WrittenWordSlot::Read(..))
+                || (word32 && matches!(slot, WrittenWordSlot::Call(_)))
+        }) || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+            .is_some()
         {
             return None;
         }

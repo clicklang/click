@@ -2528,11 +2528,11 @@ impl StoredProgramPayload {
             } => {
                 // Fold inputs are written int32 words. Preserve a bound's spelling
                 // even when a registered variable also names a read.
-                let arguments = [start, end, initial, body].map(|word| {
-                    KernelTerm::owned_written_machine_operand(MachineIntegerType::Int32, *word)
-                });
-                let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, arguments)
-                    .expect("four int32 fold operands");
+                let fold = KernelFold::from_owned_machine_parts(
+                    accumulator,
+                    item,
+                    [start, end, initial, body].map(|word| *word),
+                );
                 return Self::Value(
                     fold.into_term()
                         .with_machine_observation_type(carrier)

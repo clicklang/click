@@ -1208,12 +1208,21 @@ impl<'a> MachineOperandView<'a> {
 
     /// Inspect the original word inside a generic scalar or call argument.
     pub(crate) fn written_input_view(self) -> Self {
-        match self {
-            Self::Shared(root) if let Some(input) = root.written_machine_input() => {
-                Self::Old(input)
+        if let Self::Shared(root) = self {
+            if let Some(producer) = root.written_machine_slot()
+                && matches!(
+                    producer.program_type(),
+                    ProgramType::Int32 | ProgramType::UInt32
+                )
+                && let Some(operand) = producer.written_operand_root()
+            {
+                return Self::Shared(operand);
             }
-            _ => self,
+            if let Some(input) = root.written_machine_input() {
+                return Self::Old(input);
+            }
         }
+        self
     }
 
     /// Inspect a written load, including a scalar supplied by a call argument.

@@ -1165,12 +1165,10 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                 Work::Machine(view) => {
                     // Predicate and byte-count inputs expose their exact producer
                     // arguments. A scaled pointer index has its own bounded syntax.
-                    let view = match view {
-                        MachineOperandView::Shared(root) if inspect_written_arguments => root
-                            .written_machine_input()
-                            .map(MachineOperandView::Old)
-                            .unwrap_or(view),
-                        _ => view,
+                    let view = if inspect_written_arguments {
+                        view.written_input_view()
+                    } else {
+                        view
                     };
                     if let Some(variable) = view.variable() {
                         if !crate::kernel::is_load_variable(variable)
