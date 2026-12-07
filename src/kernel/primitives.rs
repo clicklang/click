@@ -8804,6 +8804,16 @@ pub enum ExecutionLimit {
     UnsupportedMatchArmResult {
         pointer: bool,
     },
+    /// A `uint64` call compared natively whose argument is a complete
+    /// pointer word, `f(address(p))`: the `uint64` call carrier keeps a
+    /// pointer word only through its own checked carrier, which does not
+    /// exist yet.
+    PointerWordCallArgument,
+    /// A 64-bit operation compared natively with an `int`-valued `match`
+    /// widened as its operand, `w & (match c { .. } as uint64)`: the
+    /// written word of a `match` is carried only at `uint64`, so the widened
+    /// `int32` match has no carrier yet.
+    WidenedMatchOperand,
     /// A conjunction whose right side owes evaluation domains read under
     /// more than [`GUARDED_CONJUNCTION_LIMIT`] earlier conjuncts. Each such
     /// domain carries its whole guard, so a longer chain is refused rather
@@ -8899,6 +8909,12 @@ impl ExecutionLimit {
             }
             Self::UnsupportedMatchArmResult { pointer: false } => {
                 "a `match` whose arms produce a value of an unsupported type".to_string()
+            }
+            Self::PointerWordCallArgument => {
+                "a complete pointer word as a UInt64 call argument".to_string()
+            }
+            Self::WidenedMatchOperand => {
+                "a `match` widened inside a 64-bit operation".to_string()
             }
             Self::GuardedConjunctionTooLong => format!(
                 "a conjunction guarding evaluation domains by more than {GUARDED_CONJUNCTION_LIMIT} conjuncts"

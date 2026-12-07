@@ -330,6 +330,7 @@ pub(crate) mod planning_api {
     pub(crate) use super::reasoning::path_facts::solve_builtin_prop;
     pub(crate) use super::reasoning::substitute_bitvector_variable_in_proposition;
     pub(crate) use super::reasoning::substitute_machine_constant_in_pure_proposition;
+    pub(crate) use super::reasoning::try_substitute_bitvector_variable_in_proposition;
 
     pub(crate) use super::reasoning::variable_collection::{
         collect_atomic_connection_keys, collect_proposition_bitvector_variables,

@@ -3888,6 +3888,7 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
 /// the call's type argument from that declaration's type, as it does from
 /// the written name, and builds the same `count::<uint8>` instance.
 #[test]
+#[ignore = "nightly: 1.6s in the parallel gate"]
 fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
     for path in [
         "mdtests/stdlib_permutation_count_over_bytes_rejects_overwrite.md",
@@ -3912,6 +3913,37 @@ fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
             "{path}: generic calls round-trip: {failing:#?}"
         );
     }
+}
+
+/// A `void *` parameter the contract reads through its declared struct cast
+/// raises through that cast where a fact holds it at the struct-pointer
+/// type, as the argument of a predicate over the struct: the frozen
+/// worker's `range_filled(argument as (struct range_job *))` lowers back,
+/// where the bare `void *` has no pointee to unfold the predicate through.
+#[test]
+#[ignore = "nightly: 3.6s in the parallel gate"]
+fn a_cast_void_pointer_parameter_raises_through_its_declared_cast() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/fork_join_worker_direct_contract.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    assert!(
+        lines.iter().any(|line| line.contains("range_filled")),
+        "the predicate over the cast parameter is audited: {lines:#?}"
+    );
+    let failing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        failing.is_empty(),
+        "cast parameter reads round-trip: {failing:#?}"
+    );
 }
 
 /// An automatic array's storage raises as the array's name, as C spells the

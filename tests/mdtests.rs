@@ -1872,7 +1872,9 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// scrutinee. A rewrite that substitutes `to_integer(..)` into a C index is
 /// refused, as lowering refuses the call there. An application over an arm
 /// binding outside its arm is refused with that argument. Under `at` a
-/// point's local is typed from its state in the lowering context too.
+/// point's local is typed from its state in the lowering context too. A
+/// contract's `&f` is the function's address, and a native `let` of a
+/// literal binds its name at the literal's type.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1906,6 +1908,10 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "a_maintain_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md",
         "a_rewritten_field_read_is_named_as_its_rewritten_source_lowers.md",
         "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+        "a_contract_function_address_names_only_that_function.md",
+        "a_contract_function_address_has_its_declared_type.md",
+        "c_named_contract_missing_fact_names_its_routes.md",
+        "an_untyped_let_binds_a_fold_initial_value.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));
