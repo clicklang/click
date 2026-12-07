@@ -39,9 +39,6 @@ pub(in crate::surface::proof) enum Decline {
     /// A terminal proposition split has a written continuation.
     TerminalIfContinuation(usize),
     TerminalCasesContinuation(usize),
-    /// Tactics follow a call's `outcomes` inside an arm of a C `branch`,
-    /// where the continuing outcome stops at the shared continuation.
-    OutcomesContinuationInBranchArm(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -244,13 +241,40 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
         .then_some(steps)
 }
 
-fn preservation_join_prefix(body: &InternalProofNode) -> bool {
-    linear_execution_tactics(body).is_some_and(|steps| {
-        steps.iter().all(|step| {
-            SourceContext::ExecutionFrontier.admits(&step.tactic)
-                && !matches!(step.tactic, ProofTactic::Loop(_) | ProofTactic::Finish)
-        })
-    })
+fn preservation_join_prefix(mut body: &InternalProofNode) -> bool {
+    loop {
+        body = match body {
+            InternalProofNode::Done => return true,
+            InternalProofNode::Linear {
+                tactics,
+                continuation,
+            } if tactics.iter().all(|step| {
+                SourceContext::ExecutionFrontier.admits(&step.tactic)
+                    && !matches!(step.tactic, ProofTactic::Loop(_) | ProofTactic::Finish)
+            }) =>
+            {
+                continuation
+            }
+            InternalProofNode::If {
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            }
+            | InternalProofNode::Cases {
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } if preservation_join_prefix(then_branch) && preservation_join_prefix(else_branch) => {
+                continuation
+            }
+            InternalProofNode::Match {
+                arms, continuation, ..
+            } if arms.iter().all(preservation_join_prefix) => continuation,
+            _ => return false,
+        };
+    }
 }
 
 fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
@@ -906,13 +930,6 @@ pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError 
         "a proof `if` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
     )
     .with_failed_tactic("if")
-    .with_proof_refusal(ProofRefusal::Tactic)
-}
-
-pub(in crate::surface::proof) fn outcomes_branch_arm_continuation_error() -> ClickError {
-    ClickError::new(
-        "this tactic after `outcomes` runs past the end of its `branch` arm: the C `if` arm ends where the call's continuing outcome reaches the `if`'s shared continuation, so the shared continuation goes after the proof `if`",
-    )
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -4483,9 +4500,6 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_cases_continuation_error()),
-                                    Err(Decline::OutcomesContinuationInBranchArm(site)) => proof.clone()
-                                        .at_source_tactic(site)
-                                        .attach_step_diagnostic(outcomes_branch_arm_continuation_error()),
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),
@@ -6355,14 +6369,6 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     else {
                         return decline_unplaced("outcomes", *index);
                     };
-                    if !matches!(continuation.as_ref(), InternalProofNode::Done) {
-                        return Ok(Err(execution_region_leading_tactic(continuation).map_or(
-                            Decline::Shape,
-                            |indexed| {
-                                Decline::OutcomesContinuationInBranchArm(indexed.source_index)
-                            },
-                        )));
-                    }
                     let mut continuing = advanced
                         .focus_split_arm(&record, !returned_exit)?
                         .restore_branch_local_scope_from(&owner);
@@ -6370,6 +6376,15 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         continuing = continuing
                             .check_named_sole_arm_interface("outcomes ensuring", assertions)?;
                     }
+                    let continuing = driven!(advance_focused_execution_region(
+                        continuing,
+                        Some(enclosing_record),
+                        continuation,
+                        expansion_capture.as_deref_mut(),
+                        proof_site,
+                        owning_source_index,
+                        depth + 1,
+                    ));
                     if !continuing.is_at_region_boundary() {
                         return decline_unplaced("outcomes", *index);
                     }
@@ -7914,33 +7929,12 @@ fn advance_checked_open_scope<'a>(
         if both_return && !ends_after_split(continuation) {
             return Err(scope.body().no_split_continuation("if"));
         }
-        if !both_return
-            && !ends_after_split(continuation)
-            && !same_live_execution_point(&first_arm, &advanced)
-        {
+        if !both_return && !same_live_execution_point(&first_arm, &advanced) {
             return Err(scope.body().step_error(
                 "the arms of this proof `if` end at different program points, so they cannot rejoin",
             ));
         }
-        let interface = ensuring
-            .clone()
-            .or_else(|| same_live_execution_point(&first_arm, &advanced).then(Vec::new))
-            .filter(|_| !both_return);
-        if interface.is_some() {
-            if first_arm.is_at_function_exit() || advanced.is_at_function_exit() {
-                return Err(if_ensuring_arm_did_not_end());
-            }
-        } else {
-            for (take_then, at_exit) in [
-                (true, first_arm.is_at_function_exit()),
-                (false, advanced.is_at_function_exit()),
-            ] {
-                if !at_exit {
-                    let focused = advanced.focus_execution_if_arm(&record, take_then)?;
-                    advanced = driven!(finish_terminal_if_arm(focused));
-                }
-            }
-        }
+        let interface = (!both_return).then(|| ensuring.clone().unwrap_or_default());
         let scope = scope.join_execution_if(&advanced, &record, interface)?;
         return advance_checked_open_scope(
             scope,
