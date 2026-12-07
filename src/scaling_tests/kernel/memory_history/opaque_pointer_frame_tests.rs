@@ -181,7 +181,7 @@ fn copied_pointer_frames_ignore_unrelated_separations() {
         let after = before
             .clone()
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
-            .store(write.clone(), crate::kernel::int32(7u32.into()));
+            .store(write.clone(), crate::kernel::int32(7u32));
         facts = facts.assume_proposition(separation(header, 4, buffer));
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
             let (read, equality) =

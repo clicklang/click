@@ -1738,7 +1738,7 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
         };
         let unrelated = Address::new(AddressBase::Temporary(989_810), AddressOffset::constant(0));
         let first = crate::kernel::intern_memory(
-            SymbolicMemory::new().store(unrelated.clone(), crate::kernel::uint32(1u32.into())),
+            SymbolicMemory::new().store(unrelated.clone(), crate::kernel::uint32(1u32)),
         );
         let first_state = crate::kernel::ExecutionState::new()
             .with_memory(first.memory().clone())
@@ -1747,7 +1747,7 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
             first_state
                 .memory()
                 .clone()
-                .store(unrelated, crate::kernel::uint32(2u32.into())),
+                .store(unrelated, crate::kernel::uint32(2u32)),
         );
         let first_point = first_state.program_point();
         let later_point = later_state.program_point();

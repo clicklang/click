@@ -118,7 +118,7 @@ fn scalar_array_copy_after_call_captures_unknown_initialized_values_compactly() 
             );
             let changed = copied.clone().store(
                 pointer("local:array-source", i64::from(index) * 4),
-                crate::kernel::uint32(99u32.into()),
+                crate::kernel::uint32(99u32),
             );
             assert_eq!(changed.load(&at), held);
         }

@@ -65,7 +65,7 @@ fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {
                         &guards,
                         ProgramType::Int32,
                         4,
-                        crate::kernel::int32(0u32.into()),
+                        crate::kernel::int32(0u32),
                         false,
                     )
                     .unwrap();
