@@ -7101,6 +7101,12 @@ impl<'a> TermRewrite<'a> {
     }
     fn index_bits(&mut self, value: &SharedMachineIntegerTerm) -> SharedMachineIntegerTerm {
         let operand = value.operand_view();
+        if let MachineOperandView::Shared(root) = operand
+            && self.bitvector.is_none()
+            && let Some(index) = self.rewrite_plain_index_atom(value.ty(), root)
+        {
+            return index;
+        }
         // Root atoms retain the cheap native rewrite path without exporting.
         if let Some(atom) = operand
             .literal()
@@ -7119,6 +7125,64 @@ impl<'a> TermRewrite<'a> {
             };
         }
         SharedMachineIntegerTerm::index(value.ty(), self.bits(value.value()))
+    }
+
+    fn rewrite_plain_index_atom(
+        &mut self,
+        format: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<SharedMachineIntegerTerm> {
+        let variable = match root.node() {
+            KernelTermNode::MachineLiteral(_) => None,
+            KernelTermNode::Variable(variable)
+                if variable.counted_slice().is_none()
+                    && !crate::kernel::is_load_variable(variable)
+                    && self.typed_variables.is_none() =>
+            {
+                Some(*variable)
+            }
+            _ => return None,
+        };
+        let mapped =
+            variable.and_then(|variable| self.scope.program_values.get(&variable).copied());
+        let renamed = mapped.or(variable);
+        if renamed
+            .as_ref()
+            .is_some_and(crate::kernel::is_load_variable)
+        {
+            return None;
+        }
+
+        // Keep the work charged by opening the literal or building the
+        // variable, and reserve the same source names before the rewrite visit.
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            if variables.visit()
+                && let Some(variable) = variable
+            {
+                collect_machine_variable_carriers(variable, &mut variables);
+            }
+            self.reserve_source_variables(variables);
+        }
+        if !self.checked_work_exhausted() {
+            self.visit();
+        }
+        let rewritten = if self.checked_work_exhausted() {
+            KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0)
+                .with_machine_observation_type(format)
+        } else if let Some(variable) = renamed {
+            if mapped.is_some() {
+                crate::instrumentation::record_deterministic_work(1);
+            }
+            KernelTerm::variable(KernelType::Program(format.program_type()), variable)
+        } else {
+            root.with_machine_observation_type(format)
+        };
+        Some(
+            SharedMachineIntegerTerm::from_shared(format, rewritten)
+                .expect("rewritten index atom retains its machine carrier"),
+        )
     }
 
     fn rebuilt_index(
@@ -10434,6 +10498,45 @@ mod tests {
         }),) if matches!(value.as_ref(), IntegerTerm::Machine(machine)
             if machine.value() == &OldMachineTerm::var(Variable(881)))))
         );
+    }
+
+    #[test]
+    fn plain_index_atoms_rewrite_cold_with_the_existing_scope_rules() {
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let _session = VerificationSession::enter();
+        for (i, format) in [Int32, UInt32, Int64, UInt64].into_iter().enumerate() {
+            let literal = KernelTerm::machine_word(format, 0x1937);
+            let literal = SharedMachineIntegerTerm::from_shared(format, literal).unwrap();
+            assert_eq!(TermRewrite::empty().index_bits(&literal), literal);
+            assert!(!literal.has_boxed_operand());
+
+            let variable = Variable(3_105_900 + i as u64);
+            let renamed = Variable(3_105_910 + i as u64);
+            let root = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+            let mut unchanged = TermRewrite::empty();
+            assert_eq!(unchanged.index_bits(&index), index);
+            assert!(!index.has_boxed_operand());
+
+            let rewrite = || {
+                let mut rewrite = TermRewrite::empty();
+                rewrite.scope.program_values.insert(variable, renamed);
+                rewrite
+            };
+            let mut retained = rewrite();
+            let actual = retained.index_bits(&index);
+            assert_eq!(actual.operand_view().variable(), Some(&renamed));
+            assert!(!actual.has_boxed_operand());
+            let mut reference = rewrite();
+            let expected = SharedMachineIntegerTerm::index(
+                format,
+                reference.bits(&OldMachineTerm::var(variable)),
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(retained.refusal(), reference.refusal());
+            assert_eq!(retained.changed, reference.changed);
+        }
     }
 
     #[test]

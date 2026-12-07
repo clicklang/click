@@ -230,10 +230,8 @@ impl KernelTerm {
         if kind != expected_kind {
             return None;
         }
-        if let Some(MachineLeaf::Old(word @ OldMachineTerm::MemoryLoad(..))) =
-            self.0.machine_leaf.0.get()
-        {
-            return WrittenMachineRead::from_word(word.clone()).ok();
+        if let Some(read) = self.held_machine_read() {
+            return Some(read);
         }
         point.read_version_id()?;
         Some(WrittenMachineRead::named(
@@ -241,6 +239,16 @@ impl KernelTerm {
             Box::new(address.clone()),
             kind,
         ))
+    }
+
+    /// Recover a held read without initializing a compatibility leaf.
+    pub(in crate::kernel) fn held_machine_read(&self) -> Option<WrittenMachineRead> {
+        let MachineLeaf::Old(word @ OldMachineTerm::MemoryLoad(..)) =
+            self.0.machine_leaf.0.get()?
+        else {
+            return None;
+        };
+        WrittenMachineRead::from_word(word.clone()).ok()
     }
 
     /// Selected native read leaf for consumers still using the native atom
