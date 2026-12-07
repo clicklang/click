@@ -86,11 +86,32 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if retained.is_none() {
                 path_evidence.checked_leaf_facts = None;
             }
-            let FunctionOutcome::Return { value, state } = path.outcome() else {
-                paths.push(path.clone());
-                outcome_evidence.push(path_evidence);
-                evidence_plan.push(OutcomeEvidenceFork::Keep);
-                continue;
+            let (state, result, exception) = match path.outcome() {
+                FunctionOutcome::Return { value, state } => {
+                    (state, Some(FixedStateResult::Retained(value)), None)
+                }
+                FunctionOutcome::Throw { value, state } => (
+                    state,
+                    None,
+                    Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value.clone().into_native(),
+                    ))),
+                ),
+                _ => {
+                    paths.push(path.clone());
+                    outcome_evidence.push(path_evidence);
+                    evidence_plan.push(OutcomeEvidenceFork::Keep);
+                    continue;
+                }
+            };
+            let outcome_bindings = |bindings: Option<&OutcomeBindings>| {
+                let bindings = bindings.unwrap_or(&driver_proof.state.locals().values);
+                match &exception {
+                    Some(exception) if !bindings.contains_key("exception") => {
+                        bindings.with_inserted("exception", exception.clone())
+                    }
+                    _ => bindings.clone(),
+                }
             };
             // A checked leaf retains its query root. Only new case facts
             // enter the push/pop buffer; legacy paths keep their full input.
@@ -111,13 +132,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     })
             });
             let retained_states = path_evidence.recorded_states.clone();
+            let frame = FixedStateFrame {
+                at_exceptional_exit: exception.is_some(),
+                ..FixedStateFrame::from_result(&pre_state, state, result, &retained_states)
+            };
             let match_cases = |source: &ProofMatch,
                                query: &PureFactStore,
                                authority: &PureFactStore,
                                bindings: Option<&OutcomeBindings>| {
-                let scoped = driver_proof.with_surface_local_scope(
-                    bindings.unwrap_or(&driver_proof.state.locals().values),
-                );
+                let scoped = driver_proof.with_surface_local_scope(&outcome_bindings(bindings));
                 let cases = scoped.outcome_match_cases(
                     source,
                     OutcomeMatchInput::Candidate {
@@ -139,9 +162,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &mut path_facts,
                 path_evidence,
                 &|condition, facts, bindings| {
-                    let scoped = driver_proof.with_surface_local_scope(
-                        bindings.unwrap_or(&driver_proof.state.locals().values),
-                    );
+                    let scoped = driver_proof.with_surface_local_scope(&outcome_bindings(bindings));
                     let condition =
                         scoped.substitute_fixed_state_locals_in_proposition(condition)?;
                     let condition = &condition;
@@ -149,26 +170,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         let retained_query = facts.iter().fold(query.clone(), |query, fact| {
                             query.with_kernel_checked_fact(fact.clone())
                         });
-                        lower_outcome_proposition_with_recorded_states(
-                            context.parameter_binding(),
-                            &pre_state,
-                            state,
-                            FixedStateResult::Retained(value),
-                            &retained_query,
+                        lower_fixed_state_proposition(
                             condition,
+                            &retained_query,
+                            context.parameter_binding(),
+                            frame,
                             context.spec_definitions,
-                            &retained_states,
                         )
                     } else {
-                        lower_outcome_proposition_with_recorded_states(
-                            context.parameter_binding(),
-                            &pre_state,
-                            state,
-                            FixedStateResult::Retained(value),
-                            facts,
+                        lower_fixed_state_proposition(
                             condition,
+                            facts,
+                            context.parameter_binding(),
+                            frame,
                             context.spec_definitions,
-                            &retained_states,
                         )
                     };
                     lowered.map_err(|message| {
@@ -195,12 +210,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             FixedStateFacts::Slice(&[]),
                             OpenBranch::frontier,
                             context.parameter_binding(),
-                            FixedStateFrame::from_result(
-                                &pre_state,
-                                state,
-                                Some(FixedStateResult::Retained(value)),
-                                &path_evidence.recorded_states,
-                            ),
+                            FixedStateFrame {
+                                recorded_states: &path_evidence.recorded_states,
+                                ..frame
+                            },
                             frontier_premise_anchor(&execution),
                             &path_evidence.surface_propositions,
                             context.spec_definitions,
@@ -214,10 +227,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.resource_environment,
                         )
                         .with_surface_local_scope(
-                            written
-                                .and_then(|source| source.lexical_bindings.as_ref())
-                                .or(bindings)
-                                .unwrap_or(&driver_proof.state.locals().values),
+                            &outcome_bindings(
+                                written
+                                    .and_then(|source| source.lexical_bindings.as_ref())
+                                    .or(bindings),
+                            ),
                         )
                         // A returned outcome's locals have left scope: only
                         // the parameters remain.

@@ -1227,6 +1227,7 @@ mod tests {
             "uint64_mask_subset",
             "uint64_or_masked",
             "uint64_and_bits",
+            "uint64_or_bits",
         ] {
             let law = library
                 .iter()

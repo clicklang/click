@@ -35,6 +35,22 @@ const BYTE_VIEW_OF_NO_SCALAR_POINTER: &str =
 const ALGEBRAIC_AS_NATIVE: &str =
     "an algebraic value is valid only as a comparison operand or match scrutinee";
 
+/// Lowering's refusal of a sequence value where a C value is expected.
+const NATIVE_SEQUENCE_VALUE: &str = "a sequence value is only valid as an operand of `==` or `!=`";
+
+/// Lowering's refusal of `value` read as a C value, where `value` is an
+/// algebraic or a sequence value it refuses whatever the scope.
+fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
+    if algebraic_value(value) {
+        return Some(ALGEBRAIC_AS_NATIVE);
+    }
+    matches!(
+        value,
+        SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _)
+    )
+    .then_some(NATIVE_SEQUENCE_VALUE)
+}
+
 /// Whether `term` is an algebraic constructor or variable, read now or at
 /// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
 fn algebraic_value(term: &SyntaxTerm) -> bool {
@@ -2586,6 +2602,13 @@ impl Elaborator<'_> {
                         }),
                         name,
                     },
+                    // Lowering lowers the value as a C value, which refuses
+                    // an algebraic or a sequence value.
+                    (_, None) if let Some(message) = native_value_refusal(&value) => {
+                        SurfaceTerm::Refused {
+                            message: message.to_string(),
+                        }
+                    }
                     (_, None) => SurfaceTerm::Untyped(SyntaxTerm::Let {
                         name,
                         click_type,
@@ -3059,6 +3082,20 @@ impl Elaborator<'_> {
                     click_type,
                     value: Box::new(bound),
                 },
+                // Lowering refuses an Integer value before it lowers the
+                // value, and a sequence value as it lowers it.
+                None if matches!(click_type, Some(ClickType::Integer))
+                    || self.contract_expression_is_integer(&value, typing) =>
+                {
+                    SurfaceTerm::Refused {
+                        message:
+                            "an Integer let expression must be lowered as a comparison operand"
+                                .to_string(),
+                    }
+                }
+                None if let Some(message) = native_value_refusal(&value) => SurfaceTerm::Refused {
+                    message: message.to_string(),
+                },
                 None => SurfaceTerm::Untyped(SyntaxTerm::Let {
                     name,
                     click_type,
@@ -3340,13 +3377,19 @@ impl Elaborator<'_> {
         };
         match term {
             SyntaxTerm::Subtract(left, right) => {
-                // A struct with no known layout steps by no width: the
-                // term stays untyped, as lowering refuses it.
-                let (Ok(left_width), Ok(right_width)) = (
-                    self.contract_pointer_element_width(&left, typing),
-                    self.contract_pointer_element_width(&right, typing),
-                ) else {
-                    return SurfaceTerm::Untyped(SyntaxTerm::Subtract(left, right));
+                // A struct with no known layout steps by no width, which
+                // lowering refuses. As there, the right operand's width is
+                // read only when the left steps.
+                let left_width = match self.contract_pointer_element_width(&left, typing) {
+                    Ok(width) => width,
+                    Err(message) => return SurfaceTerm::Refused { message },
+                };
+                let right_width = match left_width {
+                    Some(_) => match self.contract_pointer_element_width(&right, typing) {
+                        Ok(width) => width,
+                        Err(message) => return SurfaceTerm::Refused { message },
+                    },
+                    None => None,
                 };
                 match (left_width, right_width) {
                     (Some(element_width), None) => SurfaceTerm::PointerStep {
@@ -3690,8 +3733,8 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::ResourceField { access }
             }
-            // C types an unsuffixed decimal constant by its value. One too
-            // large for `uint64` stays `Untyped`: lowering refuses it.
+            // C types an unsuffixed decimal constant by its value. Lowering
+            // refuses one too large for `uint64`.
             SyntaxTerm::IntegerLiteral(text) => match text.parse::<u64>() {
                 Ok(value) => SurfaceTerm::IntegerLiteral {
                     text,
@@ -3703,7 +3746,9 @@ impl Elaborator<'_> {
                         ProgramType::UInt64
                     }),
                 },
-                Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
+                Err(_) => SurfaceTerm::Refused {
+                    message: "an arbitrary Integer literal requires Integer context".to_string(),
+                },
             },
             // A state reference's operand is typed where it is read, in
             // that point's scope.
@@ -5927,16 +5972,16 @@ impl Elaborator<'_> {
             (pointer.clone(), elements.clone(), element_width)
         };
         let chosen = match self.call_pointer_element_width(left, typing) {
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
             Ok(Some(width)) => Some(step(left, right, width)),
             Ok(None) => match self.call_pointer_element_width(right, typing) {
-                Err(_) => return SurfaceTerm::Untyped(term),
+                Err(message) => return SurfaceTerm::Refused { message },
                 Ok(Some(width)) => Some(step(right, left, width)),
                 Ok(None) => match self.contract_pointer_element_width(left, typing) {
-                    Err(_) => return SurfaceTerm::Untyped(term),
+                    Err(message) => return SurfaceTerm::Refused { message },
                     Ok(Some(width)) => Some(step(left, right, width)),
                     Ok(None) => match self.contract_pointer_element_width(right, typing) {
-                        Err(_) => return SurfaceTerm::Untyped(term),
+                        Err(message) => return SurfaceTerm::Refused { message },
                         Ok(width) => width.map(|width| step(right, left, width)),
                     },
                 },

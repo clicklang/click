@@ -2557,26 +2557,40 @@ fn bounded_uint64_indices<'a>(
                 return None;
             }
             let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, value);
-            // The written unsigned reader also recognizes selected constant
-            // expressions. Read only this operand until the bound is admitted.
-            let limit = match relation {
-                Relation::LessEqual => upper.written_predicate_operand().uint64_as_const()?,
-                Relation::Less => upper
-                    .written_predicate_operand()
-                    .uint64_as_const()?
-                    .checked_sub(1)?,
+            let strict = match relation {
+                Relation::LessEqual => false,
+                Relation::Less => true,
                 _ => return None,
             };
-            (limit <= i32::MAX as u64).then(|| {
-                let lower = lower.written_predicate_operand();
-                if let Some(variable) = lower.written_variable() {
-                    BoundedIndexKey::Variable(*variable)
-                } else {
-                    BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int64,
-                        lower.into_owned(),
-                    ))
-                }
+            // Match the written unsigned constant reading, including the
+            // selected arm of a conditional. Other spellings can still use
+            // the compatibility reader.
+            let limit = upper.written_unsigned64_constant().or_else(|| {
+                upper
+                    .try_written_predicate_operand()
+                    .ok()?
+                    .uint64_as_const()
+            })?;
+            let limit = if strict { limit.checked_sub(1)? } else { limit };
+            if limit > i32::MAX as u64 {
+                return None;
+            }
+            if let Some(variable) = lower.variable() {
+                return Some(BoundedIndexKey::Variable(*variable));
+            }
+            if let Some(index) =
+                SharedMachineIntegerTerm::plain_arithmetic_index(MachineIntegerType::Int64, lower)
+            {
+                return Some(BoundedIndexKey::Term(index));
+            }
+            let lower = lower.written_predicate_operand();
+            Some(if let Some(variable) = lower.written_variable() {
+                BoundedIndexKey::Variable(*variable)
+            } else {
+                BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
+                    MachineIntegerType::Int64,
+                    lower.into_owned(),
+                ))
             })
         })
         .collect()
@@ -9579,6 +9593,68 @@ mod tests {
                 assert!(keys.contains(&expected));
             }
         }
+    }
+
+    #[test]
+    fn bounded_uint64_index_keeps_plain_compound_key_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(989_103),
+        );
+        let add = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [variable, KernelTerm::machine_word(format, 6)],
+        );
+        let index = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, add);
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [index, KernelTerm::machine_word(format, 7)],
+        );
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let keys = bounded_uint64_indices(std::iter::once((&bound, &true)));
+        let mut keys = keys.iter();
+        let Some(BoundedIndexKey::Term(key)) = keys.next() else {
+            panic!("compound bound key");
+        };
+        assert!(keys.next().is_none());
+        assert!(key.retained_written_operand().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+
+        let (_, _, [lower, _]) = bound.written_comparison_operands().unwrap();
+        let expected = SharedMachineIntegerTerm::index(MachineIntegerType::Int64, lower.clone());
+        assert_eq!(key, &expected);
+    }
+
+    #[test]
+    fn bounded_uint64_index_borrows_the_selected_limit_and_variable() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = Variable(989_102);
+        let index = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        let word = |bits| KernelTerm::machine_word(format, bits);
+        let limit = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::boolean_literal(true),
+                word(i32::MAX as u128),
+                word(u64::MAX as u128),
+            ],
+        );
+        let root =
+            KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, [index, limit]);
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let keys = bounded_uint64_indices(std::iter::once((&bound, &true)));
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains(&BoundedIndexKey::Variable(variable)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
     }
 
     #[test]

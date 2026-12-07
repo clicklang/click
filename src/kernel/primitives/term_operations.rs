@@ -4475,14 +4475,13 @@ impl Address {
                     .is_registered_at_format(MachineIntegerType::UInt64)
                     .then(|| Self::from_registered_word_address(bits.clone()));
             }
-            if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, literal)) =
-                bits.written_leaf()
-            {
-                return Some(if literal as u64 == 0 {
-                    Self::null()
-                } else {
-                    Self::from_nonzero_word_address(bits.clone())
-                });
+            if bits.is_direct_numeric_address_operand() {
+                if written_uint64_constant(MachineOperandView::Shared(bits.operand_root()))
+                    == Some(0)
+                {
+                    return Some(Self::null());
+                }
+                return Some(Self::from_nonzero_word_address(bits.clone()));
             }
         }
         Self::from_integer_address(crate::kernel::spec::program_value_bitvector_term(value)?)

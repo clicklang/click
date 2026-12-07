@@ -2080,6 +2080,11 @@ impl KernelTerm {
             KernelTermNode::MachineWordCall { name, arguments },
         )
     }
+    /// Whether the producer can furnish its exact written machine syntax.
+    pub(in crate::kernel::primitives) fn has_known_machine_output(&self) -> bool {
+        self.0.key.0.known_machine_output
+    }
+
     /// Retain an already-native opaque machine operand at a shared parent.
     /// The identity belongs to its explicit typed input, never to an export of
     /// a shared tree.

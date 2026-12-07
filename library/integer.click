@@ -3800,3 +3800,117 @@ theorem uint64_and_low_mask_keep(x: uint64, m: uint64, k: int32) {
         close();
     }
 }
+
+// Bit structure of `|`: the low bit of `a | b` is the `or` of the operands'
+// low bits, written as `a + b - a * b` on bits, and the remaining bits are the
+// `|` of the halved operands. The theorems below derive from it that `|` adds
+// a value below `2^k` to a multiple of `2^k`, by induction on `k`.
+axiom uint64_or_bits(a: uint64, b: uint64) {
+    ensures to_integer(a | b) == 2 * to_integer((a / 2u64) | (b / 2u64)) + to_integer(a % 2u64) + to_integer(b % 2u64) - to_integer(a % 2u64) * to_integer(b % 2u64);
+}
+
+theorem uint64_or_low_bits_bit(k: int32, j: int32, x: uint64, y: uint64, q: Integer) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires to_integer(y) <= integer::power_of_two(k) - 1;
+    requires to_integer(x) == integer::power_of_two(k) * q;
+    requires to_integer(y / 2u64) <= integer::power_of_two(j) - 1 and to_integer(x / 2u64) == integer::power_of_two(j) * q implies to_integer((x / 2u64) | (y / 2u64)) == to_integer(x / 2u64) + to_integer(y / 2u64);
+    ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
+        have not (k <= 0) by { close(); }
+        have k - 1 == j by { close(); }
+        have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
+        unfold(integer::power_of_two(k));
+        have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
+        apply(integer::power_of_two_positive(j));
+        have integer::power_of_two(k) * q == (2 * integer::power_of_two(j)) * q by {
+            rewrite(integer::power_of_two(k), 2 * integer::power_of_two(j));
+        }
+        have (2 * integer::power_of_two(j)) * q == (integer::power_of_two(j) * q) * 2 + 0 by { close(); }
+        have to_integer(x) == (integer::power_of_two(j) * q) * 2 + 0 by { close(); }
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x), 2, integer::power_of_two(j) * q, 0));
+        apply(integer::nonnegative_quotient_from_remainder(to_integer(x), 2, integer::power_of_two(j) * q, 0));
+        apply(integer::uint64_remainder_to_integer(x, 2u64));
+        apply(integer::uint64_divide_to_integer(x, 2u64));
+        have to_integer(x % 2u64) == 0 by { close(); }
+        have to_integer(x / 2u64) == integer::power_of_two(j) * q by { close(); }
+        apply(integer::uint64_remainder_to_integer(y, 2u64));
+        apply(integer::uint64_divide_to_integer(y, 2u64));
+        apply(integer::truncation_identity(to_integer(y), 2));
+        have to_integer(y) == to_integer(y / 2u64) * 2 + to_integer(y % 2u64) by { close(); }
+        apply(integer::positive_divisor_remainder_lower(to_integer(y), 2));
+        have 0 <= to_integer(y % 2u64) by { close(); }
+        have to_integer(y / 2u64) <= integer::power_of_two(j) - 1 by { close(); }
+        have to_integer((x / 2u64) | (y / 2u64)) == to_integer(x / 2u64) + to_integer(y / 2u64) by { close(); }
+        apply(integer::uint64_or_bits(x, y));
+        have to_integer(x) == to_integer(x / 2u64) * 2 by { close(); }
+        have 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(x % 2u64) + to_integer(y % 2u64) - to_integer(x % 2u64) * to_integer(y % 2u64) == 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(y % 2u64) by {
+            rewrite(to_integer(x % 2u64), 0);
+            close();
+        }
+        have to_integer(x | y) == 2 * to_integer((x / 2u64) | (y / 2u64)) + to_integer(y % 2u64) by { close(); }
+        have 2 * to_integer((x / 2u64) | (y / 2u64)) == 2 * (to_integer(x / 2u64) + to_integer(y / 2u64)) by {
+            rewrite(to_integer((x / 2u64) | (y / 2u64)), to_integer(x / 2u64) + to_integer(y / 2u64));
+        }
+        close();
+    }
+}
+
+theorem uint64_or_low_bits_step(k: int32, j: int32) {
+    requires j >= 0;
+    requires j == k - 1;
+    requires k >= 1;
+    requires forall (x: uint64) { forall (y: uint64) { forall (q: Integer) { to_integer(y) <= integer::power_of_two(j) - 1 and to_integer(x) == integer::power_of_two(j) * q implies to_integer(x | y) == to_integer(x) + to_integer(y) } } };
+    ensures forall (x: uint64) { forall (y: uint64) { forall (q: Integer) { to_integer(y) <= integer::power_of_two(k) - 1 and to_integer(x) == integer::power_of_two(k) * q implies to_integer(x | y) == to_integer(x) + to_integer(y) } } } by {
+        intro(x) { intro(y) { intro(q) { intro() {
+            instantiate(forall (x: uint64) { forall (y: uint64) { forall (q: Integer) { to_integer(y) <= integer::power_of_two(j) - 1 and to_integer(x) == integer::power_of_two(j) * q implies to_integer(x | y) == to_integer(x) + to_integer(y) } } }, x / 2u64, y / 2u64, q);
+            apply(integer::uint64_or_low_bits_bit(k, j, x, y, q));
+        } } } }
+    }
+}
+
+theorem uint64_or_low_bits_base(k: int32, x: uint64, y: uint64) {
+    requires k <= 0;
+    requires to_integer(y) <= integer::power_of_two(k) - 1;
+    ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
+        unfold(integer::power_of_two(k));
+        have integer::power_of_two(k) == 1 by { close(); }
+        have to_integer(y) <= 0 by { close(); }
+        have to_integer(y) == 0 by { close(); }
+        have y == 0u64 by { close(); }
+        apply(integer::uint64_or_zero(x));
+        close();
+    }
+}
+
+theorem uint64_or_low_bits_split(k: int32) {
+    requires k >= 0;
+    ensures forall (x: uint64) { forall (y: uint64) { forall (q: Integer) { to_integer(y) <= integer::power_of_two(k) - 1 and to_integer(x) == integer::power_of_two(k) * q implies to_integer(x | y) == to_integer(x) + to_integer(y) } } } by {
+        let ih = induct(k);
+        if k <= 0 {
+            intro(x) { intro(y) { intro(q) { intro() {
+                apply(integer::uint64_or_low_bits_base(k, x, y));
+            } } } }
+        } else {
+            have 0 < k by { close(); }
+            apply(integer::int32_positive_predecessor_is_nonnegative(k));
+            apply(integer::int32_positive_predecessor_strictly_decreases(k));
+            apply(ih(k - 1));
+            apply(integer::uint64_or_low_bits_step(k, k - 1));
+            close();
+        }
+    }
+}
+
+theorem uint64_or_low_bits(x: uint64, y: uint64, k: int32, q: Integer) {
+    requires k >= 0;
+    requires to_integer(y) < integer::power_of_two(k);
+    requires to_integer(x) == integer::power_of_two(k) * q;
+    ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
+        apply(integer::uint64_or_low_bits_split(k));
+        instantiate(forall (x: uint64) { forall (y: uint64) { forall (q: Integer) { to_integer(y) <= integer::power_of_two(k) - 1 and to_integer(x) == integer::power_of_two(k) * q implies to_integer(x | y) == to_integer(x) + to_integer(y) } } }, x, y, q);
+        have to_integer(y) <= integer::power_of_two(k) - 1 by { close(); }
+        have to_integer(y) <= integer::power_of_two(k) - 1 and to_integer(x) == integer::power_of_two(k) * q by { close(); }
+        close();
+    }
+}

@@ -37,6 +37,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
                     &written,
                     None,
                     context,
+                    context,
                 )
                 .unwrap()
             })

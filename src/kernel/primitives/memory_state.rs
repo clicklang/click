@@ -8878,6 +8878,32 @@ impl SymbolicMemory {
         Address::new(block, AddressOffset::constant(0))
     }
 
+    /// The written binding a named local's storage block was made for, by
+    /// [`Self::local_pointer`], [`Self::local_lifetime_pointer`],
+    /// [`Self::frame_local_pointer`] or a value parameter's storage. `None`
+    /// for every other block. This is the one reader of the block names
+    /// those constructors write.
+    ///
+    /// The intended end state is an `AddressBase` variant that carries the
+    /// binding, as `AutomaticLocal` does; it waits for pointer representation
+    /// to unfreeze.
+    pub(crate) fn named_local_binding(block: &AddressBase) -> Option<BindingName> {
+        let AddressBase::Concrete(block) = block else {
+            return None;
+        };
+        let rest = block.strip_prefix("local:")?;
+        let numbered = |rest: &str, prefix: &str| -> Option<String> {
+            let (number, name) = rest.strip_prefix(prefix)?.split_once(':')?;
+            number.parse::<u64>().ok()?;
+            Some(name.to_string())
+        };
+        let name = numbered(rest, "lifetime:")
+            .or_else(|| numbered(rest, "frame:"))
+            .or_else(|| rest.strip_prefix("value-parameter:").map(str::to_string))
+            .unwrap_or_else(|| rest.to_string());
+        Some(BindingName::Named(name.into()))
+    }
+
     pub(in crate::kernel) fn local_pointer(name: impl Into<BindingName>) -> Address {
         let name = name.into();
         let block = match name {
@@ -9204,7 +9230,7 @@ impl ProgramPoint {
     /// A `kind` read of `pointer` made at this point: named at the version
     /// the touch index selects, else exactly at this point.
     #[cfg_attr(test, track_caller)]
-    fn symbolic_scalar_read_descriptor(
+    pub(in crate::kernel) fn symbolic_scalar_read_descriptor(
         &self,
         pointer: &Address,
         kind: LoadKind,
@@ -13843,5 +13869,34 @@ mod cell_label_tests {
             .expect("a constant run over parameter storage");
         assert!(constant.cells.runs().all(|run| !run.is_observed()));
         assert!(!held(&constant, &base.offset_by_bytes(8)).is_observed());
+    }
+}
+
+#[cfg(test)]
+mod named_local_binding_tests {
+    use super::*;
+
+    /// Each named-local constructor's block reads back as the binding it was
+    /// made for, even a name that itself contains a colon; other blocks name
+    /// no local.
+    #[test]
+    fn a_named_local_block_reads_back_its_binding() {
+        let named = |name: &str| BindingName::Named(name.to_string());
+        for name in ["slot", "ns::slot"] {
+            for address in [
+                SymbolicMemory::local_pointer(named(name)),
+                SymbolicMemory::local_lifetime_pointer(7, named(name)),
+                SymbolicMemory::frame_local_pointer(3, named(name)),
+                SymbolicMemory::value_parameter_pointer(named(name)),
+            ] {
+                assert_eq!(
+                    SymbolicMemory::named_local_binding(&address.base),
+                    Some(named(name)),
+                    "{address:?}"
+                );
+            }
+        }
+        let global = SymbolicMemory::global_pointer(named("slot"));
+        assert_eq!(SymbolicMemory::named_local_binding(&global.base), None);
     }
 }

@@ -520,8 +520,7 @@ The step produces one successor state:
 **Outside it**, with what to write instead:
 
 - A statement with two or more feasible successors. That is an undecided `if`
-  or loop head; an assigned comparison whose value is not decided
-  (`b = x > 3;`); a short-circuit condition; a symbolic `switch`; a load that
+  or loop head; a short-circuit condition; a symbolic `switch`; a load that
   may read an earlier store; an open Rust enum `match`; or a maybe-throwing
   call. The refusal names each successor's condition. Use `branch`, a proof
   `if` or `cases` on that condition, a proof `match`, or `outcomes { ... }`, or
@@ -544,9 +543,9 @@ The step produces one successor state:
 - Running several statements: use `step_until(...)`, or stop the script.
 
 When the caller holds exactly one instance of a binder's resource, a plain
-`step()` binds the binder to that instance. Also, `return x > 3;` executes
-without the split that `b = x > 3;` needs. Neither behavior is guaranteed, so
-a refusal there is not a bug.
+`step()` can bind the binder to that instance. A direct comparison
+assigned to an `int32` local, such as `b = x > 3;`, can store a symbolic
+0-or-1 value in one step. A subsequent test of that value can still need a split.
 
 **Failure, checking, and tools:**
 
@@ -1386,11 +1385,16 @@ at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler. When both arms reach
 the same continuation, they rejoin there and keep their common facts. Each
 joining arm also owes any assertion in the `ensuring` interface.
+Inside `maintain`, a call caught within the iteration can use `outcomes`
+when both arms reach the same live point in the loop. The rest of
+`maintain` is checked once with their common facts.
+See [the checked loop example](https://github.com/clicklang/click/blob/master/mdtests/outcomes_inside_maintain.md).
 
 Outside any `try` the `threw` arm ends at function exit with that throw.
 In a function's outer proof block, tactics after a split with one continuing
-outcome run on that outcome with its facts. The exiting outcome proves its
-claims in its own arm (`mdtests/outcomes_one_arm_continues.md`). The implicit
+outcome run on that outcome with its facts. Inside a C `branch` arm, the
+same rule applies up to that arm's shared program point. The exiting outcome
+proves its claims in its own arm (`mdtests/outcomes_one_arm_continues.md`). The implicit
 tail also handles maybe-throwing calls inside a C branch, and expansion
 retains the split it took.
 
@@ -3110,16 +3114,18 @@ The interface facts specify what the continuation may use about that model.
 An arm that proves `false` can close as unreachable. A sole surviving arm
 still owes any written interface.
 
-At a returned outcome, `if ... ensuring` can join arms written with `have`,
-`apply`, and `close()` over the same returned resource state. Each arm proves the
+At a returned or thrown outcome, `if ... ensuring` can join arms written with
+`have`, `apply`, and `close()` over the same resource state. Each arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, arms written with `have`, `apply`, and `instantiate` can rejoin
-over the shared returned state (`mdtests/if_after_execution_rejoins.md`). Arms can
+After execution, arms written with `have`, `apply`, and `instantiate` can rejoin
+over the shared outcome state (`mdtests/if_after_execution_rejoins.md`). Arms can
 also close their claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
+A `threw` arm can split on the payload binding or on `exception`.
+See [the checked thrown-outcome example](https://github.com/clicklang/click/blob/master/mdtests/if_and_cases_in_a_threw_arm.md).
 
 **Failure, checking, and tools:**
 
@@ -3151,12 +3157,12 @@ proof the interface can also name owned resources and views. The arms can execut
 different steps, then must reach a common program point and establish the
 interface. The continuation runs once. An empty interface `ensuring {}`
 requests a join with zero additional assertions. After function exit, a join
-can prove facts over the shared returned state, as with `if ... ensuring`.
+can prove facts over the shared returned or thrown state, as with `if ... ensuring`.
 
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
-establish an interface and continue. After return, proof-only arms can rejoin over the shared
-returned state (`mdtests/cases_after_execution_rejoins.md`). A finishing
+establish an interface and continue. After execution, proof-only arms can rejoin
+over the shared outcome state (`mdtests/cases_after_execution_rejoins.md`). A finishing
 arm can leave this join to prove the function's own claims. Several
 fact-producing arms can share one continuation after a sibling finishes.
 Each continuing arm proves the written interface. See
@@ -3199,9 +3205,11 @@ A match with several live arms can prove facts through an `ensuring`
 interface when its arms leave resources unchanged. A match that partitions
 existing return paths goes outside the post-return scope. Before function
 exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
-when their arms reach a shared program point. The continuation runs before
-the resource is restored. After function return, arms that prove facts over
-the shared returned state can rejoin inside the scope as well. See
+when their arms reach a shared program point. This applies to a final proof
+`if` in the scope as well. Use `finish()` for an arm that leaves the join.
+The continuation runs before the resource is restored. After function return,
+arms that prove facts over the shared returned state can rejoin inside the
+scope as well. See
 `mdtests/bare_logical_arms_rejoin_inside_with.md` and
 `mdtests/bare_logical_arms_rejoin_inside_with_after_return.md`.
 

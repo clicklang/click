@@ -244,6 +244,72 @@ int32 caller(int32 x) {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_01")]
+fn location_verification_of_a_refinement_finds_a_translation_unit_local_function() {
+    // The address of a `static` function is keyed by its kernel name, which
+    // carries its translation unit; selecting the theorem must still find
+    // the function's declaration by its source name.
+    let quiet_c = "static void quiet(void) { }\n";
+    let click_source = r#"
+verifying "quiet.c";
+contract void Quiet() { ensures 1 == 1; }
+void quiet() { ensures 1 == 1; } by { step_until(function.exit); close(); }
+theorem quiet_by_execution() executes quiet() {
+    ensures Quiet(&quiet) by { step_until(function.exit); close(); }
+}
+"#;
+    let sources = [("quiet.c", quiet_c)];
+    let selected = click_source.find("ensures Quiet(&quiet)").unwrap();
+    let position = expansion::position_at_offset(click_source, selected);
+    verify_c_sources_at(click_source, &sources, position.line, position.column)
+        .expect("selecting the refinement theorem should verify it");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_01")]
+fn a_translation_unit_local_target_keeps_its_file() {
+    // Two units each define a `static` `pick`. The file-qualified kernel name
+    // selects one definition, and its call closure is that definition's.
+    let first_c = "int only_first(void) { return 1; }\n\
+        static int pick(void) { return only_first(); }\n\
+        int use_first(void) { return pick(); }\n";
+    let second_c = "int only_second(void) { return 2; }\n\
+        static int pick(void) { return only_second(); }\n\
+        int use_second(void) { return pick(); }\n";
+    let click_source = r#"
+verifying "first.c" as first;
+verifying "second.c" as second;
+int32 first::pick() { ensures result == 1; }
+int32 second::pick() { ensures result == 2; }
+"#;
+    let sources = [("first.c", first_c), ("second.c", second_c)];
+    let file =
+        crate::surface::verification::parse_click_file_with_c_sources(click_source, &sources)
+            .unwrap();
+    let parsed = crate::surface::verification::parse_verified_sources_context(
+        &file,
+        &crate::surface::verification::ProgramSourceContext::bundle(&sources),
+    )
+    .unwrap();
+    for (unit, callee, other) in [
+        ("first.c", "only_first", "only_second"),
+        ("second.c", "only_second", "only_first"),
+    ] {
+        let target = parsed
+            .iter()
+            .find(|(_, (path, function))| path == unit && function.source_name() == "pick")
+            .map(|(kernel_name, _)| kernel_name.clone())
+            .unwrap();
+        let required =
+            crate::surface::verification::verification_required_functions(&file, &parsed, &target)
+                .unwrap();
+        assert!(required.contains(&target), "{required:?}");
+        assert!(required.contains(callee), "{required:?}");
+        assert!(!required.contains(other), "{required:?}");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by project_batch_01")]
 fn external_dependency_report_is_transitive_and_per_function() {
     let helper_c = r#"
 int32 helper(int32 x) {
@@ -2321,6 +2387,8 @@ test_batches! {
     project_batch_01: [
         location_verification_skips_unrelated_function_proofs,
         location_verification_assumes_unselected_callee_contracts,
+        location_verification_of_a_refinement_finds_a_translation_unit_local_function,
+        a_translation_unit_local_target_keeps_its_file,
         external_dependency_report_is_transitive_and_per_function,
     ],
     project_batch_02: [

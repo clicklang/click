@@ -18,7 +18,7 @@ pub(in crate::kernel::primitives) use retained_match_word::RetainedMatchWord;
 pub struct StoredMachineTerm(RetainedProgramValue);
 
 /// A typed integer producer with its exact written storage identity.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RetainedWrittenInteger<const SIGNED: bool, const BITS: u8> {
     root: KernelTerm,
     written: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
@@ -185,6 +185,26 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         }
         StoredMachineTerm::from_root(self.root).expect("retained machine producer")
     }
+}
+
+/// `written` memoizes a function of `root`, so it is not part of the value.
+/// Debug omits it; whether it is filled must not change the printed value.
+impl<const SIGNED: bool, const BITS: u8> std::fmt::Debug for RetainedWrittenInteger<SIGNED, BITS> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedWrittenInteger")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+#[test]
+fn retained_written_integer_debug_ignores_its_written_key_memo() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = RetainedInt32::variable(Variable(801_033));
+    let before = format!("{value:?}");
+    value.written_key();
+    assert_eq!(format!("{value:?}"), before);
 }
 
 impl<const SIGNED: bool, const BITS: u8> PartialEq for RetainedWrittenInteger<SIGNED, BITS> {
@@ -1120,6 +1140,20 @@ impl RetainedUInt64 {
             root,
             ExactWrittenKey::ProjectedAddress(address.clone()),
         ))
+    }
+
+    /// These written forms pass numeric address admission directly. The
+    /// arithmetic case also requires total written output: other typed
+    /// arithmetic may contain children that legacy address admission refuses.
+    pub(super) fn is_direct_numeric_address_operand(&self) -> bool {
+        match &self.0 {
+            WideWordProducer::Atom(_, ExactWrittenKey::Word(leaf)) => {
+                Self::accepts_exact_leaf(leaf) || matches!(leaf, WrittenOperandLeaf::Variable(_))
+            }
+            WideWordProducer::Atom(_, ExactWrittenKey::ApplicationCount(_)) => true,
+            WideWordProducer::Arithmetic(word) => word.root().has_known_machine_output(),
+            _ => false,
+        }
     }
 
     /// A numeric address can preserve a raw load name without selecting any read.
@@ -2758,6 +2792,25 @@ impl StoredConditionTerm {
         Self(KernelTerm::boolean_comparison_raw(
             format, relation, operands,
         ))
+    }
+
+    pub(in crate::kernel) fn written_read_equality(
+        format: MachineIntegerType,
+        read: &WrittenMachineRead,
+        other: MachineOperandView<'_>,
+    ) -> Self {
+        let (_, address, _) = read.written_read_parts();
+        let operand = if address.base.block_payload().is_none() {
+            read.producer(format)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, read.clone()));
+        Self::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [MachineOperandView::Shared(&operand), other],
+        )
     }
 
     /// Store an exact comparison without folding, retaining structure when the
@@ -4922,6 +4975,37 @@ mod checked_uint64_constructor_tests {
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(decoded.integer_address_bits(), Some(&word));
+    }
+
+    #[test]
+    fn reconstructing_retained_address_arithmetic_preserves_the_written_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let literal = |bits| KernelTerm::machine_word(format, bits);
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(994_608));
+        let variable_add =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [variable, literal(8)]);
+        let zero = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [literal(7), literal(7)],
+        );
+        for root in [variable_add, zero] {
+            let value = RetainedUInt64::from_written_operator(root.clone()).unwrap();
+            let legacy =
+                Address::from_integer_address(value.export_written_word().unwrap()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let actual = Address::from_numeric_program_word(&ProgramValue::UInt64(value)).unwrap();
+            assert_eq!(actual, legacy);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            if let Some(slot) = actual.shared().integer_address_operand() {
+                assert_eq!(slot.written_operand_root(), Some(&root));
+                assert!(!slot.has_written_machine_output());
+            } else {
+                assert_eq!(actual, Address::null());
+            }
+        }
     }
 
     #[test]
