@@ -1263,6 +1263,107 @@ mod tests {
         }
     }
 
+    /// The shift axioms restate C's unsigned shifts: check each against the
+    /// native shift for sampled words and every count the law admits.
+    #[test]
+    fn unsigned_shift_axioms_match_native_shifts() {
+        fn binding(e: &E) -> Option<&str> {
+            match e {
+                E::Binding(name)
+                | E::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) => Some(name),
+                _ => None,
+            }
+        }
+        fn integer(e: &E, x: u64, k: u32, bits: u32) -> BigInt {
+            let word = |n: u64| if bits == 64 { n } else { n & 0xffff_ffff };
+            let operands = |a: &E, b: &E| {
+                assert_eq!(binding(a), Some("x"), "{a:?}");
+                assert_eq!(binding(b), Some("k"), "{b:?}");
+            };
+            match e {
+                e if binding(e) == Some("x") => BigInt::from(x),
+                e if binding(e) == Some("k") => BigInt::from(k),
+                E::IntegerLiteral(n) => n.parse().unwrap(),
+                E::ShiftLeft(a, b) => {
+                    operands(a, b);
+                    BigInt::from(word(x << k))
+                }
+                E::ShiftRight(a, b) => {
+                    operands(a, b);
+                    BigInt::from(x >> k)
+                }
+                E::Multiply(a, b) => integer(a, x, k, bits) * integer(b, x, k, bits),
+                E::Call { name, arguments } => {
+                    let argument = |i: usize| integer(&arguments[i], x, k, bits);
+                    match name.as_str() {
+                        "to_integer" => argument(0),
+                        "truncating_quotient" => argument(0) / argument(1),
+                        "truncating_remainder" => argument(0) % argument(1),
+                        "click::integer::power_of_two" => {
+                            BigInt::from(2).pow(u32::try_from(argument(0)).unwrap())
+                        }
+                        _ => panic!("unexpected shift-law call: {name}"),
+                    }
+                }
+                _ => panic!("unexpected shift-law expression: {e:?}"),
+            }
+        }
+        fn holds(p: &SyntaxProposition, x: u64, k: u32, bits: u32) -> bool {
+            match p {
+                SyntaxProposition::And(a, b) => holds(a, x, k, bits) && holds(b, x, k, bits),
+                SyntaxProposition::Comparison {
+                    left,
+                    operator,
+                    right,
+                } => {
+                    let (a, b) = (integer(left, x, k, bits), integer(right, x, k, bits));
+                    match operator {
+                        ComparisonOperator::Equal => a == b,
+                        ComparisonOperator::LessThan => a < b,
+                        ComparisonOperator::LessEqual => a <= b,
+                        _ => panic!("unexpected shift-law relation"),
+                    }
+                }
+                _ => panic!("unexpected shift-law proposition: {p:?}"),
+            }
+        }
+        let library = crate::surface::standard_library_theorem_definitions().unwrap();
+        for (name, bits) in [
+            ("uint32_shift_left_bits", 32),
+            ("uint32_shift_right_bits", 32),
+            ("uint64_shift_left_bits", 64),
+            ("uint64_shift_right_bits", 64),
+        ] {
+            let law = library
+                .iter()
+                .find(|law| law.name() == format!("click::integer::{name}"))
+                .unwrap();
+            let mask = if bits == 64 { u64::MAX } else { 0xffff_ffff };
+            for x in [0, 1, 2, 3, 0x3ff, 0x8000_0001, u64::MAX, 1 << 63] {
+                let x = x & mask;
+                for k in 0..bits + 2 {
+                    let admitted = law.requires().iter().all(|r| {
+                        let Requirement::Proposition(p) = r else {
+                            panic!("resource shift-law requirement")
+                        };
+                        holds(p, x, k, bits)
+                    });
+                    assert_eq!(admitted, k < bits, "{name}: count {k}");
+                    if admitted {
+                        for ensure in law.ensures() {
+                            let Ensure::Proposition(p) = ensure.ensure() else {
+                                panic!("resource shift-law conclusion")
+                            };
+                            assert!(holds(p, x, k, bits), "{name}: x {x} count {k}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The implicit tail of a tag round trip can reach address words with a
     /// side observed at a point, `at(function.entry, to_integer(w))`. That
     /// side is not a program value: the closer reads its word or misses, and
