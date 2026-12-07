@@ -3208,6 +3208,17 @@ impl Elaborator<'_> {
                 value_type,
             };
         }
+        // `&f` is the address of the C function `f`, at the signature its
+        // declaration gives, as lowering reads it.
+        if let SyntaxTerm::CUnary {
+            op: CUnaryOp::FunctionAddress { key, signature },
+            ..
+        } = &term
+        {
+            return SurfaceTerm::Program {
+                expression: crate::surface::c_unary::function_address(key, *signature),
+            };
+        }
         // A C expression the front end resolved is read as it resolved it,
         // once lowering would not refuse it as an untyped pointer access.
         if let Some(expression) = self.resolved_program_expression(&term, typing) {
@@ -3961,10 +3972,22 @@ impl Elaborator<'_> {
         let term = self.native_operand(value, typing)?;
         // The body sees the name at its stated type, or else at its C
         // value's, as an algebraic `let`'s body does.
-        let declared = click_type.cloned().or_else(|| {
-            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                .filter(|click_type| click_type.interface_type().is_some())
-        });
+        let declared = click_type
+            .cloned()
+            .or_else(|| {
+                self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|click_type| click_type.interface_type().is_some())
+            })
+            // A literal has the type C gives its value, in any scope.
+            .or_else(|| match &term {
+                SurfaceTerm::IntegerLiteral {
+                    ty: LeafType::Program(ty),
+                    ..
+                } => Some(ClickType::Program(
+                    generics::interface_type_from_program_type(*ty),
+                )),
+                _ => None,
+            });
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
