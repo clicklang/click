@@ -1122,6 +1122,20 @@ impl RetainedUInt64 {
         ))
     }
 
+    /// These written forms pass numeric address admission directly. The
+    /// arithmetic case also requires total written output: other typed
+    /// arithmetic may contain children that legacy address admission refuses.
+    pub(super) fn is_direct_numeric_address_operand(&self) -> bool {
+        match &self.0 {
+            WideWordProducer::Atom(_, ExactWrittenKey::Word(leaf)) => {
+                Self::accepts_exact_leaf(leaf) || matches!(leaf, WrittenOperandLeaf::Variable(_))
+            }
+            WideWordProducer::Atom(_, ExactWrittenKey::ApplicationCount(_)) => true,
+            WideWordProducer::Arithmetic(word) => word.root().has_known_machine_output(),
+            _ => false,
+        }
+    }
+
     /// A numeric address can preserve a raw load name without selecting any read.
     /// Keep this spelling at the address boundary; general scalar admission
     /// still requires a registered read producer for reserved names.
@@ -4922,6 +4936,37 @@ mod checked_uint64_constructor_tests {
         assert!(!root.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(decoded.integer_address_bits(), Some(&word));
+    }
+
+    #[test]
+    fn reconstructing_retained_address_arithmetic_preserves_the_written_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let literal = |bits| KernelTerm::machine_word(format, bits);
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(994_608));
+        let variable_add =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [variable, literal(8)]);
+        let zero = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [literal(7), literal(7)],
+        );
+        for root in [variable_add, zero] {
+            let value = RetainedUInt64::from_written_operator(root.clone()).unwrap();
+            let legacy =
+                Address::from_integer_address(value.export_written_word().unwrap()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let actual = Address::from_numeric_program_word(&ProgramValue::UInt64(value)).unwrap();
+            assert_eq!(actual, legacy);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            if let Some(slot) = actual.shared().integer_address_operand() {
+                assert_eq!(slot.written_operand_root(), Some(&root));
+                assert!(!slot.has_written_machine_output());
+            } else {
+                assert_eq!(actual, Address::null());
+            }
+        }
     }
 
     #[test]
