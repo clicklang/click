@@ -251,6 +251,15 @@ impl ExecutionProofCore {
         if outcome.is_exceptional {
             return;
         }
+        self.open_outcome_rewrite_producer(index, outcome, facts);
+    }
+
+    pub(super) fn open_outcome_rewrite_producer(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+    ) {
         let Some(publication) = &outcome.publication else {
             return;
         };
@@ -305,6 +314,7 @@ impl ExecutionProofCore {
         let mut producer = proved
             .return_producers
             .get(&path)
+            .or_else(|| self.return_producers.get(&path))
             .ok_or("return tactic lost its outcome")?
             .clone();
         producer.accept_facts(proved_facts)?;
@@ -326,12 +336,16 @@ impl ExecutionProofCore {
         retained.locals = before.locals().clone();
         retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
 
-        let StatementOutcome::Return { state, .. } = &mut producer.completion else {
-            return Err("an outcome tactic application requires a return".into());
+        let (StatementOutcome::Return { state, .. } | StatementOutcome::Throw { state, .. }) =
+            &mut producer.completion
+        else {
+            return Err("an outcome tactic application requires a completed statement".into());
         };
         **state = retained.clone();
-        let FunctionOutcome::Return { state, .. } = &mut producer.visible else {
-            return Err("an outcome tactic application requires a visible return".into());
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            &mut producer.visible
+        else {
+            return Err("an outcome tactic application requires a visible outcome".into());
         };
         **state = prepared.after_state.clone();
         let facts = semantic_facts
