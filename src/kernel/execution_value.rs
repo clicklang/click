@@ -524,17 +524,23 @@ impl ExecutionValue {
     }
 
     pub fn into_native(self) -> ProgramValue {
+        self.try_into_native().expect("machine expression result")
+    }
+
+    /// [`Self::into_native`], with the export's refusal for a shared term
+    /// whose written word has no native carrier.
+    pub(crate) fn try_into_native(self) -> Result<ProgramValue, &'static str> {
         match self {
-            Self::Native(value) => value,
+            Self::Native(value) => Ok(value),
             Self::Shared(term) => {
                 if let Some(value) = term.algebraic_native_term() {
-                    return ProgramValue::Parameter(Box::new(value.clone()));
+                    return Ok(ProgramValue::Parameter(Box::new(value.clone())));
                 }
                 if let Some(value) = term.boolean_value() {
-                    return value;
+                    return Ok(value);
                 }
                 if let Some(value) = term.old_pointer_value() {
-                    return value.clone();
+                    return Ok(value.clone());
                 }
                 if term.ty() != &KernelType::Program(ProgramType::UInt64)
                     && matches!(term.node(), KernelTermNode::Call { .. })
@@ -547,21 +553,20 @@ impl ExecutionValue {
                     // The native result carrier needs only this call root.
                     // Keep numeric argument DAGs shared across the handoff;
                     // explicit KernelTermExport remains the structural export.
-                    return format
+                    return Ok(format
                         .value_from_term(
                             term.machine_conversion_leaf()
                                 .expect("machine call root")
                                 .clone(),
                         )
-                        .expect("call result carrier outside retained UInt64");
+                        .expect("call result carrier outside retained UInt64"));
                 }
-                let PureFunctionArgument::Value(value) = KernelTermExport::default()
-                    .argument(&term)
-                    .expect("machine expression result")
+                let PureFunctionArgument::Value(value) =
+                    KernelTermExport::default().argument(&term)?
                 else {
                     unreachable!()
                 };
-                value
+                Ok(value)
             }
         }
     }

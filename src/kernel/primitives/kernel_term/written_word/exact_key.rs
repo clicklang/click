@@ -185,13 +185,12 @@ impl ExactMixedCallKey {
                 crate::kernel::wrap_exact_machine_value(format, word)?,
             ));
         }
+        // An Integer, algebraic or array argument is exported as a call
+        // captures it: a constructor with fields keeps them, and an array
+        // keeps its reference.
         if root.ty() == &KernelType::Integer
             || matches!(root.ty(), KernelType::Algebraic(_))
-                && matches!(
-                    root.node(),
-                    KernelTermNode::Variable(_) | KernelTermNode::AlgebraicRead(_)
-                )
-            || matches!(root.node(), KernelTermNode::Constructor(constructor) if constructor.fields.is_empty())
+            || matches!(root.node(), KernelTermNode::ArrayReference { .. })
         {
             return export.argument(root).ok();
         }

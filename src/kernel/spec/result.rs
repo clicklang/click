@@ -563,8 +563,8 @@ impl SpecValue {
             return Ok(Some(Proposition::condition_is(condition, true)));
         }
         let (Some(left), Some(right)) = (
-            native_comparison_operand(self),
-            native_comparison_operand(right),
+            native_comparison_operand(self)?,
+            native_comparison_operand(right)?,
         ) else {
             return Ok(None);
         };
@@ -602,16 +602,44 @@ impl SpecValue {
 }
 
 /// Borrow a machine read's written atom for the native comparison rules.
-fn native_comparison_operand(value: &SpecValue) -> Option<std::borrow::Cow<'_, ProgramValue>> {
+///
+/// A `uint64` call whose argument is a complete pointer word has no native
+/// carrier yet; it is refused by name rather than exported.
+fn native_comparison_operand(
+    value: &SpecValue,
+) -> ExecutionResult<Option<std::borrow::Cow<'_, ProgramValue>>> {
     if let Some(root) = value.shared()
         && let KernelType::Program(ty) = root.ty()
         && let Some(format) = MachineIntegerType::from_program_type(*ty)
         && let Some(read) = root.machine_read_leaf()
     {
-        return crate::kernel::wrap_exact_machine_value(format, read.clone())
-            .map(std::borrow::Cow::Owned);
+        return Ok(
+            crate::kernel::wrap_exact_machine_value(format, read.clone())
+                .map(std::borrow::Cow::Owned),
+        );
     }
-    Some(value.native())
+    let SpecValue::Shared(root) = value else {
+        return Ok(Some(value.native()));
+    };
+    match value.clone().try_into_native() {
+        Ok(native) => Ok(Some(std::borrow::Cow::Owned(native))),
+        Err(_) if calls_with_a_pointer_word(root) => Err(ExecutionLimit::PointerWordCallArgument),
+        Err(error) => panic!("machine expression result: {error:?}"),
+    }
+}
+
+/// A `uint64` call with an argument that is a complete pointer word.
+fn calls_with_a_pointer_word(root: &KernelTerm) -> bool {
+    let KernelTermNode::Call { arguments, .. } = root.node() else {
+        return false;
+    };
+    root.ty() == &KernelType::Program(ProgramType::UInt64)
+        && arguments.iter().any(|argument| {
+            matches!(
+                argument.written_argument(),
+                Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+            )
+        })
 }
 
 /// The undecided native comparison of two machine words of one 32- or

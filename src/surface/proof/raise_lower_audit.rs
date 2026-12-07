@@ -2335,6 +2335,30 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
     /// written: `if flag { x } else { 3u64 }` and a call declared `uint64`,
     /// not converted to the equality's `int64` filing, which lowers to a
     /// different term.
+    /// A `uint64` call whose argument is a constructor with fields keeps its
+    /// arguments as the call captures them: the raised `second(Pair::Pair(a,
+    /// 7u64)) == 7u64` lowers through the mixed-call carrier rather than
+    /// panicking for want of one.
+    #[test]
+    fn a_wide_call_on_a_constructed_value_lowers_from_its_raised_form() {
+        let lines = raised_round_trips(
+            "a_library_field_function_of_a_constructed_value_stays_a_call.md",
+            include_str!(
+                "../../../mdtests/a_library_field_function_of_a_constructed_value_stays_a_call.md"
+            ),
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, line)| line == "second(Pair::Pair(a, 7u64)) == 7u64"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_conditional_in_a_wide_equality_round_trips_with_its_arms_as_written() {
         let lines = raised_round_trips(

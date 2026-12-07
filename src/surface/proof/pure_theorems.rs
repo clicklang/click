@@ -859,6 +859,7 @@ fn theorem_statement_error(
             ExecutionLimit::GuardedConjunctionTooLong
             | ExecutionLimit::SymbolicPointerConditional
             | ExecutionLimit::UnsupportedMatchArmResult { .. }
+            | ExecutionLimit::PointerWordCallArgument
             | ExecutionLimit::UnsupportedPureFunctionResult(_),
             _,
         ) => diagnostic.with_kind(ClickErrorKind::Unsupported),
@@ -1628,7 +1629,8 @@ fn refinement_preparation_error(
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
-                | ExecutionLimit::UnsupportedMatchArmResult { .. } => {
+                | ExecutionLimit::UnsupportedMatchArmResult { .. }
+                | ExecutionLimit::PointerWordCallArgument => {
                     error.with_kind(ClickErrorKind::Unsupported)
                 }
                 ExecutionLimit::UnsupportedPureFunctionResult(_) => {
