@@ -4110,7 +4110,8 @@ fn load_equality_chain_across_a_call_expands_and_replays() {
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let sources = crate::cli::source_refs(&fixture.c_sources);
-    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "mark m;");
+    let selected_claim =
+        crate::surface::claim_labels::claim(source, &sources, "ensures result == 0;\n} ‸by");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.message()));
     assert!(!expanded.contains("solve();"), "{expanded}");
