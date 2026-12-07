@@ -3908,9 +3908,11 @@ fn instance_element_width(name: &str) -> Option<i64> {
 }
 
 fn dereference(address: Spelled) -> String {
+    // `&` applies to one place: a space may only separate the arguments of
+    // an index or call inside it, as in `&input[at(loop(0).head, i)]`.
     if address.precedence == UNARY
         && let Some(place) = address.text.strip_prefix('&')
-        && !place.contains(' ')
+        && !has_top_level_space(place)
     {
         return place.to_owned();
     }
@@ -3928,6 +3930,40 @@ fn dereference(address: Spelled) -> String {
         return format!("{slice}[{index}]");
     }
     format!("*{}", operand(address, UNARY))
+}
+
+/// Whether `text` has a space outside every bracket and parenthesis.
+fn has_top_level_space(text: &str) -> bool {
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            ' ' if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod dereference_tests {
+    use super::*;
+
+    /// A read through the address of a place prints as the place, also when
+    /// the place's index is a point-selected value whose arguments are
+    /// separated by a space; an address of several words keeps its `*`.
+    #[test]
+    fn a_read_through_a_place_address_prints_as_the_place() {
+        let read = |text: &str| dereference(spelled(text.to_owned(), UNARY));
+        assert_eq!(read("&input[i]"), "input[i]");
+        assert_eq!(
+            read("&input[at(loop(0).head, i)]"),
+            "input[at(loop(0).head, i)]"
+        );
+        assert_eq!(read("&p->items[f(a, b)]"), "p->items[f(a, b)]");
+        assert_eq!(read("&a b"), "*&a b");
+    }
 }
 
 /// A numeric literal written in its type; a name or a compound expression
