@@ -4793,9 +4793,9 @@ pub(crate) fn narrow_read_has_recorded_value(
     let origin = |term: &OldMachineTerm| match term {
         OldMachineTerm::RetainedVariable(variable) => {
             let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
+            crate::kernel::eval::registered_load_origin_read_for_variable(variable)
         }
-        OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
+        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
         _ => None,
     };
     // A read compared through its 32-bit widening (as C promotes it) has
@@ -4812,26 +4812,22 @@ pub(crate) fn narrow_read_has_recorded_value(
             }
             term => (term, None),
         };
-        let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) = origin(term) else {
+        let Some(read) = origin(term) else {
             return false;
         };
+        let (point, pointer, kind) = read.written_read_parts();
         if !matches!(
             kind,
             LoadKind::Int8 | LoadKind::UInt8 | LoadKind::Int16 | LoadKind::UInt16 | LoadKind::Int32
         ) {
             return false;
         }
-        let Some(value) = version_read_value(
-            memory.point(),
-            &pointer,
-            kind,
-            kind.byte_width(),
-            assumptions,
-        ) else {
+        let Some(value) = version_read_value(point, pointer, kind, kind.byte_width(), assumptions)
+        else {
             return false;
         };
         let word = match &value {
-            ProgramValue::Bool(word) => word.old_form().clone(),
+            ProgramValue::Bool(word) => word.operand_view(),
             value => {
                 let Some((format, operand)) = value.written_integer_operand() else {
                     return false;
@@ -4839,27 +4835,49 @@ pub(crate) fn narrow_read_has_recorded_value(
                 if format.format().bits() > 32 {
                     return false;
                 }
-                operand.written_predicate_operand().into_owned()
+                operand
             }
         };
-        // The comparison's format: the widening's, or a narrow read's own.
+        // The same promotion applies to the recovered word. Its source is
+        // narrower than 32 bits, so only a literal at the root can fold.
+        let widened;
         let (word, format) = match (widening, kind) {
-            (Some((source, destination)), _) => (
-                OldMachineTerm::machine_integer_cast(source, destination, word),
-                MachineIntegerType::Int32,
-            ),
+            (Some((source, destination)), _) => {
+                crate::instrumentation::record_deterministic_work(1);
+                widened = if let Some(constant) = word
+                    .written_literal()
+                    .and_then(|literal| literal.constant_at(source))
+                {
+                    KernelTerm::written_machine_literal(
+                        destination,
+                        constant.convert_modulo(destination.format()).bits(),
+                    )
+                } else {
+                    KernelTerm::machine_cast_shared(
+                        MachineCastSpelling::Generic,
+                        source,
+                        destination,
+                        KernelTerm::retained_machine_operand(source, word),
+                    )
+                };
+                (
+                    MachineOperandView::Shared(&widened),
+                    MachineIntegerType::Int32,
+                )
+            }
             (None, LoadKind::Int8) => (word, MachineIntegerType::Int8),
             (None, LoadKind::UInt8) => (word, MachineIntegerType::UInt8),
             (None, LoadKind::Int16) => (word, MachineIntegerType::Int16),
             (None, LoadKind::UInt16) => (word, MachineIntegerType::UInt16),
             (None, _) => (word, MachineIntegerType::Int32),
         };
-        &word == other
+        let other = MachineOperandView::Old(other);
+        word.same_predicate_operand(other)
             || assumptions.decide_boolean_operand(
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    [&word, other],
+                    [word, other],
                 )
                 .producer_view(),
             ) == Some(true)
