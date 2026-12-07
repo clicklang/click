@@ -692,17 +692,7 @@ fn evaluate_binary_paths(
                 continue;
             }
             if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
-                if matches!(
-                    left_value.program_type(),
-                    ProgramType::Int128 | ProgramType::UInt128
-                ) && (matches!(&left_value, ExecutionValue::Shared(_))
-                    || matches!(&right_value, ExecutionValue::Shared(_)))
-                    && let Some(operands) = wide_comparison_operand(&left_value)
-                        .zip(wide_comparison_operand(&right_value))
-                        .and_then(|(left, right)| {
-                            super::operators::wide_integer_comparison_operands(left, right)
-                        })
-                {
+                if let Some((_, operands)) = retained_wide_operands(&left_value, &right_value) {
                     paths.extend(
                         super::operators::apply_wide_integer_comparison(
                             operator,
@@ -769,6 +759,20 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            if matches!(op, Op::Divide | Op::Remainder)
+                && let Some((destination, operands)) =
+                    retained_wide_operands(&left_value, &right_value)
+            {
+                paths.extend(super::operators::apply_retained_wide_division_like(
+                    destination,
+                    operands,
+                    facts,
+                    obligations,
+                    assumptions,
+                    op == Op::Remainder,
+                ));
+                continue;
+            }
             let operands = [&left_value, &right_value];
             let boolean_casts = if matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
                 && operands.iter().any(|value| {
@@ -1076,13 +1080,25 @@ fn retained_match_equality(
     ))
 }
 
-fn wide_comparison_operand(
-    value: &ExecutionValue,
-) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-    match value {
-        ExecutionValue::Native(value) => value.written_integer_operand(),
-        ExecutionValue::Shared(_) => value.machine(),
+fn retained_wide_operands(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+) -> Option<(MachineIntegerType, [IntegerTerm; 2])> {
+    if !matches!(
+        left.program_type(),
+        ProgramType::Int128 | ProgramType::UInt128
+    ) || !(matches!(left, ExecutionValue::Shared(_))
+        || matches!(right, ExecutionValue::Shared(_)))
+    {
+        return None;
     }
+    fn operand(value: &ExecutionValue) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        match value {
+            ExecutionValue::Native(value) => value.written_integer_operand(),
+            ExecutionValue::Shared(_) => value.machine(),
+        }
+    }
+    super::operators::matching_wide_integer_operands(operand(left)?, operand(right)?)
 }
 
 fn retained_comparison(
@@ -3109,6 +3125,63 @@ mod tests {
                     .map_value(ExecutionValue::into_native),
                 ExpressionOutcome::Value(int32(0))
             );
+        }
+    }
+
+    #[test]
+    fn retained_wide_division_keeps_native_guards_and_the_typed_result() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variables = [Variable(991112), Variable(991113)];
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            for remainder in [false, true] {
+                let [left, right] = variables.map(|variable| {
+                    Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                        KernelTerm::variable(
+                            crate::kernel::KernelType::Program(format.program_type()),
+                            variable,
+                        ),
+                    )))
+                });
+                let expression = if remainder {
+                    ProgramExpression::Remainder(left, right)
+                } else {
+                    ProgramExpression::Divide(left, right)
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let retained = evaluate(&expression);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(retained.iter().any(|path| matches!(
+                    &path.outcome,
+                    ExpressionOutcome::Value(ExecutionValue::Shared(root))
+                        if matches!(root.node(), KernelTermNode::IntegerToMachine { destination, .. }
+                            if *destination == format)
+                )));
+
+                let [left, right] = variables.map(|variable| {
+                    format
+                        .value_from_term(OldMachineTerm::var(variable))
+                        .unwrap()
+                });
+                let native = if remainder {
+                    super::super::operators::apply_program_remainder
+                } else {
+                    super::super::operators::apply_program_divide
+                };
+                let expected = native(
+                    left,
+                    right,
+                    ExecutionFacts::new(),
+                    Vec::new(),
+                    &PureFactContext::new(),
+                );
+                assert_eq!(
+                    retained
+                        .into_iter()
+                        .map(ExpressionPath::into_native)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
         }
     }
 

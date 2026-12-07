@@ -1344,10 +1344,10 @@ fn apply_program_int128_comparison(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let Some(operands) = left
+    let Some((_, operands)) = left
         .written_integer_operand()
         .zip(right.written_integer_operand())
-        .and_then(|(left, right)| wide_integer_comparison_operands(left, right))
+        .and_then(|(left, right)| matching_wide_integer_operands(left, right))
     else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
@@ -1392,7 +1392,7 @@ pub(in crate::kernel) fn wide_integer_comparison_condition(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> Option<StoredConditionTerm> {
-    let [left, right] = wide_integer_comparison_operands(
+    let (_, [left, right]) = matching_wide_integer_operands(
         left.written_integer_operand()?,
         right.written_integer_operand()?,
     )?;
@@ -1400,10 +1400,10 @@ pub(in crate::kernel) fn wide_integer_comparison_condition(
 }
 
 /// Observe matched wide formats without exporting a retained operand.
-pub(super) fn wide_integer_comparison_operands(
+pub(super) fn matching_wide_integer_operands(
     (format, left): (MachineIntegerType, MachineOperandView<'_>),
     (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
-) -> Option<[IntegerTerm; 2]> {
+) -> Option<(MachineIntegerType, [IntegerTerm; 2])> {
     if format != right_format || format.format().bits() != 128 {
         return None;
     }
@@ -1414,7 +1414,7 @@ pub(super) fn wide_integer_comparison_operands(
         }
         MachineOperandView::Shared(_) => None,
     };
-    Some([observe(left)?, observe(right)?])
+    Some((format, [observe(left)?, observe(right)?]))
 }
 
 fn wide_integer_relation(operator: ComparisonOperator) -> crate::kernel::IntegerComparisonOperator {
@@ -1457,7 +1457,7 @@ fn decide_wide_integer_equality(
 fn apply_program_int128_division_like(
     left: ProgramValue,
     right: ProgramValue,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     remainder: bool,
@@ -1473,6 +1473,82 @@ fn apply_program_int128_division_like(
     ) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
+    wide_division_paths(
+        destination,
+        [left, right],
+        facts,
+        obligations,
+        assumptions,
+        remainder,
+        |result| {
+            let term = if let Some(constant) = result.as_const() {
+                destination
+                    .constant_term(
+                        MachineIntegerConstant::from_integer(destination.format(), constant)
+                            .expect("guarded native quotient/remainder fits its format"),
+                    )
+                    .expect("exact wide format")
+            } else {
+                OldMachineTerm::IntegerToMachine {
+                    value: result.clone().into(),
+                    destination,
+                }
+            };
+            let observed =
+                IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
+            let value = match destination {
+                MachineIntegerType::Int128 => ProgramValue::Int128(term),
+                MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
+                _ => unreachable!(),
+            };
+            (value, observed)
+        },
+    )
+}
+
+pub(super) fn apply_retained_wide_division_like(
+    destination: MachineIntegerType,
+    operands: [IntegerTerm; 2],
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    remainder: bool,
+) -> Vec<ExpressionPath<ExecutionValue>> {
+    wide_division_paths(
+        destination,
+        operands,
+        facts,
+        obligations,
+        assumptions,
+        remainder,
+        |result| {
+            let root = if let Some(constant) = result.as_const() {
+                let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
+                    .expect("guarded retained quotient/remainder fits its format")
+                    .bits();
+                KernelTerm::machine_word(destination, bits)
+            } else {
+                let integer =
+                    crate::kernel::KernelTermImport::default().integer(&result.clone().into());
+                KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
+            };
+            let observed = MachineOperandView::Shared(&root)
+                .observe(destination)
+                .expect("typed wide result");
+            (ExecutionValue::Shared(root), observed)
+        },
+    )
+}
+
+fn wide_division_paths<V>(
+    destination: MachineIntegerType,
+    [left, right]: [IntegerTerm; 2],
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    remainder: bool,
+    finish: impl FnOnce(&IntegerTerm) -> (V, IntegerTerm),
+) -> Vec<ExpressionPath<V>> {
     let mut paths = Vec::new();
     let zero = crate::kernel::IntegerComparisonOperator::Equal
         .condition(right.clone(), IntegerTerm::constant_i64(0));
@@ -1623,20 +1699,7 @@ fn apply_program_int128_division_like(
     };
     // Typed operands bound the quotient/remainder. Nonzero excludes division
     // failure; excluding MIN/-1 is sufficient for either signed result to fit.
-    let term = if let Some(constant) = result.as_const() {
-        destination
-            .constant_term(
-                MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("guarded native quotient/remainder fits its format"),
-            )
-            .expect("exact wide format")
-    } else {
-        OldMachineTerm::IntegerToMachine {
-            value: result.clone().into(),
-            destination,
-        }
-    };
-    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
+    let (value, observed) = finish(&result);
     let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, result);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
@@ -1644,11 +1707,7 @@ fn apply_program_int128_division_like(
         )));
     }
     paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::Value(match destination {
-            MachineIntegerType::Int128 => ProgramValue::Int128(term),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-            _ => unreachable!(),
-        }),
+        outcome: ExpressionOutcome::Value(value),
         facts,
         obligations,
     });
