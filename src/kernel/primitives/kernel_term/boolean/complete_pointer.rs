@@ -229,7 +229,17 @@ impl KernelTermImport {
         addresses: [&SharedAddress; 2],
     ) -> KernelTerm {
         let words = addresses.map(|address| {
-            if let Some(bits) = address.integer_address_bits() {
+            if let Some(root) = address
+                .integer_address_operand()
+                .and_then(|operand| operand.written_machine_read())
+                .and_then(|(_, read)| {
+                    let (point, cell, kind) = read.written_read_parts();
+                    KernelTerm::scalar_read_descriptor(format, point, cell, kind)
+                })
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                root
+            } else if let Some(bits) = address.integer_address_bits() {
                 self.machine(format, bits)
             } else if address.is_null() {
                 self.machine(format, &OldMachineTerm::uint64_constant(0))
@@ -385,6 +395,51 @@ mod tests {
                 assert!(!root.has_cached_native_argument());
                 assert_eq!(KernelTermExport::stored_condition(root).unwrap(), expected);
             }
+        }
+    }
+
+    #[test]
+    fn integer_address_equality_imports_the_selected_reads_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(999_139));
+        let points = [
+            ProgramPoint::starting_at(&memory).for_exact_read(),
+            ProgramPoint::starting_at(&memory).for_indexed_cell_read(),
+        ];
+        let reads =
+            points.map(|point| KernelMemoryRead::at(point, &cell).written_read(LoadKind::Bits64));
+        let addresses = reads.each_ref().map(|read| {
+            Address::from_registered_word_address(
+                RetainedUInt64::from_read(read.clone()).expect("registered UInt64 read"),
+            )
+        });
+        let addresses = addresses.each_ref().map(Address::shared);
+        let operands = addresses.map(|address| address.integer_address_operand().unwrap());
+        assert!(
+            operands
+                .iter()
+                .all(|operand| !operand.has_written_machine_output())
+        );
+        for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let expected_words = reads
+                .each_ref()
+                .map(|read| import.machine(format, &read.clone().into_word()));
+            let expected = KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                expected_words,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let actual = import.integer_address_equality(format, addresses);
+            assert_eq!(actual, expected);
+            assert!(
+                operands
+                    .iter()
+                    .all(|operand| !operand.has_written_machine_output())
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
