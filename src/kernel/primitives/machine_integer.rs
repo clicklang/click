@@ -14,7 +14,9 @@ use num_traits::ToPrimitive;
 
 /// The operands of a completed machine read. The private fields keep the
 /// selected point and the load created for that address together during replay.
-#[derive(Clone, Debug)]
+// Equality follows the load identity and kind. The selected point and spelling
+// stay on the read for consumers that inspect the producing occurrence.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WrittenMachineRead {
     point: super::ReadPoint,
     cell: super::LoadCell,
