@@ -19933,7 +19933,7 @@ impl Parser {
             Some(syntax::PlainChar::Unsigned) => {
                 Ok(crate::kernel::uint8(u32::from(byte)))
             }
-            Some(plain @ syntax::PlainChar::Signed) => Ok(ProgramValue::Int32(OldMachineTerm::constant(
+            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(OldMachineTerm::constant(
                 plain.character_value(byte) as i32 as u32,
             ))),
             None => Err(self.error(format!(

@@ -960,7 +960,7 @@ fn execute_modeled_pthread_mutex_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            ProgramValue::Int32(OldMachineTerm::constant(0)),
+                            crate::kernel::int32(OldMachineTerm::constant(0)),
                             &mut path.obligations,
                             &current,
                         )
@@ -977,7 +977,7 @@ fn execute_modeled_pthread_mutex_paths(
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: matches!(outcome, StatementOutcome::Normal(_))
-                .then(|| ProgramValue::Int32(OldMachineTerm::constant(0)).into()),
+                .then(|| crate::kernel::int32(OldMachineTerm::constant(0)).into()),
             outcome,
             facts: path.facts,
             obligations: path.obligations,
@@ -1355,7 +1355,7 @@ fn execute_modeled_pthread_join_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            ProgramValue::Int32(OldMachineTerm::constant(0)),
+                            crate::kernel::int32(OldMachineTerm::constant(0)),
                             &mut path.obligations,
                             &current,
                         )
@@ -1373,7 +1373,7 @@ fn execute_modeled_pthread_join_paths(
         };
         paths.push(
             StatementExecutionPath::new(outcome, path.facts, path.obligations)
-                .with_call_result(Some(ProgramValue::Int32(OldMachineTerm::constant(0)))),
+                .with_call_result(Some(crate::kernel::int32(OldMachineTerm::constant(0)))),
         );
     }
     budget.check_path_width(paths.len())?;

@@ -97,8 +97,10 @@ pub(in crate::kernel) fn apply_spec_machine_arithmetic(
     let term = OldMachineTerm::logical_machine_binary(format, op, left, right);
     Some(ExpressionPath {
         outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => ProgramValue::Int32(term),
-            ScalarWidth::UInt32 => ProgramValue::UInt32(term),
+            ScalarWidth::Int32 => crate::kernel::int32(term),
+            ScalarWidth::UInt32 => {
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
+            }
             ScalarWidth::Int64 | ScalarWidth::UInt64 => {
                 unreachable!("retained logical wide result")
             }
@@ -358,7 +360,7 @@ fn apply_spec_shift_with_count_width(
     let term = OldMachineTerm::logical_machine_binary(width.format(), op, left, count);
     Some(ExpressionPath {
         outcome: ExpressionOutcome::Value(match width {
-            ScalarWidth::Int32 => ProgramValue::Int32(term),
+            ScalarWidth::Int32 => crate::kernel::int32(term),
             ScalarWidth::UInt32 => uint32(term),
             ScalarWidth::Int64 => ProgramValue::Int64(RetainedInt64::from_exact_word(term)?),
             ScalarWidth::UInt64 => unreachable!("retained logical UInt64 shift"),

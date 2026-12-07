@@ -1068,7 +1068,7 @@ impl AnnotationLowerer<'_> {
                     .expect("a native literal elaborates only from a u64 value");
                 Ok(SpecExpression::value(match ty {
                     ProgramType::Int32 => {
-                        ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                        crate::kernel::int32(OldMachineTerm::constant(value as u32))
                     }
                     ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
                     _ => return Ok(SpecExpression::uint64_literal(value)),

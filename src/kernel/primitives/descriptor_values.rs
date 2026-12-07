@@ -56,7 +56,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
 
     /// Box exact syntax from a compatibility caller. Numeric consumers check
     /// the wide observation profile separately from this written envelope.
-    pub(in crate::kernel) fn from_written_word(word: OldMachineTerm) -> Self {
+    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
         let root = match word {
             OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
                 KernelMatch::from_written_machine_arms(Self::FORMAT, &scrutinee, arms).into_term()

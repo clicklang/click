@@ -1109,7 +1109,7 @@ pub(super) fn project_initial_composite_resource_cores(
             parameter_binding,
             &state,
             &state,
-            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
             &assumptions,
             spec_definitions,
         )
@@ -1337,7 +1337,7 @@ pub(super) fn project_initial_resource_facts(
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
 ) -> Result<PureFactList, ClickError> {
-    let result = ProgramValue::Int32(OldMachineTerm::constant(0));
+    let result = crate::kernel::int32(OldMachineTerm::constant(0));
     let mut facts = ProofResourcePureFacts::new(available_pure_facts.fact_store());
     append_state_resource_context_observable_facts_with_store(state, &mut facts);
     project_folded_resource_observable_facts_with_store(
@@ -1599,7 +1599,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 parameter_binding,
                 &state,
                 &state,
-                FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+                FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
                 available_pure_facts.assumptions(),
                 &count_witness,
                 spec_definitions,
@@ -1637,7 +1637,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &nonnegative_witness,
             spec_definitions,
@@ -1677,7 +1677,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &state,
             &state,
-            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &count_nonnegative_witness,
             spec_definitions,
@@ -1772,7 +1772,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
         available_pure_facts,
         spec_definitions,
         CompositeObservation::Explicit(&surface_substitutions, &prepared),
@@ -1898,7 +1898,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         parameter_binding,
         pre_state,
         fact_state,
-        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
         available_pure_facts.assumptions(),
         spec_definitions,
     )?
@@ -2094,7 +2094,7 @@ pub(super) fn record_initial_composite_surface_facts(
             parameter_binding,
             state,
             state,
-            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
             &assumptions,
             spec_definitions,
         )?
@@ -2110,7 +2110,7 @@ pub(super) fn record_initial_composite_surface_facts(
                 parameter_binding,
                 state,
                 state,
-                FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+                FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
                 available_pure_facts,
                 &surface,
                 spec_definitions,
@@ -3198,7 +3198,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         parameter_binding,
         &state,
         &state,
-        FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+        FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
         available_pure_facts.assumptions(),
         spec_definitions,
     )
@@ -3654,7 +3654,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             parameter_binding,
             &fact_state,
             &fact_state,
-            FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
+            FixedStateResult::Native(&crate::kernel::int32(OldMachineTerm::constant(0))),
             available_pure_facts.assumptions(),
             &fact,
             spec_definitions,
@@ -5076,7 +5076,7 @@ fn fold_composite_resource_for_proof_with_closure(
 ) -> Result<CheckedResourceFold, ClickError> {
     let facts = ProofResourcePureFacts::new(facts);
     let outcome = FunctionOutcome::Return {
-        value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
         state: Box::new(state),
     };
     let (outcome, mut selections, borrow_holds) = fold_composite_resources_on_outcome_with_facts(
@@ -5813,7 +5813,7 @@ void child_release(struct child* obj) {
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let memory = SymbolicMemory::new().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(OldMachineTerm::constant(0)),
         );
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let condition = crate::surface::tests::raw_machine_comparison(
@@ -6610,7 +6610,7 @@ mod guarded_unmatched_materialization_tests {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 4));
         let memory = start.memory().clone().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let state = start.with_memory(memory);
         let point = state.observation_point_id().unwrap();

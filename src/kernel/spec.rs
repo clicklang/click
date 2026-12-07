@@ -2985,6 +2985,8 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -2994,11 +2996,9 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => integer_carrier_in_bitvector(term, variable),
+        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
+            integer_carrier_in_bitvector(term, variable)
+        }
     }
 }
 
@@ -7093,7 +7093,7 @@ fn evaluate_resource_count_paths(
                 // does not restore ownership or permission to change members.
                 if creation.checked_empty_population(&description) {
                     return Ok(SpecExpressionPath {
-                        value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+                        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
                         facts,
                         obligations,
                     });
@@ -7281,7 +7281,7 @@ fn evaluate_resource_count_paths(
                     ));
                 }
                 Ok(SpecExpressionPath {
-                    value: ProgramValue::Int32(count).into(),
+                    value: crate::kernel::int32(count).into(),
                     facts,
                     obligations,
                 })
@@ -11532,6 +11532,7 @@ pub(super) fn program_value_comparison_proposition(
             let ProgramValue::Int32(word) = value else {
                 return None;
             };
+            let word = word.export_written_word()?;
             word.as_const()?;
             let convert = |ty| {
                 crate::kernel::machine_integer::conversion::convert_term(
@@ -11596,7 +11597,7 @@ pub(super) fn program_value_comparison_proposition(
         (ProgramValue::Pointer(_), ProgramValue::Pointer(_)) => None,
         (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits))
         | (ProgramValue::Int32(bits), ProgramValue::Pointer(pointer))
-            if bits.as_const() == Some(0) =>
+            if MachineOperandView::Shared(bits.operand_root()).word32_constant() == Some(0) =>
         {
             match operator {
                 ComparisonOperator::Equal => {
@@ -11790,7 +11791,7 @@ fn native_narrow_comparison_operands(
     let literal = |format: MachineIntegerType, value: &ProgramValue| match value {
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
-                &literal_word.written_literal_bits() =>
+                &MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits() =>
         {
             narrow_comparison_literal(format, *bits)
         }
@@ -11847,8 +11848,12 @@ fn program_value_int64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Int64(_) => program_value_bitvector_term(value),
-        ProgramValue::Int32(value) => Some(OldMachineTerm::int64_from_32(value.clone())),
-        ProgramValue::UInt32(value) => Some(OldMachineTerm::int64_from_uint32(value.clone())),
+        ProgramValue::Int32(value) => value
+            .export_written_word()
+            .map(OldMachineTerm::int64_from_32),
+        ProgramValue::UInt32(value) => value
+            .export_written_word()
+            .map(OldMachineTerm::int64_from_uint32),
         value @ (ProgramValue::Bool(_)
         | ProgramValue::Int8(_)
         | ProgramValue::Int16(_)
@@ -11877,8 +11882,12 @@ fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
         ProgramValue::Int64(_) => {
             program_value_bitvector_term(value).map(OldMachineTerm::uint64_from_int64)
         }
-        ProgramValue::Int32(value) => Some(OldMachineTerm::uint64_from_int32(value.clone())),
-        ProgramValue::UInt32(value) => Some(OldMachineTerm::uint64_from_32(value.clone())),
+        ProgramValue::Int32(value) => value
+            .export_written_word()
+            .map(OldMachineTerm::uint64_from_int32),
+        ProgramValue::UInt32(value) => value
+            .export_written_word()
+            .map(OldMachineTerm::uint64_from_32),
         ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
             MachineIntegerType::UInt64,
             word,
@@ -12016,7 +12025,7 @@ mod assumed_arithmetic_domain_tests {
             apply_spec_arithmetic(
                 crate::kernel::MachineBinaryOp::Multiply,
                 ProgramValue::Int32(OldMachineTerm::var(Variable(994_020))),
-                ProgramValue::Int32(OldMachineTerm::constant(4)),
+                crate::kernel::int32(OldMachineTerm::constant(4)),
                 ExecutionFacts::default(),
                 vec![inherited.clone()],
                 assumptions,

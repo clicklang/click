@@ -180,7 +180,10 @@ pub(in crate::kernel) fn indexed_uint32_byte_read(
         let shifted = OldMachineTerm::unsigned_shift_left(term, OldMachineTerm::constant(8 * byte));
         packed = OldMachineTerm::bitwise_or(packed, shifted);
     }
-    Some((ProgramValue::UInt32(packed), facts))
+    Some((
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(packed)),
+        facts,
+    ))
 }
 
 /// Completes an automatic uint32 object's representation when this character
@@ -229,7 +232,10 @@ pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
             OldMachineTerm::unsigned_shift_left(bits, OldMachineTerm::constant(8 * byte as u32)),
         );
     }
-    Some((start, ProgramValue::UInt32(assembled)))
+    Some((
+        start,
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(assembled)),
+    ))
 }
 
 /// The 32-bit word of a stored byte, `0..=255`: the zero extension of its
@@ -365,7 +371,10 @@ pub(in crate::kernel) fn integer_cell_byte(
                 operand.written_predicate_operand().into_owned(),
             ))
         }
-        ProgramValue::Int32(term) | ProgramValue::UInt32(term) => word(term.clone()),
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            let (_, operand) = value.written_integer_operand()?;
+            word(operand.try_written_predicate_operand().ok()?.into_owned())
+        }
         ProgramValue::Int64(_) | ProgramValue::UInt64(_) => {
             let (format, _) = value.written_integer_operand()?;
             let bits = crate::kernel::spec::program_value_bitvector_term(value)?;
@@ -455,8 +464,12 @@ pub(in crate::kernel) fn integer_cell_with_byte(
             );
             crate::kernel::wrap_exact_machine_value(Ty::UInt16, updated)?
         }
-        ProgramValue::Int32(term) => ProgramValue::Int32(update32(term)),
-        ProgramValue::UInt32(term) => ProgramValue::UInt32(update32(term)),
+        ProgramValue::Int32(term) => crate::kernel::int32(update32(&term.export_written_word()?)),
+        ProgramValue::UInt32(term) => {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(update32(
+                &term.export_written_word()?,
+            )))
+        }
         ProgramValue::UInt64(term) => {
             use crate::kernel::{KernelTerm, MachineBinaryOp as Op, RetainedUInt64};
             let literal = |bits| KernelTerm::machine_word(Ty::UInt64, bits);

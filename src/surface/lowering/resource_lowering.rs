@@ -2983,7 +2983,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 ClickError::new("an arbitrary Integer literal requires Integer context")
             })?;
             let value = if value <= i32::MAX as u64 {
-                ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                crate::kernel::int32(OldMachineTerm::constant(value as u32))
             } else if value <= i64::MAX as u64 {
                 ProgramValue::int64_literal(value as i64)
             } else {

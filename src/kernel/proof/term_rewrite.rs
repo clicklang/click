@@ -339,7 +339,7 @@ pub(super) fn is_simple_int32_match(value: &OldMachineTerm) -> bool {
             || arm.body.written_variable().is_some_and(|variable| {
                 arm.bindings.iter().any(|binding| {
                     matches!(binding, AlgebraicValue::Program(ProgramValue::Int32(word))
-                        if word.written_variable() == Some(variable))
+                        if MachineOperandView::Shared(word.operand_root()).variable() == Some(variable))
                 })
             })
     })
@@ -352,17 +352,15 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     }
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => {
+        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
             Some(TypedProgramValueReplacement::Bitvector(term.clone()))
         }
         ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -1435,15 +1433,15 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         }
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
-        ProgramValue::Bool(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => collect_bitvector_carriers(term, variables),
+        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
+            collect_bitvector_carriers(term, variables)
+        }
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -1948,10 +1946,9 @@ fn materialized_registered_load_value(variable: Variable) -> Option<OldMachineTe
     }
     // The cell's value as this read returns it: σ of a word stored at the
     // other 32-bit signedness (rule K5).
-    match kind.read_cell(&memory.known_value(&pointer)?)? {
-        ProgramValue::Int32(bits) | ProgramValue::UInt32(bits) => Some(bits),
-        _ => None,
-    }
+    let value = kind.read_cell(&memory.known_value(&pointer)?)?;
+    let (_, word) = value.written_integer_operand()?;
+    Some(word.try_written_predicate_operand().ok()?.into_owned())
 }
 
 /// Whether every scaled term in a pointer's offset steps by four bytes.
@@ -2361,8 +2358,8 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
         ProgramValue::Int16(_) => crate::kernel::int16(0),
         ProgramValue::UInt8(_) => crate::kernel::uint8(0),
         ProgramValue::UInt16(_) => crate::kernel::uint16(0),
-        ProgramValue::Int32(_) => ProgramValue::Int32(OldMachineTerm::constant(0)),
-        ProgramValue::UInt32(_) => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
+        ProgramValue::Int32(_) => ProgramValue::Int32(crate::kernel::RetainedInt32::literal(0)),
+        ProgramValue::UInt32(_) => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
         ProgramValue::Int64(_) => ProgramValue::int64_literal(0),
         ProgramValue::UInt64(_) => ProgramValue::uint64_literal(0),
         ProgramValue::Int128(_) => MachineIntegerType::Int128
@@ -3243,18 +3240,18 @@ impl<'a> TermRewrite<'a> {
                 return None;
             };
             // A cell holding a stored read of the same kind reads as it.
-            let stored = match at.seen_memory().memory().known_value(&rewritten) {
-                Some(
-                    ProgramValue::Int32(OldMachineTerm::RetainedVariable(stored))
-                    | ProgramValue::UInt32(OldMachineTerm::RetainedVariable(stored)),
-                ) if crate::kernel::is_load_variable(stored.variable())
-                    && crate::kernel::registered_load_kind_for_variable(stored.variable())
-                        == Some(kind) =>
-                {
-                    Some(*stored.variable())
-                }
-                _ => None,
-            };
+            let stored = at
+                .seen_memory()
+                .memory()
+                .known_value(&rewritten)
+                .and_then(|stored| {
+                    let (format, word) = stored.written_integer_operand()?;
+                    (format.format().bits() == 32).then_some(*word.variable()?)
+                })
+                .filter(|stored| {
+                    crate::kernel::is_load_variable(stored)
+                        && crate::kernel::registered_load_kind_for_variable(stored) == Some(kind)
+                });
             if let Some(stored) = stored {
                 stored
             } else {
@@ -5418,12 +5415,12 @@ impl<'a> TermRewrite<'a> {
             }
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(v) => ProgramValue::Bool(self.bits(v)),
-            ProgramValue::Int32(v) => ProgramValue::Int32(self.bits(v)),
-            ProgramValue::UInt32(v) => ProgramValue::UInt32(self.bits(v)),
             value @ (ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)
             | ProgramValue::UInt16(_)
+            | ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
             | ProgramValue::Int128(_)
@@ -5446,6 +5443,9 @@ impl<'a> TermRewrite<'a> {
                         .map(ProgramValue::UInt64),
                     MachineIntegerType::Int16 | MachineIntegerType::UInt16 => {
                         ProgramValue::from_narrow_root(&root)
+                    }
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                        ProgramValue::from_word32_root(&root)
                     }
                     _ => ProgramValue::from_wide_root(&root),
                 }) {
@@ -10583,7 +10583,9 @@ mod tests {
                 let mut arguments = Vec::with_capacity(fanout + 1);
                 arguments.push(PureFunctionArgument::Value(ProgramValue::Int32(right)));
                 arguments.extend((0..fanout).map(|_| {
-                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(0)))
+                    PureFunctionArgument::Value(ProgramValue::Int32(
+                        crate::kernel::RetainedInt32::literal(0),
+                    ))
                 }));
                 let fanout = OldMachineTerm::ClickFunctionApplication {
                     name: "wide_condition".into(),

@@ -5346,14 +5346,15 @@ impl AlgebraicTerm {
                     ProgramValue::Void => {}
                     ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Int32(v)
-                    | ProgramValue::UInt32(v)
-                    | ProgramValue::Float32(v)
-                    | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
+                    ProgramValue::Float32(v) | ProgramValue::Float64(v) => {
+                        visit(MachineOperandView::Old(v))
+                    }
                     value @ (ProgramValue::Int8(_)
                     | ProgramValue::UInt8(_)
                     | ProgramValue::Int16(_)
                     | ProgramValue::UInt16(_)
+                    | ProgramValue::Int32(_)
+                    | ProgramValue::UInt32(_)
                     | ProgramValue::Int64(_)
                     | ProgramValue::UInt64(_)
                     | ProgramValue::Int128(_)
@@ -9981,7 +9982,12 @@ impl AllocationSize {
     /// The `allocation` token's byte-count argument: an `int32` or a `uint64`.
     pub(crate) fn token_value(&self) -> Option<ProgramValue> {
         match self.kind {
-            AllocationSizeKind::Int32 => Some(ProgramValue::Int32(self.bytes.old_form().clone())),
+            AllocationSizeKind::Int32 => self
+                .bytes
+                .producer_root()
+                .as_ref()
+                .and_then(ProgramValue::from_word32_root)
+                .or_else(|| Some(crate::kernel::int32(self.bytes.old_form().clone()))),
             AllocationSizeKind::UInt64 => {
                 RetainedUInt64::from_stored(&self.bytes).map(ProgramValue::UInt64)
             }

@@ -437,7 +437,7 @@ fn branch_establishes_structural_guard(
             expression => {
                 let (left, right) = ordered(
                     expression,
-                    &ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    &ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 );
                 (ConditionAtom::Equal(left, right), !value)
             }
