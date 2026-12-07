@@ -4578,3 +4578,57 @@ fn an_allocation_carried_range_raises_through_its_byte_view() {
         .collect::<Vec<_>>();
     assert!(differing.is_empty(), "ranges round-trip: {differing:#?}");
 }
+
+/// A heap node's viewable bytes, `sizeof(Node<T>)` of them, raise at the
+/// state whose memory the fact reads: in `Stack<T>::push`, after the new
+/// node is linked, `at(function.entry, viewable(memory((this->head as
+/// (uint8 *))[0..sizeof(Node<T>)])))` round-trips. The raiser used to spell
+/// only a byte count that is a constant multiple of four, so this fact had
+/// no spelling.
+#[test]
+#[ignore = "nightly: 2.0s in the parallel gate"]
+fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/cpp_class_object_state_named_in_a_proof.md");
+    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+    let source = fixture.click_source.as_deref().unwrap();
+    let project = crate::surface::ClickProject::new(
+        "proof.click",
+        [crate::surface::ClickModuleSource::new(
+            "proof.click",
+            source,
+            [],
+        )],
+    );
+    let push = source
+        .find("template<class T> void Stack<T>::push")
+        .expect("push declaration");
+    let offset = push
+        + source[push..]
+            .find("match state.items")
+            .expect("push proof");
+    let position = expansion::position_at_offset(source, offset);
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        crate::surface::verify_project_at(
+            &project,
+            &inputs.program_inputs(),
+            position.line,
+            position.column,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    });
+    let ranges = lines
+        .iter()
+        .filter(|line| line.contains("[0..sizeof(Node<T>)]") && line.contains("viewable("))
+        .collect::<Vec<_>>();
+    assert!(
+        ranges.iter().any(|line| line.contains(
+            "at(function.entry, viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)])))"
+        )),
+        "the entry range is raised: {lines:#?}"
+    );
+    for line in &ranges {
+        assert!(line.starts_with("same\t"), "the range round-trips: {line}");
+    }
+}

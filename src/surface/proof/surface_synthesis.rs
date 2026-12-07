@@ -2355,6 +2355,91 @@ fn synthesize_viewable_segment(
     })
 }
 
+/// The element count and unit of a loadable range of `bytes` bytes: whole
+/// four-byte cells where the count is a multiple of four (a constant, or a
+/// product with a four-byte unit), otherwise a byte span over a byte view.
+fn loadable_element_count(
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<(ProgramExpression, ProgramType)> {
+    Some(if let Some(byte_count) = bytes.word32_constant() {
+        // A count that is not a whole number of four-byte units is a byte
+        // span, spelled over the base viewed as bytes.
+        if !byte_count.is_multiple_of(4) {
+            (
+                ProgramExpression::value(int32(byte_count)),
+                ProgramType::UInt8Pointer,
+            )
+        } else {
+            (
+                ProgramExpression::value(int32(byte_count / 4)),
+                ProgramType::Int32Pointer,
+            )
+        }
+    } else if let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    {
+        let elements = if right.word32_constant() == Some(4) {
+            left
+        } else if left.word32_constant() == Some(4) {
+            right
+        } else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "loadability: its byte count is a product without a four-byte unit".to_string()
+            });
+            return None;
+        };
+        // A scaled difference is the byte count of a written named range.
+        // Its nonzero start must remain in the surface spelling; treating the
+        // difference as a zero-based element count would lose that endpoint
+        // and can accidentally attribute it to an unrelated index.
+        if let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [_, start])) =
+            elements.binary()
+            && start.word32_constant() != Some(0)
+        {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "loadability: its byte count is a scaled difference from a nonzero start"
+                    .to_string()
+            });
+            return None;
+        }
+        (
+            raise_written_word(elements, parameter_binding, state, bound_variables)
+                .and_then(|word| contract_expression_to_program_expression(&word))
+                .or_else(|| {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        "loadability: its element count has no spelling".to_string()
+                    });
+                    None
+                })?,
+            ProgramType::Int32Pointer,
+        )
+    } else if !matches!(
+        bytes.binary(),
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, _))
+    ) {
+        // A byte span remains unscaled over an explicit byte pointer.
+        (
+            raise_written_word(bytes, parameter_binding, state, bound_variables)
+                .and_then(|word| contract_expression_to_program_expression(&word))
+                .or_else(|| {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        "loadability: its byte count has no spelling".to_string()
+                    });
+                    None
+                })?,
+            ProgramType::UInt8Pointer,
+        )
+    } else {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its byte count is a difference with no named start".to_string()
+        });
+        return None;
+    })
+}
+
 /// `loadable(<base>[0..n])`: the whole named region, its byte count a
 /// multiple of the `int32` cell the segment counts in. The start index is
 /// zero, so the pointer's own offset is folded into the printed base.
@@ -2380,66 +2465,8 @@ fn synthesize_zero_based_loadable_segment(
     {
         return Some(named);
     }
-    let (element_count, element_pointer_type) = if let Some(byte_count) = bytes.word32_constant() {
-        // A count that is not a whole number of four-byte units is a byte
-        // span, spelled over the base viewed as bytes.
-        if !byte_count.is_multiple_of(4) {
-            (
-                ProgramExpression::value(int32(byte_count)),
-                ProgramType::UInt8Pointer,
-            )
-        } else {
-            (
-                ProgramExpression::value(int32(byte_count / 4)),
-                ProgramType::Int32Pointer,
-            )
-        }
-    } else if let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
-        bytes.binary()
-    {
-        let elements = if right.word32_constant() == Some(4) {
-            left
-        } else if left.word32_constant() == Some(4) {
-            right
-        } else {
-            return None;
-        };
-        // A scaled difference is the byte count of a written named range.
-        // Its nonzero start must remain in the surface spelling; treating the
-        // difference as a zero-based element count would lose that endpoint
-        // and can accidentally attribute it to an unrelated index.
-        if let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [_, start])) =
-            elements.binary()
-            && start.word32_constant() != Some(0)
-        {
-            return None;
-        }
-        (
-            contract_expression_to_program_expression(&raise_written_word(
-                elements,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?)?,
-            ProgramType::Int32Pointer,
-        )
-    } else if !matches!(
-        bytes.binary(),
-        Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, _))
-    ) {
-        // A byte span remains unscaled over an explicit byte pointer.
-        (
-            contract_expression_to_program_expression(&raise_written_word(
-                bytes,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?)?,
-            ProgramType::UInt8Pointer,
-        )
-    } else {
-        return None;
-    };
+    let (element_count, element_pointer_type) =
+        loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
     // A named pointer whose elements are already these units names the base
     // itself, as the source wrote `p[0..n]`; no cast is needed.
     let width = if element_pointer_type == ProgramType::UInt8Pointer {
@@ -2493,6 +2520,12 @@ fn synthesize_zero_based_loadable_segment(
                 pointer: Box::new(pointer),
                 bytes: bytes.into(),
             })
+        })
+        .or_else(|| {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "loadability: its base pointer has no spelling".to_string()
+            });
+            None
         })?;
     // These counts use scalar units, regardless of the named pointer's
     // pointee (including a struct-valued proof binder). Spell those units
@@ -2590,34 +2623,40 @@ fn synthesize_loaded_base_viewable_segment(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let read = base.as_loaded_value()?;
-    if !read.identity.is_point_named()
-        || !matches!(read.displacement.view(), OffsetView::Constant(0))
-    {
+    if !read.identity.is_point_named() {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its loaded base is not read at a named point".to_string()
+        });
         return None;
     }
-    let byte_count = bytes.word32_constant()?;
-    let (element_count, element_pointer_type) = if byte_count.is_multiple_of(4) {
-        (byte_count / 4, ProgramType::Int32Pointer)
-    } else {
-        (byte_count, ProgramType::UInt8Pointer)
-    };
-    let (pointer, _) = synthesize_spelled_point_read(
+    if !matches!(read.displacement.view(), OffsetView::Constant(0)) {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its loaded base is displaced from the pointer read".to_string()
+        });
+        return None;
+    }
+    let (element_count, element_pointer_type) =
+        loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
+    let Some((pointer, _)) = synthesize_spelled_point_read(
         &read.point,
         &read.defining_address,
         ProgramType::Pointer,
         parameter_binding,
         state,
         bound_variables,
-    )?;
+    ) else {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its loaded base's pointer read has no spelling".to_string()
+        });
+        return None;
+    };
     // The saved-memory spelling keeps the pointer read's selector inside
     // the range base. An outer selector names the loadability state.
     Some(SyntaxProposition::ResourceViewable {
         resource: ResourceSubject::SavedMemory {
             base: synthesize_observation_operand(pointer, element_pointer_type)?,
             start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-            end: Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                int32(element_count),
-            ))),
+            end: Some(SyntaxTerm::ProgramExpression(element_count)),
         },
     })
 }
@@ -3903,63 +3942,106 @@ fn synthesize_surface_atomic_proposition(
         // A loadability fact names the point whose state it reads; its
         // memory is that point's own (`Proposition::memory_loadable`). A
         // fact at this state's point is the bare range; one at another
-        // recorded point is spelled there, `at(point, viewable(..))`. A
-        // point with no recorded name has no spelling here.
+        // point is spelled there, `at(point, viewable(..))`, with its range
+        // read in that point's state. A point with no recorded name has no
+        // spelling here.
         let current_point = point.id().is_some() && point.id() == state.memory_point().id();
-        let entry_memory = SYNTHESIS_ENTRY_STATE.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .is_some_and(|entry| entry.memory() == memory)
-        });
-        let reference_memory = SYNTHESIS_REFERENCE_STATE.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .is_some_and(|(retained_state, _)| retained_state.memory() == memory)
-        });
-        if !current_point && state.memory() != memory && !entry_memory && !reference_memory {
-            let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let holds = |candidate: &ExecutionState| candidate.memory() == memory;
+        let entry_holding = || {
+            SYNTHESIS_ENTRY_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let entry = slot.as_ref().filter(|entry| holds(entry))?;
+                Some((
+                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }),
+                    entry.clone(),
+                    "function entry",
+                ))
+            })
+        };
+        let reference_holding = || {
+            SYNTHESIS_REFERENCE_STATE.with(|slot| {
+                let slot = slot.borrow();
+                let (retained, selector) = slot.as_ref()?;
+                holds(retained).then(|| (selector.clone(), retained.clone(), "its reference point"))
+            })
+        };
+        let recorded_holding = || {
+            SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let slot = slot.borrow();
                 let (selector, recorded) = slot.as_ref()?.recorded_point_holding(point.id()?)?;
-                Some((selector.clone(), recorded.clone()))
-            })?;
-            let loadable = synthesize_viewable_segment(
-                base,
-                bytes.operand_view(),
-                *wide,
-                parameter_binding,
-                &recorded,
-                bound_variables,
-            )?;
-            return Some(SyntaxProposition::At {
-                selector,
-                proposition: Box::new(loadable),
-            });
-        }
-        let loadable = synthesize_viewable_segment(
+                Some((selector.clone(), recorded.clone(), "its recorded point"))
+            })
+        };
+        let here = current_point || holds(state);
+        let historical = if here {
+            None
+        } else {
+            let found = entry_holding()
+                .or_else(reference_holding)
+                .or_else(recorded_holding);
+            if found.is_none() {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    "loadability: no recorded point holds the memory it reads".to_string()
+                });
+                return None;
+            }
+            found
+        };
+        let read_state = historical.as_ref().map_or(state, |(_, state, _)| state);
+        let Some(loadable) = synthesize_viewable_segment(
             base,
             bytes.operand_view(),
             *wide,
             parameter_binding,
-            state,
+            read_state,
             bound_variables,
-        )?;
-        if current_point || state.memory() == memory {
-            return Some(loadable);
-        }
-        if entry_memory {
-            return Some(SyntaxProposition::At {
-                selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Function,
-                    kind: ProgramPointKind::Entry,
-                }),
-                proposition: Box::new(loadable),
+        ) else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                format!(
+                    "loadability: its range does not raise at {}",
+                    historical
+                        .as_ref()
+                        .map_or("this point", |(_, _, place)| place)
+                )
             });
-        }
-        let selector = SYNTHESIS_REFERENCE_STATE
-            .with(|slot| slot.borrow().as_ref().map(|(_, selector)| selector.clone()))?;
-        return Some(SyntaxProposition::At {
-            selector,
-            proposition: Box::new(loadable),
+            return None;
+        };
+        // A saved-memory range keeps its pointer read's selector inside its
+        // base and takes the memory it is viewable in from an outer
+        // selector: at this point that is the state holding the fact's
+        // memory, when this state does not.
+        let historical = match historical {
+            None if !holds(state)
+                && matches!(
+                    loadable,
+                    SyntaxProposition::ResourceViewable {
+                        resource: ResourceSubject::SavedMemory { .. },
+                    }
+                ) =>
+            {
+                let Some(holder) = entry_holding()
+                    .or_else(reference_holding)
+                    .or_else(recorded_holding)
+                else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        "loadability: no recorded point holds the memory its saved range reads"
+                            .to_string()
+                    });
+                    return None;
+                };
+                Some(holder)
+            }
+            historical => historical,
+        };
+        return Some(match historical {
+            None => loadable,
+            Some((selector, _, _)) => SyntaxProposition::At {
+                selector,
+                proposition: Box::new(loadable),
+            },
         });
     }
     if let Proposition::Not(body) = proposition {
