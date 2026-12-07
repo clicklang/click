@@ -244,9 +244,9 @@ a literal index) at a time, as `statement(3).call(first, 0).parameter(p).a`,
 and the bare `R.parameter(name)` is the object itself, as in its `memory`.
 The step that runs the call starts at the call's entry, so a `requires` entry
 of that step can state a field of it; after the call, read it as
-`at(R.entry, R.parameter(name).a)`. A name the callee does not take as a
-by-value aggregate is refused
-(`mdtests/a_call_parameter_names_only_a_by_value_struct_parameter.md`).
+`at(R.entry, R.parameter(name).a)`. A name the callee takes neither as a
+by-value aggregate nor, in C++, as a reference parameter is refused
+(`mdtests/a_call_parameter_names_no_scalar_parameter.md`).
 The object's whole storage is `memory(R.parameter(name))`: one object of the
 parameter's type at its address, the allocation the call made for the copy,
 so it is separate from the argument it was copied from.
@@ -262,6 +262,24 @@ step() {
     requires statement(3).call(first, 0).parameter(p).a <= 1000u32 by close();
 }
 have at(statement(3).call(first, 0).entry, statement(3).call(first, 0).parameter(p).a) == x;
+```
+
+In C++, a call that passes an object to a reference parameter of a
+polymorphic class binds a view of it for the call: the reference binding
+`R.argument(j).binding`, acquired before the call and released after it.
+`R.parameter(name)` for such a parameter names the instance that binding
+produced, and `R.parameter(name).f` reads its model field `f` as a binder's
+field is read, in the state in scope: write it at the binding's exit or the
+call's exit, `at(call(reset, 0).exit, call(reset, 0).parameter(shape).size)`.
+No binder of the caller's proof names that view, so this is also how a fact
+about it is written back. Before the binding has run there is no view, and
+the spelling is refused
+(`mdtests/cpp_a_reference_parameter_view_is_named_once_its_binding_runs.md`).
+
+<!-- verified-example: mdtests/cpp_a_reference_parameter_names_the_view_its_call_binds.md -->
+```click
+have at(call(reset, 0).argument(0).binding.exit, call(reset, 0).parameter(shape).size)
+    == at(call(reset, 0).argument(0).binding.entry, square.side) by close();
 ```
 
 A completed volatile read exposes its observed value as

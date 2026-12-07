@@ -1,8 +1,9 @@
-# A call's `.parameter(name)` names only a by-value struct parameter
+# A call's `.parameter(name)` names no scalar parameter
 
-`.parameter(name)` is the callee's copy of a by-value aggregate argument. A
-name the callee does not take by value as a struct, here the scalar `x`, has
-no copy, and the spelling is refused with what the call has.
+`.parameter(name)` is the callee's copy of a by-value aggregate argument, or
+in C++ the view a reference parameter's binding produces. A name the callee
+takes neither way, here the scalar `x`, names nothing, and the spelling is
+refused with what the call has.
 
 ```c filename=call_parameter_names.c
 struct pair { uint32 a; uint32 b; };
@@ -41,5 +42,5 @@ uint32 caller(uint32 x) {
 ```
 
 ```expect
-fail: has no by-value aggregate parameter `x`
+fail: has no by-value aggregate or reference parameter `x`
 ```

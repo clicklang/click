@@ -170,6 +170,14 @@ impl Elaborator<'_> {
             }
             return typing.binding_click_type(&id);
         }
+        // A model field of the view a call's reference parameter binds has
+        // the type its instance's schema declares.
+        if let Some((region, name, accesses)) = region_parameter_read(expression)
+            && let Some(view) =
+                resolve_region_view_read(self.retained_states, region, name, &accesses)
+        {
+            return view.ok()?.click_type;
+        }
 
         match expression {
             SyntaxTerm::IntegerContext(_) => Some(ClickType::Integer),
