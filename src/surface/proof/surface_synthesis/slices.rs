@@ -212,6 +212,23 @@ fn program_slice_local(
     if let Some((local, element)) = slice_local_holding(variable, state) {
         return Some((SyntaxTerm::ProgramExpression(component(local)), element));
     }
+    // A local of the further state the raise reads at its selector, such
+    // as the remaining slice of an iterator at a loop iteration's entry
+    // while the iteration's back edge is closed.
+    if let Some(held) = SYNTHESIS_REFERENCE_STATE.with(|slot| {
+        let slot = slot.borrow();
+        let (state, selector) = slot.as_ref()?;
+        let (local, element) = slice_local_holding(variable, state)?;
+        Some((
+            SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(SyntaxTerm::ProgramExpression(component(local))),
+            },
+            element,
+        ))
+    }) {
+        return Some(held);
+    }
     let base = AddressBase::Symbolic(variable);
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();

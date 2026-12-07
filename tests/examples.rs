@@ -1601,7 +1601,11 @@ fn example_name(examples: &Path, directory: &Path) -> String {
 #[test]
 fn example_clauses_elaborate_without_untyped_parts() {
     let examples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples");
-    for name in ["rust-iter-references", "multifile-registry"] {
+    for name in [
+        "rust-iter-references",
+        "multifile-registry",
+        "rust-chunks-exact",
+    ] {
         let project = examples_dir.join(name);
         let (outcome, untyped) = limits::spawn(
             "example untyped census",
