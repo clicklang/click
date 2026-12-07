@@ -2694,9 +2694,7 @@ impl LocalEnvironment {
     ) -> impl Iterator<Item = &'a BindingName> + use<'a, 't> {
         self.names_holding_integer_matching(Some(held_term_fingerprint(term)), move |held| {
             if let Some(ProgramValue::Bool(word)) = held.native_payload() {
-                return word
-                    .operand_view()
-                    .same_predicate_operand(MachineOperandView::Old(term));
+                return word.matches_written(term);
             }
             if let Some(root) = held.shared() {
                 if root.ty() == &KernelType::Program(ProgramType::Int64)

@@ -110,6 +110,18 @@ impl RetainedBool {
         KernelTermImport::default().truth_of_bool_word(self.old_form())
     }
 
+    pub(in crate::kernel) fn matches_written(&self, word: &OldMachineTerm) -> bool {
+        if let Some((format, condition)) = self.cast_operand()
+            && let OldMachineTerm::BoolCast { to, value } = word
+        {
+            return format == *to
+                && StoredConditionTerm::from_root(condition.clone()).expect("Boolean cast")
+                    == *value;
+        }
+        self.operand_view()
+            .same_predicate_operand(MachineOperandView::Old(word))
+    }
+
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         self.root.retained_machine_input().unwrap_or_else(|| {
             self.compatibility_word
