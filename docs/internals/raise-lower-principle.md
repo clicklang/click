@@ -244,8 +244,16 @@ Review frontend and lowering changes against these checks.
   introduced (one an `unfold`, `fold` or `let` bound) has no such point and is
   refused once its binder no longer names it. A value a tactic or lemma
   application minted (`ModelMint::proof_step_callee`) has no program point
-  either: program points name only target-language locations, so it is
-  refused once its binder is rebound. A read names its version point, so it is raised at the
+  either: program points name only target-language locations. Once its
+  binder is rebound it is spelled `shadowed(k, binder).field`: a call step or
+  tactic application that hands a binder a new instance value keeps the value
+  it replaced in the proof scope's history
+  (`RecordedStates::record_shadowed_binders`, one lookup per binder of the
+  step), keyed by the name and binding ordinal and indexed by the replaced
+  instance's mint (`ProofScopeNames::shadowed_by_mint`). The raise reaches
+  for it only where no binder, `old(...)` or `at(P, ...)` names the value;
+  lowering reads it with two keyed lookups. A value none of these names is
+  refused. A read names its version point, so it is raised at the
   recorded point with that point's name (`RecordedStates::point_naming_read`),
   in one lookup.
   The raiser never tries recorded states, nearby memories or candidate

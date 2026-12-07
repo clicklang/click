@@ -1665,6 +1665,53 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
+    /// A value a tactic minted and a later application of it replaced is
+    /// raised through its binder's history, `shadowed(k, m)`, which no
+    /// program point could name, and lowers back to the same fact. `m`
+    /// keeps its identity across the `owns` hand-backs.
+    #[test]
+    fn a_value_a_tactic_hand_back_replaced_is_raised_as_shadowed() {
+        let text =
+            include_str!("../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md");
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new("a_tactic_hand_back_keeps_the_value_it_replaced.md"),
+            text,
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let rows = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields[0].to_string(), fields[7].to_string())
+        })
+        .collect::<Vec<_>>();
+        for expected in [
+            "(m.total : Integer) == (shadowed(1, m).total + 1)",
+            "(shadowed(1, m).total : Integer) == (shadowed(2, m).total + 1)",
+            "(shadowed(2, m).total : Integer) == 0",
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised == expected),
+                "{expected}: {rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().all(|(outcome, _)| outcome == "same"),
+            "{rows:#?}"
+        );
+    }
+
     /// Once the body copies a by-value parameter, its name denotes the
     /// copy: a read of the input object is spelled through `old` or a
     /// recorded point, never as `dst->data`, which would lower to the copy.
