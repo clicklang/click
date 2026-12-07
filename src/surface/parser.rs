@@ -17376,35 +17376,17 @@ impl Parser {
     /// The fields and elements read through `R.parameter(name)`. The
     /// parameter's layout is the one the call binds, so its fields are
     /// resolved when the read is lowered at the call's parameter point; the
-    /// chain keeps them by name. Its `lowered` form names no C object, so a
-    /// lowering that bypasses that resolution refuses it.
+    /// chain keeps them by name ([`SyntaxTerm::region_parameter_field`]).
     fn parse_region_parameter_suffix(
         &mut self,
         mut expression: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
-        let unresolved = |expression: &SyntaxTerm| {
-            ProgramExpression::Variable(
-                format!(
-                    "<{} read at its call>",
-                    crate::surface::diagnostics::describe_contract_expression(expression)
-                )
-                .into(),
-            )
-        };
         loop {
             match self.peek() {
                 Some(Token::Dot) => {
                     self.position += 1;
                     let field = self.expect_field_name()?;
-                    let lowered = unresolved(&expression);
-                    expression = SyntaxTerm::Field {
-                        pointee_struct: None,
-                        base: Box::new(expression),
-                        field,
-                        field_type: None,
-                        lowered,
-                        offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
-                    };
+                    expression = SyntaxTerm::region_parameter_field(expression, field);
                 }
                 Some(Token::LBracket) => {
                     self.position += 1;
