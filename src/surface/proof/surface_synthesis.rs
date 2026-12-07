@@ -12727,6 +12727,25 @@ fn recorded_point_of_pointer_read(
     })
 }
 
+/// The Surface term the raise spells a model-field value with in `state`,
+/// at the proof's recorded points `points`: the same route the raise-lower
+/// audit takes, so a report names the value as a fact about it raises.
+/// `integer` selects the Integer variable numbering. Each step is one lookup.
+pub(in crate::surface) fn raised_model_field(
+    variable: Variable,
+    integer: bool,
+    state: &ExecutionState,
+    points: &crate::surface::RecordedStates,
+) -> Option<SyntaxTerm> {
+    let _points = SynthesisRecordedPointsScope::enter(points);
+    if integer {
+        let origin = model_field_origin_on_path(variable, state)?;
+        synthesize_integer_model_field(variable, &origin, state)
+    } else {
+        synthesize_scalar_model_field(variable, state)
+    }
+}
+
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {

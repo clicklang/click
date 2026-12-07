@@ -2016,7 +2016,10 @@ impl Printer<'_> {
             );
         }
         if let Some(origin) = self.labels.model_field_origin(*variable) {
-            return match origin.entry_surface() {
+            return match origin
+                .entry_surface()
+                .or_else(|| self.labels.raised_model_field(*variable, false))
+            {
                 Some(field) => Some(atom(field)),
                 None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
             };
@@ -3667,6 +3670,7 @@ impl Printer<'_> {
                     .labels
                     .model_field_origin(*variable)
                     .and_then(crate::kernel::model_fields::ModelFieldOrigin::entry_surface)
+                    .or_else(|| self.labels.raised_model_field(*variable, true))
                 {
                     Some(field) => Some(atom(field)),
                     None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
@@ -3681,6 +3685,7 @@ impl Printer<'_> {
                 .or_else(|| self.labels.integer_name_for(*variable).map(str::to_owned))
                 .or_else(|| self.variable_name(*variable))
                 .or_else(|| self.labels.model_field_surface(*variable))
+                .or_else(|| self.labels.raised_model_field(*variable, true))
             {
                 Some(name) => Some(atom(name)),
                 None => self.placeholder(|printer| printer.unnamed_variable(*variable)),
