@@ -6229,6 +6229,14 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
+        // A later pass that records this selector again replaces the state
+        // the selector names; the earlier pass's point is no longer named
+        // by it ([`Self::remove`] drops it the same way).
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
+            && self.point_names.get(&id) == Some(&selector)
+        {
+            self.point_names.remove(&id);
+        }
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
         }
