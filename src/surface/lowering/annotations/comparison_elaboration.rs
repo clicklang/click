@@ -504,7 +504,9 @@ impl Elaborator<'_> {
                 &mut Vec::new(),
             )
             || self.generic_call_returns_algebraic(left, typing)
-            || self.generic_call_returns_algebraic(right, typing);
+            || self.generic_call_returns_algebraic(right, typing)
+            || self.region_view_read_is_algebraic(left)
+            || self.region_view_read_is_algebraic(right);
         if has_algebraic {
             if !matches!(
                 operator,
@@ -4138,6 +4140,26 @@ impl Elaborator<'_> {
             .then(|| expression.clone())
     }
 
+    /// Whether `operand`, under any `at`, `old` or `exact`, reads an
+    /// algebraic model field of the view a call's reference parameter binds.
+    fn region_view_read_is_algebraic(&self, operand: &SyntaxTerm) -> bool {
+        let mut operand = operand;
+        while let SyntaxTerm::At {
+            expression: inner, ..
+        }
+        | SyntaxTerm::Old(inner)
+        | SyntaxTerm::Exact(inner) = operand
+        {
+            operand = inner;
+        }
+        region_parameter_read(operand).is_some_and(|(region, name, accesses)| {
+            matches!(
+                resolve_region_view_read(self.retained_states, region, name, &accesses),
+                Some(Ok(access)) if matches!(access.click_type, Some(ClickType::Algebraic(_)))
+            )
+        })
+    }
+
     /// The type of the field a read through a call's by-value parameter
     /// loads, under any `at`, `old` or `exact`, from the parameter's
     /// recorded layout; `None` for any other operand, or one lowering
@@ -4153,6 +4175,13 @@ impl Elaborator<'_> {
             operand = inner;
         }
         let (region, name, accesses) = region_parameter_read(operand)?;
+        if let Some(view) = resolve_region_view_read(self.retained_states, region, name, &accesses)
+        {
+            return match view.ok()?.click_type? {
+                ClickType::Program(field_type) => Some(field_type.to_kernel_type()),
+                _ => None,
+            };
+        }
         match resolve_region_parameter_read(self.retained_states, region, name, &accesses).ok()? {
             ProgramExpression::TypedLoad { value_type, .. } => Some(value_type),
             _ => None,
@@ -4181,8 +4210,21 @@ impl Elaborator<'_> {
             }
             Ok(None) => {
                 let (region, name, accesses) = region_parameter_read(term)?;
-                resolve_region_parameter_read(self.retained_states, region, name, &accesses)
-                    .map(|expression| SurfaceTerm::Program { expression })
+                match resolve_region_view_read(self.retained_states, region, name, &accesses) {
+                    // An algebraic field is read where its comparison is
+                    // algebraic, below.
+                    Some(view) => view.and_then(|access| match access.click_type {
+                        Some(ClickType::Program(_)) => Ok(SurfaceTerm::ResourceField { access }),
+                        _ => Err(format!(
+                            "`{}.{}` is not a C value",
+                            access.owner, access.field
+                        )),
+                    }),
+                    None => {
+                        resolve_region_parameter_read(self.retained_states, region, name, &accesses)
+                            .map(|expression| SurfaceTerm::Program { expression })
+                    }
+                }
             }
         };
         Some(resolved.unwrap_or_else(|message| SurfaceTerm::Refused { message }))
@@ -5363,6 +5405,25 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             return SurfaceTerm::AlgebraicResourceField { access };
+        }
+        // An algebraic model field of the view a call's reference parameter
+        // binds, as a binder's field is read.
+        if let Some((region, name, accesses)) = region_parameter_read(&term)
+            && let Some(view) =
+                resolve_region_view_read(self.retained_states, region, name, &accesses)
+        {
+            return match view {
+                Ok(access) if matches!(access.click_type, Some(ClickType::Algebraic(_))) => {
+                    SurfaceTerm::AlgebraicResourceField { access }
+                }
+                Ok(access) => SurfaceTerm::Refused {
+                    message: format!(
+                        "`{}.{}` is not an algebraic value",
+                        access.owner, access.field
+                    ),
+                },
+                Err(message) => SurfaceTerm::Refused { message },
+            };
         }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
