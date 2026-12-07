@@ -3110,16 +3110,18 @@ The interface facts specify what the continuation may use about that model.
 An arm that proves `false` can close as unreachable. A sole surviving arm
 still owes any written interface.
 
-At a returned outcome, `if ... ensuring` can join arms written with `have`,
-`apply`, and `close()` over the same returned resource state. Each arm proves the
+At a returned or thrown outcome, `if ... ensuring` can join arms written with
+`have`, `apply`, and `close()` over the same resource state. Each arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
 See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
-After return, arms written with `have`, `apply`, and `instantiate` can rejoin
-over the shared returned state (`mdtests/if_after_execution_rejoins.md`). Arms can
+After execution, arms written with `have`, `apply`, and `instantiate` can rejoin
+over the shared outcome state (`mdtests/if_after_execution_rejoins.md`). Arms can
 also close their claims separately
 (`mdtests/a_proof_if_after_execution_closes_its_claims_in_each_arm.md`).
+A `threw` arm can split on the payload binding or on `exception`.
+See [the checked thrown-outcome example](https://github.com/clicklang/click/blob/master/mdtests/if_and_cases_in_a_threw_arm.md).
 
 **Failure, checking, and tools:**
 
@@ -3151,12 +3153,12 @@ proof the interface can also name owned resources and views. The arms can execut
 different steps, then must reach a common program point and establish the
 interface. The continuation runs once. An empty interface `ensuring {}`
 requests a join with zero additional assertions. After function exit, a join
-can prove facts over the shared returned state, as with `if ... ensuring`.
+can prove facts over the shared returned or thrown state, as with `if ... ensuring`.
 
 In a function proof, bare `cases` also rejoins when its arms reach the same
 live program point. A returning arm can leave the join while its siblings
-establish an interface and continue. After return, proof-only arms can rejoin over the shared
-returned state (`mdtests/cases_after_execution_rejoins.md`). A finishing
+establish an interface and continue. After execution, proof-only arms can rejoin
+over the shared outcome state (`mdtests/cases_after_execution_rejoins.md`). A finishing
 arm can leave this join to prove the function's own claims. Several
 fact-producing arms can share one continuation after a sibling finishes.
 Each continuing arm proves the written interface. See
