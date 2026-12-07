@@ -610,35 +610,45 @@ test_batches! {
     ],
 }
 
-/// Substituting a literal into `x | 2684354560u32` leaves an operation on
-/// two written literals. The rewritten goal folds it with lowering's
-/// constructor, so it states `2707161783u32 == y` and lowers back to itself.
+/// Substituting a literal into `x | 2684354560u32`, or into the `int32`
+/// operation `x + 2` through `to_integer(x)`, leaves an operation on two
+/// written literals. The rewritten goal folds it with lowering's
+/// constructor, so it states the value and lowers back to itself.
 #[test]
 fn a_rewrite_that_leaves_two_literals_folds_as_lowering_does() {
-    let (source, programs) = crate::surface::tests::expansion_tests::mdtest_sources(
-        "mdtests/a_rewrite_that_leaves_two_literals_folds_as_lowering_does.md",
-    );
-    let programs = programs
-        .iter()
-        .map(|(name, text)| (name.as_str(), text.as_str()))
-        .collect::<Vec<_>>();
-    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
-        verify_c_sources(&source, &programs).unwrap();
-    });
-    // Fields: outcome, role, kind, claim, tactic, origin, raised spelling.
-    let rewritten = lines
-        .iter()
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .filter(|fields| fields.get(4) == Some(&"rewrite"))
-        .collect::<Vec<_>>();
-    assert!(
-        rewritten
+    for (mdtest, folded) in [
+        (
+            "mdtests/a_rewrite_that_leaves_two_literals_folds_as_lowering_does.md",
+            "2707161783u32 == y",
+        ),
+        (
+            "mdtests/an_integer_rewrite_that_leaves_two_literals_folds_as_lowering_does.md",
+            "2 == y",
+        ),
+    ] {
+        let (source, programs) = crate::surface::tests::expansion_tests::mdtest_sources(mdtest);
+        let programs = programs
             .iter()
-            .any(|fields| fields.get(6) == Some(&"2707161783u32 == y")),
-        "the rewritten goal states the folded value: {lines:#?}"
-    );
-    assert!(
-        rewritten.iter().all(|fields| fields[0] == "same"),
-        "the rewritten goal round-trips: {rewritten:#?}"
-    );
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            verify_c_sources(&source, &programs).unwrap();
+        });
+        // Fields: outcome, role, kind, claim, tactic, origin, raised spelling.
+        let rewritten = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields.get(4) == Some(&"rewrite"))
+            .collect::<Vec<_>>();
+        assert!(
+            rewritten
+                .iter()
+                .any(|fields| fields.get(6) == Some(&folded)),
+            "{mdtest}: the rewritten goal states `{folded}`: {lines:#?}"
+        );
+        assert!(
+            rewritten.iter().all(|fields| fields[0] == "same"),
+            "{mdtest}: the rewritten goal round-trips: {rewritten:#?}"
+        );
+    }
 }

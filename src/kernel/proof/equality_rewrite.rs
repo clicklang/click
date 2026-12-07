@@ -1463,7 +1463,7 @@ fn rewrite_term(
 
 /// Two written literals that substitution leaves under one machine operator,
 /// folded by the constructor lowering uses for the same operation.
-fn literal_binary(
+pub(super) fn literal_binary(
     format: MachineIntegerType,
     op: MachineBinaryOp,
     left: &OldMachineTerm,

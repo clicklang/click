@@ -9368,7 +9368,18 @@ impl<'a> TermRewrite<'a> {
                         op.build_raw(left, right)
                     }
                 }
-                (Some((op, left, right)), _) => op.build_raw(self.bits(left), self.bits(right)),
+                (Some((op, left, right)), _) => {
+                    let (left, right) = (self.bits(left), self.bits(right));
+                    // Lowering folds an operation on two written literals.
+                    if let crate::kernel::BitvectorBinaryOp::Machine(format, operator) = op
+                        && let Some(folded) =
+                            super::equality_rewrite::literal_binary(format, operator, &left, &right)
+                    {
+                        folded
+                    } else {
+                        op.build_raw(left, right)
+                    }
+                }
                 // A width conversion of a substituted constant is that
                 // constant in the destination type, as for the casts above.
                 (_, Some((op, value)))
