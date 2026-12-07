@@ -81,7 +81,29 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
         KernelTermExport::condition_machine_operand(&self.root).ok()
     }
 
+    pub(in crate::kernel) fn written_read(&self) -> Option<&WrittenMachineRead> {
+        match self.root.node() {
+            KernelTermNode::ImportedScalar(input) => {
+                let (format, read) = input.exact_machine_read()?;
+                (format == Self::FORMAT).then_some(read)
+            }
+            node => match node.written_word_slot()? {
+                WrittenWordSlot::Read(read, _) => Some(read),
+                _ => None,
+            },
+        }
+    }
+
+    pub(in crate::kernel) fn from_read(read: WrittenMachineRead) -> Option<Self> {
+        read.is_registered_at_format(Self::FORMAT).then(|| {
+            Self::from_admitted_root(KernelTerm::from_owned_machine_read(Self::FORMAT, read))
+        })
+    }
+
     pub(in crate::kernel) fn into_stored(self) -> StoredMachineTerm {
+        if let Some(read) = self.written_read() {
+            return StoredMachineTerm::from_written_read(Self::FORMAT, read.clone());
+        }
         StoredMachineTerm::from_root(self.root).expect("wide machine producer")
     }
 }
