@@ -4965,6 +4965,32 @@ fn a_cast_of_a_pure_value_in_a_resource_fact_is_a_type_error() {
 }
 
 #[test]
+fn a_range_over_a_function_pointer_is_a_type_error() {
+    // A function pointer points to code, which has no cells, so a range
+    // over one is refused in the clause, not reported as unclassified.
+    let c = "struct ops { void (*run)(void); };\n\
+        void call(const struct ops *o, int *p) { *p = 1; o->run(); }\n";
+    let source = r#"verifying "ops.c";
+        contract void Run() { ensures 1 == 1; }
+        void call(const struct ops* o, int32* p) {
+            views o->run;
+            owns *p;
+            requires Run(o->run);
+            requires separate(memory(o->run[0..1]), memory(*p));
+            ensures *p == 1;
+        }
+    "#;
+    let error = verify_c_sources(source, &[("ops.c", c)]).unwrap_err();
+    let report = error.report();
+    assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+    assert!(
+        report.contains("a function pointer points to code"),
+        "{report}"
+    );
+    assert!(!report.contains("did not classify"), "{report}");
+}
+
+#[test]
 fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
     // Selecting a function for verification walks the calls it requires. A
     // contract for a prototype-only function, and a call to one with no
