@@ -476,6 +476,15 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
 /// Where a `ProgramValue`'s term disagrees with its tag or with itself.
 pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch> {
     let expected = CarrierWidth::of_value(value)?;
+    // A successful retained check is sufficient for ordinary validation.
+    // The written walk still owns diagnostics and variable-width collection.
+    if !COLLECTED.with(|collected| collected.borrow().is_some())
+        && let Some((_, MachineOperandView::Shared(root))) =
+            value.numeric_value().written_integer_operand()
+        && matches!(retained_word64_width_mismatch(root), Some(None))
+    {
+        return None;
+    }
     let term = crate::kernel::spec::program_value_bitvector_term(value)?;
     expect(value_site(value), expected, &term).err()
 }
@@ -631,9 +640,9 @@ pub(crate) fn narrow_constant_out_of_range(value: &ProgramValue) -> Option<Narro
         return None;
     };
     // A `Bool` constant is the `uint8` constant 0 or 1 (rule C1).
-    let bits = term
-        .old_form()
-        .narrow_constant_bits(crate::kernel::MachineIntegerType::UInt8)?;
+    let (MachineIntegerType::UInt8, bits) = term.written_literal_bits()? else {
+        return None;
+    };
     (bits > 1).then_some(NarrowRangeViolation {
         site: "ProgramValue::Bool",
         bits: u32::try_from(bits).expect("an 8-bit constant"),
