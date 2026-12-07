@@ -465,15 +465,15 @@ fn actual_call_native_handoff_retains_nested_call_arguments() {
     let SpecValue::Shared(root) = &paths[0].value else {
         panic!()
     };
+    let root = root.clone();
     let child = root.children()[0].clone();
     let exports = KernelTermExport::machine_export_count();
     let native = paths.pop().unwrap().value.into_native();
-    let ProgramValue::Int32(word) = native else { panic!() };
-        let application = word.operand_root().captured_machine_application().expect("captured machine call");
-        let [PureFunctionArgument::SharedMachine(value)] = application.arguments() else {
-        panic!("handoff materialized the argument")
+    let ProgramValue::Int32(word) = native else {
+        panic!("retained signed call result");
     };
-    assert_eq!(value.shared_operand(), Some(&child));
+    assert_eq!(word.operand_root().id(), root.id());
+    assert_eq!(word.operand_root().children()[0].id(), child.id());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 

@@ -1108,7 +1108,8 @@ mod condition_output_tests {
                     panic!("one selected read")
                 };
                 let (_, word) = path.value.written_machine().unwrap();
-                assert_eq!(matches!(word, MachineOperandView::Shared(_)), !disabled);
+                assert!(matches!(word, MachineOperandView::Shared(_)));
+                assert_eq!(path.value.shared().is_some(), !disabled);
                 let (point, address, kind) = word.written_read_point().unwrap();
                 assert!(point.written_read_key() == selected.written_read_key());
                 assert_eq!((address, kind), (cell.clone(), LoadKind::UInt32));

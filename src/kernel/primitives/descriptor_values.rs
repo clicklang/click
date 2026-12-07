@@ -64,6 +64,15 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
                 KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
             }
+            word @ OldMachineTerm::Cast { spelling, .. }
+                if BITS == 32 && spelling != MachineCastSpelling::Generic =>
+            {
+                KernelTermImport::for_exact_field_inputs()
+                    .machine_arithmetic(Self::FORMAT, &word)
+                    .unwrap_or_else(|| {
+                        KernelTerm::owned_written_machine_operand(Self::FORMAT, word)
+                    })
+            }
             word @ OldMachineTerm::PureFunctionApplication { .. } if BITS <= 16 => {
                 KernelTermImport::default()
                     .machine_arithmetic(Self::FORMAT, &word)
@@ -183,7 +192,11 @@ impl<const SIGNED: bool, const BITS: u8> Ord for RetainedWrittenInteger<SIGNED, 
 
 impl<const SIGNED: bool, const BITS: u8> std::hash::Hash for RetainedWrittenInteger<SIGNED, BITS> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.written_key().hash_word_operand(state);
+        if BITS == 32 {
+            self.written_key().hash_word32_operand(state);
+        } else {
+            self.written_key().hash_word_operand(state);
+        }
     }
 }
 

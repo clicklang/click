@@ -13479,7 +13479,7 @@ mod local_variable_spelling_tests {
             let scanned = state
                 .locals()
                 .object_values()
-                .filter(|(_, value)| held_integer_term_of(value) == Some(term))
+                .filter(|(_, value)| held_integer_term_of(value).as_ref() == Some(term))
                 .map(|(name, _)| name)
                 .collect::<Vec<_>>();
             let indexed = state
@@ -13490,11 +13490,11 @@ mod local_variable_spelling_tests {
         }
     }
 
-    fn held_integer_term_of(value: &StoredExecutionValue) -> Option<&OldMachineTerm> {
-        match recorded_integer_operand(value.native_payload()?)? {
-            MachineOperandView::Old(term) => Some(term),
-            MachineOperandView::Shared(_) => None,
-        }
+    fn held_integer_term_of(value: &StoredExecutionValue) -> Option<OldMachineTerm> {
+        recorded_integer_operand(value.native_payload()?)?
+            .try_written_predicate_operand()
+            .ok()
+            .map(std::borrow::Cow::into_owned)
     }
 
     #[test]

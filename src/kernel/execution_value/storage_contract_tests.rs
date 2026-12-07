@@ -512,6 +512,11 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
             left,
             right,
         );
+        let mut legacy_hash = std::hash::DefaultHasher::new();
+        isize::from(storage_keys::scalar_carrier_rank(ProgramType::UInt32)).hash(&mut legacy_hash);
+        WrittenLeafBinary::from_word(&word)
+            .expect("legacy compact binary")
+            .hash_native(&mut legacy_hash);
         let original = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word));
         let stored = RetainedProgramValue::from(original.clone());
         let root = stored.root().expect("stored binary root");
@@ -524,6 +529,7 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
         assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let cell = StoredMemoryValue::from(original.clone());
+        assert_eq!(hash(&cell), legacy_hash.finish());
         assert_eq!(hash(&cell), hash(&original));
         assert!(cell.0.word_output.get().is_none());
         assert!(stored.0.word_output.get().is_none());

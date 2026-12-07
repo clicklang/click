@@ -1132,6 +1132,10 @@ impl std::hash::Hash for StoredMemoryValue {
             written: WrittenMachineProducer::Binary(operation),
             ..
         } = &self.0.value
+            && !matches!(
+                carrier,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            )
         {
             std::hash::Hash::hash(
                 &isize::from(storage_keys::scalar_carrier_rank(carrier.program_type())),

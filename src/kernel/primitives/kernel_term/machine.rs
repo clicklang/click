@@ -286,11 +286,18 @@ impl KernelTerm {
 
     /// Read only literal roots, including a selected native compatibility input.
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
-        if let Some(producer) = self.written_machine_slot()
-            && producer.program_type() == ProgramType::UInt64
-        {
-            let operand = producer.retained_uint64_operand()?;
-            return MachineOperandView::Shared(&operand).written_literal();
+        if let Some(producer) = self.written_machine_slot() {
+            if producer.program_type() == ProgramType::UInt64 {
+                let operand = producer.retained_uint64_operand()?;
+                return MachineOperandView::Shared(&operand).written_literal();
+            }
+            if matches!(
+                producer.program_type(),
+                ProgramType::Int32 | ProgramType::UInt32
+            ) {
+                return MachineOperandView::Shared(producer.written_operand_root()?)
+                    .written_literal();
+            }
         }
         match self.node() {
             KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
@@ -1000,6 +1007,14 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
         {
             // These written forms never have a literal reading. A range fold
             // may reduce explicitly, but its unreduced spelling stays symbolic.
+            None
+        }
+        node if node.written_word_slots().is_some()
+            || matches!(
+                node.written_word_slot(),
+                Some(WrittenWordSlot::MixedCall(_))
+            ) =>
+        {
             None
         }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {

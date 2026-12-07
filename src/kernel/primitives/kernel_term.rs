@@ -1568,6 +1568,9 @@ impl KernelTerm {
                         .machine_constant_reading()
                         .cloned();
                 }
+                if self.has_retained_machine_call_input() {
+                    return None;
+                }
                 let word = self
                     .retained_machine_input()
                     .or_else(|| self.written_machine_input())?;

@@ -355,6 +355,29 @@ impl ScalarStorageKey {
         }
     }
 
+    /// Preserve the historical memory hash of a compact 32-bit binary word.
+    pub(in crate::kernel) fn hash_word32_operand(&self, state: &mut impl Hasher) {
+        if let ScalarShape::WordBinary(op, format, [left, right]) = &self.0.shape
+            && let (Some(left), Some(right)) = (left.atom(), right.atom())
+            && [left, right].iter().all(|atom| {
+                matches!(
+                    atom,
+                    ScalarAtom::Constant(..)
+                        | ScalarAtom::Variable(_)
+                        | ScalarAtom::ThreadHandle(_)
+                )
+            })
+        {
+            isize::from(WORD_BINARY_RANK).hash(state);
+            op.hash(state);
+            format.hash(state);
+            left.hash(state);
+            right.hash(state);
+        } else {
+            self.hash_word_operand(state);
+        }
+    }
+
     /// A variable written inside an arithmetic operator exports its declaration,
     /// even when the source root also has a logical Boolean interpretation.
     pub(in crate::kernel) fn written_arithmetic_child(root: &KernelTerm) -> Self {
