@@ -711,12 +711,59 @@ fn memories_equal_by_derivation(
                     &right.pointer.offset,
                     assumptions,
                 )))
-                && program_values_proven_equal_for_memory_resolution(
-                    &left.value,
-                    &right.value,
-                    assumptions,
-                )
+                && store_values_proven_equal(&left.value, &right.value, assumptions)
         })
+}
+
+fn store_values_proven_equal(
+    left: &CertifiedStoreValue,
+    right: &CertifiedStoreValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    left == right
+        || left
+            .held_read_identity()
+            .zip(right.held_read_identity())
+            .is_some_and(|(left, right)| left == right)
+        || program_values_proven_equal_for_memory_resolution(
+            left.native_for_equivalence(),
+            right.native_for_equivalence(),
+            assumptions,
+        )
+}
+
+#[test]
+fn matching_signed_store_values_borrow_the_read_across_carriers() {
+    use crate::kernel::primitives::WrittenWordSlot;
+    use crate::kernel::{ExecutionValue, KernelMemoryRead, KernelTerm, StoredMemoryValue};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let kind = LoadKind::of_type(format.program_type()).unwrap();
+    let address = Address::symbolic(Variable(1_098_025));
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let exact = KernelMemoryRead::at(point.clone().for_exact_read(), &address).written_read(kind);
+    let indexed = KernelMemoryRead::at(point.for_indexed_cell_read(), &address).written_read(kind);
+    let root = KernelTerm::from_owned_machine_read(format, exact);
+    let selected =
+        StoredMemoryValue::from_registered_signed_read(&ExecutionValue::from(root.clone()))
+            .expect("retained signed read");
+    let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
+    let native = CertifiedStoreValue::Native(ProgramValue::Int64(indexed.clone().into_word()));
+    let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
+        crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),
+    ));
+
+    assert_ne!(retained, native);
+    assert_ne!(retained.held_read_identity(), unsigned.held_read_identity());
+    let assumptions = PureFactContext::new();
+    assert!(store_values_proven_equal(&retained, &native, &assumptions));
+    assert!(store_values_proven_equal(&native, &retained, &assumptions));
+
+    let Some(WrittenWordSlot::Read(_, output)) = root.node().written_word_slot() else {
+        panic!("retained read");
+    };
+    assert!(output.get().is_none());
 }
 
 /// Two memories are equal when their derivation chains match edge by

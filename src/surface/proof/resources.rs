@@ -2768,9 +2768,9 @@ fn materialize_composite_resource_memory(
             &naming_point,
             &contained,
             &lowered,
-            parameter_binding.parameters,
             composite_body.names_plain_scalar_body_at_entry(),
-        );
+        )
+        .map_err(|error| error.message)?;
         state = state.with_materialized_memory_at_current_point(memory);
     }
     Ok(state)
@@ -2829,9 +2829,9 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             &naming_point,
             &contained,
             &lowered,
-            parameter_binding.parameters,
             composite_body.names_plain_scalar_body_at_entry(),
-        );
+        )
+        .map_err(|error| error.message)?;
         // This composite-body instantiation path has no fact assumptions yet.
         // Projection/packing paths check composition once assumptions are
         // available.
@@ -3531,9 +3531,8 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 &naming_point,
                 &contained,
                 &lowered,
-                parameter_binding.parameters,
                 composite_body.names_plain_scalar_body_at_entry(),
-            );
+            )?;
             // Keep the program point and unrelated memory-backed views when
             // the proof rewrite gives cells names.
             state = state.with_materialized_memory_at_current_point(memory);
@@ -5453,9 +5452,8 @@ fn materialize_composite_resource_cells_from_state(
     naming_point: &crate::kernel::ProgramPoint,
     resource_clause: &ResourceClause,
     lowered: &ResourceFact,
-    parameters: &[crate::languages::interface::ImportedParameter],
     name_at_entry: bool,
-) -> SymbolicMemory {
+) -> Result<SymbolicMemory, ClickError> {
     let Some((segment, range)) = (match resource_clause {
         ResourceClause::Conditional { .. } => None,
         ResourceClause::Named { .. } => None,
@@ -5470,10 +5468,10 @@ fn materialize_composite_resource_cells_from_state(
         | ResourceClause::Iterated(_) => None,
         ResourceClause::MemoryAggregate { .. } => None,
     }) else {
-        return memory;
+        return Ok(memory);
     };
-    let layout = crate::surface::lowering::resource_cell_layout(parameters, segment, name_at_entry);
-    layout.name_range(memory, naming_point, range)
+    let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
+    Ok(layout.name_range(memory, naming_point, range))
 }
 
 #[cfg(test)]
@@ -6043,7 +6041,7 @@ mod wide_range_reader_tests {
         );
         let literal = || SyntaxTerm::IntegerLiteral("0".into());
         let segment = ContractSegment {
-            element_type: None,
+            element_type: Some(ProgramType::Int32),
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::value(ProgramValue::pointer(base.clone())),
@@ -6061,15 +6059,15 @@ mod wide_range_reader_tests {
             &crate::kernel::ProgramPoint::of_memory(&memory),
             &ResourceClause::OwnMemory(segment),
             &ResourceFact::own_memory(wide),
-            &[],
             false,
-        );
+        )
+        .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
         // The range kind also matters when the shared term representation has
         // legacy constant nodes: they must not trigger signed enumeration.
         let tagged = MemoryRange::new_wide(base, 0u32.into(), 8u32.into(), 4);
         let clause = ResourceClause::OwnMemory(ContractSegment {
-            element_type: None,
+            element_type: Some(ProgramType::Int32),
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: crate::kernel::program_expression::int32_literal(0),
@@ -6086,9 +6084,9 @@ mod wide_range_reader_tests {
             &crate::kernel::ProgramPoint::of_memory(&memory),
             &clause,
             &ResourceFact::own_memory(tagged),
-            &[],
             false,
-        );
+        )
+        .expect("cells are named");
         assert_eq!(result.diagnostic_identity(), memory.diagnostic_identity());
     }
 }
@@ -6164,10 +6162,11 @@ mod guarded_unmatched_materialization_tests {
         state: ExecutionState,
         names_entry_version: bool,
     ) {
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             "resource initialized_cell(p: int32*) { owns *p; }",
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
         let predicates = PredicateEnvironment::new(&[]);
@@ -6223,10 +6222,11 @@ mod guarded_unmatched_materialization_tests {
     #[test]
     fn composite_cell_naming_reads_an_earlier_clause_at_the_caller_point() {
         let _session = crate::kernel::VerificationSession::enter();
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             "resource link(p: int32**) { owns p[0..1]; owns (*p)[0..1]; }",
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
         let predicates = PredicateEnvironment::new(&[]);
@@ -6364,10 +6364,11 @@ mod guarded_unmatched_materialization_tests {
 
     fn check_implicit_projection_point(already_named: bool) {
         let _session = crate::kernel::VerificationSession::enter();
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             "resource initialized_cell(p: int32*) { owns *p; fact defined(*p); }",
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
         let predicates = PredicateEnvironment::new(&[]);
@@ -6439,6 +6440,7 @@ mod guarded_unmatched_materialization_tests {
             "#,
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         crate::surface::lowering::check_resource_field_schemas(&mut file).unwrap();
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -6523,10 +6525,11 @@ mod guarded_unmatched_materialization_tests {
         };
 
         let _session = crate::kernel::VerificationSession::enter();
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             "resource captured(x: double) { fact x == x; }",
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let definition = &file.resource_definitions[0];
         assert!(definition.composite_body().unwrap().witnesses().is_empty());
         let resources = ResourceEnvironment::new(&file.resource_definitions);
@@ -6587,10 +6590,11 @@ mod guarded_unmatched_materialization_tests {
     #[test]
     fn body_instantiation_keeps_a_store_in_the_observation_log() {
         let _session = crate::kernel::VerificationSession::enter();
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             "resource initialized_cell(p: int32*) { owns *p; }",
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         let definition = &file.resource_definitions[0];
         let pointer = Address::symbolic(crate::kernel::Variable(88_028));
         let substitutions = resource_value_substitutions(
@@ -6647,6 +6651,7 @@ resource cell(p: int32*) {
 }"#,
         )
         .unwrap();
+        crate::surface::lowering::elaborate_definition_range_types(&mut file);
         crate::surface::lowering::check_resource_field_schemas(&mut file).unwrap();
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
@@ -6832,9 +6837,9 @@ mod declared_scalar_field_observation_tests {
                         &crate::kernel::ProgramPoint::of_memory(&memory),
                         &clause,
                         &fact,
-                        &[],
                         false,
                     )
+                    .expect("cells are named")
                 });
                 assert!(matches!(
                     named.load(&base),
@@ -6870,9 +6875,9 @@ mod declared_scalar_field_observation_tests {
             &crate::kernel::ProgramPoint::of_memory(&memory),
             &ResourceClause::OwnMemory(segment),
             &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
-            &[],
             false,
-        );
+        )
+        .expect("cells are named");
         let ExpressionOutcome::Value(value) = named.load(&base) else {
             panic!("observed field")
         };
@@ -6916,9 +6921,9 @@ mod declared_scalar_field_observation_tests {
             &source,
             &ResourceClause::OwnMemory(segment),
             &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
-            &[],
             false,
-        );
+        )
+        .expect("cells are named");
         let ExpressionOutcome::Value(ProgramValue::Pointer(named)) = named.load(&base) else {
             panic!("expected a complete pointer observation");
         };
@@ -6949,9 +6954,9 @@ mod declared_scalar_field_observation_tests {
                 &source,
                 &ResourceClause::OwnMemory(segment),
                 &ResourceFact::own_memory(MemoryRange::new(base.clone(), 0.into(), 2.into())),
-                &[],
                 false,
-            );
+            )
+            .expect("cells are named");
             let ExpressionOutcome::Value(value) = named.load(&base) else {
                 panic!("expected an observed float field");
             };
@@ -6986,9 +6991,9 @@ mod declared_scalar_field_observation_tests {
                 &crate::kernel::ProgramPoint::of_memory(&memory),
                 &ResourceClause::OwnMemory(segment),
                 &ResourceFact::own_memory(range),
-                &[],
                 false,
-            );
+            )
+            .expect("cells are named");
             if count > 0 {
                 assert!(matches!(
                     named.load(&base.offset_by_bytes((count - 1) * 4)),

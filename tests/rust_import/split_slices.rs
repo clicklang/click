@@ -283,3 +283,31 @@ fn a_theorem_parameter_is_not_captured_by_a_program_local_of_its_spelling() {
             .unwrap_or_else(|error| panic!("parameter `{parameter}`: {error:?}"));
     }
 }
+
+/// Where `let (bytes, _rest) = bytes.split_at(2)` is live, `bytes` reads the
+/// local, so a report names the parameter's length `old(bytes.len())`, the
+/// spelling that lowers back to it there: the goal of a false `have` and
+/// the premises about the parameter do not mix the two under one name.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn a_report_names_a_shadowed_slice_parameter_by_its_entry_value() {
+    let p = gate_fixtures::project(
+        "shadowed-split",
+        "pub fn head(bytes: &[u8]) -> usize {\n    let (bytes, _rest) = bytes.split_at(2);\n    bytes.len()\n}\n",
+    );
+    let claim = "verifying \"borrow.rs\";\n\
+         fn head(bytes: &[u8]) -> usize {\n    requires 2u64 <= bytes.len();\n    requires bytes.len() <= 9u64;\n    ensures true;\n} by {\n    \
+         step_until(statement(1).entry);\n    have bytes.len() == old(program::bytes.len()) by close();\n    step_until(function.exit);\n}\n";
+    let prepared = p.prepared().unwrap();
+    let error = ProgramVerificationSession::new_program_prepared(claim, &prepared)
+        .err()
+        .expect("the local's length is 2; the parameter's is at least 2 but not fixed");
+    let rendered = format!("{error}");
+    assert!(
+        rendered.contains("goal: 2u64 == old(bytes.len())")
+            && rendered.contains("old(bytes.len()) <= 9u64")
+            && !rendered.contains("\n  bytes.len() <= 9u64"),
+        "{rendered}"
+    );
+}

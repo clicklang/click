@@ -553,12 +553,15 @@ requires viewable(p[0..n]);
 requires viewable((p + 1)[0..n - 1]);
 ```
 
-Segment forms are half-open `int32` element ranges. For `int32 p[]`,
-`viewable(p[0..n])` means cells `p[0]` through `p[n - 1]` are available for
-four-byte `int32` access. For `uint8 p[]`, the same form covers `n`
-one-byte elements. In a function contract, the element is the pointee of
-the base's type as the contract's clauses elaborate it, whatever form the
-base takes: `owns o[0][0..3]` for `uint8 **o` covers three bytes of `*o`
+Segment forms are half-open element ranges whose cells have the type the
+range's base points to. For `int32 p[]`, `viewable(p[0..n])` means cells
+`p[0]` through `p[n - 1]` are available for four-byte `int32` access. For
+`uint8 p[]`, the same form covers `n` one-byte elements. The element is the
+pointee of the base's type as the elaborator types the base where the range
+is written, whatever form the base takes, and lowering reads only that
+stored type: there is no shape-based or `int32` fallback. A range whose base
+points to no integer, float or pointer is refused. `owns o[0][0..3]` for
+`uint8 **o` covers three bytes of `*o`
 (see
 [`a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_through_a_pointer_to_pointer_ends_at_its_last_byte.md)).
 A loop clause's range, written in the contract or in a proof's `loop { ... }`,
@@ -568,6 +571,16 @@ A range in a proof script (`observe`, `release_view`, `unfold`, a branch's
 `ensuring` interface) elaborates where the proof states it, as a `have` goal
 there does (see
 [`a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_observed_through_a_pointer_to_pointer_is_its_held_bytes.md)).
+Function contracts, extern and library contracts, theorems and resource
+bodies elaborate their ranges from their declarations: a qualified static
+(`owns data::bytes[0..3]` for `static unsigned char bytes[3]` steps by one
+byte, see
+[`a_byte_range_over_a_qualified_static_array_steps_by_one_byte.md`](https://github.com/clicklang/click/blob/master/mdtests/a_byte_range_over_a_qualified_static_array_steps_by_one_byte.md)),
+a row of a multidimensional array, a global an extern contract names, and a
+resource body's fields and witnesses. A field segment takes its field's
+declared type. A whole object (`owns *obj`) and a struct range are carried
+as `int32` words that the record layout splits into fields, and a whole
+object of a symbolic layout (`p[0..sizeof<T>]`) is its bytes.
 
 Native `uint64` element ranges preserve their full counts.
 A prefix of the suffix at `p + (whole - remaining)` retains read authority

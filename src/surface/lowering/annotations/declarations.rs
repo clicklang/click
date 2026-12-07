@@ -227,6 +227,13 @@ impl Declarations<'_> {
                     .and_then(ClickType::interface_type)
                     .and_then(|ty| ty.to_kernel_type().pointee_type())
             })
+            // A local the front end declared with one pointer type, such
+            // as a Rust reference `byte: &u8`, steps by its pointee where
+            // no state at hand holds it.
+            .or_else(|| {
+                name.metadata_in(self.spelled_local_types.as_ref())
+                    .and_then(|ty| ty.pointee_type())
+            })
     }
 
     /// The declared C type of a parameter or local named in a clause, from
@@ -578,6 +585,15 @@ impl Declarations<'_> {
                 .global_declarations
                 .as_ref()
                 .is_some_and(|globals| globals.declares(&name))
+    }
+
+    /// Whether `name` is a global or static aggregate, which a C name reads
+    /// as a `uint8` pointer to its storage, as evaluation reads any
+    /// aggregate object.
+    pub(super) fn is_global_aggregate(&self, name: &str) -> bool {
+        self.global_declarations
+            .as_ref()
+            .is_some_and(|globals| globals.is_aggregate(&name.into()))
     }
 
     pub(super) fn global_object_type(

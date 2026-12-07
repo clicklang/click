@@ -52,7 +52,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
     match expression {
         SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(name))
         | SyntaxTerm::CUnary {
-            op: CUnaryOp::FunctionAddress(name),
+            op: CUnaryOp::FunctionAddress { key: name, .. },
             ..
         } => Some(name),
         SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(expression)) => {
@@ -4348,6 +4348,66 @@ fn recorded_state_node_allocations() -> usize {
     RECORDED_STATE_NODE_ALLOCATIONS.with(std::cell::Cell::get)
 }
 
+/// Why `at(P, X)` reads no instance `X` at `P`'s recorded state.
+pub(in crate::surface) enum PointInstanceGap<'s> {
+    /// No state the term can read holds or retired `X`.
+    NotOwned,
+    /// `X` is the current state's instance, introduced after `P`.
+    NotYet(&'s crate::kernel::ResourceInstance),
+}
+
+/// The instance `identity` that `at(P, X)` reads in `P`'s recorded state
+/// `at_point`, with `current` the state the term is read in: the instance
+/// `at_point` holds, else [`unheld_point_instance`]. Lowering and raising
+/// both read a point-scoped instance here, so a raised `at(P, X)` names the
+/// instance lowering reads. Each case is one lookup.
+pub(in crate::surface) fn point_instance<'s>(
+    at_point: &'s ExecutionState,
+    current: Option<&'s ExecutionState>,
+    identity: crate::kernel::InstanceRef,
+) -> Result<&'s crate::kernel::ResourceInstance, PointInstanceGap<'s>> {
+    match at_point.resource_instance_at_path(identity, &[]) {
+        Some(instance) => Ok(instance),
+        None => unheld_point_instance(at_point, current, identity),
+    }
+}
+
+/// The instance `identity` a term reads at a point whose recorded state
+/// `at_point` does not hold it: where it was retired at or before the point,
+/// the value it last held; else, where it was introduced at the point's
+/// program point after the state was recorded (by a loop head, a join,
+/// refinement or a contract entry; a call's instance exists only after the
+/// call), its current value in `current`. Each case is one lookup.
+pub(in crate::surface) fn unheld_point_instance<'s>(
+    at_point: &'s ExecutionState,
+    current: Option<&'s ExecutionState>,
+    identity: crate::kernel::InstanceRef,
+) -> Result<&'s crate::kernel::ResourceInstance, PointInstanceGap<'s>> {
+    if let Some(instance) = at_point.retired_resource_instance(identity) {
+        return Ok(instance);
+    }
+    let Some(instance) = current.and_then(|current| {
+        current
+            .resource_instance_fields(identity)
+            .or_else(|| current.retired_resource_instance(identity))
+    }) else {
+        return Err(PointInstanceGap::NotOwned);
+    };
+    // A call's mint records the call's entry, but the instance exists only
+    // after the call; every other mint's point is where the instance exists.
+    if instance.introduction().is_some_and(|introduced| {
+        Some(introduced.point) == at_point.program_point_id()
+            && !matches!(
+                introduced.minted_by,
+                crate::kernel::model_fields::ModelMint::CallReturn { .. }
+                    | crate::kernel::model_fields::ModelMint::Produced { .. }
+            )
+    }) {
+        return Ok(instance);
+    }
+    Err(PointInstanceGap::NotYet(instance))
+}
+
 impl RecordedStates {
     /// Puts `name` in the path's current proof scope, naming `identity` of
     /// `resource`, where a binding takes effect.
@@ -5631,19 +5691,50 @@ impl RecordedStates {
     }
 
     /// Where a resource instance is spelled by the mint that introduced it,
-    /// `at(P, b)`, at the point `minted_point` names for its mint. `None` when
-    /// the instance records no point, the mint's point has no recorded name, or
-    /// the named state does not hold this very instance under its identity.
+    /// `at(P, b)`: the point [`Self::mint_point`] names for its mint, when
+    /// `at(P, b)` reads this very instance there ([`point_instance`], with
+    /// `current` the state the term is read in).
     pub(in crate::surface) fn introduced_instance_point(
         &self,
         instance: &crate::kernel::ResourceInstance,
+        current: Option<&ExecutionState>,
     ) -> Option<ProgramPointSelector> {
-        let introduced = instance.introduction()?;
-        let (selector, state) = self.minted_point(introduced.mint_id?)?;
-        state
-            .resource_instance_at_path(instance.identity(), &[])
-            .is_some_and(|held| held.is_same_value(instance))
+        let (selector, state) = self.mint_point(instance.identity(), instance.introduction()?)?;
+        point_instance(state, current, instance.identity().into())
+            .is_ok_and(|held| held.is_same_value(instance))
             .then_some(selector)
+    }
+
+    /// The recorded point where the mint that introduced instance `identity`
+    /// is named, with its state: one lookup each way.
+    ///
+    /// A mint a proof step made at a recorded point (a tactic or lemma call,
+    /// an interface join) is named by that point: the state recorded at the
+    /// point it was introduced at holds the instance of this very mint. A
+    /// mint a program transition made is named by that transition
+    /// ([`Self::minted_point`]): a call's mint is introduced at the call's
+    /// entry, whose recorded state precedes the call and holds no instance of
+    /// it.
+    pub(in crate::surface) fn mint_point(
+        &self,
+        identity: crate::kernel::InstanceId,
+        introduced: &crate::kernel::IntroducedAt,
+    ) -> Option<(ProgramPointSelector, &ExecutionState)> {
+        // A proof step's mint is named by no program point.
+        if introduced.minted_by.proof_step_callee().is_some() {
+            return None;
+        }
+        let mint = introduced.mint_id?;
+        if let Some(selector) = self.point_name(introduced.point)
+            && let Some(state) = self.get(selector)
+            && state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .is_some_and(|held| held.mint_id == Some(mint))
+        {
+            return Some((selector.clone(), state));
+        }
+        self.minted_point(mint)
     }
 
     /// The recorded transition that made `mint`, with its state at the
@@ -7044,6 +7135,37 @@ impl ContractSegment {
     /// This range with the cell type elaboration gave its base.
     pub(in crate::surface) fn set_elaborated_element_type(&mut self, element_type: ProgramType) {
         self.element_type = Some(element_type);
+    }
+
+    /// The type of the cells this segment covers: a field's declared type,
+    /// or the type a plain range's elaborated base points to. A whole object
+    /// or struct range is carried as `int32` words, its record layout
+    /// placing its fields. A whole object of a symbolic layout is its bytes.
+    /// `None` for a range elaboration did not type.
+    pub(crate) fn cell_type(&self) -> Option<ProgramType> {
+        if self.spans_symbolic_object() {
+            return Some(ProgramType::UInt8);
+        }
+        match &self.surface {
+            ContractSegmentSurface::Field { element_type, .. } => *element_type,
+            ContractSegmentSurface::Range { .. } => self.element_type,
+            ContractSegmentSurface::StructRange { .. }
+            | ContractSegmentSurface::Object(_)
+            | ContractSegmentSurface::ObjectPlace { .. } => Some(ProgramType::Int32),
+        }
+    }
+
+    /// The width of the cells this segment steps by
+    /// ([`Self::stored_element_width`]); a whole object's `int32` words.
+    pub(crate) fn cell_width(&self) -> Option<u32> {
+        self.stored_element_width().or(match &self.surface {
+            ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => {
+                Some(ProgramType::Int32.byte_width())
+            }
+            ContractSegmentSurface::Field { .. }
+            | ContractSegmentSurface::Range { .. }
+            | ContractSegmentSurface::StructRange { .. } => None,
+        })
     }
 
     pub(crate) fn field_element_type(&self) -> Option<ProgramType> {

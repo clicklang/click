@@ -422,3 +422,43 @@ fn uint32_and_int32_chains_cost_alike() {
     }
     assert_linear("uint32 chain", &work, 60);
 }
+
+/// Folding a widening of a constant class costs constant work per firing:
+/// the query's work grows with the equality chain that carries the
+/// constant to the widened class, linearly, and not with unrelated classes.
+#[test]
+fn a_widening_of_a_constant_class_folds_with_constant_work() {
+    let mut first_size = Vec::new();
+    for unrelated in [0, 128, 512] {
+        let mut work = Vec::new();
+        for size in SIZES {
+            let _session = VerificationSession::enter();
+            let mut graph = EqualityGraph::default();
+            for i in 0..unrelated {
+                graph.add_int32_equality(&var(198_000 + 2 * i), &var(198_001 + 2 * i));
+            }
+            let first = var(199_000);
+            let widened = cast(Ty::Int32, Ty::UInt64, first.clone());
+            assert!(!graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(u64::MAX)));
+            let (equal, units) = crate::instrumentation::measure_deterministic_work(|| {
+                let mut previous = first.clone();
+                for index in 1..=size {
+                    let next = var(199_000 + index);
+                    graph.add_int32_equality(&previous, &next);
+                    previous = next;
+                }
+                graph.add_int32_equality(&previous, &OldMachineTerm::constant(u32::MAX));
+                graph.are_uint64_equal(&widened, &OldMachineTerm::uint64_constant(u64::MAX))
+            });
+            assert!(equal, "size {size}, unrelated {unrelated}");
+            work.push(units);
+        }
+        assert_linear(&format!("widening fold, {unrelated} unrelated"), &work, 200);
+        first_size.push(work[0]);
+    }
+    // Unrelated classes add no work to the fold.
+    assert!(
+        first_size.iter().all(|units| *units <= first_size[0] + 64),
+        "unrelated classes changed the fold's work: {first_size:?}"
+    );
+}

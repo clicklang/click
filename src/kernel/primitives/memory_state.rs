@@ -7419,19 +7419,12 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn store_retained_classed_with_context(
         self,
         pointer: Address,
-        value: ExecutionValue,
+        value: StoredMemoryValue,
         context: &PureFactContext,
         class: Option<crate::kernel::effective_type::CAccessClass>,
         authorized_range: Option<&MemoryRange>,
     ) -> Self {
-        self.store_with_effective_type(
-            pointer,
-            value.into(),
-            context,
-            Some(class),
-            true,
-            authorized_range,
-        )
+        self.store_with_effective_type(pointer, value, context, Some(class), true, authorized_range)
     }
 
     fn store_with_effective_type(
@@ -9115,13 +9108,16 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn can_store_concretely(
         &self,
         pointer: &Address,
-        value: &ProgramValue,
+        value: &CertifiedStoreValue,
     ) -> bool {
         !self.is_read_only_block(&pointer.base)
             && (self.cells.contains_key(pointer)
                 || self.access_extent_in_bounds(
                     pointer,
-                    crate::kernel::assumptions::access_extent_of_value(value),
+                    crate::kernel::assumptions::access_extent_of_type(
+                        value.program_type(),
+                        value.byte_width(),
+                    ),
                 ))
     }
 

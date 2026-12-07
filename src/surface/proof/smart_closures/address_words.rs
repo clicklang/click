@@ -1161,6 +1161,8 @@ mod tests {
                 E::BitwiseAnd(a, b) => value(a, values) & value(b, values),
                 E::BitwiseOr(a, b) => value(a, values) | value(b, values),
                 E::BitwiseNot(a) => !value(a, values),
+                E::Divide(a, b) => value(a, values) / value(b, values),
+                E::Remainder(a, b) => value(a, values) % value(b, values),
                 _ => panic!("unexpected word-law expression: {e:?}"),
             }
         }
@@ -1224,6 +1226,7 @@ mod tests {
             "uint64_add_subtract_cancel",
             "uint64_mask_subset",
             "uint64_or_masked",
+            "uint64_and_bits",
         ] {
             let law = library
                 .iter()

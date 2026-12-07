@@ -1162,8 +1162,24 @@ impl<'a> MachineOperandView<'a> {
         ))
     }
 
+    /// The written identity of a read whose producer already owns its load.
+    /// A cold address descriptor alone supplies no registered identity.
+    pub(in crate::kernel) fn held_read_identity(self) -> Option<(&'a Load, LoadKind)> {
+        match self {
+            Self::Old(OldMachineTerm::MemoryLoad(_, cell, kind)) => Some((cell.load(), *kind)),
+            Self::Shared(root) => match root.node().written_word_slot()? {
+                WrittenWordSlot::Read(read, _) => Some(read.borrowed_identity()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Read kind alone does not require a native address compatibility view.
     pub(crate) fn read_kind(self) -> Option<LoadKind> {
+        if let Some((_, kind)) = self.held_read_identity() {
+            return Some(kind);
+        }
         match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MemoryLoad { kind, .. } => Some(*kind),

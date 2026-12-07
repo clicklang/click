@@ -669,6 +669,7 @@ pub(super) fn mint_protected_instance(
         identity,
         minted_by: &ModelMint::Produced {
             callee: Arc::from("pthread_mutex_lock"),
+            by_proof_step: false,
         },
         minted_at: acquired_from,
         mint_id: crate::kernel::model_fields::MintId::next(),
@@ -793,6 +794,7 @@ pub(super) fn fresh_protected_payload(
             identity: other_identity,
             minted_by: &ModelMint::Produced {
                 callee: Arc::from("pthread_mutex_lock"),
+                by_proof_step: false,
             },
             minted_at: None,
             mint_id: crate::kernel::model_fields::MintId::next(),

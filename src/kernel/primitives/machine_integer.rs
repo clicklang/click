@@ -79,7 +79,12 @@ impl WrittenMachineRead {
     }
 
     pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
-        (self.cell.load().clone(), self.kind)
+        let (load, kind) = self.borrowed_identity();
+        (load.clone(), kind)
+    }
+
+    pub(in crate::kernel) fn borrowed_identity(&self) -> (&super::Load, super::LoadKind) {
+        (self.cell.load(), self.kind)
     }
 
     pub(in crate::kernel) fn producer(

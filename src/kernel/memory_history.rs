@@ -5242,6 +5242,24 @@ pub(super) fn store_value_equation_at(
     // What the store wrote is the read of its own kind there,
     // equated at the stored value's format. Bool uses its byte carrier.
     let kind = LoadKind::of_value(value)?;
+    Some(store_machine_equation_at(
+        after,
+        pointer,
+        format,
+        kind,
+        value.byte_width(),
+        stored_bits,
+    ))
+}
+
+pub(super) fn store_machine_equation_at(
+    after: &ProgramPoint,
+    pointer: &Address,
+    format: MachineIntegerType,
+    kind: LoadKind,
+    byte_width: u32,
+    stored_bits: MachineOperandView<'_>,
+) -> Proposition {
     // The store wrote a cell of the value's width; the read naming it
     // records that width as it is built.
     // For an indexed store, publish the same typed read that ordinary
@@ -5249,23 +5267,34 @@ pub(super) fn store_value_equation_at(
     let read = if let Some(version) = after.indexed_integer_version(pointer, kind)
         && version.read_version_id() == after.id()
     {
-        crate::kernel::eval::scalar_read_for_exact_cell_at(
-            &version,
-            pointer,
-            kind,
-            value.byte_width(),
-        )
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&version, pointer, kind, byte_width)
     } else {
         crate::kernel::eval::canonical_form_of_load_at(after, pointer.clone(), kind)
     };
     // Use the language comparison constructor as well as its width:
     // 64/128-bit equality has one sign-free, signed-format spelling.
-    let condition = StoredConditionTerm::machine_compare_views(
-        format,
-        CompareRelation::Equal,
-        [MachineOperandView::Old(&read), stored_bits],
-    );
-    Some(Proposition::condition_is(condition, true))
+    let operands = [MachineOperandView::Old(&read), stored_bits];
+    let condition = if format == MachineIntegerType::Int64
+        && let MachineOperandView::Shared(root) = stored_bits
+        && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
+        && let OldMachineTerm::MemoryLoad(_, cell, written_kind) = &read
+    {
+        // For two registered reads the load and kind decide reflexivity.
+        // The general comparison's shape queries ask for the signed word.
+        let (load, held_kind) = held.identity();
+        if cell.load() == &load && *written_kind == held_kind {
+            StoredConditionTerm::constant(true)
+        } else {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                operands,
+            )
+        }
+    } else {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, operands)
+    };
+    Proposition::condition_is(condition, true)
 }
 
 pub(crate) fn certified_store_loadability_facts(
@@ -5277,10 +5306,10 @@ pub(crate) fn certified_store_loadability_facts(
             let store = fact.certified_store_data()?;
             // The store materializes one cell of the value's own width; a
             // pointer is `C_POINTER_BYTE_WIDTH` bytes, not four.
-            let byte_width = match &store.value {
-                ProgramValue::Void => return None,
-                value => value.byte_width(),
-            };
+            if store.value.program_type() == ProgramType::Void {
+                return None;
+            }
+            let byte_width = store.value.byte_width();
             Some(Proposition::memory_loadable(
                 &store.after,
                 store.after_point.path_link().clone(),

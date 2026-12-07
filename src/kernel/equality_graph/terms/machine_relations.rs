@@ -233,6 +233,18 @@ enum Decoded {
     },
 }
 
+/// The 64-bit word a widening of the 32-bit constant `value` is: a
+/// conversion from a signed 32-bit format sign-extends, one from an
+/// unsigned 32-bit format zero-extends, whichever 64-bit format it names.
+/// `None` for any other conversion or operator.
+pub(super) fn widened_word32_constant(op: U, value: i32) -> Option<u64> {
+    match op {
+        cast_op!(Int64From32) | cast_op!(UInt64FromInt32) => Some(i64::from(value) as u64),
+        cast_op!(UInt64From32) | cast_op!(Int64FromUInt32) => Some(u64::from(value as u32)),
+        _ => None,
+    }
+}
+
 fn cast_key_of_unary(op: U) -> Option<CastKey> {
     use MachineIntegerType as Ty;
     let (source, destination) = match op {

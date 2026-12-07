@@ -17692,6 +17692,58 @@ pub struct CertifiedExecutionFactTransport {
     pub(super) theorem: Theorem,
 }
 
+/// The exact value carried by a checked store event.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum CertifiedStoreValue {
+    Native(ProgramValue),
+    RegisteredInt64Read(StoredMemoryValue),
+}
+
+impl CertifiedStoreValue {
+    /// Match the exact stored carrier and read without flattening its producer.
+    pub(in crate::kernel) fn held_read_identity(
+        &self,
+    ) -> Option<(MachineIntegerType, &Load, LoadKind)> {
+        let (format, operand) = match self {
+            Self::Native(value) => value.written_integer_operand()?,
+            Self::RegisteredInt64Read(value) => (
+                MachineIntegerType::Int64,
+                MachineOperandView::Shared(value.registered_signed_read_root()?),
+            ),
+        };
+        let (load, kind) = operand.held_read_identity()?;
+        Some((format, load, kind))
+    }
+
+    /// The legacy equivalence graph still consumes native values.
+    pub(in crate::kernel) fn native_for_equivalence(&self) -> &ProgramValue {
+        match self {
+            Self::Native(value) => value,
+            Self::RegisteredInt64Read(value) => value.native(),
+        }
+    }
+
+    pub(in crate::kernel) fn program_type(&self) -> ProgramType {
+        match self {
+            Self::Native(value) => value.program_type(),
+            Self::RegisteredInt64Read(_) => ProgramType::Int64,
+        }
+    }
+
+    pub(in crate::kernel) fn byte_width(&self) -> u32 {
+        match self {
+            Self::Native(value) => value.byte_width(),
+            Self::RegisteredInt64Read(read) => read.byte_width(),
+        }
+    }
+}
+
+impl From<ProgramValue> for CertifiedStoreValue {
+    fn from(value: ProgramValue) -> Self {
+        Self::Native(value)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct CertifiedMemoryStore {
     pub(super) before: SymbolicMemory,
@@ -17699,7 +17751,7 @@ pub(super) struct CertifiedMemoryStore {
     /// The point the store's own state stands at.
     pub(super) after_point: ProgramPoint,
     pub(super) pointer: Address,
-    pub(super) value: ProgramValue,
+    pub(super) value: CertifiedStoreValue,
     pub(super) authorized_range: Option<MemoryRange>,
     pub(super) source: super::StatementStoreSource,
     pub(super) value_equation: Option<Arc<Proposition>>,

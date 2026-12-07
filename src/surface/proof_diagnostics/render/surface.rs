@@ -3326,11 +3326,8 @@ impl Printer<'_> {
         if let Some(naming) = &self.labels.naming
             && let Some((name, element)) = counted_slice_name(count, naming)
         {
-            return Some(atom(slice_component(
-                "len",
-                &name,
-                element == crate::kernel::SliceElement::Str,
-            )));
+            let length = slice_component("len", &name, element == crate::kernel::SliceElement::Str);
+            return Some(atom(self.labels.spelled_in_scope(&name, length)));
         }
         if let Some((point, name, string)) = self.labels.recorded_slice(&count) {
             let value = slice_component("len", name, string);
@@ -4300,6 +4297,7 @@ mod tests {
                 901_002,
                 ModelMint::CallReturn {
                     callee: "refill".into(),
+                    by_proof_step: false,
                 },
             ),
         ]);
