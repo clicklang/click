@@ -1208,11 +1208,11 @@ pub(in crate::kernel) fn apply_program_multiply(
 fn apply_program_int128_multiply(
     left: ProgramValue,
     right: ProgramValue,
-    mut facts: ExecutionFacts,
+    facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    fn observe(value: ProgramValue, assumptions: &PureFactContext) -> Option<IntegerTerm> {
+    fn observe(value: ProgramValue) -> Option<IntegerTerm> {
         let ty = match value.program_type() {
             // Boolean operands are normalized 0/1. The other narrow types
             // retain their actual numeric interpretation before promotion.
@@ -1226,33 +1226,95 @@ fn apply_program_int128_multiply(
                 IntegerTerm::Machine(SharedMachineIntegerTerm::observe_shared(ty, root.clone())?)
             }
         };
-        // A widening's value is its operand's (rule W): resolve only the
-        // operand's indexed equality component, keeping its signedness;
-        // unknown values retain both product-bound obligations.
-        let reading = observed.value_read();
-        if matches!(reading, IntegerTerm::Constant(_)) {
-            return Some(reading.clone());
-        }
-        if let IntegerTerm::Machine(machine) = reading {
-            let constant = match machine.ty() {
-                MachineIntegerType::Int64 => assumptions
-                    .wide_constant_from_equalities_view(machine.operand_view())
-                    .map(|value| IntegerTerm::constant_i64(value as i64)),
-                MachineIntegerType::UInt64 => assumptions
-                    .wide_constant_from_equalities_view(machine.operand_view())
-                    .map(|value| IntegerTerm::constant(num_bigint::BigInt::from(value))),
-                _ => None,
-            };
-            if let Some(constant) = constant {
-                return Some(constant);
-            }
-        }
         Some(observed)
     }
-    let (Some(left), Some(right)) = (observe(left, assumptions), observe(right, assumptions))
-    else {
+    let (Some(left), Some(right)) = (observe(left), observe(right)) else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
+    wide_multiply_paths(
+        [left, right],
+        facts,
+        obligations,
+        assumptions,
+        native_checked_wide_result,
+    )
+}
+
+pub(super) fn retained_wide_multiply_operands(
+    left: (MachineIntegerType, MachineOperandView<'_>),
+    right: (MachineIntegerType, MachineOperandView<'_>),
+) -> Option<[IntegerTerm; 2]> {
+    let observe = |(format, operand): (MachineIntegerType, MachineOperandView<'_>)| match operand {
+        MachineOperandView::Old(word) => IntegerTerm::from_machine(format, word.clone()),
+        MachineOperandView::Shared(root)
+            if format != MachineIntegerType::Int128 || format.accepts_wide_operand(operand) =>
+        {
+            Some(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::observe_shared(format, root.clone())?,
+            ))
+        }
+        MachineOperandView::Shared(_) => None,
+    };
+    if [left.0, right.0].contains(&MachineIntegerType::UInt128)
+        || ![left.0, right.0].contains(&MachineIntegerType::Int128)
+    {
+        return None;
+    }
+    Some([observe(left)?, observe(right)?])
+}
+
+pub(super) fn apply_retained_wide_multiply(
+    operands: [IntegerTerm; 2],
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath<ExecutionValue>> {
+    wide_multiply_paths(
+        operands,
+        facts,
+        obligations,
+        assumptions,
+        retained_checked_wide_result,
+    )
+}
+
+fn resolve_wide_product_operand(
+    observed: IntegerTerm,
+    assumptions: &PureFactContext,
+) -> IntegerTerm {
+    // A widening's value is its operand's (rule W): resolve only the
+    // operand's indexed equality component, keeping its signedness;
+    // unknown values retain both product-bound obligations.
+    let reading = observed.value_read();
+    if matches!(reading, IntegerTerm::Constant(_)) {
+        return reading.clone();
+    }
+    if let IntegerTerm::Machine(machine) = reading {
+        let constant = match machine.ty() {
+            MachineIntegerType::Int64 => assumptions
+                .wide_constant_from_equalities_view(machine.operand_view())
+                .map(|value| IntegerTerm::constant_i64(value as i64)),
+            MachineIntegerType::UInt64 => assumptions
+                .wide_constant_from_equalities_view(machine.operand_view())
+                .map(|value| IntegerTerm::constant(num_bigint::BigInt::from(value))),
+            _ => None,
+        };
+        if let Some(constant) = constant {
+            return constant;
+        }
+    }
+    observed
+}
+
+fn wide_multiply_paths<V>(
+    [left, right]: [IntegerTerm; 2],
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
+) -> Vec<ExpressionPath<V>> {
+    let left = resolve_wide_product_operand(left, assumptions);
+    let right = resolve_wide_product_operand(right, assumptions);
     let product = IntegerTerm::multiply(left, right);
     let destination = MachineIntegerType::Int128;
     let (min, max) = destination.format().bounds();
@@ -1303,23 +1365,8 @@ fn apply_program_int128_multiply(
             }
         }
     }
-    let term = if let Some(constant) = product.as_const() {
-        destination
-            .constant_term(
-                MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("both signed wide product bounds hold"),
-            )
-            .expect("exact wide format")
-    } else {
-        OldMachineTerm::IntegerToMachine {
-            value: product.clone().into(),
-            destination,
-        }
-    };
-    // Both range guards hold on this normal path, so observation of the
-    // representable native product preserves the exact Integer product.
-    // Keep this relation explicit, as for guarded quotient/remainder results.
-    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
+    // Both range guards hold, so the typed result preserves the exact product.
+    let (value, observed) = finish(destination, &product);
     let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
@@ -1327,7 +1374,7 @@ fn apply_program_int128_multiply(
         )));
     }
     paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Int128(term)),
+        outcome: ExpressionOutcome::Value(value),
         facts,
         obligations,
     });
@@ -1480,30 +1527,34 @@ fn apply_program_int128_division_like(
         obligations,
         assumptions,
         remainder,
-        |result| {
-            let term = if let Some(constant) = result.as_const() {
-                destination
-                    .constant_term(
-                        MachineIntegerConstant::from_integer(destination.format(), constant)
-                            .expect("guarded native quotient/remainder fits its format"),
-                    )
-                    .expect("exact wide format")
-            } else {
-                OldMachineTerm::IntegerToMachine {
-                    value: result.clone().into(),
-                    destination,
-                }
-            };
-            let observed =
-                IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-            let value = match destination {
-                MachineIntegerType::Int128 => ProgramValue::Int128(term),
-                MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-                _ => unreachable!(),
-            };
-            (value, observed)
-        },
+        native_checked_wide_result,
     )
+}
+
+fn native_checked_wide_result(
+    destination: MachineIntegerType,
+    result: &IntegerTerm,
+) -> (ProgramValue, IntegerTerm) {
+    let term = if let Some(constant) = result.as_const() {
+        destination
+            .constant_term(
+                MachineIntegerConstant::from_integer(destination.format(), constant)
+                    .expect("guarded native wide result fits its format"),
+            )
+            .expect("exact wide format")
+    } else {
+        OldMachineTerm::IntegerToMachine {
+            value: result.clone().into(),
+            destination,
+        }
+    };
+    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
+    let value = match destination {
+        MachineIntegerType::Int128 => ProgramValue::Int128(term),
+        MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
+        _ => unreachable!(),
+    };
+    (value, observed)
 }
 
 pub(super) fn apply_retained_wide_division_like(
@@ -1521,23 +1572,27 @@ pub(super) fn apply_retained_wide_division_like(
         obligations,
         assumptions,
         remainder,
-        |result| {
-            let root = if let Some(constant) = result.as_const() {
-                let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("guarded retained quotient/remainder fits its format")
-                    .bits();
-                KernelTerm::machine_word(destination, bits)
-            } else {
-                let integer =
-                    crate::kernel::KernelTermImport::default().integer(&result.clone().into());
-                KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
-            };
-            let observed = MachineOperandView::Shared(&root)
-                .observe(destination)
-                .expect("typed wide result");
-            (ExecutionValue::Shared(root), observed)
-        },
+        retained_checked_wide_result,
     )
+}
+
+fn retained_checked_wide_result(
+    destination: MachineIntegerType,
+    result: &IntegerTerm,
+) -> (ExecutionValue, IntegerTerm) {
+    let root = if let Some(constant) = result.as_const() {
+        let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
+            .expect("guarded retained wide result fits its format")
+            .bits();
+        KernelTerm::machine_word(destination, bits)
+    } else {
+        let integer = crate::kernel::KernelTermImport::default().integer(&result.clone().into());
+        KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
+    };
+    let observed = MachineOperandView::Shared(&root)
+        .observe(destination)
+        .expect("typed wide result");
+    (ExecutionValue::Shared(root), observed)
 }
 
 fn wide_division_paths<V>(
@@ -1547,7 +1602,7 @@ fn wide_division_paths<V>(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     remainder: bool,
-    finish: impl FnOnce(&IntegerTerm) -> (V, IntegerTerm),
+    finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
 ) -> Vec<ExpressionPath<V>> {
     let mut paths = Vec::new();
     let zero = crate::kernel::IntegerComparisonOperator::Equal
@@ -1699,7 +1754,7 @@ fn wide_division_paths<V>(
     };
     // Typed operands bound the quotient/remainder. Nonzero excludes division
     // failure; excluding MIN/-1 is sufficient for either signed result to fit.
-    let (value, observed) = finish(&result);
+    let (value, observed) = finish(destination, &result);
     let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, result);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(

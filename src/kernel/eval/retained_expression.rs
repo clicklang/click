@@ -759,6 +759,25 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            if op == Op::Multiply
+                && (left_value.program_type() == ProgramType::Int128
+                    || right_value.program_type() == ProgramType::Int128)
+                && (matches!(&left_value, ExecutionValue::Shared(_))
+                    || matches!(&right_value, ExecutionValue::Shared(_)))
+                && let Some(operands) = wide_execution_operand(&left_value)
+                    .zip(wide_execution_operand(&right_value))
+                    .and_then(|(left, right)| {
+                        super::operators::retained_wide_multiply_operands(left, right)
+                    })
+            {
+                paths.extend(super::operators::apply_retained_wide_multiply(
+                    operands,
+                    facts,
+                    obligations,
+                    assumptions,
+                ));
+                continue;
+            }
             if matches!(op, Op::Divide | Op::Remainder)
                 && let Some((destination, operands)) =
                     retained_wide_operands(&left_value, &right_value)
@@ -1092,13 +1111,19 @@ fn retained_wide_operands(
     {
         return None;
     }
-    fn operand(value: &ExecutionValue) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        match value {
-            ExecutionValue::Native(value) => value.written_integer_operand(),
-            ExecutionValue::Shared(_) => value.machine(),
-        }
+    super::operators::matching_wide_integer_operands(
+        wide_execution_operand(left)?,
+        wide_execution_operand(right)?,
+    )
+}
+
+fn wide_execution_operand(
+    value: &ExecutionValue,
+) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    match value {
+        ExecutionValue::Native(value) => value.written_integer_operand(),
+        ExecutionValue::Shared(_) => value.machine(),
     }
-    super::operators::matching_wide_integer_operands(operand(left)?, operand(right)?)
 }
 
 fn retained_comparison(
@@ -3182,6 +3207,50 @@ mod tests {
                     expected
                 );
             }
+        }
+    }
+
+    #[test]
+    fn retained_wide_multiply_keeps_certified_bounds_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let left = Variable(991114);
+        let right = Variable(991115);
+        for right_format in [MachineIntegerType::Int128, MachineIntegerType::UInt64] {
+            let operand = |format: MachineIntegerType, variable| {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::variable(
+                        crate::kernel::KernelType::Program(format.program_type()),
+                        variable,
+                    ),
+                )))
+            };
+            let expression = ProgramExpression::Multiply(
+                operand(MachineIntegerType::Int128, left),
+                operand(right_format, right),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let retained = evaluate(&expression);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(retained.iter().any(|path| matches!(&path.outcome,
+                ExpressionOutcome::Value(ExecutionValue::Shared(root))
+                    if matches!(root.node(), KernelTermNode::IntegerToMachine {
+                        destination: MachineIntegerType::Int128, ..
+                    })
+            )));
+            let expected = super::super::operators::apply_program_multiply(
+                MachineIntegerType::Int128.symbolic_value(left),
+                right_format.symbolic_value(right),
+                ExecutionFacts::new(),
+                Vec::new(),
+                &PureFactContext::new(),
+            );
+            assert_eq!(
+                retained
+                    .into_iter()
+                    .map(ExpressionPath::into_native)
+                    .collect::<Vec<_>>(),
+                expected,
+            );
         }
     }
 
