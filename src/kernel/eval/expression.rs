@@ -160,7 +160,9 @@ fn float_to_integer_conversion_value(
         ProgramType::UInt8 => ProgramValue::UInt8(term),
         ProgramType::UInt16 => ProgramValue::UInt16(term),
         ProgramType::UInt32 => ProgramValue::UInt32(term),
-        ProgramType::Int64 => ProgramValue::Int64(term),
+        ProgramType::Int64 => {
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_exact_word(term)?)
+        }
         ProgramType::UInt64 => {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_exact_word(term)?)
         }
@@ -1214,11 +1216,15 @@ fn cast_program_value_to_type_with_integer_origin(
         let numeric = if target_type == ProgramType::UInt64 {
             ProgramValue::UInt64(RetainedUInt64::from_pointer_address(pointer))
         } else {
-            ProgramValue::Int64(KernelTerm::written_object_pointer_word(
+            let root = KernelTerm::rewritten_integer_address(
                 MachineIntegerType::Int64,
                 pointer.address(),
                 pointer.object_class(),
-            ))
+            );
+            ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_operator_result(root)
+                    .map_err(|_| RuntimeError::TypeMismatch)?,
+            )
         };
         return Ok(ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(numeric),
@@ -2177,6 +2183,7 @@ pub(super) fn evaluate_cast_value_paths(
             && let Some(result) =
                 crate::kernel::spec::execution_machine_cast(value, destination, integer_mode)
         {
+            let result = super::retained_expression::retain_read_for_signed_widening(result);
             paths.push(path.map_value(|_| ExecutionValue::Shared(result)));
             continue;
         }
@@ -2334,8 +2341,16 @@ pub(super) fn evaluate_cast_value_paths(
                     let numeric = value.numeric_value();
                     match (target_type, numeric) {
                         (ProgramType::Int64, ProgramValue::UInt64(_)) => {
-                            crate::kernel::spec::program_value_bitvector_term(numeric)
-                                .map(crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed)
+                            let format = MachineIntegerType::Int64;
+                            let retained = ExecutionValue::Native(numeric.clone());
+                            crate::kernel::spec::execution_machine_cast(&retained, format, integer_mode)
+                                .and_then(|root| crate::kernel::RetainedInt64::from_operator_result(root).ok())
+                                .or_else(|| {
+                                    let written = crate::kernel::spec::program_value_bitvector_term(numeric)?;
+                                    crate::kernel::RetainedInt64::from_exact_word(
+                                        crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written),
+                                    )
+                                })
                                 .map(ProgramValue::Int64)
                                 .ok_or(RuntimeError::TypeMismatch)
                         }
@@ -4864,34 +4879,14 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int64(bits) => {
-            let is_zero = StoredConditionTerm::int64_equal(bits, OldMachineTerm::int64_constant(0));
-            match decide_stored_with_facts(assumptions, &facts, &is_zero) {
-                Some(is_zero) => vec![TruthinessPath {
-                    is_true: !is_zero,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                        .expect("unknown truthiness fact should be consistent");
-                    let mut false_facts = facts;
-                    add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                        .expect("unknown truthiness fact should be consistent");
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            let format = MachineIntegerType::Int64;
+            let zero = KernelTerm::machine_word(format, 0);
+            let is_zero = StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [bits.operand_root(), &zero].map(MachineOperandView::Shared),
+            );
+            truthiness_from_zero(is_zero, facts, obligations, assumptions)
         }
         ProgramValue::UInt64(bits) => {
             let is_zero = StoredConditionTerm::pointer_word_is_zero(MachineOperandView::Shared(

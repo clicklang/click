@@ -263,14 +263,10 @@ fn coordinate_reconstruction_keeps_the_selected_read_state() {
     );
     let before = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 8)
-        .store(
-            pointer.clone(),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(2)),
-        );
-    let after = before.clone().store(
-        pointer.clone(),
-        ProgramValue::Int64(OldMachineTerm::int64_constant(3)),
-    );
+        .store(pointer.clone(), ProgramValue::int64_literal(2));
+    let after = before
+        .clone()
+        .store(pointer.clone(), ProgramValue::int64_literal(3));
     let mut results = vec![];
     for memory in [before, after] {
         let memory = crate::kernel::intern_memory(memory);

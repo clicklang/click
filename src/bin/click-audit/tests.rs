@@ -659,6 +659,7 @@ fn resume_command_retries_the_cursor_inclusively() {
         keep_going: false,
         exclude: vec![PathBuf::from("examples with spaces/skipped")],
         max_sites: Some(1),
+        jobs: None,
     };
     let location = SourceLocation {
         path: PathBuf::from("/tmp/example.click"),
@@ -2887,6 +2888,16 @@ fn keep_going_audits_other_files_after_an_inventory_failure() {
         run_audit(arguments()).unwrap_err(),
         "1 expansion audit check(s) failed"
     );
+    // Sources audited one at a time and in parallel reach the same verdict.
+    for jobs in [1, 2] {
+        let mut arguments = arguments();
+        arguments.jobs = Some(jobs);
+        assert_eq!(
+            run_audit(arguments).unwrap_err(),
+            "1 expansion audit check(s) failed",
+            "{jobs} jobs"
+        );
+    }
 }
 
 /// The session budget bounds one source's inventory, as it bounds one

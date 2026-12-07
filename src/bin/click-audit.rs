@@ -134,7 +134,28 @@ options:
   --keep-going                continue after failures instead of stopping
   --exclude <PATH>            leave out a proof container, or every one
                               under a directory; may be repeated
-  --max-sites <COUNT>         bounded diagnostic run; prints the next cursor";
+  --max-sites <COUNT>         bounded diagnostic run; prints the next cursor
+  --jobs <COUNT>              sources audited at once with --keep-going;
+                              default: one per core, as available memory
+                              allows; a run without --keep-going or with
+                              --max-sites audits one at a time";
+
+/// Writes progress to an [`AuditOutput`], as `print!` writes to stdout.
+macro_rules! out {
+    ($out:expr, $($argument:tt)*) => {
+        $out.write(format_args!($($argument)*))
+    };
+}
+
+/// Writes a progress line to an [`AuditOutput`], as `println!` does.
+macro_rules! outln {
+    ($out:expr) => {
+        $out.write(format_args!("\n"))
+    };
+    ($out:expr, $($argument:tt)*) => {
+        $out.write(format_args!("{}\n", format_args!($($argument)*)))
+    };
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
@@ -149,6 +170,8 @@ struct Arguments {
     /// Proof containers, or directories of them, left out of the audit.
     exclude: Vec<PathBuf>,
     max_sites: Option<usize>,
+    /// Sources audited at once; `None` picks [`default_audit_jobs`].
+    jobs: Option<usize>,
 }
 
 /// The bounds on one audit phase: a deterministic work budget, which is the
@@ -345,6 +368,10 @@ struct SessionResponse {
     expansion: Option<String>,
     implicit_claims: Option<BTreeSet<String>>,
 }
+
+/// The memory one source's audit is allowed when choosing how many sources
+/// to audit at once.
+const AUDIT_JOB_BYTES: u64 = 3 << 30;
 
 /// At least the main thread's usual 8 MiB, so a proof that `click verify`
 /// checks on the main thread does not overflow only in the audit session.
@@ -801,6 +828,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
     let mut keep_going = false;
     let mut exclude = Vec::new();
     let mut max_sites = None;
+    let mut jobs = None;
     let mut parse_options = true;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
@@ -878,6 +906,9 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
             "--max-sites" => {
                 max_sites = Some(parse_next_count(&mut arguments, &argument)?);
             }
+            "--jobs" => {
+                jobs = Some(parse_next_count(&mut arguments, &argument)?);
+            }
             _ if argument.starts_with('-') => {
                 return Err(format!("unknown option `{argument}`\n{USAGE}"));
             }
@@ -896,6 +927,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
         keep_going,
         exclude,
         max_sites,
+        jobs,
     })
 }
 
@@ -1242,6 +1274,157 @@ struct FileAudit {
     resume: Option<AuditSite>,
 }
 
+/// What one source contributed to the run.
+#[derive(Default)]
+struct FileOutcome {
+    /// Its sites selected for auditing.
+    discovered: usize,
+    /// Every site of it, kept only to check `--claim`.
+    claim_sites: Vec<AuditSite>,
+    /// Set when the run stops at this source: whether the run bound
+    /// stopped it, and where to resume; `None` resumes at the next source.
+    stop: Option<(bool, Option<SourceLocation>)>,
+}
+
+/// Opens one source, checks the `--claim` selections it settles, and audits
+/// its selected sites, adding to `counts` and writing its progress to `out`.
+#[allow(clippy::too_many_arguments)]
+fn audit_file(
+    arguments: &Arguments,
+    inventory: &AuditInventory,
+    file: &AuditFile,
+    (index, total): (usize, usize),
+    start_at: Option<&SourceLocation>,
+    deadline: Instant,
+    counts: &mut AuditCounts,
+    out: &mut AuditOutput,
+) -> Result<FileOutcome, String> {
+    let mut outcome = FileOutcome::default();
+    let stop_here = || Some((true, Some(file_start(&file.path, start_at))));
+    out!(
+        out,
+        "SESSION [{}/{total}] {} ... ",
+        index + 1,
+        file.path.display()
+    );
+    let Ok(session_limit) = arguments.limits.session.within(deadline) else {
+        outln!(out, "STOPPED ({RUN_LIMIT_EXHAUSTED})");
+        outcome.stop = stop_here();
+        return Ok(outcome);
+    };
+    let opened = match open_audit_file(
+        inventory,
+        file,
+        start_at,
+        session_limit,
+        arguments.keep_going,
+    ) {
+        Ok(opened) => opened,
+        Err(message) => {
+            outln!(out, "FAIL");
+            return Err(message);
+        }
+    };
+    if !inventory.claims.is_empty() {
+        outcome.claim_sites = opened.sites.clone();
+        if opened.failed.is_none() {
+            // A claim named by location is settled once its file's session
+            // has found its sites.
+            let located = inventory
+                .claims
+                .iter()
+                .filter(|claim| claim.path.as_ref() == Some(&file.path))
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Err(message) = check_claim_sites(&opened.sites, &located, true) {
+                outln!(out, "FAIL");
+                return Err(message);
+            }
+        }
+    }
+    if let Some(message) = opened.failed {
+        if Instant::now() >= deadline {
+            outln!(out, "STOPPED");
+            outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+            outcome.stop = stop_here();
+            return Ok(outcome);
+        }
+        if let Some(site) = opened.selected.first() {
+            outln!(out, "FAIL");
+            outln!(out, "    {}", message.replace('\n', "\n    "));
+            print_resume(out, arguments, site);
+            record_audit_failure(&file.path.display().to_string(), &message);
+            counts.session_failures += 1;
+            if !arguments.keep_going {
+                outcome.stop = Some((false, None));
+            }
+        } else if file.smart.is_empty() {
+            // A source with no smart site is checked only by discovery.
+            outln!(out, "FAIL");
+            outln!(out, "    {}", message.replace('\n', "\n    "));
+            record_audit_failure(&file.path.display().to_string(), &message);
+            counts.session_failures += 1;
+        } else {
+            outln!(out, "not verified; none of its sites is selected");
+        }
+        return Ok(outcome);
+    }
+    match &opened.worker {
+        Some(worker) => outln!(
+            out,
+            "ready ({}; {} sites)",
+            worker.initialization,
+            opened.selected.len()
+        ),
+        None => outln!(out, "verified; none of its sites is selected"),
+    }
+    for failure in &opened.failures {
+        outln!(out, "  implicit-solve discovery FAILED: {failure}");
+        let (path, message) = failure.split_once(": ").unwrap_or((failure, failure));
+        record_audit_failure(path, message);
+        counts.session_failures += 1;
+    }
+    let Some(worker) = opened.worker else {
+        return Ok(outcome);
+    };
+    outcome.discovered = opened.selected.len();
+    let audit = audit_file_sites(
+        arguments,
+        &opened.selected,
+        &opened.sites,
+        worker,
+        deadline,
+        counts,
+        out,
+    )?;
+    if audit.stopped {
+        outcome.stop = Some((audit.out_of_time, audit.resume.as_ref().map(site_location)));
+    }
+    Ok(outcome)
+}
+
+/// How many sources to audit at once: one per available core, but no more
+/// than the memory available now holds at [`AUDIT_JOB_BYTES`] each.
+fn default_audit_jobs() -> usize {
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let available = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|meminfo| {
+            meminfo.lines().find_map(|line| {
+                let kilobytes = line.strip_prefix("MemAvailable:")?;
+                kilobytes
+                    .trim()
+                    .trim_end_matches("kB")
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .map(|kilobytes| kilobytes * 1024);
+    let by_memory = available.map_or(1, |bytes| (bytes / AUDIT_JOB_BYTES).max(1) as usize);
+    cores.min(by_memory).max(1)
+}
+
 fn run_audit(arguments: Arguments) -> Result<(), String> {
     let started = Instant::now();
     let deadline = started + arguments.time_limit;
@@ -1294,24 +1477,20 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
                 .is_none_or(|start| file.path >= start.path)
         })
         .collect::<Vec<_>>();
+    // A site cap or a stop at the first failure needs one cursor through
+    // the sources in order.
+    let jobs = if arguments.max_sites.is_some() || !arguments.keep_going {
+        1
+    } else {
+        arguments.jobs.unwrap_or_else(default_audit_jobs)
+    }
+    .clamp(1, files.len().max(1));
 
-    let mut counts = AuditCounts {
-        session_failures: inventory.discovery_failures.len(),
-        ..AuditCounts::default()
-    };
-    let mut discovered_sites = 0;
-    let mut out_of_time = false;
-    // Where a stopped run resumes, and whether every source was visited.
-    let mut resume_at: Option<SourceLocation> = None;
-    let mut visited_all = true;
-    // Every site of the visited sources, to check `--claim` once discovery
-    // has found the claims the implicit closer alone proves.
-    let mut claim_sites = Vec::new();
     let limits = &arguments.limits;
     println!(
         "\nClick expansion audit (work budgets: session {}, expansion {}, verification {}, \
          work increase reporting slack {} units; crash bounds: session {}, expansion {}, verification {}; \
-         run limit {})",
+         run limit {}; {jobs} {})",
         limits.session.work,
         limits.expansion.work,
         limits.verification.work,
@@ -1320,135 +1499,112 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
         format_duration(limits.expansion.time),
         format_duration(limits.verification.time),
         format_duration(arguments.time_limit),
+        if jobs == 1 { "job" } else { "jobs" },
     );
 
-    for (index, file) in files.iter().enumerate() {
-        let capped = arguments
-            .max_sites
-            .is_some_and(|limit| counts.attempted_sites == limit);
-        if capped || Instant::now() >= deadline {
-            out_of_time = !capped;
-            resume_at = Some(file_start(&file.path, start_at.as_ref()));
-            visited_all = false;
-            break;
-        }
-        print!(
-            "SESSION [{}/{}] {} ... ",
-            index + 1,
-            files.len(),
-            file.path.display()
-        );
-        std::io::stdout()
-            .flush()
-            .map_err(|error| format!("failed to flush audit progress: {error}"))?;
-        let Ok(session_limit) = limits.session.within(deadline) else {
-            println!("STOPPED ({RUN_LIMIT_EXHAUSTED})");
-            out_of_time = true;
-            resume_at = Some(file_start(&file.path, start_at.as_ref()));
-            visited_all = false;
-            break;
-        };
-        let opened = match open_audit_file(
-            &inventory,
-            file,
-            start_at.as_ref(),
-            session_limit,
-            arguments.keep_going,
-        ) {
-            Ok(opened) => opened,
-            Err(message) => {
-                println!("FAIL");
-                return Err(message);
-            }
-        };
-        if !inventory.claims.is_empty() {
-            claim_sites.extend(opened.sites.iter().cloned());
-            if opened.failed.is_none() {
-                // A claim named by location is settled once its file's
-                // session has found its sites; one named by label, once a
-                // second file holds it.
-                let located = inventory
-                    .claims
-                    .iter()
-                    .filter(|claim| claim.path.as_ref() == Some(&file.path))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let checked = check_claim_sites(&opened.sites, &located, true)
-                    .and_then(|()| check_claim_sites(&claim_sites, &inventory.claims, false));
-                if let Err(message) = checked {
-                    println!("FAIL");
-                    return Err(message);
-                }
-            }
-        }
-        if let Some(message) = opened.failed {
-            if Instant::now() >= deadline {
-                println!("STOPPED");
-                println!("    {RUN_LIMIT_EXHAUSTED}");
-                out_of_time = true;
-                resume_at = Some(file_start(&file.path, start_at.as_ref()));
-                visited_all = false;
+    let mut run = RunState {
+        counts: AuditCounts {
+            session_failures: inventory.discovery_failures.len(),
+            ..AuditCounts::default()
+        },
+        ..RunState::default()
+    };
+    if jobs == 1 {
+        let mut out = AuditOutput::stdout();
+        for (index, file) in files.iter().enumerate() {
+            let capped = arguments
+                .max_sites
+                .is_some_and(|limit| run.counts.attempted_sites == limit);
+            if capped || Instant::now() >= deadline {
+                run.stop(
+                    index,
+                    !capped,
+                    Some(file_start(&file.path, start_at.as_ref())),
+                );
                 break;
             }
-            if let Some(site) = opened.selected.first() {
-                println!("FAIL");
-                println!("    {}", message.replace('\n', "\n    "));
-                print_resume(&arguments, site);
-                record_audit_failure(&file.path.display().to_string(), &message);
-                counts.session_failures += 1;
-                if !arguments.keep_going {
-                    visited_all = false;
-                    break;
-                }
-            } else if file.smart.is_empty() {
-                // A source with no smart site is checked only by discovery.
-                println!("FAIL");
-                println!("    {}", message.replace('\n', "\n    "));
-                record_audit_failure(&file.path.display().to_string(), &message);
-                counts.session_failures += 1;
-            } else {
-                println!("not verified; none of its sites is selected");
+            let outcome = audit_file(
+                &arguments,
+                &inventory,
+                file,
+                (index, files.len()),
+                start_at.as_ref(),
+                deadline,
+                &mut run.counts,
+                &mut out,
+            )?;
+            if let Some((out_of_time, resume)) = run.add(&inventory, index, outcome)? {
+                let resume = resume.or_else(|| {
+                    files
+                        .get(index + 1)
+                        .map(|next| file_start(&next.path, start_at.as_ref()))
+                });
+                run.stop(index, out_of_time, resume);
+                break;
             }
-            continue;
         }
-        match &opened.worker {
-            Some(worker) => println!(
-                "ready ({}; {} sites)",
-                worker.initialization,
-                opened.selected.len()
-            ),
-            None => println!("verified; none of its sites is selected"),
-        }
-        for failure in &opened.failures {
-            println!("  implicit-solve discovery FAILED: {failure}");
-            let (path, message) = failure.split_once(": ").unwrap_or((failure, failure));
-            record_audit_failure(path, message);
-            counts.session_failures += 1;
-        }
-        let Some(worker) = opened.worker else {
-            continue;
-        };
-        discovered_sites += opened.selected.len();
-        let audit = audit_file_sites(
-            &arguments,
-            &opened.selected,
-            &opened.sites,
-            worker,
-            deadline,
-            &mut counts,
-        )?;
-        if audit.stopped {
-            out_of_time = audit.out_of_time;
-            resume_at = audit.resume.as_ref().map(site_location).or_else(|| {
-                files
-                    .get(index + 1)
-                    .map(|next| file_start(&next.path, start_at.as_ref()))
-            });
-            visited_all = false;
-            break;
+    } else {
+        let shared = std::sync::Mutex::new((run, 0_usize));
+        let indices = (0..files.len()).collect::<Vec<_>>();
+        let failures = cli::run_parallel(&indices, jobs, |&index| {
+            let file = files[index];
+            if Instant::now() >= deadline {
+                shared
+                    .lock()
+                    .map_err(|_| "an audit worker panicked".to_string())?
+                    .0
+                    .stop(index, true, Some(file_start(&file.path, start_at.as_ref())));
+                return Ok(());
+            }
+            let mut out = AuditOutput::buffered();
+            let mut counts = AuditCounts::default();
+            let outcome = audit_file(
+                &arguments,
+                &inventory,
+                file,
+                (index, files.len()),
+                start_at.as_ref(),
+                deadline,
+                &mut counts,
+                &mut out,
+            );
+            let mut shared = shared
+                .lock()
+                .map_err(|_| "an audit worker panicked".to_string())?;
+            let (run, completed) = &mut *shared;
+            *completed += 1;
+            print!("{}", out.buffer.unwrap_or_default());
+            println!(
+                "DONE [{}/{}] {} ({:.0?} elapsed)",
+                completed,
+                files.len(),
+                file.path.display(),
+                started.elapsed()
+            );
+            let _ = std::io::stdout().flush();
+            run.counts.add(&counts);
+            if let Some((out_of_time, resume)) = run.add(&inventory, index, outcome?)? {
+                run.stop(index, out_of_time, resume);
+            }
+            Ok(())
+        });
+        let (parallel_run, _) = shared
+            .into_inner()
+            .map_err(|_| "an audit worker panicked".to_string())?;
+        run = parallel_run;
+        if let Some((_, message)) = failures.into_iter().next() {
+            return Err(message);
         }
     }
-    if visited_all {
+    let RunState {
+        counts,
+        discovered_sites,
+        claim_sites,
+        stopped_at,
+        out_of_time,
+        resume_at,
+    } = run;
+    if stopped_at.is_none() {
         check_claim_sites(&claim_sites, &inventory.claims, true)?;
         if start_at.is_some() && discovered_sites == 0 {
             return Err("`--start-at` is after the final smart tactic site".to_string());
@@ -1520,6 +1676,61 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
     }
 }
 
+/// What the sources audited so far add up to.
+#[derive(Default)]
+struct RunState {
+    counts: AuditCounts,
+    discovered_sites: usize,
+    /// Every site of the visited sources, to check `--claim` once discovery
+    /// has found the claims the implicit closer alone proves.
+    claim_sites: Vec<AuditSite>,
+    /// The earliest source, in path order, at which the run stopped.
+    stopped_at: Option<usize>,
+    out_of_time: bool,
+    /// Where a stopped run resumes.
+    resume_at: Option<SourceLocation>,
+}
+
+impl RunState {
+    /// Adds one source's outcome; returns how the run stops there, if it
+    /// does. A claim named by label is reported as soon as a second file
+    /// holds it.
+    #[allow(clippy::type_complexity)]
+    fn add(
+        &mut self,
+        inventory: &AuditInventory,
+        _index: usize,
+        outcome: FileOutcome,
+    ) -> Result<Option<(bool, Option<SourceLocation>)>, String> {
+        self.discovered_sites += outcome.discovered;
+        if !outcome.claim_sites.is_empty() {
+            self.claim_sites.extend(outcome.claim_sites);
+            check_claim_sites(&self.claim_sites, &inventory.claims, false)?;
+        }
+        Ok(outcome.stop)
+    }
+
+    /// Records a stop at source `index`. Sources finish out of order in
+    /// parallel, so the run resumes at the earliest one that stopped.
+    fn stop(&mut self, index: usize, out_of_time: bool, resume: Option<SourceLocation>) {
+        self.out_of_time |= out_of_time;
+        if self.stopped_at.is_none_or(|earliest| index < earliest) {
+            self.stopped_at = Some(index);
+            self.resume_at = resume;
+        }
+    }
+}
+
+impl AuditCounts {
+    fn add(&mut self, other: &AuditCounts) {
+        self.audited_sites += other.audited_sites;
+        self.site_failures += other.site_failures;
+        self.claim_failures += other.claim_failures;
+        self.session_failures += other.session_failures;
+        self.attempted_sites += other.attempted_sites;
+    }
+}
+
 /// Audits one source's selected sites with the session that verified it.
 fn audit_file_sites(
     arguments: &Arguments,
@@ -1528,6 +1739,7 @@ fn audit_file_sites(
     worker: AuditSessionWorker,
     deadline: Instant,
     counts: &mut AuditCounts,
+    out: &mut AuditOutput,
 ) -> Result<FileAudit, String> {
     let mut selected_claim_counts = BTreeMap::new();
     let mut selected_claim_order = BTreeMap::new();
@@ -1569,33 +1781,30 @@ fn audit_file_sites(
         if worker.as_ref().is_none_or(|current| !current.is_alive()) {
             // The session ended with a crash bound; start it again.
             worker = None;
-            print!("SESSION {} ... ", site.click_path.display());
-            std::io::stdout()
-                .flush()
-                .map_err(|error| format!("failed to flush audit progress: {error}"))?;
+            out!(out, "SESSION {} ... ", site.click_path.display());
             let session_limit = match arguments.limits.session.within(deadline) {
                 Ok(limit) => limit,
                 Err(_) => {
-                    println!("STOPPED ({RUN_LIMIT_EXHAUSTED})");
+                    outln!(out, "STOPPED ({RUN_LIMIT_EXHAUSTED})");
                     out_of_time = true;
                     break;
                 }
             };
             match AuditSessionWorker::start(&site.click_path, session_limit) {
                 Ok(new_worker) => {
-                    println!("ready ({})", new_worker.initialization);
+                    outln!(out, "ready ({})", new_worker.initialization);
                     worker = Some(new_worker);
                 }
                 Err(message) => {
                     if Instant::now() >= deadline {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
                         out_of_time = true;
                         break;
                     }
-                    println!("FAIL");
-                    println!("    {}", message.replace('\n', "\n    "));
-                    print_resume(arguments, site);
+                    outln!(out, "FAIL");
+                    outln!(out, "    {}", message.replace('\n', "\n    "));
+                    print_resume(out, arguments, site);
                     record_audit_failure(&site.click_path.display().to_string(), &message);
                     counts.session_failures += 1;
                     if !arguments.keep_going {
@@ -1625,16 +1834,14 @@ fn audit_file_sites(
         }));
         let whole_claim = inventoried_claim_counts.get(claim_key.as_str()) == Some(&claim_sites);
         if at_claim_start {
-            print!(
+            out!(
+                out,
                 "CLAIM [{}/{}] {}  {} ({claim_sites} sites) ... ",
                 selected_claim_order[&claim_key],
                 selected_claim_order.len(),
                 site.click_path.display(),
                 site.claim_shown,
             );
-            std::io::stdout()
-                .flush()
-                .map_err(|error| format!("failed to flush audit progress: {error}"))?;
             let current = worker
                 .as_mut()
                 .expect("the selected sidecar session was initialized");
@@ -1656,20 +1863,20 @@ fn audit_file_sites(
                 )
             };
             if Instant::now() >= deadline {
-                println!("STOPPED");
-                println!("    {RUN_LIMIT_EXHAUSTED}");
+                outln!(out, "STOPPED");
+                outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
                 out_of_time = true;
                 break;
             }
             match audit {
                 Ok(costs) => {
                     if arguments.verbose {
-                        println!("ok ({claim_sites} sites together: {})", costs.detail);
+                        outln!(out, "ok ({claim_sites} sites together: {})", costs.detail);
                     } else {
-                        println!("ok ({claim_sites} sites)");
+                        outln!(out, "ok ({claim_sites} sites)");
                     }
                     if let Some(note) = costs.work_increase {
-                        println!("    {note}");
+                        outln!(out, "    {note}");
                     }
                     cold_reverified_claims.insert(claim_key);
                     counts.attempted_sites += claim_sites;
@@ -1679,19 +1886,20 @@ fn audit_file_sites(
                 }
                 Err(message) => {
                     if message == RUN_LIMIT_EXHAUSTED {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
                         out_of_time = true;
                         break;
                     }
-                    println!("FAIL");
-                    println!("    {}", message.replace('\n', "\n    "));
-                    println!("REPRODUCE:");
-                    println!(
+                    outln!(out, "FAIL");
+                    outln!(out, "    {}", message.replace('\n', "\n    "));
+                    outln!(out, "REPRODUCE:");
+                    outln!(
+                        out,
                         "  {}",
                         reproduce_claim_command(arguments, site, whole_claim, claim_sites)
                     );
-                    print_resume(arguments, site);
+                    print_resume(out, arguments, site);
                     record_audit_failure(&format_location(&site_location(site)), &message);
                     counts.claim_failures += 1;
                     counts.attempted_sites += claim_sites;
@@ -1708,7 +1916,8 @@ fn audit_file_sites(
         counts.attempted_sites += 1;
         let label = format_location(&site_location(site));
         if arguments.verbose {
-            print!(
+            out!(
+                out,
                 "[{}/{}] {label}  {} ({}) ... ",
                 cursor + 1,
                 selected.len(),
@@ -1716,7 +1925,8 @@ fn audit_file_sites(
                 site.tactic_name,
             );
         } else if concise_progress.is_none() {
-            print!(
+            out!(
+                out,
                 "CLAIM [{}/{}] {}  {} ({} sites) ... ",
                 selected_claim_order[&site.claim],
                 selected_claim_order.len(),
@@ -1729,9 +1939,6 @@ fn audit_file_sites(
                 total: selected_claim_counts[&site.claim],
             });
         }
-        std::io::stdout()
-            .flush()
-            .map_err(|error| format!("failed to flush audit progress: {error}"))?;
         let current = worker
             .as_mut()
             .expect("the selected sidecar session was initialized");
@@ -1746,25 +1953,25 @@ fn audit_file_sites(
         match audit_site_rewrite(site, current, &arguments.limits, cold_reverify, deadline) {
             Ok(rewrite) => {
                 if arguments.verbose {
-                    println!("{}", render_site_rewrite(&rewrite));
+                    outln!(out, "{}", render_site_rewrite(&rewrite));
                 }
                 pending.push((cursor, rewrite.expanded));
             }
             Err(message) => {
                 if Instant::now() >= deadline || message == RUN_LIMIT_EXHAUSTED {
-                    println!("STOPPED");
-                    println!("    {RUN_LIMIT_EXHAUSTED}");
+                    outln!(out, "STOPPED");
+                    outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
                     out_of_time = true;
                     break;
                 }
                 if arguments.verbose {
-                    println!("FAIL");
+                    outln!(out, "FAIL");
                 } else {
-                    println!("FAIL at {label} ({})", site.tactic_name);
+                    outln!(out, "FAIL at {label} ({})", site.tactic_name);
                     concise_progress = None;
                 }
-                println!("    {}", message.replace('\n', "\n    "));
-                print_resume(arguments, site);
+                outln!(out, "    {}", message.replace('\n', "\n    "));
+                print_resume(out, arguments, site);
                 record_audit_failure(&format_location(&site_location(site)), &message);
                 counts.site_failures += 1;
                 stop = !arguments.keep_going;
@@ -1774,14 +1981,12 @@ fn audit_file_sites(
         // site has been expanded.
         if !pending.is_empty() && (!next_is_same_claim || capped || stop) {
             if arguments.verbose {
-                print!(
+                out!(
+                    out,
                     "CLAIM {} verify {} rewrite(s) ... ",
                     site.claim,
                     pending.len()
                 );
-                std::io::stdout()
-                    .flush()
-                    .map_err(|error| format!("failed to flush audit progress: {error}"))?;
             }
             let rewrites = pending
                 .iter()
@@ -1797,15 +2002,17 @@ fn audit_file_sites(
                 Ok(cost) => {
                     counts.audited_sites += pending.len();
                     if arguments.verbose {
-                        println!("ok ({cost})");
+                        outln!(out, "ok ({cost})");
                     } else if let Some(progress) = concise_progress.as_mut() {
                         progress.passed += pending.len();
                         if !next_is_same_claim {
-                            println!("ok ({} sites)", progress.passed);
+                            outln!(out, "ok ({} sites)", progress.passed);
                         } else {
-                            println!(
+                            outln!(
+                                out,
                                 "partial ({}/{} sites passed)",
-                                progress.passed, progress.total
+                                progress.passed,
+                                progress.total
                             );
                         }
                         concise_progress = None;
@@ -1817,24 +2024,25 @@ fn audit_file_sites(
                             .iter()
                             .any(|(_, message)| message == RUN_LIMIT_EXHAUSTED)
                     {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
                         out_of_time = true;
                         break;
                     }
-                    println!("FAIL");
+                    outln!(out, "FAIL");
                     concise_progress = None;
                     for (index, message) in &failures {
                         let failed = &selected[pending[*index].0];
-                        println!(
+                        outln!(
+                            out,
                             "  {} ({})",
                             format_location(&site_location(failed)),
                             failed.tactic_name
                         );
-                        println!("    {}", message.replace('\n', "\n    "));
+                        outln!(out, "    {}", message.replace('\n', "\n    "));
                         record_audit_failure(&format_location(&site_location(failed)), message);
                     }
-                    print_resume(arguments, &selected[pending[failures[0].0].0]);
+                    print_resume(out, arguments, &selected[pending[failures[0].0].0]);
                     counts.audited_sites += pending.len() - failures.len();
                     counts.site_failures += failures.len();
                     stop |= !arguments.keep_going;
@@ -1855,9 +2063,11 @@ fn audit_file_sites(
     }
 
     if let Some(progress) = concise_progress.take() {
-        println!(
+        outln!(
+            out,
             "partial ({}/{} sites passed)",
-            progress.passed, progress.total
+            progress.passed,
+            progress.total
         );
     }
     Ok(FileAudit {
@@ -2648,13 +2858,45 @@ fn audit_phase_error(phase: &str, message: String) -> String {
     }
 }
 
-fn print_resume(arguments: &Arguments, site: &AuditSite) {
-    println!("RESUME:");
-    println!(
+fn print_resume(out: &mut AuditOutput, arguments: &Arguments, site: &AuditSite) {
+    outln!(out, "RESUME:");
+    outln!(
+        out,
         "  {}",
         resume_command(arguments, Some(&site_location(site)))
     );
-    let _ = std::io::stdout().flush();
+}
+
+/// Where one source's progress goes: straight to stdout, or into a buffer
+/// printed whole when the source finishes, so sources audited in parallel
+/// do not interleave their rows.
+struct AuditOutput {
+    buffer: Option<String>,
+}
+
+impl AuditOutput {
+    fn stdout() -> Self {
+        Self { buffer: None }
+    }
+
+    fn buffered() -> Self {
+        Self {
+            buffer: Some(String::new()),
+        }
+    }
+
+    fn write(&mut self, text: std::fmt::Arguments<'_>) {
+        match &mut self.buffer {
+            Some(buffer) => {
+                let _ = std::fmt::Write::write_fmt(buffer, text);
+            }
+            None => {
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_fmt(text);
+                let _ = stdout.flush();
+            }
+        }
+    }
 }
 
 fn resume_command(arguments: &Arguments, location: Option<&SourceLocation>) -> String {

@@ -213,6 +213,7 @@ the phase watchdog's configured time limit in place.
 | `--keep-going` | off (expansion), on (lowering) | Continue after failures instead of stopping at the first failure. |
 | `--exclude PATH` | none | Leave out a proof container, or every one under a directory. Repeat the option for several. A path that matches nothing in the audited path is an error. |
 | `--max-sites COUNT` | unlimited | Run a positive bounded number of sites (proof containers, for a lowering audit) and print the next cursor. |
+| `--jobs COUNT` | one per core, up to the memory available at about 3 GiB each | Expansion audit only: audit this many sources at once. Applies with `--keep-going` and no `--max-sites`; otherwise sources are audited one at a time. Each source's rows print together when it finishes. |
 | `-h`, `--help` | none | Print command help and exit successfully. |
 
 Duplicate claim selection, a zero site count, an unknown claim, and an

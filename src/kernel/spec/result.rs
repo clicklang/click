@@ -269,7 +269,7 @@ impl SpecValue {
         // producer payload; extending a shared prefix visits only new nodes.
         if matches!(
             self,
-            Self::Shared(_) | Self::Native(ProgramValue::UInt64(_))
+            Self::Shared(_) | Self::Native(ProgramValue::Int64(_) | ProgramValue::UInt64(_))
         ) {
             let (format, view) = self.machine()?;
             let observed = view.observe(format)?;
@@ -687,12 +687,12 @@ impl SpecCallArgument {
                         Err(root) => Self::Shared(root),
                     };
                 }
-                Self::Native(PureFunctionArgument::Value(ProgramValue::Int64(
-                    value
-                        .machine_conversion_leaf()
-                        .expect("address observation")
-                        .clone(),
-                )))
+                match crate::kernel::RetainedInt64::from_operator_result(value) {
+                    Ok(word) => {
+                        Self::Native(PureFunctionArgument::Value(ProgramValue::Int64(word)))
+                    }
+                    Err(root) => Self::Shared(root),
+                }
             }
             SpecValue::Shared(value) => Self::Shared(value),
         }
@@ -1454,6 +1454,7 @@ mod condition_output_tests {
                     let written = operator.written(left.clone().into(), right.clone().into());
                     let expected = crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(written.producer_view(), true)
                         .filter(|(field, _)| field.producer_view().constant().is_none())
+                        .map(|spelling| crate::kernel::machine_integer::comparison::in_written_orientation(operator, spelling))
                         .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(

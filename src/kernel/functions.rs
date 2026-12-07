@@ -12099,9 +12099,10 @@ fn string_literal_instance_constant(
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        ProgramType::Int64 => {
-            ProgramValue::Int64(OldMachineTerm::uint64_constant(u64::from(value)))
-        }
+        ProgramType::Int64 => crate::kernel::wrap_exact_machine_value(
+            MachineIntegerType::Int64,
+            OldMachineTerm::uint64_constant(u64::from(value)),
+        )?,
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value)),
         ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(value)),
         _ => return None,

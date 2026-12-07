@@ -228,7 +228,7 @@ fn cast_operand(
     let root = match operand {
         MachineOperandView::Shared(root) => root,
         MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(point, cell, kind))
-            if (source.format().bits() == 64 || destination == MachineIntegerType::UInt64)
+            if (source.format().bits() == 64 || destination.format().bits() == 64)
                 && Some(*kind) == crate::kernel::LoadKind::of_type(source.program_type())
                 && point.point().read_version_id().is_some()
                 && KernelTerm::scalar_read_address(cell.address()).is_some() =>
@@ -385,7 +385,9 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
         assert_eq!(*encoding, spelling);
         assert_eq!(operand, &root);
     }
-    let signed = ExecutionValue::Native(ProgramValue::Int64(read.clone().into_word()));
+    let signed = ExecutionValue::Native(ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_test_word(read.clone().into_word()),
+    ));
     let widened = execution_machine_cast(&signed, T::UInt64, IntegerCastMode::Modulo).unwrap();
     let KernelTermNode::MachineCast {
         operand,

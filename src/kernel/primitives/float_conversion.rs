@@ -141,7 +141,7 @@ fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u12
         }
         ProgramValue::UInt32(bits) => Some((false, u128::from(bits.as_const()?))),
         ProgramValue::Int64(bits) => {
-            let value = bits.int64_as_const()?;
+            let value = MachineOperandView::Shared(bits.operand_root()).int64_constant()?;
             Some((value < 0, u128::from(value.unsigned_abs())))
         }
         value @ ProgramValue::UInt64(_) => {
@@ -231,7 +231,7 @@ fn float_to_integer_value(
             ProgramType::Int32 => {
                 ProgramValue::Int32(OldMachineTerm::constant(value as i32 as u32))
             }
-            ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64)),
+            ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
             _ => unreachable!(),
         });
     }

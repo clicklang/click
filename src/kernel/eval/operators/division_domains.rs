@@ -51,7 +51,6 @@ fn bitwise_excludes(
 }
 
 pub(super) fn apply_nonzero(
-    format: MachineIntegerType,
     left: OldMachineTerm,
     right: OldMachineTerm,
     facts: ExecutionFacts,
@@ -59,12 +58,15 @@ pub(super) fn apply_nonzero(
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
-    let domain =
-        SignedDivision::check(format, (&left).into(), (&right).into(), assumptions, &facts);
-    domain.paths(facts, obligations, assumptions, || match format {
-        MachineIntegerType::Int32 => int32(result(left, right)),
-        MachineIntegerType::Int64 => ProgramValue::Int64(result(left, right)),
-        _ => unreachable!("signed division width"),
+    let domain = SignedDivision::check(
+        MachineIntegerType::Int32,
+        (&left).into(),
+        (&right).into(),
+        assumptions,
+        &facts,
+    );
+    domain.paths(facts, obligations, assumptions, || {
+        int32(result(left, right))
     })
 }
 
@@ -288,7 +290,6 @@ mod tests {
             Box::new(Proposition::condition_is(minus_one, true)),
         );
         let paths = apply_nonzero(
-            MachineIntegerType::Int32,
             left.clone(),
             right.clone(),
             ExecutionFacts::new(),
@@ -305,15 +306,7 @@ mod tests {
         ));
         assert!(paths[1].facts.contains_proposition(&exceptional));
         let facts = PureFactContext::new().assume_proposition(domain);
-        let paths = apply_nonzero(
-            MachineIntegerType::Int32,
-            left,
-            right,
-            ExecutionFacts::new(),
-            vec![],
-            &facts,
-            result,
-        );
+        let paths = apply_nonzero(left, right, ExecutionFacts::new(), vec![], &facts, result);
         assert_eq!(paths.len(), 1);
         assert!(matches!(paths[0].outcome, ExpressionOutcome::Value(_)));
     }
@@ -324,7 +317,7 @@ mod tests {
             let (left, right) = terms();
             let wrap = |word| match format {
                 MachineIntegerType::Int32 => ProgramValue::Int32(word),
-                _ => ProgramValue::Int64(word),
+                _ => ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word)),
             };
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
                 for (mode, expected) in [

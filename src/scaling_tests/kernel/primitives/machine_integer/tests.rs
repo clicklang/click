@@ -19,9 +19,18 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
                 OldMachineTerm::int64_constant(1),
             );
         }
+        // Admit the written expression once, before performing a cast on the
+        // held operand. The admission checks each distinct written node.
+        let (value, admission_work) = crate::instrumentation::measure_deterministic_work(|| {
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(operand))
+        });
+        assert!(
+            admission_work <= size + 4,
+            "size {size}, admission work {admission_work}"
+        );
         let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::conversion::convert_value(
-                ProgramValue::Int64(operand),
+                value,
                 MachineIntegerType::Int128,
             )
         });

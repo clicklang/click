@@ -483,25 +483,29 @@ pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
     result
 }
 
-/// The compatibility word for the native canonical walker. A read already
-/// supplies its own written point and address without opening its output.
-fn uint64_word_for_canonicalization(word: &RetainedUInt64) -> Option<OldMachineTerm> {
-    if let Some(read) = word.written_read() {
-        return Some(read.clone().into_word());
+/// Compatibility input to the native canonical walker. A registered read
+/// supplies the exact selected point and address without opening its output.
+fn word64_for_canonicalization<const SIGNED: bool>(
+    word: &RetainedWord64<SIGNED>,
+) -> Option<OldMachineTerm> {
+    match word.written_read() {
+        Some(read) => Some(read.clone().into_word()),
+        None => KernelTermExport::machine(word.operand_root()).ok(),
     }
-    KernelTermExport::machine(word.operand_root()).ok()
 }
 
-fn canonicalize_retained_uint64(word: &RetainedUInt64, preserve_root_read: bool) -> ProgramValue {
-    let original = || ProgramValue::UInt64(word.clone());
+fn canonicalize_retained_word64<const SIGNED: bool>(
+    word: &RetainedWord64<SIGNED>,
+    preserve_root_read: bool,
+) -> RetainedWord64<SIGNED> {
     if (preserve_root_read && word.written_read().is_some()) || word.written_leaf().is_some() {
-        return original();
+        return word.clone();
     }
-    let Some(written) = uint64_word_for_canonicalization(word) else {
-        return original();
+    let Some(written) = word64_for_canonicalization(word) else {
+        return word.clone();
     };
     let canonical = canonicalize_atomic_loads(&written);
-    wrap_exact_machine_value(MachineIntegerType::UInt64, canonical).unwrap_or_else(original)
+    RetainedWord64::from_exact_word(canonical).unwrap_or_else(|| word.clone())
 }
 
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
@@ -519,8 +523,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
             kind: record.kind.clone(),
             numeric: Box::new(match record.numeric.as_ref() {
-                ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
+                ProgramValue::Int64(word) => {
+                    ProgramValue::Int64(canonicalize_retained_word64(word, false))
+                }
+                ProgramValue::UInt64(word) => {
+                    ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+                }
                 _ => unreachable!("LP64 representation"),
             }),
             pointer: Box::new(
@@ -538,8 +546,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
         ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
         ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
-        ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
-        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, true),
+        ProgramValue::Int64(word) => ProgramValue::Int64(canonicalize_retained_word64(word, true)),
+        ProgramValue::UInt64(word) => {
+            ProgramValue::UInt64(canonicalize_retained_word64(word, true))
+        }
         ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
         ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
         ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
@@ -607,8 +617,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 ProgramValue::PointerInteger(PointerIntegerValue {
                     kind: record.kind.clone(),
                     numeric: Box::new(match record.numeric.as_ref() {
-                        ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
+                        ProgramValue::Int64(word) => {
+                            ProgramValue::Int64(canonicalize_retained_word64(word, false))
+                        }
+                        ProgramValue::UInt64(word) => {
+                            ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+                        }
                         _ => unreachable!("LP64 representation"),
                     }),
                     pointer: Box::new(
@@ -627,8 +641,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_atomic_loads(term)),
             ProgramValue::UInt16(term) => ProgramValue::UInt16(canonicalize_atomic_loads(term)),
             ProgramValue::UInt32(term) => ProgramValue::UInt32(canonicalize_atomic_loads(term)),
-            ProgramValue::Int64(term) => ProgramValue::Int64(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
+            ProgramValue::Int64(word) => {
+                ProgramValue::Int64(canonicalize_retained_word64(word, false))
+            }
+            ProgramValue::UInt64(word) => {
+                ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+            }
             ProgramValue::Int128(term) => ProgramValue::Int128(canonicalize_atomic_loads(term)),
             ProgramValue::UInt128(term) => ProgramValue::UInt128(canonicalize_atomic_loads(term)),
             ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
@@ -4278,12 +4296,13 @@ fn canonical_read_cell_value(
     // the same bits (`LoadKind::read_cell`).
     let cell = kind.read_cell(&cell)?;
     match cell {
+        ProgramValue::Int64(word) => {
+            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
+        }
         ProgramValue::UInt64(word) => {
-            uint64_word_for_canonicalization(&word).map(CanonicalReadValue::Written)
+            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
         }
-        crate::kernel::integer32_c_value!(value) | ProgramValue::Int64(value) => {
-            Some(CanonicalReadValue::Written(value))
-        }
+        crate::kernel::integer32_c_value!(value) => Some(CanonicalReadValue::Written(value)),
         _ => None,
     }
 }
@@ -7953,7 +7972,9 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
         let value = match format {
             MachineIntegerType::Int32 => ProgramValue::Int32(term.clone()),
             MachineIntegerType::UInt32 => ProgramValue::UInt32(term.clone()),
-            MachineIntegerType::Int64 => ProgramValue::Int64(term.clone()),
+            MachineIntegerType::Int64 => {
+                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term.clone()))
+            }
             MachineIntegerType::UInt64 => wrap_exact_machine_value(format, term.clone()).unwrap(),
             _ => unreachable!(),
         };

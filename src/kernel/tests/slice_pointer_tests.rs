@@ -202,7 +202,7 @@ fn thin_pointer_operations_refuse_a_slice() {
     let s = wide(960_030, 960_031);
     let p = s.as_ptr();
     let one = Box::new(ProgramExpression::value(ProgramValue::Int64(
-        OldMachineTerm::int64_constant(1),
+        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(1)),
     )));
     for (expression, operation) in [
         (

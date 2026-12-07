@@ -5966,7 +5966,7 @@ fn a_cell_straddling_two_owned_members_is_not_separated_from_either() {
     );
     assert!(
         !SymbolicMemory::new()
-            .store(object.clone(), int64(9))
+            .store(object.clone(), ProgramValue::int64_literal(9))
             .without_possible_aliasing_cells(&upper, 4, &words)
             .has_known_cell_at(&object),
         "the store forgets the straddling cell"
@@ -6312,7 +6312,9 @@ fn a_cached_parameter_partition_does_not_hide_aliases_or_wide_cells() {
             .has_known_cell_at(&q)
     );
     // The changed cell no longer fits inside its four-byte owner.
-    let widened = memory.clone().store(q.clone(), int64(9));
+    let widened = memory
+        .clone()
+        .store(q.clone(), ProgramValue::int64_literal(9));
     let reference = crate::kernel::reasoning::store_gap::with_store_gap_skip_disabled(|| {
         widened.without_possible_aliasing_cells(&p, 4, &assumptions)
     });

@@ -1945,7 +1945,9 @@ mod tests {
     fn negative_int64_source_barrier_does_not_change_diagnostic_spelling() {
         let word = |n| {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int64(
-                crate::kernel::OldMachineTerm::int64_constant(n),
+                crate::kernel::RetainedInt64::from_test_word(
+                    crate::kernel::OldMachineTerm::int64_constant(n),
+                ),
             )))
         };
         let proposition = SyntaxProposition::Comparison {

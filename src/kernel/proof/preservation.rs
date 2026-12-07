@@ -375,7 +375,15 @@ fn preserve_field(
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(b)),
-        ) => integer_equality(MachineIntegerType::Int64, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::Int64,
+            crate::kernel::MachineOperandView::Shared(a.operand_root())
+                .written_predicate_operand()
+                .into_owned(),
+            crate::kernel::MachineOperandView::Shared(b.operand_root())
+                .written_predicate_operand()
+                .into_owned(),
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(b)),
@@ -484,11 +492,12 @@ fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
         | ProgramValue::UInt16(t)
         | ProgramValue::Int32(t)
         | ProgramValue::UInt32(t)
-        | ProgramValue::Int64(t)
         | ProgramValue::Int128(t)
         | ProgramValue::UInt128(t) => Some(t),
-        ProgramValue::UInt64(word) => Some(
-            crate::kernel::MachineOperandView::Shared(word.operand_root())
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => Some(
+            value
+                .written_integer_operand()?
+                .1
                 .written_predicate_operand()
                 .into_owned(),
         ),
@@ -1286,7 +1295,7 @@ mod tests {
             LoadKind::Bits64,
             MachineIntegerType::Int64,
             8,
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
+            ProgramValue::int64_literal(i64::MIN),
         );
         check_indexed_preservation(
             LoadKind::Bits64,

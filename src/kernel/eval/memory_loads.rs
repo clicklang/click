@@ -2903,7 +2903,7 @@ fn finish_unresolved_load(
             ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
             ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
             ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
-            ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::int64_constant(0)),
+            ProgramType::Int64 => ProgramValue::int64_literal(0),
             ProgramType::UInt64 => ProgramValue::uint64_literal(0),
             ProgramType::Int128 | ProgramType::UInt128 => {
                 let format =
@@ -4118,9 +4118,8 @@ fn canonicalized_retained_symbolic_load_value_at(
             let read = canonical_scalar_read(bits);
             return Some((ProgramValue::UInt32(read)).into());
         }
-        ProgramValue::Int64(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return complete_loaded_word(ProgramValue::Int64(read), site, &address)
+        ProgramValue::Int64(bits) if bits.written_read().is_some() => {
+            return complete_loaded_word(value, site, &address)
                 .ok()
                 .map(Into::into);
         }
@@ -8371,14 +8370,19 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::UInt8 => (LoadKind::UInt8, ProgramValue::UInt8),
         ProgramType::UInt16 => (LoadKind::UInt16, ProgramValue::UInt16),
         ProgramType::UInt32 => (LoadKind::UInt32, ProgramValue::UInt32),
-        ProgramType::Int64 => (LoadKind::Bits64, ProgramValue::Int64),
-        ProgramType::UInt64 => {
-            let kind = LoadKind::Bits64;
+        ProgramType::Int64 | ProgramType::UInt64 => {
+            let kind = LoadKind::of_type(program_type)?;
             let version = at.point_for_read(pointer, kind)?;
             let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
-            return crate::kernel::RetainedUInt64::from_read(read)
-                .ok()
-                .map(ProgramValue::UInt64);
+            return if program_type == ProgramType::Int64 {
+                crate::kernel::RetainedInt64::from_read(read)
+                    .ok()
+                    .map(ProgramValue::Int64)
+            } else {
+                crate::kernel::RetainedUInt64::from_read(read)
+                    .ok()
+                    .map(ProgramValue::UInt64)
+            };
         }
         _ if program_type.is_object_pointer() => {
             let version = at.unchanged_since(pointer, program_type.byte_width())?;
@@ -8422,8 +8426,7 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
         ProgramValue::UInt8(bits) => ProgramValue::UInt8(canonical_scalar_read(&bits)),
         ProgramValue::UInt16(bits) => ProgramValue::UInt16(canonical_scalar_read(&bits)),
         ProgramValue::UInt32(bits) => ProgramValue::UInt32(canonical_scalar_read(&bits)),
-        ProgramValue::Int64(bits) => ProgramValue::Int64(canonical_scalar_read(&bits)),
-        value @ ProgramValue::UInt64(_) => value,
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => value,
         ProgramValue::Int128(bits) => ProgramValue::Int128(canonical_scalar_read(&bits)),
         ProgramValue::UInt128(bits) => ProgramValue::UInt128(canonical_scalar_read(&bits)),
         other => other,
@@ -8960,7 +8963,9 @@ mod tests {
         );
         assert_eq!(
             native.outcome,
-            ExpressionOutcome::Value(ProgramValue::Int64(expected.clone().into_word()))
+            ExpressionOutcome::Value(ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_test_word(expected.clone().into_word())
+            ))
         );
 
         let _complete = WordRepresentationScope::enter(true);
@@ -8977,7 +8982,12 @@ mod tests {
         else {
             panic!("complete signed entry word");
         };
-        assert_eq!(*record.numeric, ProgramValue::Int64(expected.into_word()));
+        assert_eq!(
+            *record.numeric,
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+                expected.into_word()
+            ))
+        );
         assert_eq!(record.kind, PointerIntegerKind::unchanged_word());
         let pointer = Pointer::from_read_at(
             record.pointer.address().clone(),
@@ -13047,13 +13057,7 @@ mod pointer_comparison_tests {
             LoadKind::UInt32,
         );
         assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
-        assert!(
-            read_value_equation(
-                &written,
-                &ProgramValue::Int64(OldMachineTerm::int64_constant(0)),
-            )
-            .is_none()
-        );
+        assert!(read_value_equation(&written, &ProgramValue::int64_literal(0),).is_none());
 
         let tagged = value.complete_word(source);
         assert!(crate::kernel::spec::program_value_bitvector_input(&tagged).is_none());

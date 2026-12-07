@@ -599,18 +599,14 @@ fn wide_cast_hostile_metadata_and_word_payloads_are_rejected_locally() {
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         );
     }
-    assert!(
-        crate::kernel::machine_integer::conversion::convert_value(
-            ProgramValue::Int64(OldMachineTerm::machine_constant(
-                MachineIntegerConstant::from_unsigned(
-                    MachineIntegerType::UInt128.format(),
-                    u128::MAX
-                )
-                .unwrap()
-            )),
-            MachineIntegerType::Int128
-        )
-        .is_none()
+    let wrong_format = OldMachineTerm::machine_constant(
+        MachineIntegerConstant::from_unsigned(MachineIntegerType::UInt128.format(), u128::MAX)
+            .unwrap(),
+    );
+    // The checked Int64 payload rejects this word before it can reach the cast.
+    assert_eq!(
+        crate::kernel::int64(wrong_format.clone()),
+        Err(wrong_format)
     );
 }
 
@@ -655,7 +651,9 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
             &mut none,
             &PureFactContext::new(),
         ),
-        Some(ProgramValue::Int64(bits.clone()))
+        Some(ProgramValue::Int64(
+            crate::kernel::RetainedInt64::from_test_word(bits.clone())
+        ))
     );
     assert!(none.is_empty());
     // A specification's conversion owes the range; C's owes nothing.
@@ -684,7 +682,10 @@ fn uint64_to_int64_specification_cast_requires_exact_representable_range() {
         &PureFactContext::new(),
     )
     .unwrap();
-    assert_eq!(result, ProgramValue::Int64(bits.clone()));
+    assert_eq!(
+        result,
+        ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits.clone()))
+    );
     assert_eq!(obligations.len(), 1);
     assert_eq!(obligations[0].proposition(), &bound);
     assert_eq!(
@@ -764,7 +765,7 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
             OldMachineTerm::uint64_constant(0x1_0000_0001)
         };
         let value = if signed {
-            ProgramValue::Int64(bits.clone())
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits.clone()))
         } else {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits.clone()))
         };

@@ -15,7 +15,7 @@ mod shared_machine;
 pub(in crate::kernel) use shared_machine::{
     ShiftOperands, bitwise_not, bitwise_tag_equation, execution_machine_cast,
     execution_narrow_binary, execution_narrow_not, execution_rust_shift,
-    execution_rust_shift_with_uint64_count, promoted_machine_operands,
+    execution_rust_shift_with_uint64_count, logical_int64_binary, promoted_machine_operands,
 };
 mod operation_defined;
 mod pointer_index;
@@ -2982,8 +2982,10 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
-        value @ ProgramValue::UInt64(_) => {
-            let (_, word) = value.written_integer_operand().expect("UInt64 word");
+        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+            let (_, word) = value
+                .written_integer_operand()
+                .expect("wide integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
         ProgramValue::Bool(term)
@@ -2992,7 +2994,6 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         | ProgramValue::UInt8(term)
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
         | ProgramValue::Int128(term)
         | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
@@ -11847,7 +11848,7 @@ pub(crate) fn program_value_word32_term(
 fn program_value_int64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Int64(value) => Some(value.clone()),
+        ProgramValue::Int64(_) => program_value_bitvector_term(value),
         ProgramValue::Int32(value) => Some(OldMachineTerm::int64_from_32(value.clone())),
         ProgramValue::UInt32(value) => Some(OldMachineTerm::int64_from_uint32(value.clone())),
         value @ (ProgramValue::Bool(_)
@@ -11875,7 +11876,9 @@ fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::UInt64(_) => program_value_bitvector_term(value),
-        ProgramValue::Int64(value) => Some(OldMachineTerm::uint64_from_int64(value.clone())),
+        ProgramValue::Int64(_) => {
+            program_value_bitvector_term(value).map(OldMachineTerm::uint64_from_int64)
+        }
         ProgramValue::Int32(value) => Some(OldMachineTerm::uint64_from_int32(value.clone())),
         ProgramValue::UInt32(value) => Some(OldMachineTerm::uint64_from_32(value.clone())),
         ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
