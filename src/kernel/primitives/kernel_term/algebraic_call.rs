@@ -107,7 +107,9 @@ mod tests {
             ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
             ProgramValue::Bool(OldMachineTerm::constant(7)),
             ProgramValue::Bool(OldMachineTerm::var(Variable(999713))),
-            ProgramValue::UInt16(OldMachineTerm::constant(0xffff)),
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+                OldMachineTerm::constant(0xffff),
+            )),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999712)),
             ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc01234)),
             ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),

@@ -488,11 +488,11 @@ fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
     match value {
         ProgramValue::Int8(t)
         | ProgramValue::UInt8(t)
-        | ProgramValue::Int16(t)
-        | ProgramValue::UInt16(t)
         | ProgramValue::Int32(t)
         | ProgramValue::UInt32(t) => Some(t),
-        value @ (ProgramValue::Int64(_)
+        value @ (ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => Some(
@@ -1314,18 +1314,16 @@ mod tests {
             LoadKind::Int16,
             MachineIntegerType::Int16,
             2,
-            ProgramValue::Int16(OldMachineTerm::narrow_constant(
-                MachineIntegerType::Int16,
-                0x8000,
+            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 0x8000),
             )),
         );
         check_indexed_preservation(
             LoadKind::UInt16,
             MachineIntegerType::UInt16,
             2,
-            ProgramValue::UInt16(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt16,
-                0x8000,
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 0x8000),
             )),
         );
         check_indexed_preservation(

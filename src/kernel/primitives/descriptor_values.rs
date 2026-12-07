@@ -17,21 +17,26 @@ pub(in crate::kernel::primitives) use retained_match_word::RetainedMatchWord;
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);
 
-/// A typed 128-bit producer with its exact written storage identity.
+/// A typed integer producer with its exact written storage identity.
 #[derive(Clone, Debug)]
-pub struct RetainedWord128<const SIGNED: bool> {
+pub struct RetainedWrittenInteger<const SIGNED: bool, const BITS: u8> {
     root: KernelTerm,
     written: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
 }
 
+pub type RetainedWord128<const SIGNED: bool> = RetainedWrittenInteger<SIGNED, 128>;
+pub type RetainedInt16 = RetainedWrittenInteger<true, 16>;
+pub type RetainedUInt16 = RetainedWrittenInteger<false, 16>;
 pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
-impl<const SIGNED: bool> RetainedWord128<SIGNED> {
-    pub(in crate::kernel) const FORMAT: MachineIntegerType = if SIGNED {
-        MachineIntegerType::Int128
-    } else {
-        MachineIntegerType::UInt128
+impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
+    pub(in crate::kernel) const FORMAT: MachineIntegerType = match (BITS, SIGNED) {
+        (16, true) => MachineIntegerType::Int16,
+        (16, false) => MachineIntegerType::UInt16,
+        (128, true) => MachineIntegerType::Int128,
+        (128, false) => MachineIntegerType::UInt128,
+        _ => panic!("unsupported retained integer format"),
     };
 
     fn from_admitted_root(root: KernelTerm) -> Self {
@@ -50,6 +55,13 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
             }
             word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
                 KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
+            }
+            word @ OldMachineTerm::PureFunctionApplication { .. } if BITS == 16 => {
+                KernelTermImport::default()
+                    .machine_arithmetic(Self::FORMAT, &word)
+                    .unwrap_or_else(|| {
+                        KernelTerm::owned_written_machine_operand(Self::FORMAT, word)
+                    })
             }
             word => KernelTerm::owned_written_machine_operand(Self::FORMAT, word),
         };
@@ -78,7 +90,16 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
         (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
             && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                 || root.selected_read_load().is_some())
-            && Self::FORMAT.accepts_wide_operand(MachineOperandView::Shared(root)))
+            && if BITS == 128 {
+                Self::FORMAT.accepts_wide_operand(MachineOperandView::Shared(root))
+            } else {
+                MachineOperandView::Shared(root).accepts_cast_operand(Self::FORMAT)
+                    && MachineOperandView::Shared(root)
+                        .read_kind()
+                        .is_none_or(|kind| {
+                            LoadKind::of_type(Self::FORMAT.program_type()) == Some(kind)
+                        })
+            })
         .then(|| Self::from_admitted_root(root.clone()))
     }
 
@@ -124,31 +145,31 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
         if let Some(read) = self.written_read() {
             return StoredMachineTerm::from_written_read(Self::FORMAT, read.clone());
         }
-        StoredMachineTerm::from_root(self.root).expect("wide machine producer")
+        StoredMachineTerm::from_root(self.root).expect("retained machine producer")
     }
 }
 
-impl<const SIGNED: bool> PartialEq for RetainedWord128<SIGNED> {
+impl<const SIGNED: bool, const BITS: u8> PartialEq for RetainedWrittenInteger<SIGNED, BITS> {
     fn eq(&self, other: &Self) -> bool {
         self.written_key() == other.written_key()
     }
 }
 
-impl<const SIGNED: bool> Eq for RetainedWord128<SIGNED> {}
+impl<const SIGNED: bool, const BITS: u8> Eq for RetainedWrittenInteger<SIGNED, BITS> {}
 
-impl<const SIGNED: bool> PartialOrd for RetainedWord128<SIGNED> {
+impl<const SIGNED: bool, const BITS: u8> PartialOrd for RetainedWrittenInteger<SIGNED, BITS> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl<const SIGNED: bool> Ord for RetainedWord128<SIGNED> {
+impl<const SIGNED: bool, const BITS: u8> Ord for RetainedWrittenInteger<SIGNED, BITS> {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.written_key().cmp(other.written_key())
     }
 }
 
-impl<const SIGNED: bool> std::hash::Hash for RetainedWord128<SIGNED> {
+impl<const SIGNED: bool, const BITS: u8> std::hash::Hash for RetainedWrittenInteger<SIGNED, BITS> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.written_key().hash_word_operand(state);
     }
@@ -1168,10 +1189,10 @@ impl StoredMachineTerm {
                     ProgramValue::UInt64(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int128(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::UInt128(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::Int16(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::UInt16(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int8(word)
                     | ProgramValue::UInt8(word)
-                    | ProgramValue::Int16(word)
-                    | ProgramValue::UInt16(word)
                     | ProgramValue::Int32(word)
                     | ProgramValue::UInt32(word) => word,
                     _ => return None,
@@ -1284,7 +1305,9 @@ impl StoredMachineTerm {
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         if matches!(
             self.format(),
-            MachineIntegerType::Int64
+            MachineIntegerType::Int16
+                | MachineIntegerType::UInt16
+                | MachineIntegerType::Int64
                 | MachineIntegerType::UInt64
                 | MachineIntegerType::Int128
                 | MachineIntegerType::UInt128
@@ -1298,8 +1321,6 @@ impl StoredMachineTerm {
             ProgramValue::Bool(v)
             | ProgramValue::Int8(v)
             | ProgramValue::UInt8(v)
-            | ProgramValue::Int16(v)
-            | ProgramValue::UInt16(v)
             | ProgramValue::Int32(v)
             | ProgramValue::UInt32(v) => v,
             _ => unreachable!("machine descriptor operand"),

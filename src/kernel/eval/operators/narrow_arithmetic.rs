@@ -28,12 +28,12 @@ pub(in crate::kernel) fn narrow_operand(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {
     match value {
-        ProgramValue::Int8(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::UInt16(term) => {
-            (MachineIntegerType::from_program_type(value.program_type()) == Some(format))
-                .then(|| term.clone())
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_) => {
+            let (source, operand) = value.written_integer_operand()?;
+            (source == format).then(|| operand.written_predicate_operand().into_owned())
         }
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
@@ -61,6 +61,18 @@ pub(in crate::kernel) fn native_narrow_binary(
     if !is_narrow_format(format) || !crate::kernel::primitives::is_native_narrow_operator(op) {
         return None;
     }
+    if matches!(
+        format,
+        MachineIntegerType::Int16 | MachineIntegerType::UInt16
+    ) {
+        let root = crate::kernel::spec::execution_narrow_binary(
+            format,
+            op,
+            &ExecutionValue::Native(left.clone()),
+            &ExecutionValue::Native(right.clone()),
+        )?;
+        return ProgramValue::from_narrow16_root(&root);
+    }
     let left = narrow_operand(format, left)?;
     let right = if op == MachineBinaryOp::ShiftLeft {
         // A native narrow shift's count is a 32-bit word, as a 32-bit
@@ -82,6 +94,16 @@ pub(in crate::kernel) fn native_narrow_not(
 ) -> Option<ProgramValue> {
     if !is_narrow_format(format) {
         return None;
+    }
+    if matches!(
+        format,
+        MachineIntegerType::Int16 | MachineIntegerType::UInt16
+    ) {
+        let root = crate::kernel::spec::execution_narrow_not(
+            format,
+            &ExecutionValue::Native(value.clone()),
+        )?;
+        return ProgramValue::from_narrow16_root(&root);
     }
     format.value_from_term(OldMachineTerm::machine_unary(
         format,

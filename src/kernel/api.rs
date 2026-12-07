@@ -250,14 +250,16 @@ pub(in crate::kernel) fn bool_cast_range_facts(cast: &KernelTerm) -> Option<Vec<
 /// `[-32768, 32767]`. `None` for every other type, whose range is its word.
 pub(crate) fn program_narrow_integer_range(
     value: &ProgramValue,
-) -> Option<(&OldMachineTerm, i32, i32)> {
-    match value {
-        ProgramValue::Int8(term) => Some((term, i32::from(i8::MIN), i32::from(i8::MAX))),
-        ProgramValue::Int16(term) => Some((term, i32::from(i16::MIN), i32::from(i16::MAX))),
-        ProgramValue::UInt8(term) => Some((term, 0, i32::from(u8::MAX))),
-        ProgramValue::UInt16(term) => Some((term, 0, i32::from(u16::MAX))),
-        _ => None,
-    }
+) -> Option<(crate::kernel::MachineOperandView<'_>, i32, i32)> {
+    let (format, operand) = value.written_integer_operand()?;
+    let (lower, upper) = match format {
+        MachineIntegerType::Int8 => (i32::from(i8::MIN), i32::from(i8::MAX)),
+        MachineIntegerType::Int16 => (i32::from(i16::MIN), i32::from(i16::MAX)),
+        MachineIntegerType::UInt8 => (0, i32::from(u8::MAX)),
+        MachineIntegerType::UInt16 => (0, i32::from(u16::MAX)),
+        _ => return None,
+    };
+    Some((operand, lower, upper))
 }
 
 /// An `int8` value. A 32-bit constant given for it is read as its value's
@@ -268,7 +270,9 @@ pub fn int8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 
 /// An `int16` value; see [`int8`].
 pub fn int16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int16(bits.into().in_narrow_format(MachineIntegerType::Int16))
+    ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::Int16),
+    ))
 }
 
 /// A `uint8` value; see [`int8`].
@@ -278,7 +282,9 @@ pub fn uint8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 
 /// A `uint16` value; see [`int8`].
 pub fn uint16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt16(bits.into().in_narrow_format(MachineIntegerType::UInt16))
+    ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::UInt16),
+    ))
 }
 
 /// A `uint32` value. A root 32-bit constant takes the `uint32` format

@@ -641,10 +641,10 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
             ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
         }
         ProgramType::Int8 => ProgramValue::Int8(OldMachineTerm::var(variable)),
-        ProgramType::Int16 => ProgramValue::Int16(OldMachineTerm::var(variable)),
+        ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
         ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::var(variable)),
         ProgramType::UInt8 => ProgramValue::UInt8(OldMachineTerm::var(variable)),
-        ProgramType::UInt16 => ProgramValue::UInt16(OldMachineTerm::var(variable)),
+        ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::var(variable)),
         ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
         ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),

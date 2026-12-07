@@ -334,11 +334,12 @@ pub(in crate::kernel) fn integer_cell_byte(
         OldMachineTerm::machine_integer_cast(Ty::UInt32, Ty::UInt8, shifted)
     };
     Some(match value {
-        ProgramValue::Int16(term) | ProgramValue::UInt16(term) => {
+        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+            let (format, operand) = value.written_integer_operand()?;
             word(OldMachineTerm::machine_integer_cast(
-                Ty::from_program_type(value.program_type())?,
+                format,
                 Ty::UInt32,
-                term.clone(),
+                operand.written_predicate_operand().into_owned(),
             ))
         }
         ProgramValue::Int32(term) | ProgramValue::UInt32(term) => word(term.clone()),
@@ -418,15 +419,19 @@ pub(in crate::kernel) fn integer_cell_with_byte(
     use crate::kernel::MachineIntegerType as Ty;
     Some(match cell.value.numeric_value() {
         // A 16-bit cell is updated in its 32-bit widening and converted back.
-        ProgramValue::UInt16(term) => ProgramValue::UInt16(OldMachineTerm::machine_integer_cast(
-            Ty::UInt32,
-            Ty::UInt16,
-            update32(&OldMachineTerm::machine_integer_cast(
-                Ty::UInt16,
+        ProgramValue::UInt16(term) => {
+            let word = term.export_written_word()?;
+            let updated = OldMachineTerm::machine_integer_cast(
                 Ty::UInt32,
-                term.clone(),
-            )),
-        )),
+                Ty::UInt16,
+                update32(&OldMachineTerm::machine_integer_cast(
+                    Ty::UInt16,
+                    Ty::UInt32,
+                    word,
+                )),
+            );
+            crate::kernel::wrap_exact_machine_value(Ty::UInt16, updated)?
+        }
         ProgramValue::Int32(term) => ProgramValue::Int32(update32(term)),
         ProgramValue::UInt32(term) => ProgramValue::UInt32(update32(term)),
         ProgramValue::UInt64(term) => {
@@ -447,7 +452,10 @@ pub(in crate::kernel) fn integer_cell_with_byte(
             )
         }
         ProgramValue::Int16(term) => {
-            let value = Ty::Int16.constant_from_term(term)?.bits() as u32;
+            let value = MachineOperandView::Shared(term.operand_root())
+                .written_literal()?
+                .constant_at(Ty::Int16)?
+                .bits() as u32;
             let byte = byte.as_const()?;
             let bits = (value & 0xFFFF & mask32) | ((byte & 0xFF) << shift);
             crate::kernel::int16(bits as u16 as i16 as i32 as u32)

@@ -1456,10 +1456,15 @@ impl TermClasses {
                     }
                     if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
                         .written_integer_operand()
-                        .filter(|(format, _)| format.format().bits() == 128)
+                        .filter(|(format, _)| matches!(format.format().bits(), 16 | 128))
                     {
+                        let width = if format.format().bits() == 16 {
+                            W::Bits16
+                        } else {
+                            W::Bits128
+                        };
                         pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
-                        pending.push(Work::CommonMachine(root, W::Bits128));
+                        pending.push(Work::CommonMachine(root, width));
                         continue;
                     }
                     let scalar = match value {
@@ -1468,8 +1473,6 @@ impl TermClasses {
                         ProgramValue::Bool(t) => Some((ProgramType::Bool, t, W::Bits8)),
                         ProgramValue::Int8(t) => Some((ProgramType::Int8, t, W::Bits8)),
                         ProgramValue::UInt8(t) => Some((ProgramType::UInt8, t, W::Bits8)),
-                        ProgramValue::Int16(t) => Some((ProgramType::Int16, t, W::Bits16)),
-                        ProgramValue::UInt16(t) => Some((ProgramType::UInt16, t, W::Bits16)),
                         ProgramValue::Int32(t) => Some((ProgramType::Int32, t, W::Bits32)),
                         ProgramValue::UInt32(t) => Some((ProgramType::UInt32, t, W::Bits32)),
                         _ => None,

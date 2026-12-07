@@ -7045,12 +7045,15 @@ fn synthesize_surface_resource_argument(
         A::Program(
             ProgramValue::Int8(value)
             | ProgramValue::UInt8(value)
-            | ProgramValue::Int16(value)
-            | ProgramValue::UInt16(value)
             | ProgramValue::Int32(value)
             | ProgramValue::UInt32(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables),
-        A::Program(value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_))) => {
+        A::Program(
+            value @ (ProgramValue::Int16(_)
+            | ProgramValue::UInt16(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)),
+        ) => {
             let (_, word) = value.written_integer_operand()?;
             raise_written_word(word, parameter_binding, state, bound_variables)
         }

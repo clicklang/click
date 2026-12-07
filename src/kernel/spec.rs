@@ -2982,20 +2982,20 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
-        value @ (ProgramValue::Int64(_)
+        value @ (ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => {
             let (_, word) = value
                 .written_integer_operand()
-                .expect("wide integer operand");
+                .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
         ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => integer_carrier_in_bitvector(term, variable),
@@ -11782,15 +11782,10 @@ fn native_narrow_comparison_operands(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> Option<(MachineIntegerType, OldMachineTerm, OldMachineTerm)> {
-    let narrow = |value: &ProgramValue| match value {
-        ProgramValue::Int8(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::UInt16(term) => Some((
-            MachineIntegerType::from_program_type(value.program_type())?,
-            term.clone(),
-        )),
-        _ => None,
+    let narrow = |value: &ProgramValue| {
+        let (format, operand) = value.written_integer_operand()?;
+        (format.format().bits() < 32)
+            .then(|| (format, operand.written_predicate_operand().into_owned()))
     };
     let literal = |format: MachineIntegerType, value: &ProgramValue| match value {
         ProgramValue::Int32(literal_word)
@@ -11888,14 +11883,17 @@ fn program_value_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
             MachineIntegerType::UInt64,
             word,
         )),
-        value @ (ProgramValue::Int8(word)
-        | ProgramValue::Int16(word)
-        | ProgramValue::UInt8(word)
-        | ProgramValue::UInt16(word)) => Some(OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::from_program_type(value.program_type())?,
-            MachineIntegerType::UInt64,
-            word.clone(),
-        )),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::UInt16(_)) => {
+            let (format, operand) = value.written_integer_operand()?;
+            Some(OldMachineTerm::machine_integer_cast(
+                format,
+                MachineIntegerType::UInt64,
+                operand.written_predicate_operand().into_owned(),
+            ))
+        }
         ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)
         | ProgramValue::Void

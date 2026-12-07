@@ -329,7 +329,9 @@ mod tests {
                 MachineIntegerType::UInt16,
                 read.clone(),
             )),
-            PureFunctionArgument::Value(ProgramValue::UInt16(read)),
+            PureFunctionArgument::Value(ProgramValue::UInt16(
+                crate::kernel::RetainedUInt16::from_written_word(read),
+            )),
         ];
         for (argument, captured) in arguments.into_iter().zip([true, false]) {
             let application = SharedPureApplication::intern(
