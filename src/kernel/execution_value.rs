@@ -137,19 +137,6 @@ impl ProgramValue {
         Self::UInt64(RetainedUInt64::literal(bits))
     }
 
-    /// The legacy word in a boxed numeric scalar. A retained UInt64 has
-    /// its own producer, and a complete pointer record needs projection.
-    pub(in crate::kernel) fn legacy_numeric_scalar_word(&self) -> Option<&OldMachineTerm> {
-        match self {
-            Self::Float32(word) => Some(word.old_form()),
-            Self::Float64(word) => Some(word.old_form()),
-            _ => match self.written_integer_operand()?.1 {
-                MachineOperandView::Old(word) => Some(word),
-                MachineOperandView::Shared(_) => None,
-            },
-        }
-    }
-
     /// Move the exact integer word and its declared carrier. Non-integers,
     /// including complete pointer records, are returned intact.
     pub(in crate::kernel) fn into_written_integer(

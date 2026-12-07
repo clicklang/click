@@ -859,9 +859,11 @@ impl ScalarStorageKey {
                 }
             };
         }
-        if let Some(producer) = root.written_machine_slot() {
+        if let Some(producer) = root.written_scalar_slot()
+            && !producer.is_pointer_integer()
+        {
             let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
-                unreachable!("machine argument carrier");
+                unreachable!("scalar argument carrier");
             };
             return key.clone();
         }
