@@ -692,6 +692,30 @@ fn evaluate_binary_paths(
                 continue;
             }
             if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
+                if matches!(
+                    left_value.program_type(),
+                    ProgramType::Int128 | ProgramType::UInt128
+                ) && (matches!(&left_value, ExecutionValue::Shared(_))
+                    || matches!(&right_value, ExecutionValue::Shared(_)))
+                    && let Some(operands) = wide_comparison_operand(&left_value)
+                        .zip(wide_comparison_operand(&right_value))
+                        .and_then(|(left, right)| {
+                            super::operators::wide_integer_comparison_operands(left, right)
+                        })
+                {
+                    paths.extend(
+                        super::operators::apply_wide_integer_comparison(
+                            operator,
+                            operands,
+                            facts,
+                            obligations,
+                            assumptions,
+                        )
+                        .into_iter()
+                        .map(ExecutionValuePath::from),
+                    );
+                    continue;
+                }
                 let equality = matches!(operation, Binary::Equality(_));
                 let condition = if equality {
                     retained_match_equality(&left_value, &right_value)
@@ -1050,6 +1074,15 @@ fn retained_match_equality(
         CompareRelation::Equal,
         operands,
     ))
+}
+
+fn wide_comparison_operand(
+    value: &ExecutionValue,
+) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+    match value {
+        ExecutionValue::Native(value) => value.written_integer_operand(),
+        ExecutionValue::Shared(_) => value.machine(),
+    }
 }
 
 fn retained_comparison(
@@ -2993,6 +3026,90 @@ mod tests {
             .is_some()
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn retained_wide_comparisons_preserve_signedness_and_complement_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        for (format, expected) in [
+            (MachineIntegerType::Int128, true),
+            (MachineIntegerType::UInt128, false),
+        ] {
+            let literal = |bits| {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::machine_word(format, bits),
+                )))
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate(&ProgramExpression::LessThan(literal(1 << 127), literal(0)));
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(u32::from(expected)))
+            );
+
+            let variable = Variable(991109);
+            let operand = || {
+                Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                    KernelTerm::variable(
+                        crate::kernel::KernelType::Program(format.program_type()),
+                        variable,
+                    ),
+                )))
+            };
+            let against_zero = ProgramExpression::LessThan(operand(), literal(0));
+            let observed =
+                IntegerTerm::from_machine(format, OldMachineTerm::var(variable)).unwrap();
+            let opposite = crate::kernel::IntegerComparisonOperator::GreaterEqual
+                .condition(observed.clone(), IntegerTerm::constant(0.into()));
+            let assumptions = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(opposite, true));
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &against_zero,
+                &assumptions,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(0))
+            );
+
+            let equal = ProgramExpression::Equal(operand(), literal(0));
+            let opposite = crate::kernel::IntegerComparisonOperator::NotEqual
+                .condition(observed, IntegerTerm::constant(0.into()));
+            let assumptions = PureFactContext::new()
+                .assume_proposition(Proposition::condition_is(opposite, true));
+            let exports = KernelTermExport::machine_export_count();
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &equal,
+                &assumptions,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(
+                paths[0]
+                    .outcome
+                    .clone()
+                    .map_value(ExecutionValue::into_native),
+                ExpressionOutcome::Value(int32(0))
+            );
+        }
     }
 
     #[test]
