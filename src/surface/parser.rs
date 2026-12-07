@@ -18257,9 +18257,13 @@ impl Parser {
             return Ok(SyntaxTerm::Exact(Box::new(place)));
         }
 
+        // A declaration or binder named `shadowed` keeps its own meaning.
         if self.peek_ident() == Some("shadowed")
             && self.peek_next() == Some(&Token::LParen)
+            && matches!(self.tokens.get(self.position + 2), Some(Token::Number(_)))
+            && self.tokens.get(self.position + 3) == Some(&Token::Comma)
             && !self.names.is_bound("shadowed")
+            && self.specification_binding_kind("shadowed").is_none()
         {
             return self.parse_shadowed_field();
         }
