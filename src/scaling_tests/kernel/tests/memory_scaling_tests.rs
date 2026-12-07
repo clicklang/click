@@ -615,7 +615,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     crate::kernel::RetainedUInt64::from_test_word(index.clone()),
                 ))),
             ),
-            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(crate::kernel::uint32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,

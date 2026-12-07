@@ -6912,7 +6912,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
             syntax::parse_function(&format!("void f({parameters}) {{ }}")).unwrap();
         let arguments = (0..count as u64)
             .map(|index| {
-                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
                     9_100_000 + index,
                 ))))
             })
@@ -8680,10 +8680,10 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
             // locals, one new instance and one stored cell per point.
             state = state.with_local(
                 format!("x{}", index + 1),
-                ProgramValue::Int32(value(2 * index)),
+                crate::kernel::int32(value(2 * index)),
             );
             if index > 0 {
-                state = state.with_local("x0", ProgramValue::Int32(value(2 * index + 1)));
+                state = state.with_local("x0", crate::kernel::int32(value(2 * index + 1)));
             }
             // And local `p` a pointer into a block of its own, and a new
             // resource instance with one field.
@@ -8702,9 +8702,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                                 "object".into(),
                                 vec![].into(),
                                 schema.clone(),
-                                vec![crate::kernel::AlgebraicValue::Program(ProgramValue::Int32(
-                                    value(4 * size + index),
-                                ))]
+                                vec![crate::kernel::AlgebraicValue::Program(
+                                    crate::kernel::int32(value(4 * size + index)),
+                                )]
                                 .into(),
                             )
                             .unwrap(),
@@ -8717,7 +8717,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                     crate::kernel::AddressBase::Concrete("cells".into()),
                     AddressOffset::constant(4 * index as i64),
                 ),
-                ProgramValue::Int32(value(6 * size + index)),
+                crate::kernel::int32(value(6 * size + index)),
             );
             state = state.with_memory(memory);
             let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {

@@ -4213,7 +4213,7 @@ mod tests {
                                 with_mode(RunValueMode::Constant(if width == 1 {
                                     crate::kernel::uint8(constant)
                                 } else {
-                                    ProgramValue::Int32(constant)
+                                    crate::kernel::int32(constant)
                                 }))
                             }
                             _ => plain.clone(),
@@ -4233,9 +4233,9 @@ mod tests {
                             .next();
                         let value = match (stream.next(2), run_value) {
                             (0, Some(value)) => value,
-                            _ => {
-                                ProgramValue::Int32(OldMachineTerm::constant(stream.next(3) as u32))
-                            }
+                            _ => crate::kernel::int32(OldMachineTerm::constant(
+                                stream.next(3) as u32
+                            )),
                         };
                         store.insert(pointer.clone(), value.clone());
                         model.insert(pointer, value);

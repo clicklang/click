@@ -1009,7 +1009,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         let name = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
         let projected = memory
             .clone()
-            .materialize_named_cell(address.clone(), ProgramValue::Int32(name));
+            .materialize_named_cell(address.clone(), crate::kernel::int32(name));
         let paths = evaluate_memory_load_paths(
             &projected,
             address.clone(),
@@ -1804,7 +1804,7 @@ fn structural_index_read_chains_have_near_linear_producer_work() {
                         AddressBase::Concrete(format!("unrelated{index}")),
                         AddressOffset::constant(0),
                     ),
-                    ProgramValue::Int32(OldMachineTerm::constant(0)),
+                    crate::kernel::int32(OldMachineTerm::constant(0)),
                 );
             }
             let memory = intern_memory(memory);

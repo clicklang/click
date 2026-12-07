@@ -181,7 +181,7 @@ fn copied_pointer_frames_ignore_unrelated_separations() {
         let after = before
             .clone()
             .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
-            .store(write.clone(), ProgramValue::Int32(7u32.into()));
+            .store(write.clone(), crate::kernel::int32(7u32.into()));
         facts = facts.assume_proposition(separation(header, 4, buffer));
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
             let (read, equality) =
@@ -211,7 +211,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             let name = format!("local:unrelated-packed-{index}");
             memory = memory.with_block(name.clone(), 4).store(
                 Address::new(name.into(), AddressOffset::constant(0)),
-                ProgramValue::Int32(OldMachineTerm::constant(index)),
+                crate::kernel::int32(OldMachineTerm::constant(index)),
             );
             context = context.assume_condition_field(
                 StoredConditionTerm::address_equal(
@@ -246,7 +246,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
         context = context.assume_proposition(source.clone());
         let one_write = state.clone().with_memory(state.memory().clone().store(
             field.clone().offset_by_bytes(24),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let (one_theorem, unrelated_work) =
             crate::instrumentation::measure_deterministic_work(|| {
@@ -269,7 +269,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
         assert!(unrelated_work > 0);
         let changed = state.clone().with_memory(state.memory().clone().store(
             field.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
         ));
         let changed_word = OldMachineTerm::read_named(
             changed.program_point(),
@@ -287,7 +287,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             for index in 0..size {
                 after = after.clone().with_memory(after.memory().clone().store(
                     field.offset_by_bytes(24),
-                    ProgramValue::Int32(OldMachineTerm::constant(index)),
+                    crate::kernel::int32(OldMachineTerm::constant(index)),
                 ));
                 let selected = OldMachineTerm::read_named(
                     after.program_point(),

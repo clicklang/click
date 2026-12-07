@@ -270,7 +270,7 @@ fn recent_pointer_read_origin_avoids_older_alias_histories() {
         assert!(matched);
         samples.push(work);
         assert!(!missing.pointer_provenance_match(&target, &value));
-        let overwritten = after.store(selected.clone(), ProgramValue::UInt32(0u32.into()));
+        let overwritten = after.store(selected.clone(), crate::kernel::uint32(0u32.into()));
         let partial = read(&intern_memory_ref(&overwritten), &selected);
         assert!(!context.pointer_provenance_match(&partial, &value));
     }

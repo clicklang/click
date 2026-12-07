@@ -5525,7 +5525,7 @@ fn unified_terms_round_trip_nested_calls_and_mixed_integer_arguments() {
             "{declarations} theorem probe(x: int32) {{ requires {expression} == 0; ensures true; }}"
         );
         let file = parser::parse(&source).unwrap();
-        let value = ProgramValue::Int32(OldMachineTerm::var(Variable(99002)));
+        let value = crate::kernel::int32(OldMachineTerm::var(Variable(99002)));
         let state = ExecutionState::new().with_local("x", value.clone());
         let values = ProgramValueBindings::from([("x".to_string(), value)]);
         let lower = |proposition: &SyntaxProposition| {
@@ -10021,8 +10021,8 @@ fn machine_arithmetic_round_trips_after_checked_rewrite() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let value = OldMachineTerm::var(Variable(999701));
                 let value = match format {
-                    T::Int32 => ProgramValue::Int32(value),
-                    T::UInt32 => ProgramValue::UInt32(value),
+                    T::Int32 => crate::kernel::int32(value),
+                    T::UInt32 => crate::kernel::uint32(value),
                     T::Int64 => {
                         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
                     }

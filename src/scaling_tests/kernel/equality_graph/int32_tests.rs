@@ -144,7 +144,7 @@ fn direct_composite_int32_argument_graph_queries_scale_without_fact_index() {
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let resource = |value| Resource::Composite {
             name: "indexed-value-scale".into(),
-            arguments: vec![ProgramValue::Int32(sum(value)).into()].into(),
+            arguments: vec![crate::kernel::int32(sum(value)).into()].into(),
         };
         let left = resource(var(0));
         let mut context = PureFactContext::new();

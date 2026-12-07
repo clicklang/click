@@ -706,7 +706,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
                 )],
             ))),
         };
-        let field = |value| AlgebraicValue::Program(ProgramValue::Int32(value));
+        let field = |value| AlgebraicValue::Program(crate::kernel::int32(value));
         let constructor = |last| {
             let mut fields = vec![field(OldMachineTerm::constant(0)); count - 1];
             fields.push(field(last));

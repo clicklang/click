@@ -136,7 +136,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(220_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
             facts = facts.with_fact(equality(
                 OldMachineTerm::var(Variable(230_000 + i)),
@@ -470,7 +470,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         &after,
         after.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(43)),
+            crate::kernel::int32(OldMachineTerm::constant(43)),
         ),
     );
     let load = |state: &crate::kernel::ExecutionState| {

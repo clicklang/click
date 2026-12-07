@@ -4420,7 +4420,7 @@ mod progress_tests {
         )
         .expect("test C function should parse");
         let function = parsed_function.to_kernel_function();
-        let arguments = vec![ProgramExpression::value(ProgramValue::Int32(
+        let arguments = vec![ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::var(Variable(71_000)),
         ))];
         let function_environment = ExecutionEnvironment::new();
