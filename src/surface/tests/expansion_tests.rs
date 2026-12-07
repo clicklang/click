@@ -12741,6 +12741,58 @@ fn post_execution_solve_expands_greater_equal_transitivity() {
         .expect("expanded non-strict-transitivity proof should check");
 }
 
+/// An increment's variable lower bound reads the same in either spelling:
+/// `result >= lower` and `lower <= result` expand to the same proof.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_39")]
+fn post_execution_solve_expands_a_mirrored_increment_lower_bound_alike() {
+    let c_source = r#"
+        int32 increment_above(int32 value, int32 lower, int32 upper) {
+            return value + 1;
+        }
+    "#;
+    let expand = |goal: &str| {
+        let click_source = format!(
+            r#"
+        verifying "increment_above.c";
+
+        int32 increment_above(int32 value, int32 lower, int32 upper) {{
+            requires lower <= value;
+            requires value < upper;
+            ensures {goal};
+        }} by {{
+            step_until(function.exit);
+            close();
+        }}
+    "#
+        );
+        let offset = click_source.rfind("close()").unwrap();
+        let line = click_source[..offset]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        let column = offset
+            - click_source[..offset]
+                .rfind('\n')
+                .map(|offset| offset + 1)
+                .unwrap_or(0)
+            + 1;
+        let expanded = expand_c_tactic_source_at(
+            &click_source,
+            &[("increment_above.c", c_source)],
+            line,
+            column,
+        )
+        .expect("post-execution increment lower bound should expand");
+        assert!(!expanded.contains("derive using"), "{expanded}");
+        verify_c_sources(&expanded, &[("increment_above.c", c_source)])
+            .expect("expanded increment lower bound should check");
+        expanded.replace(goal, "GOAL")
+    };
+    assert_eq!(expand("result >= lower"), expand("lower <= result"));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -29954,6 +30006,7 @@ test_batches! {
         deduce_expands_nonstrict_unequal_order,
     ],
     expansion_batch_39: [
+        post_execution_solve_expands_a_mirrored_increment_lower_bound_alike,
         post_execution_solve_expands_greater_equal_transitivity,
     ],
     expansion_batch_40: [
