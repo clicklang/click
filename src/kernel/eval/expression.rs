@@ -1150,14 +1150,11 @@ fn cast_program_value_to_type_with_integer_origin(
                             )
                             .map_err(RuntimeError::PointerConversion)?;
                         }
-                        let bits =
-                            crate::kernel::spec::program_value_bitvector_term(&record.numeric)
-                                .ok_or(RuntimeError::TypeMismatch)?;
                         // A logical cast must name the same value before its
                         // own relationship is assumed. Numeric address choices
                         // belong to execution, never to this carrier's name.
                         record.pointer.with_address(
-                            Address::from_integer_address(bits)
+                            Address::from_numeric_program_word(&record.numeric)
                                 .ok_or(RuntimeError::TypeMismatch)?,
                         )
                     }
