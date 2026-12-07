@@ -4466,6 +4466,28 @@ impl Address {
         RetainedUInt64::from_numeric_address_word(bits).map(Self::from_nonzero_word_address)
     }
 
+    /// Reconstruct an execution word's numeric address while preserving the
+    /// selected registered read. The caller still owns any pointer record.
+    pub(in crate::kernel) fn from_numeric_program_word(value: &ProgramValue) -> Option<Self> {
+        if let ProgramValue::UInt64(bits) = value.numeric_value() {
+            if let Some(read) = bits.written_read() {
+                return read
+                    .is_registered_at_format(MachineIntegerType::UInt64)
+                    .then(|| Self::from_registered_word_address(bits.clone()));
+            }
+            if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, literal)) =
+                bits.written_leaf()
+            {
+                return Some(if literal as u64 == 0 {
+                    Self::null()
+                } else {
+                    Self::from_nonzero_word_address(bits.clone())
+                });
+            }
+        }
+        Self::from_integer_address(crate::kernel::spec::program_value_bitvector_term(value)?)
+    }
+
     pub(in crate::kernel) fn from_registered_word_address(bits: RetainedUInt64) -> Self {
         debug_assert!(bits.written_read().is_some());
         Self::from_nonzero_word_address(bits)
