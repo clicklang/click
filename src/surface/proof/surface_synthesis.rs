@@ -3740,16 +3740,20 @@ fn synthesize_surface_atomic_proposition(
             return Some(surface);
         }
         // Type evidence about a pointer is `is_a<T>(p)`. Its class is the one
-        // the pointer's evidence carries, and names this exact fact.
+        // the predicate's name spells, which names this exact fact; the
+        // pointer need not carry evidence of it, as a null pointer or one a
+        // pointer equality rewrote does not.
         if crate::kernel::is_object_type_predicate_name(name) {
             let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
                 return None;
             };
             let pointer = argument.pointer()?;
-            let class = pointer.object_class()?;
-            if crate::kernel::object_type_predicate_name(&class) != *name {
+            let Some(class) = crate::kernel::object_type_predicate_class(name) else {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    format!("is_a: `{name}` names no class `is_a<T>` can write")
+                });
                 return None;
-            }
+            };
             return Some(SyntaxProposition::IsA {
                 class,
                 pointer: synthesize_surface_pointer_expression(

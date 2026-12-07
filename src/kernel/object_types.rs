@@ -46,6 +46,30 @@ pub(crate) fn object_type_predicate_spelling(name: &str) -> Option<&str> {
     name.strip_prefix("object_type[")?.strip_suffix(']')
 }
 
+/// The object class an [`object_type_predicate_name`] names, when it is
+/// one `is_a<T>(p)` can write: `struct S`, or a pointer to one, `struct
+/// S*`. The struct's identity is its tag, so the class is known without its
+/// layout.
+pub(crate) fn object_type_predicate_class(name: &str) -> Option<effective_type::CAccessClass> {
+    use effective_type::{CAccessClass, CPointeeBase, CStructClass};
+    let spelling = object_type_predicate_spelling(name)?;
+    let without_stars = spelling.trim_end_matches('*');
+    let depth = u8::try_from(spelling.len() - without_stars.len()).ok()?;
+    let tag = without_stars.strip_prefix("struct ")?;
+    if tag.is_empty() || !tag.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let class = CStructClass::opaque(tag);
+    Some(if depth == 0 {
+        CAccessClass::Struct(class)
+    } else {
+        CAccessClass::Pointer {
+            base: CPointeeBase::Struct(class),
+            depth,
+        }
+    })
+}
+
 /// The C type of an object class: `struct S`, or a pointer to one,
 /// `struct S*`. A class with no C spelling keeps the kernel's.
 pub(crate) fn object_class_spelling(class: &effective_type::CAccessClass) -> String {
