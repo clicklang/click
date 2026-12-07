@@ -179,8 +179,13 @@ fn charon_enumerated_pair_is_a_tuple_value() {
         ),
         "{mir:?}"
     );
-    verify_rust_function(SIDECAR, &prepared, "last_entry")
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    // The loop's facts name the iterator's remaining slice where the
+    // iteration entered, so each elaborates with no `Untyped` part.
+    let (outcome, untyped) = click::instrumentation::collect_untyped_clauses(|| {
+        verify_rust_function(SIDECAR, &prepared, "last_entry")
+    });
+    outcome.unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(untyped.is_empty(), "{untyped:#?}");
 }
 
 #[cfg(not(feature = "fast-gate"))]

@@ -1625,6 +1625,13 @@ fn global_struct_array_example_clauses_elaborate_without_untyped_parts() {
     assert_example_clauses_elaborate_without_untyped_parts("multifile-registry");
 }
 
+/// A loop's facts name the iterator's remaining slice where the iteration
+/// entered, never by a different slice with the same data pointer.
+#[test]
+fn chunks_exact_example_clauses_elaborate_without_untyped_parts() {
+    assert_example_clauses_elaborate_without_untyped_parts("rust-chunks-exact");
+}
+
 fn run_example_in_thread(project: &Path) -> Result<(), String> {
     let project = project.to_path_buf();
     // The thread names its example, as an mdtest's names its fixture, so a
