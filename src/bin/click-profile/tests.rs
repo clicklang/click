@@ -547,7 +547,8 @@ click timing: function example_function 4.000s
     )
     .expect("the current timing format should parse");
     profile.unresolved_positions.insert(
-        "`example.contract` has no source tactic occurrence 7".to_string(),
+        "`example.contract` has no written tactic 8; the step is one the verifier planned itself"
+            .to_string(),
         1,
     );
 
@@ -561,7 +562,14 @@ click timing: function example_function 4.000s
         report.contains("examples/sample.click (no source location)"),
         "{report}"
     );
-    assert!(report.contains("no source tactic occurrence 7"), "{report}");
+    assert!(
+        report.contains("no written tactic 8; the step is one the verifier planned itself"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Any other reason means a written tactic was not found"),
+        "{report}"
+    );
     assert!(report.contains("4.000s"), "{report}");
 }
 

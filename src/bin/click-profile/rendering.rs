@@ -309,7 +309,7 @@ pub(super) fn render_profiles_with_top(
             .expect("writing a String cannot fail");
         writeln!(
             output,
-            "  These steps are timed and classified, but the verifier reported a tactic index the surface proof does not have — a certificate the verifier planned itself. Their times above are real; only the location is missing."
+            "  These steps are timed and classified, but their source location could not be resolved, for the reason on each line. A step the verifier generated, such as a certificate it planned itself or a search inside a tactic with no written body, has no written tactic to point at. Any other reason means a written tactic was not found, which is a tool defect worth reporting. Their times above are real; only the location is missing."
         )
         .expect("writing a String cannot fail");
     }
