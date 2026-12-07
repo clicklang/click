@@ -4063,10 +4063,10 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::value(ProgramValue::Float64(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float64(OldMachineTerm::var(
                 Variable(7),
             ))),
-            crate::kernel::ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float32(OldMachineTerm::var(
                 Variable(8),
             ))),
         ];

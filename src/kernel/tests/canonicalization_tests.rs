@@ -34,7 +34,7 @@ fn collect_offset_load_variables_from_value(
 #[test]
 fn floating_values_keep_their_declared_width_and_opaque_payload() {
     let float_pointer = Address::new("float-storage".into(), AddressOffset::constant(0));
-    let float_value = ProgramValue::Float32(OldMachineTerm::constant(0x8000_0000));
+    let float_value = crate::kernel::float32(OldMachineTerm::constant(0x8000_0000));
     let float_memory = SymbolicMemory::new()
         .with_block("float-storage", 4)
         .store(float_pointer.clone(), float_value.clone());
@@ -54,7 +54,7 @@ fn floating_values_keep_their_declared_width_and_opaque_payload() {
 
     let double_pointer = Address::new("double-storage".into(), AddressOffset::constant(0));
     let double_value =
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0001));
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0001));
     let double_memory = SymbolicMemory::new()
         .with_block("double-storage", 8)
         .store(double_pointer.clone(), double_value.clone());

@@ -236,8 +236,8 @@ impl StoredConditionTerm {
     pub(crate) fn export_float_predicate(&self) -> Self {
         let root = self.root().expect("stored float predicate");
         for operand in root.children() {
-            operand
-                .float_native_value()
+            FloatOperandView::Shared(operand)
+                .written_operand()
                 .expect("exported float operand");
         }
         KernelTermExport::stored_condition(root).expect("stored float predicate")

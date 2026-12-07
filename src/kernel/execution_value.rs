@@ -2006,7 +2006,7 @@ mod float_cell_key_tests {
                 for other in [
                     ProgramValue::Void,
                     native.clone(),
-                    ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                    crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
                 ] {
                     let expected = native.cmp(&other);
                     let other = StoredMemoryValue::from(other);

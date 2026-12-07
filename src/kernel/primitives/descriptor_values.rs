@@ -3578,8 +3578,8 @@ mod protocol_value_tests {
                 OldMachineTerm::uint32_constant(7),
             )),
             ProgramValue::Bool(OldMachineTerm::constant(2)),
-            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc00123)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ];
         for value in &values {
             let stored = StoredProgramValue::from(value.clone());

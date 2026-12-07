@@ -334,7 +334,7 @@ mod tests {
             assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
             assert_eq!(
                 KernelTermExport::float(&root).unwrap(),
-                ProgramValue::Float32(native)
+                crate::kernel::float32(native)
             );
         }
         let operand =

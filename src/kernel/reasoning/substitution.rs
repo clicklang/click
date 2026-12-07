@@ -11694,25 +11694,25 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         )),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(u64::MAX),
-        ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
-        ProgramValue::Float32(OldMachineTerm::constant(1)),
-        ProgramValue::Float32(OldMachineTerm::constant(0x7f800000)),
-        ProgramValue::Float32(OldMachineTerm::constant(0x7f800123)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x3ff0000010000000)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff0000000000000)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0xfff8000000000123)),
+        crate::kernel::float32(OldMachineTerm::constant(0x80000000)),
+        crate::kernel::float32(OldMachineTerm::constant(1)),
+        crate::kernel::float32(OldMachineTerm::constant(0x7f800000)),
+        crate::kernel::float32(OldMachineTerm::constant(0x7f800123)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff0000010000000)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff0000000000000)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0xfff8000000000123)),
     ];
     for value in sources {
         for target in [ProgramType::Float32, ProgramType::Float64] {
             let (symbolic_value, literal) = match &value {
                 ProgramValue::Float32(term) => (
-                    ProgramValue::Float32(OldMachineTerm::var(variable)),
-                    MachineOperandView::Old(term),
+                    crate::kernel::float32(OldMachineTerm::var(variable)),
+                    MachineOperandView::Old(term.old_form()),
                 ),
                 ProgramValue::Float64(term) => (
-                    ProgramValue::Float64(OldMachineTerm::var(variable)),
-                    MachineOperandView::Old(term),
+                    crate::kernel::float64(OldMachineTerm::var(variable)),
+                    MachineOperandView::Old(term.old_form()),
                 ),
                 _ => {
                     let (format, operand) = value
@@ -11727,15 +11727,16 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
                 }
             };
             let symbolic = evaluate_cast(symbolic_value, target);
-            let term = match symbolic {
-                ProgramValue::Float32(term) | ProgramValue::Float64(term) => term,
+            let term = match &symbolic {
+                ProgramValue::Float32(term) => term.old_form(),
+                ProgramValue::Float64(term) => term.old_form(),
                 _ => unreachable!(),
             };
-            let instantiated = substitute_bitvector_variable(&term, variable, literal);
+            let instantiated = substitute_bitvector_variable(term, variable, literal);
             let actual = if target == ProgramType::Float32 {
-                ProgramValue::Float32(instantiated)
+                crate::kernel::float32(instantiated)
             } else {
-                ProgramValue::Float64(instantiated)
+                crate::kernel::float64(instantiated)
             };
             assert_eq!(
                 actual,
@@ -11756,8 +11757,8 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         unreachable!()
     };
     assert_eq!(
-        ProgramValue::Float64(substitute_bitvector_variable(
-            &nested,
+        crate::kernel::float64(substitute_bitvector_variable(
+            nested.old_form(),
             variable,
             &OldMachineTerm::constant(16_777_217)
         )),
@@ -11770,8 +11771,8 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         ),
     );
     for source in [
-        ProgramValue::Float32(OldMachineTerm::constant(0x3fe00000)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x3ffc000000000000)),
+        crate::kernel::float32(OldMachineTerm::constant(0x3fe00000)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ffc000000000000)),
     ] {
         for target in [
             MachineIntegerType::Int8,
@@ -11784,12 +11785,14 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             MachineIntegerType::UInt64,
         ] {
             let (symbolic, literal) = match &source {
-                ProgramValue::Float32(term) => {
-                    (ProgramValue::Float32(OldMachineTerm::var(variable)), term)
-                }
-                ProgramValue::Float64(term) => {
-                    (ProgramValue::Float64(OldMachineTerm::var(variable)), term)
-                }
+                ProgramValue::Float32(term) => (
+                    crate::kernel::float32(OldMachineTerm::var(variable)),
+                    term.old_form(),
+                ),
+                ProgramValue::Float64(term) => (
+                    crate::kernel::float64(OldMachineTerm::var(variable)),
+                    term.old_form(),
+                ),
                 _ => unreachable!(),
             };
             let symbolic = evaluate_cast_value(symbolic, target.program_type());

@@ -4021,7 +4021,7 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                call(ProgramValue::Float32(OldMachineTerm::read_named(
+                call(crate::kernel::float32(OldMachineTerm::read_named(
                     at,
                     address.clone(),
                     LoadKind::Float32,
@@ -4049,22 +4049,22 @@ mod tests {
                 assert!(!application.has_native_call_output());
             }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
-                let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
-                    at,
-                    _,
-                    _,
-                ))) = application.argument(0)
+                let PureFunctionArgument::Value(ProgramValue::Float32(read)) =
+                    application.argument(0)
                 else {
+                    panic!("written float argument")
+                };
+                let OldMachineTerm::MemoryLoad(at, _, _) = read.old_form() else {
                     panic!("written float read")
                 };
                 assert_eq!(at.is_exact_read(), exact);
             }
             let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
-            let a = call(ProgramValue::Float32(literal.clone()));
+            let a = call(crate::kernel::float32(literal.clone()));
             for other in [
-                ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
-                ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_0001)),
-                ProgramValue::Float64(literal),
+                crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
+                crate::kernel::float32(OldMachineTerm::constant(0x7fc0_0001)),
+                crate::kernel::float64(literal),
             ] {
                 assert_ne!(a, call(other));
             }

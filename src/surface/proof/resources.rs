@@ -6960,15 +6960,14 @@ mod declared_scalar_field_observation_tests {
                 panic!("expected an observed float field");
             };
             assert_eq!(value.program_type(), ty);
-            let (ProgramValue::Float32(term) | ProgramValue::Float64(term)) = value else {
-                panic!("expected a float value");
-            };
-            let OldMachineTerm::MemoryLoad(point, address, kind) = term else {
+            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
+            let Some(OldMachineTerm::MemoryLoad(point, address, kind)) = operand.written_operand()
+            else {
                 panic!("expected a float read");
             };
             assert_eq!(point.read_version_id(), state.observation_point_id());
-            assert_eq!(*address, base);
-            assert_eq!(kind, format.load_kind());
+            assert_eq!(**address, base);
+            assert_eq!(*kind, format.load_kind());
         }
     }
 

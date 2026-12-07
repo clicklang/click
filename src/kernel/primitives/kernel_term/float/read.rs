@@ -71,15 +71,17 @@ mod tests {
                     root,
                     KernelTerm::float_read(format, point.clone(), address.clone())
                 );
-                assert_eq!(
-                    root.float_native_value(),
-                    Some(&format.value(source.clone()))
-                );
+                let exports = KernelTermExport::float_export_count();
+                let value = KernelTermExport::float(&root).unwrap();
+                let FloatOperandView::Shared(operand) =
+                    FloatOperandView::from_value(&value).unwrap()
+                else {
+                    panic!("retained float operand");
+                };
+                assert_eq!(operand, &root);
                 assert!(root.0.machine_leaf.0.get().is_none());
-                assert_eq!(
-                    KernelTermExport::float(&root).unwrap(),
-                    format.value(source)
-                );
+                assert_eq!(KernelTermExport::float_export_count(), exports);
+                assert_eq!(value, format.value(source));
             }
         }
         // A malformed native carrier is preserved at its existing boundary,
@@ -93,7 +95,7 @@ mod tests {
         assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
         assert_eq!(
             KernelTermExport::float(&root).unwrap(),
-            ProgramValue::Float32(mismatch)
+            crate::kernel::float32(mismatch)
         );
     }
 }

@@ -625,6 +625,15 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         (ProgramType::Float32, ProgramValue::Float32(value)) => Some(ProgramValue::Float32(value)),
         (ProgramType::Float32, ProgramValue::Float64(value)) => {
             let format = crate::kernel::KernelFloatType::Float32;
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
+                use crate::kernel::primitives::float_conversion::float64_to_float32_bits;
+                return Some(
+                    format
+                        .retain(format.literal_from_bits(u64::from(float64_to_float32_bits(bits)))),
+                );
+            }
             let converted =
                 KernelTerm::float_convert(format, ProgramType::Float64, value.root().clone())
                     .ok()?;
@@ -633,6 +642,14 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         (ProgramType::Float64, ProgramValue::Float64(value)) => Some(ProgramValue::Float64(value)),
         (ProgramType::Float64, ProgramValue::Float32(value)) => {
             let format = crate::kernel::KernelFloatType::Float64;
+            if let Some(bits) =
+                crate::kernel::FloatOperandView::Shared(value.root()).constant_bits()
+            {
+                use crate::kernel::primitives::float_conversion::float32_to_float64_bits;
+                return Some(
+                    format.retain(format.literal_from_bits(float32_to_float64_bits(bits as u32))),
+                );
+            }
             let converted =
                 KernelTerm::float_convert(format, ProgramType::Float32, value.root().clone())
                     .ok()?;

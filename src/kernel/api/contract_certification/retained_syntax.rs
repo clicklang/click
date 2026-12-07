@@ -1755,9 +1755,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let variable = OldMachineTerm::var(Variable(999984));
         for argument in [
-            A::Value(ProgramValue::Float32(variable.clone())),
-            A::Value(ProgramValue::Float64(variable.clone())),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(variable.clone())),
+            A::Value(crate::kernel::float64(variable.clone())),
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32.written_negate(&variable),
             )),
         ] {
@@ -2297,11 +2297,11 @@ mod float_call_tests {
                 1,
             ))),
             A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
-            A::Value(ProgramValue::Float32(OldMachineTerm::var(Variable(
+            A::Value(crate::kernel::float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32
                     .written_negate(&OldMachineTerm::var(Variable(1008212))),
             )),

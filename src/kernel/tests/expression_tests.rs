@@ -505,35 +505,35 @@ fn floating_point_constant_conversions_round_in_integer_space() {
                 crate::kernel::program_expression::uint64_literal(16_777_217),
                 ProgramType::Float32,
             ),
-            ProgramValue::Float32(OldMachineTerm::constant(0x4b80_0000)),
+            crate::kernel::float32(OldMachineTerm::constant(0x4b80_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::uint64_literal(9_007_199_254_740_993),
                 ProgramType::Float64,
             ),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x4340_0000_0000_0000)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x4340_0000_0000_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::float64_literal(0x3ff0_0000_1000_0000),
                 ProgramType::Float32,
             ),
-            ProgramValue::Float32(OldMachineTerm::constant(0x3f80_0000)),
+            crate::kernel::float32(OldMachineTerm::constant(0x3f80_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::float32_literal(0x3fc0_0000),
                 ProgramType::Float64,
             ),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x3ff8_0000_0000_0000)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff8_0000_0000_0000)),
         ),
         (
             crate::kernel::program_expression::cast(
                 crate::kernel::program_expression::int64_literal(-16_777_217),
                 ProgramType::Float32,
             ),
-            ProgramValue::Float32(OldMachineTerm::constant(0xcb80_0000)),
+            crate::kernel::float32(OldMachineTerm::constant(0xcb80_0000)),
         ),
     ];
 
@@ -904,7 +904,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             3.0f32.to_bits(),
         )))
     );
@@ -913,7 +913,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float32_literal(1.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             (-1.0f32).to_bits(),
         )))
     );
@@ -922,7 +922,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             3.0f32.to_bits(),
         )))
     );
@@ -931,7 +931,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float32_literal(3.0f32.to_bits()),
             crate::kernel::program_expression::float32_literal(2.0f32.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             1.5f32.to_bits(),
         )))
     );
@@ -941,7 +941,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.0f64.to_bits(),
         )))
     );
@@ -950,7 +950,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float64_literal(1.5f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.0f64.to_bits(),
         )))
     );
@@ -959,7 +959,7 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
             crate::kernel::program_expression::float64_literal(3.0f64.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             1.5f64.to_bits(),
         )))
     );
@@ -967,13 +967,13 @@ fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
         evaluate(crate::kernel::program_expression::float_negate(
             crate::kernel::program_expression::float32_literal(0x8000_0000)
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(0)))
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(0)))
     );
     assert_eq!(
         evaluate(crate::kernel::program_expression::float_negate(
             crate::kernel::program_expression::float64_literal(0)
         )),
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             0x8000_0000_0000_0000,
         )))
     );
@@ -991,9 +991,11 @@ fn floating_point_arithmetic_preserves_ieee_exceptions_and_ties() {
         }
     };
     let f32_value =
-        |bits| ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(bits)));
+        |bits| ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(bits)));
     let f64_value = |bits| {
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(bits)))
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
+            bits,
+        )))
     };
 
     // The halfway case rounds to the even significand; an exact ulp reaches
@@ -1134,7 +1136,7 @@ fn symbolic_floating_arithmetic_remains_typed_and_opaque() {
         panic!("symbolic float addition should produce a float value");
     };
     assert!(matches!(
-        term.as_binary(),
+        term.old_form().as_binary(),
         Some((
             crate::kernel::BitvectorBinaryOp::Float32(FloatBinaryOperator::Add),
             _,
@@ -1160,7 +1162,7 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::float64_literal(2.0f64.to_bits()),
         )),
-        ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        ExpressionOutcome::Value(crate::kernel::float64(OldMachineTerm::uint64_constant(
             3.5f64.to_bits(),
         )))
     );
@@ -1169,7 +1171,7 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
             crate::kernel::program_expression::float32_literal(1.5f32.to_bits()),
             crate::kernel::program_expression::int32_literal(2)
         )),
-        ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::constant(
+        ExpressionOutcome::Value(crate::kernel::float32(OldMachineTerm::constant(
             3.5f32.to_bits(),
         )))
     );
@@ -1211,7 +1213,7 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
         panic!("symbolic integer-to-float conversion should produce a double");
     };
     assert!(matches!(
-        term,
+        term.old_form(),
         OldMachineTerm::PureFunctionApplication { .. }
     ));
 
@@ -1234,7 +1236,7 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
         panic!("symbolic float widening conversion should produce a double");
     };
     assert!(matches!(
-        term,
+        term.old_form(),
         OldMachineTerm::PureFunctionApplication { .. }
     ));
 
@@ -1391,10 +1393,8 @@ fn float_cast_bounds_retain_each_read_declaration() {
                 else {
                     panic!("shared float source")
                 };
-                let Some(
-                    ProgramValue::Float32(OldMachineTerm::MemoryLoad(at, cell, kind))
-                    | ProgramValue::Float64(OldMachineTerm::MemoryLoad(at, cell, kind)),
-                ) = source.float_native_value()
+                let Some(OldMachineTerm::MemoryLoad(at, cell, kind)) =
+                    FloatOperandView::Shared(source).written_operand()
                 else {
                     panic!("float read")
                 };
@@ -4699,7 +4699,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             ProgramType::Int32Pointer,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
-            ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::constant(0))),
+            ProgramExpression::value(crate::kernel::float32(OldMachineTerm::constant(0))),
             ProgramType::Int32,
         ),
         crate::kernel::program_expression::integer_cast_modulo(
