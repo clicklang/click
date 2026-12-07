@@ -3506,6 +3506,9 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
             "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
         }
+        ExecutionLimit::PointerWordCallArgument => {
+            "a complete pointer word as a UInt64 call argument is not supported yet".to_string()
+        }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
             "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
         }
