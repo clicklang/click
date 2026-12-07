@@ -14458,7 +14458,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     premise_pairs,
                     false,
                 )?;
-                plan_explicit_increment_greater_equal_lower_bound(goal, &recorded)
+                plan_explicit_increment_lower_bound(goal, &recorded)
             })
             .or_else(|| {
                 let (first, second) =
