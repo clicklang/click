@@ -1276,6 +1276,22 @@ impl KernelTermImport {
         ))
     }
 
+    /// Apply the address-index import to an already retained plain operator.
+    pub(in crate::kernel::primitives) fn plain_index_operator(
+        &mut self,
+        result: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<KernelTerm> {
+        if root.plain_word_depth()? <= 1 || !root.has_known_machine_output() {
+            return None;
+        }
+        self.import_written_operator(
+            root,
+            result,
+            written_unary::WrittenOperatorImport::Arithmetic,
+        )
+    }
+
     /// Import arithmetic and typed Integer conversion leaves. Bool, pointer,
     /// and other opaque payloads retain their existing compatibility boundary.
     pub(crate) fn machine_arithmetic(
