@@ -8114,9 +8114,11 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
             name: "inner".into(),
             arguments: vec![
                 crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int128(
-                    crate::kernel::RetainedInt128::from_written_word(argument),
-                )),
+                crate::kernel::PureFunctionArgument::Value(
+                    MachineIntegerType::Int128
+                        .value_from_term(argument)
+                        .unwrap(),
+                ),
             ],
         }],
     };
