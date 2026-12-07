@@ -632,20 +632,26 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
     }
     let variable = OldMachineTerm::var(Variable(613_002));
     assert_eq!(
-        ProgramType::UInt16.read_cell(&ProgramValue::Int16(variable.clone())),
-        Some(ProgramValue::UInt16(OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::Int16,
-            MachineIntegerType::UInt16,
-            variable.clone(),
-        )))
+        ProgramType::UInt16.read_cell(&ProgramValue::Int16(
+            crate::kernel::RetainedInt16::from_written_word(variable.clone())
+        )),
+        Some(ProgramValue::UInt16(
+            crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::machine_integer_cast(
+                MachineIntegerType::Int16,
+                MachineIntegerType::UInt16,
+                variable.clone(),
+            ))
+        ))
     );
     let Some(ProgramValue::Int16(round_trip)) = ProgramType::UInt16
-        .read_cell(&ProgramValue::Int16(variable.clone()))
+        .read_cell(&ProgramValue::Int16(
+            crate::kernel::RetainedInt16::from_written_word(variable.clone()),
+        ))
         .and_then(|value| ProgramType::Int16.read_cell(&value))
     else {
         panic!("a halfword round trip reads a signed halfword");
     };
-    assert_eq!(round_trip, variable);
+    assert_eq!(round_trip.export_written_word(), Some(variable.clone()));
     let Some(ProgramValue::Int64(round_trip)) = ProgramType::UInt64
         .read_cell(&ProgramValue::Int64(
             crate::kernel::RetainedInt64::from_test_word(variable.clone()),

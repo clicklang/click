@@ -4,6 +4,7 @@
 //! is also the arena for C machine values and therefore carries machine-width
 //! and overflow semantics.  Mathematical integers have no C representation.
 
+use super::kernel_term::ExactWrittenKey;
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
@@ -1082,10 +1083,10 @@ impl MachineIntegerType {
         let word = || OldMachineTerm::var(variable);
         match self {
             Self::Int8 => ProgramValue::Int8(word()),
-            Self::Int16 => ProgramValue::Int16(word()),
+            Self::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::variable(variable)),
             Self::Int32 => ProgramValue::Int32(word()),
             Self::UInt8 => ProgramValue::UInt8(word()),
-            Self::UInt16 => ProgramValue::UInt16(word()),
+            Self::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(variable)),
             Self::UInt32 => ProgramValue::UInt32(word()),
             Self::Int64 => ProgramValue::Int64(
                 RetainedInt64::from_declared_variable(variable)
@@ -1535,17 +1536,51 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         let written = root.node().nested_int32_word_call_key()?;
+        Some(Self::find_existing(&Self::written_call_compound_key(
+            ty, root, written,
+        )))
+    }
+
+    fn narrow_call_with_unsized_read(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
+        if !matches!(ty, MachineIntegerType::Int16 | MachineIntegerType::UInt16) {
+            return None;
+        }
+        let (name, slots) = root.node().written_word_slots()?;
+        // These reads have a selected cell and load kind, but lack the
+        // argument format required by the native arithmetic-call importer.
+        if !slots
+            .iter()
+            .any(|slot| matches!(slot, WrittenWordSlot::Read(..)))
+            || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+                .is_some()
+        {
+            return None;
+        }
+        let written = root.node().exact_written_call_key()?;
+        let key = Self::written_call_compound_key(ty, root, written);
+        Some(Self::intern_key(key, || MachineIntegerOperand::Selected {
+            identity: None,
+            producer: WrittenObservation::Root(root.clone()),
+            root: OnceLock::new(),
+            word: OnceLock::new(),
+        }))
+    }
+
+    fn written_call_compound_key(
+        ty: MachineIntegerType,
+        root: &KernelTerm,
+        written: ExactWrittenKey<'_>,
+    ) -> MachineIntegerKey {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         written.hash(&mut hash);
-        let key = MachineIntegerKey {
+        MachineIntegerKey {
             ty,
             source: MachineIntegerSourceKey::Compound {
                 arena: super::memory_arena_token(),
                 fingerprint: hash.finish(),
                 value: root.scalar_storage_key(),
             },
-        };
-        Some(Self::find_existing(&key))
+        }
     }
 
     pub(in crate::kernel) fn existing_int32_literal(root: &KernelTerm) -> Option<Option<Self>> {

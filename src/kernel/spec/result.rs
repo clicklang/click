@@ -1277,7 +1277,8 @@ mod condition_output_tests {
         let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
         let root = KernelTermImport::for_exact_field_inputs().machine(format, &word);
         let read = SpecValue::Shared(root.clone());
-        let native_read = ProgramValue::UInt16(word);
+        let native_read =
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(word));
         let bound = crate::kernel::int32(1000);
         let retained_bound = SpecValue::Native(bound.clone());
         let exports = KernelTermExport::machine_export_count();
@@ -1313,12 +1314,12 @@ mod condition_output_tests {
         let root = KernelTerm::scalar_read_descriptor(format, &point, &cell, LoadKind::UInt16)
             .expect("retained UInt16 read");
         let read = SpecValue::Shared(root.clone());
-        let written = ProgramValue::UInt16(OldMachineTerm::read_named(
-            point.clone(),
-            cell.clone(),
-            LoadKind::UInt16,
+        let written = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+            OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
         ));
-        let peer = ProgramValue::UInt16(OldMachineTerm::var(Variable(1_099_398)));
+        let peer = ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+            OldMachineTerm::var(Variable(1_099_398)),
+        ));
         let other = SpecValue::Native(peer.clone());
         let exports = KernelTermExport::machine_export_count();
         for op in [ComparisonOperator::LessEqual, ComparisonOperator::NotEqual] {
@@ -1555,7 +1556,6 @@ mod condition_output_tests {
                     let written = operator.written(left.clone().into(), right.clone().into());
                     let expected = crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(written.producer_view(), true)
                         .filter(|(field, _)| field.producer_view().constant().is_none())
-                        .map(|spelling| crate::kernel::machine_integer::comparison::in_written_orientation(operator, spelling))
                         .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(

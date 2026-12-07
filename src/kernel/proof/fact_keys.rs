@@ -2588,16 +2588,16 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
 
                 ProgramValue::Bool(term) => (ProgramType::Bool, term),
                 ProgramValue::Int8(term) => (ProgramType::Int8, term),
-                ProgramValue::Int16(term) => (ProgramType::Int16, term),
                 ProgramValue::Int32(term) => (ProgramType::Int32, term),
                 ProgramValue::UInt8(term) => (ProgramType::UInt8, term),
-                ProgramValue::UInt16(term) => (ProgramType::UInt16, term),
                 ProgramValue::UInt32(term) => (ProgramType::UInt32, term),
-                ProgramValue::Int64(_)
+                ProgramValue::Int16(_)
+                | ProgramValue::UInt16(_)
+                | ProgramValue::Int64(_)
                 | ProgramValue::UInt64(_)
                 | ProgramValue::Int128(_)
                 | ProgramValue::UInt128(_) => {
-                    unreachable!("written wide operand")
+                    unreachable!("written integer operand")
                 }
                 ProgramValue::Float32(term) => (ProgramType::Float32, term),
                 ProgramValue::Float64(term) => (ProgramType::Float64, term),

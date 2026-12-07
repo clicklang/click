@@ -188,13 +188,21 @@ pub(crate) fn resources_directly_match(
                 || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
             )
         }
-        (ProgramValue::Int16(left), ProgramValue::Int16(right))
-        | (ProgramValue::UInt16(left), ProgramValue::UInt16(right)) => {
+        (ProgramValue::Int16(_), ProgramValue::Int16(_))
+        | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
+            let (_, left) = left.written_integer_operand().expect("16-bit operand");
+            let (_, right) = right.written_integer_operand().expect("16-bit operand");
             crate::instrumentation::measure_operation(
                 "kernel",
                 "resource context equality",
                 "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
+                || {
+                    bitvector_terms_proven_equal_for_memory_resolution(
+                        &left.written_predicate_operand(),
+                        &right.written_predicate_operand(),
+                        assumptions,
+                    )
+                },
             )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
@@ -508,18 +516,18 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
     RetainedWord64::from_exact_word(canonical).unwrap_or_else(|| word.clone())
 }
 
-fn canonicalize_retained_word128<const SIGNED: bool>(
-    word: &crate::kernel::primitives::RetainedWord128<SIGNED>,
+fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
+    word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
     preserve_root_read: bool,
-) -> crate::kernel::primitives::RetainedWord128<SIGNED> {
-    use crate::kernel::primitives::RetainedWord128;
+) -> crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS> {
+    use crate::kernel::primitives::RetainedWrittenInteger;
     let view = MachineOperandView::Shared(word.operand_root());
     if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
         return word.clone();
     }
     let written = view.written_predicate_operand();
     let canonical = canonicalize_atomic_loads(&written);
-    RetainedWord128::from_written_word(canonical)
+    RetainedWrittenInteger::from_written_word(canonical)
 }
 
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
@@ -555,20 +563,22 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::Void => ProgramValue::Void,
         ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
         ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
-        ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
+        ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
         ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
         ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
-        ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
+        ProgramValue::UInt16(term) => {
+            ProgramValue::UInt16(canonicalize_retained_integer(term, true))
+        }
         ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
         ProgramValue::Int64(word) => ProgramValue::Int64(canonicalize_retained_word64(word, true)),
         ProgramValue::UInt64(word) => {
             ProgramValue::UInt64(canonicalize_retained_word64(word, true))
         }
         ProgramValue::Int128(term) => {
-            ProgramValue::Int128(canonicalize_retained_word128(term, true))
+            ProgramValue::Int128(canonicalize_retained_integer(term, true))
         }
         ProgramValue::UInt128(term) => {
-            ProgramValue::UInt128(canonicalize_retained_word128(term, true))
+            ProgramValue::UInt128(canonicalize_retained_integer(term, true))
         }
         ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
         ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
@@ -654,10 +664,14 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_atomic_loads(term)),
             ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_atomic_loads(term)),
-            ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_atomic_loads(term)),
+            ProgramValue::Int16(term) => {
+                ProgramValue::Int16(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_atomic_loads(term)),
             ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt16(term) => ProgramValue::UInt16(canonicalize_atomic_loads(term)),
+            ProgramValue::UInt16(term) => {
+                ProgramValue::UInt16(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::UInt32(term) => ProgramValue::UInt32(canonicalize_atomic_loads(term)),
             ProgramValue::Int64(word) => {
                 ProgramValue::Int64(canonicalize_retained_word64(word, false))
@@ -666,10 +680,10 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 ProgramValue::UInt64(canonicalize_retained_word64(word, false))
             }
             ProgramValue::Int128(term) => {
-                ProgramValue::Int128(canonicalize_retained_word128(term, false))
+                ProgramValue::Int128(canonicalize_retained_integer(term, false))
             }
             ProgramValue::UInt128(term) => {
-                ProgramValue::UInt128(canonicalize_retained_word128(term, false))
+                ProgramValue::UInt128(canonicalize_retained_integer(term, false))
             }
             ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
             ProgramValue::Float64(term) => ProgramValue::Float64(canonicalize_atomic_loads(term)),
@@ -3077,11 +3091,13 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
                 bytes,
                 |stored| matches_stored_narrow_read(stored, kind, bytes, value).then_some(true),
                 |shown| {
-                    matches!(
-                        kind.read_cell(&shown.native()),
-                        Some(crate::kernel::integer32_c_value!(resolved))
-                            if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
-                    )
+                    kind.read_cell(&shown.native())
+                        .and_then(|resolved| {
+                            let (format, operand) = resolved.written_integer_operand()?;
+                            (format.format().bits() <= 32)
+                                .then(|| operand.retain(MachineIntegerType::Int32))
+                        })
+                        .is_some_and(|resolved| resolved == value.retain(MachineIntegerType::Int32))
                 },
             ) == Some(true)
         };
@@ -3437,16 +3453,13 @@ fn memory_materializes_atomic_load(
     if !kind.reads_value(&value) {
         return false;
     }
-    let (ProgramValue::Int8(word)
-    | ProgramValue::Int16(word)
-    | ProgramValue::Int32(word)
-    | ProgramValue::UInt8(word)
-    | ProgramValue::UInt16(word)
-    | ProgramValue::UInt32(word)) = &value
-    else {
+    let Some((format, operand)) = value.written_integer_operand() else {
         return false;
     };
-    crate::kernel::MachineOperandView::Old(word)
+    if format.format().bits() > 32 {
+        return false;
+    }
+    operand
         .read_point()
         .is_some_and(|(source, cell, source_kind)| {
             source_kind == kind
@@ -4324,8 +4337,12 @@ fn canonical_read_cell_value(
         ProgramValue::UInt64(word) => {
             word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
         }
-        crate::kernel::integer32_c_value!(value) => Some(CanonicalReadValue::Written(value)),
-        _ => None,
+        cell => {
+            let (carrier, operand) = cell.written_integer_operand()?;
+            (carrier.format().bits() <= 32).then(|| {
+                CanonicalReadValue::Written(operand.written_predicate_operand().into_owned())
+            })
+        }
     }
 }
 
@@ -4664,15 +4681,17 @@ pub(crate) fn narrow_read_has_recorded_value(
         ) else {
             return false;
         };
-        let word = match value {
-            ProgramValue::Bool(word)
-            | ProgramValue::Int8(word)
-            | ProgramValue::Int16(word)
-            | ProgramValue::Int32(word)
-            | ProgramValue::UInt8(word)
-            | ProgramValue::UInt16(word)
-            | ProgramValue::UInt32(word) => word,
-            _ => return false,
+        let word = match &value {
+            ProgramValue::Bool(word) => word.clone(),
+            value => {
+                let Some((format, operand)) = value.written_integer_operand() else {
+                    return false;
+                };
+                if format.format().bits() > 32 {
+                    return false;
+                }
+                operand.written_predicate_operand().into_owned()
+            }
         };
         // The comparison's format: the widening's, or a narrow read's own.
         let (word, format) = match (widening, kind) {

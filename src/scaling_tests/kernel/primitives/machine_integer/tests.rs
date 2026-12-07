@@ -81,14 +81,10 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
                     MachineIntegerType::Int16,
                 )
             });
-            assert_eq!(
-                converted.unwrap().program_type(),
-                super::super::super::ProgramType::Int16
-            );
-            // Conversion observes the held word, builds the cast, and
-            // emits its legacy destination. None of these steps walks the
-            // input expression.
-            assert_eq!(work, 5, "size {size}, right nested {right_nested}");
+            assert!(matches!(converted, Some(ProgramValue::Int16(_))));
+            // Conversion observes the held word and stores the checked cast.
+            // The retained destination avoids writing the intermediate word.
+            assert_eq!(work, 3, "size {size}, right nested {right_nested}");
         }
     }
 }

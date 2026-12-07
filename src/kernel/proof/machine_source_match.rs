@@ -526,7 +526,9 @@ mod tests {
         let guard = SharedPureApplication::intern(
             "nested_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt16(
-                OldMachineTerm::var(Variable(1_006_628)),
+                crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::var(Variable(
+                    1_006_628,
+                ))),
             ))],
         );
         let stored = KernelTermImport::for_exact_field_inputs().boolean_call(&guard);

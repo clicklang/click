@@ -409,7 +409,9 @@ mod tests {
             let application = SharedPureApplication::intern(
                 "read_guard".into(),
                 vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt16(read.clone())),
+                    PureFunctionArgument::Value(ProgramValue::UInt16(
+                        crate::kernel::RetainedUInt16::from_written_word(read.clone()),
+                    )),
                     PureFunctionArgument::Value(ProgramValue::Int32(sibling)),
                 ],
             );

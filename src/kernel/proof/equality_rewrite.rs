@@ -37,13 +37,13 @@ fn rewrite_retained_word64<const SIGNED: bool>(
     RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
 }
 
-fn rewrite_retained_word128<const SIGNED: bool>(
-    word: &crate::kernel::primitives::RetainedWord128<SIGNED>,
+fn rewrite_retained_integer<const SIGNED: bool, const BITS: u8>(
+    word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
     rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-) -> crate::kernel::primitives::RetainedWord128<SIGNED> {
-    use crate::kernel::primitives::RetainedWord128;
+) -> crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS> {
+    use crate::kernel::primitives::RetainedWrittenInteger;
     let Some(operand) = SharedMachineIntegerTerm::from_shared(
-        RetainedWord128::<SIGNED>::FORMAT,
+        RetainedWrittenInteger::<SIGNED, BITS>::FORMAT,
         word.operand_root().clone(),
     ) else {
         return word.clone();
@@ -52,7 +52,7 @@ fn rewrite_retained_word128<const SIGNED: bool>(
     rewritten
         .shared_operand()
         .filter(|root| *root != word.operand_root())
-        .and_then(RetainedWord128::from_exact_root)
+        .and_then(RetainedWrittenInteger::from_exact_root)
         .unwrap_or_else(|| word.clone())
 }
 
@@ -1742,10 +1742,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::Void => ProgramValue::Void,
             ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_term(term)),
             ProgramValue::Int8(term) => ProgramValue::Int8(rewrite_term(term)),
-            ProgramValue::Int16(term) => ProgramValue::Int16(rewrite_term(term)),
+            ProgramValue::Int16(term) => {
+                ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::Int32(term) => ProgramValue::Int32(rewrite_term(term)),
             ProgramValue::UInt8(term) => ProgramValue::UInt8(rewrite_term(term)),
-            ProgramValue::UInt16(term) => ProgramValue::UInt16(rewrite_term(term)),
+            ProgramValue::UInt16(term) => {
+                ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
             ProgramValue::Int64(term) => {
                 ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
@@ -1754,10 +1758,10 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 ProgramValue::UInt64(rewrite_retained_word64(term, rewrite_shared))
             }
             ProgramValue::Int128(term) => {
-                ProgramValue::Int128(rewrite_retained_word128(term, rewrite_shared))
+                ProgramValue::Int128(rewrite_retained_integer(term, rewrite_shared))
             }
             ProgramValue::UInt128(term) => {
-                ProgramValue::UInt128(rewrite_retained_word128(term, rewrite_shared))
+                ProgramValue::UInt128(rewrite_retained_integer(term, rewrite_shared))
             }
             ProgramValue::Float32(term) => ProgramValue::Float32(rewrite_term(term)),
             ProgramValue::Float64(term) => ProgramValue::Float64(rewrite_term(term)),

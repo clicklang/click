@@ -5623,14 +5623,16 @@ fn local_read_test_store(
             MachineIntegerType::UInt8,
             u128::from(bits & 0xff),
         )),
-        ProgramType::Int16 => ProgramValue::Int16(OldMachineTerm::narrow_constant(
-            MachineIntegerType::Int16,
-            u128::from(bits & 0xffff),
-        )),
-        ProgramType::UInt16 => ProgramValue::UInt16(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt16,
-            u128::from(bits & 0xffff),
-        )),
+        ProgramType::Int16 => ProgramValue::from_bitvector_term(
+            ProgramType::Int16,
+            OldMachineTerm::narrow_constant(MachineIntegerType::Int16, u128::from(bits & 0xffff)),
+        )
+        .expect("typed halfword fixture"),
+        ProgramType::UInt16 => ProgramValue::from_bitvector_term(
+            ProgramType::UInt16,
+            OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, u128::from(bits & 0xffff)),
+        )
+        .expect("typed halfword fixture"),
         ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(bits)),
         ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(bits)),
         ProgramType::Int64 => ProgramValue::int64_literal(i64::from(bits)),
@@ -9016,8 +9018,8 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
         ProgramValue::Int8(word.clone()),
         ProgramValue::UInt8(word.clone()),
-        ProgramValue::Int16(word.clone()),
-        ProgramValue::UInt16(word.clone()),
+        MachineIntegerType::Int16.symbolic_value(variable),
+        MachineIntegerType::UInt16.symbolic_value(variable),
         ProgramValue::Bool(word),
         int32(7),
         ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)),

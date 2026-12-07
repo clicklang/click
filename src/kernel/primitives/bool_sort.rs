@@ -198,19 +198,18 @@ impl super::StoredConditionTerm {
         let is_zero = match value {
             ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word)),
             // An 8- or 16-bit integer is tested at its own format.
-            narrow @ (ProgramValue::Int8(word)
-            | ProgramValue::Int16(word)
-            | ProgramValue::UInt8(word)
-            | ProgramValue::UInt16(word)) => {
-                let format = MachineIntegerType::from_program_type(narrow.program_type())?;
-                crate::kernel::StoredConditionTerm::machine_compare(
+            narrow @ (ProgramValue::Int8(_)
+            | ProgramValue::Int16(_)
+            | ProgramValue::UInt8(_)
+            | ProgramValue::UInt16(_)) => {
+                let (format, operand) = narrow.written_integer_operand()?;
+                let zero = format.constant_term(
+                    crate::kernel::MachineIntegerConstant::from_unsigned(format.format(), 0)?,
+                )?;
+                crate::kernel::StoredConditionTerm::machine_compare_views(
                     format,
                     crate::kernel::CompareRelation::Equal,
-                    word.clone(),
-                    format.constant_term(crate::kernel::MachineIntegerConstant::from_unsigned(
-                        format.format(),
-                        0,
-                    )?)?,
+                    [operand, crate::kernel::MachineOperandView::Old(&zero)],
                 )
             }
             ProgramValue::Int32(word) | ProgramValue::UInt32(word) => {
