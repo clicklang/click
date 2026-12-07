@@ -478,7 +478,7 @@ enum ProofScopeStructure {
         kernel: Proposition,
     },
     Open {
-        resource: ResourceClause,
+        resource: OpenTarget,
         source_index: usize,
         restoration: OpenResourceRestoration,
     },

@@ -998,8 +998,9 @@ contract inputs, and the `let` pattern names outputs such as
 **Accepts** a frontier whose next lowered statement calls `callee`, when:
 
 - Each instance entry, `{ first: c }`, names an instance the caller holds, of
-  the binder's resource; the map has one for each instance binder of the
-  callee's contract that is not `produces`
+  the binder's resource. A nonempty map supplies every input resource
+  binder. With an omitted or empty map, a direct named call uses the same
+  unique-instance inference as a bare `step()`
   ([`c_call_binder_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport.md)).
 - A resource type binder, such as `atomic_init`'s `payload`, takes a resource
   term, `{ payload: ready_payload(channel) }`.
@@ -1044,8 +1045,8 @@ produced instances.
 
 - A frontier that does not call `callee` fails with `requires a call to
   callee at the current frontier`.
-- A missing entry (`call map omits ... binder`), a duplicate one, an unknown
-  binder or instance, an instance of another resource, or one instance for
+- A missing entry in a nonempty map (`call map omits ... binder`), a
+  duplicate entry, an unknown binder or instance, an instance of another resource, or one instance for
   two binders fails where it is written.
 - A name the callee does not declare as a value parameter fails with
   `declares no value parameter`, naming the call
@@ -1062,8 +1063,10 @@ produced instances.
 
 **Failure, checking, and tools:**
 
-The input map and output pattern are the only sources of bindings; nothing is
-searched or inferred. Expansion retains the bindings and omits empty maps.
+The input map selects explicitly supplied instances. When it is omitted,
+the call uses the existing unique-instance lookup for input resources.
+The output pattern names produced instances. Expansion retains written
+bindings and omits empty maps.
 
 A call publishes the callee's postconditions. It does not search memory history
 to turn symbolic reads in those postconditions into extra constant equalities.
@@ -3180,7 +3183,14 @@ arm. Profiling reports the descendant tactics.
 
 ### Scoped resource opening
 
-**Form:** `with(resource) { ... }`
+**Forms:** `with(resource) { ... }`, `with(r[i]) { ... }`, and
+`with(r[..]) { ... }`.
+
+For an exposed iterated clause, `with(r[i])` temporarily opens a slot and
+`with(r[..])` temporarily opens the whole clause. Family calls can also
+select the clause. The closing fold uses the clause and index selected on
+entry, and checks the ordinary fold conditions at the exit. This works
+before and after function exit.
 
 **Specialized.** A `with` block gives temporary access to one layer of a
 composite resource's body and checks that the resource is restored on every

@@ -15928,7 +15928,7 @@ fn quantified_contract_resource_open_stays_on_one_proof() {
         matches!(
             tactics.first(),
             Some(ProofTactic::Open(open))
-                if matches!(open.resource, ResourceClause::Declared { ref name, .. } if name == "marker")
+                if matches!(open.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "marker")
         ),
         "the retained proof lost the checked open scope: {tactics:#?}"
     );
@@ -16368,7 +16368,7 @@ fn execution_branch_arm_resource_scope_stays_on_one_proof() {
                 if matches!(
                     branch.then_tactics.first(),
                     Some(ProofTactic::Open(open))
-                        if matches!(open.resource, ResourceClause::Declared { ref name, .. } if name == "cell")
+                        if matches!(open.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "cell")
                 )
         )),
         "the retained branch lost its checked resource scope: {tactics:#?}"

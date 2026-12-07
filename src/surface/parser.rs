@@ -9002,12 +9002,14 @@ impl Parser {
         // An unbound named-contract step uses the ordinary contract checker,
         // which can give a combined input-map and output-pattern hint.
         let plain_contract_step = named_contract && output.is_none() && bound.is_empty();
+        // A direct named step with an omitted or empty input map can use
+        // the same unique-instance binding as a bare step.
+        let infer_inputs = named_function && binding_contract.is_none() && bound.is_empty();
         if !plain_contract_step
             && let Some((missing, _)) = declared.iter().find(|(name, entry)| {
-                matches!(
-                    entry.kind,
-                    CalleeResourceBinderKind::Supplied | CalleeResourceBinderKind::Type
-                ) && !bound.contains(*name)
+                (entry.kind == CalleeResourceBinderKind::Type
+                    || entry.kind == CalleeResourceBinderKind::Supplied && !infer_inputs)
+                    && !bound.contains(*name)
             })
         {
             return Err(self.error(format!(
@@ -12246,13 +12248,18 @@ impl Parser {
         if name == "with" {
             self.expect(Token::LParen)?;
             let resource = self.parse_grouped_argument(|parser| {
-                if parser.starts_named_resource_target() {
-                    parser.parse_owned_resource_target()
-                } else {
-                    parser.parse_declared_resource_call()
+                if parser.indexed_resource_target_follows() {
+                    return parser.parse_iterated_target().map(OpenTarget::Iterated);
                 }
+                let resource = if parser.starts_named_resource_target() {
+                    parser.parse_owned_resource_target()?
+                } else {
+                    parser.parse_declared_resource_call()?
+                };
+                Ok(OpenTarget::Composite(
+                    parser.hidden_binder(&resource).unwrap_or(resource),
+                ))
             })?;
-            let resource = self.hidden_binder(&resource).unwrap_or(resource);
             self.expect(Token::RParen)?;
             let tactics = self.parse_possibly_empty_tactic_block()?;
             if self.peek_ident() == Some("by") {

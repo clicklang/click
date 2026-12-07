@@ -1730,12 +1730,12 @@ fn call_binder_transport_rejects_a_frontier_call_to_another_function() {
         error.message()
     );
 
-    let missing = source.replace("step(increment, { first: c })", "step(increment)");
-    let error = verify_c_sources(&missing, &c).unwrap_err();
+    let inferred = source.replace("step(increment, { first: c })", "step(increment)");
+    let error = verify_c_sources(&inferred, &c).unwrap_err();
     assert!(
         error
             .message()
-            .contains("call map omits `increment` binder `first`"),
+            .contains("requires a call to `increment` at the current frontier"),
         "{error}"
     );
 }
