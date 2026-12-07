@@ -21249,6 +21249,36 @@ fn qualified_function_statics_verify_and_expand() {
     }
 }
 
+/// A smart closer that spells a static array read at a loop-computed index
+/// names the index as the source does: the expansion has no `…` and
+/// verifies again.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 7.6s in the parallel gate"]
+fn a_static_array_read_at_a_loop_index_expands_and_reverifies() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests")
+        .join("a_static_array_read_at_a_loop_index_expands.md");
+    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let source = fixture.click_source.as_deref().unwrap();
+    let sources = fixture
+        .c_sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect::<Vec<_>>();
+    let verified_for_expansion = verify_c_sources(source, &sources).unwrap();
+    let mut expanded_any = false;
+    for (_, expanded) in
+        expand_checked_grouped_claims(source, &verified_for_expansion, ["round_up"])
+    {
+        expanded_any = true;
+        assert!(!expanded.contains('…'), "{expanded}");
+        verify_c_sources(&expanded, &sources)
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    }
+    assert!(expanded_any);
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_65")]
 fn qualified_function_statics_reject_invalid_declarations() {
