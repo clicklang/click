@@ -811,6 +811,10 @@ A read whose cell is found only through a fact, such as reading `a[k]`
 while owning `a[i]`, which needs `k == i`, stays a read of the region's
 state; the equality graph relates it to the stored value. Facts may still
 prove the read is permitted. A fact an unfold adds is an ordinary fact.
+Facts may also refuse individual cases a read forms: only forming the cases
+must be fact-free. `admit_program_read_cases` (`kernel::eval::memory_loads`)
+is the example: it drops the cases whose address comparisons the path's
+facts contradict, and changes none of the cases it keeps.
 
 Array indexing observes the completed machine-integer expression exactly.
 A `uint32` index always uses zero extension to the wide unsigned offset;
@@ -924,9 +928,11 @@ term ([the raise-lower principle](#the-raise-lower-principle)).
 It also evaluates each nonvolatile C program read
 (`evaluate_retained_memory_load_paths`) a second time with no facts, at the
 same program point and memory, and records a `differs` line at site
-`program read: <cause>` when the two outcome lists are not equal. The cause
-names the first difference: `prune` (different numbers of cases: facts chose
-among them), `definedness` (a value against undefined behavior: facts decided
+`program read: <cause>` when the two outcome lists differ by more than
+refused cases: outcomes under facts that are the fact-free outcomes less some
+cases, in order, are allowed. The cause
+names the first difference: `prune` (different numbers of cases, not all of
+them fact-free cases the facts refused: facts formed a case), `definedness` (a value against undefined behavior: facts decided
 that the read succeeds), `version-alias` (reads of different cells or
 versions: facts selected what the read names), `value-fold` (facts replaced
 the read by another value) and `id-only` (equal but for shared-term allocation ids; a shared term prints its content fingerprint, so different content is not id-only).
@@ -936,7 +942,8 @@ but not on facts about it. The observed read runs first, and the fact-free
 one runs uncharged and removes every name it minted when it ends (load-variable
 registry, load interner, read observations, logical pointer reads), so the
 audit changes neither the verdict nor the work of the proof it observes;
-`a_program_read_facts_prune_is_reported_without_changing_the_proof` (nightly) checks both, and
+`auditing_a_guarded_table_read_leaves_the_proof_unchanged` (nightly) checks both,
+`a_program_read_prune_is_reported_without_charging` checks the report, and
 debug builds assert the registry sizes and the program-point sequence after
 each read. Validity reads are
 not shadowed: a validity query's answer is whether facts permit the read,

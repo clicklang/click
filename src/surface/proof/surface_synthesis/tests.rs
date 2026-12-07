@@ -4514,7 +4514,7 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
     use crate::kernel::{
         AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, Resource, ResourceContext, ResourceFact,
         ResourceFieldSchema, ResourceFieldType, ResourceInstance, TypeParameterName,
-        model_fields::{self, ModelFieldOrigin, ModelMint},
+        model_fields::{ModelFieldOrigin, ModelMint},
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -14131,7 +14131,7 @@ fn a_colliding_layout_name_raises_and_lowers_to_its_own_terms() {
         RecordLayout::symbolic(
             "Cell<T>",
             vec![
-                ("value".into(), parameter.clone(), None),
+                ("value".into(), parameter, None),
                 (second.0.into(), second.1, None),
             ],
             8,

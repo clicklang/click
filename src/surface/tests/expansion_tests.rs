@@ -8915,7 +8915,7 @@ fn cpp_local_record_call_requirement_expands_and_replays() {
         &claim_in_expanded_project(
             &project,
             source,
-            &crate::surface::ProgramInputs::Program(import.clone().into()),
+            &crate::surface::ProgramInputs::Program(import.clone()),
             claim,
         ),
         true,
@@ -8961,7 +8961,7 @@ fn cpp_templated_method_call_branch_expands_and_replays() {
         &claim_in_expanded_project(
             &project,
             source,
-            &crate::surface::ProgramInputs::Program(import.clone().into()),
+            &crate::surface::ProgramInputs::Program(import.clone()),
             claim,
         ),
         || {
@@ -28175,16 +28175,21 @@ fn selected_alias_condition_and_read_validity_expand_without_search() {
             "requires p == q;",
         ),
     ] {
-        verify_click_theorems(source).expect("alias goal should verify");
+        verify_click_theorems(source)
+            .unwrap_or_else(|error| panic!("{name}: alias goal should verify: {}", error.report()));
         let expanded = expand_c_claim_source_by_label(
             source,
             &[],
             &crate::surface::claim_labels::claim(source, &[], "ensures"),
         )
-        .expect("alias goal should expand");
-        assert!(!expanded.contains("solve("), "{expanded}");
-        without_implicit_solve(|| verify_click_theorems(&expanded))
-            .expect("explicit alias proof must check");
+        .unwrap_or_else(|error| panic!("{name}: alias goal should expand: {}", error.report()));
+        assert!(!expanded.contains("solve("), "{name}: {expanded}");
+        without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap_or_else(|error| {
+            panic!(
+                "{name}: explicit alias proof must check: {}",
+                error.report()
+            )
+        });
         let missing = expanded.replace(premise, "");
         assert_ne!(missing, expanded);
         assert!(without_implicit_solve(|| verify_click_theorems(&missing)).is_err());
@@ -31633,7 +31638,7 @@ fn initialized_input_and_preserved_reads_expand_without_legacy_transport() {
             "{fixture}: {expanded}"
         );
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, &claim),
+            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));

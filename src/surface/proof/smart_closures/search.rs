@@ -13811,9 +13811,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let goal = proof.goal()?;
         if (matches!(goal, Proposition::ConditionIs(field, _) if field.operand_view().float_predicate().is_some())
             || crate::kernel::proof::fact_reasoning::is_quotient_remainder_order(goal))
-            && cited
-                .as_deref()
-                .is_some_and(|cited| Self::known_bridge_using(&proof, cited).ok() == Some(true))
+            && cited.is_some_and(|cited| Self::known_bridge_using(&proof, cited).ok() == Some(true))
         {
             return proof
                 .driver()

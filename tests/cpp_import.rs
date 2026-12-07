@@ -11702,7 +11702,7 @@ fn selected_function_collision_uses_the_same_identity_binding_as_its_helper() {
     let sidecar = format!(
         "verifying \"selected.cpp\"; int32 {helper}(int32 x) {{ ensures result == 5; }} int32 {selected}(int32 x) {{ ensures result == 5; }}"
     );
-    check_sidecar_tactic(&project, &import, &sidecar, Some(&selected));
+    check_sidecar_tactic(&project, &import, &sidecar, Some(selected));
 }
 
 #[test]

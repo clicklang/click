@@ -396,7 +396,7 @@ fn comparing_integer_reads_is_flat_in_address_size() {
 /// the next read's work is flat in how many came before.
 #[test]
 fn one_load_per_integer_cell_across_selections_and_widths() {
-    use crate::kernel::{ExecutionState, LoadKind, ProgramType, ProgramValue, SymbolicMemory};
+    use crate::kernel::{ExecutionState, LoadKind, ProgramType, SymbolicMemory};
     const KINDS: [LoadKind; 4] = [
         LoadKind::Int32,
         LoadKind::UInt32,

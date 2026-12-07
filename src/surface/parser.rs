@@ -6524,11 +6524,7 @@ impl Parser {
 
         let mut object_alignment_facts = Vec::new();
         for requirement in &requires {
-            requirement_object_alignment_facts(
-                requirement,
-                &self.struct_layouts,
-                &mut object_alignment_facts,
-            );
+            requirement_object_alignment_facts(requirement, &mut object_alignment_facts);
         }
         let mut requires = requires;
         requires.extend(
@@ -13273,7 +13269,12 @@ impl Parser {
         let mut tactics = Vec::new();
         let mut starts = Vec::new();
         while self.peek() != Some(&Token::RBrace) {
-            let start = self.positions[self.position].clone();
+            let Some(start) = self.positions.get(self.position).cloned() else {
+                return Err(self.error_at(
+                    open,
+                    "expected `}` to close this proof block, got end of input",
+                ));
+            };
             starts.push(start.clone());
             let tactic = self.parse_proof_tactic()?;
             if matches!(tactic, ProofTactic::Finish)
@@ -20513,10 +20514,7 @@ fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProp
 /// `fact aligned(p, n)`): a function may return an object it received
 /// inside a resource without knowing its alignment, and a generated body
 /// fact would make a counted population require a positive witness.
-fn object_alignment_fact(
-    clause: &ResourceClause,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-) -> Option<SyntaxProposition> {
+fn object_alignment_fact(clause: &ResourceClause) -> Option<SyntaxProposition> {
     let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) = clause else {
         return None;
     };
@@ -20534,13 +20532,9 @@ fn object_alignment_fact(
     (alignment >= 2).then(|| aligned_proposition(segment.base.clone(), alignment))
 }
 
-fn requirement_object_alignment_facts(
-    requirement: &Requirement,
-    struct_layouts: &BTreeMap<String, crate::languages::interface::RecordLayout>,
-    out: &mut Vec<SyntaxProposition>,
-) {
+fn requirement_object_alignment_facts(requirement: &Requirement, out: &mut Vec<SyntaxProposition>) {
     match requirement {
-        Requirement::Resource(clause) => out.extend(object_alignment_fact(clause, struct_layouts)),
+        Requirement::Resource(clause) => out.extend(object_alignment_fact(clause)),
         Requirement::LoadableSegment { .. } | Requirement::Proposition(_) => {}
     }
 }
@@ -20802,6 +20796,27 @@ fn struct_byte_base(base: ProgramExpression) -> ProgramExpression {
 mod tactic_classification_tests {
     use super::*;
     use crate::surface::proof_certificate::certificate_step_class;
+
+    /// A proof block the file ends inside is a syntax error at its `{`,
+    /// for each block form, not a read past the last token.
+    #[test]
+    fn a_proof_block_cut_off_by_the_end_of_input_names_its_opening_brace() {
+        for source in [
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    step();\n",
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    if true {\n",
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    have true by {\n",
+        ] {
+            let error = super::parse_file_items(source).unwrap_err();
+            assert_eq!(error.kind(), ClickErrorKind::Syntax, "{source}");
+            assert!(
+                error
+                    .message()
+                    .contains("expected `}` to close this proof block, got end of input"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 
     #[test]
     fn logical_bindings_use_let_and_round_trip() {

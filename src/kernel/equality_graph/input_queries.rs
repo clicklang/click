@@ -129,6 +129,7 @@ impl EqualityGraph {
 }
 
 impl EqualityGraph {
+    #[cfg(test)]
     pub(in crate::kernel) fn recorded_uint64_equals(
         &self,
         term: MachineOperandView<'_>,

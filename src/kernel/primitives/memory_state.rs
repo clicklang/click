@@ -7732,7 +7732,7 @@ impl SymbolicMemory {
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
                     let producer = root.retained_observation_producer();
-                    if matches!(
+                    if (matches!(
                         producer.node(),
                         KernelTermNode::MemoryLoad { .. }
                             | KernelTermNode::IntegerAddress { .. }
@@ -7743,11 +7743,10 @@ impl SymbolicMemory {
                         ProgramType::Int64 | ProgramType::UInt64
                     ) && matches!(producer.node(), KernelTermNode::MachineBinary { .. }))
                         || (value.program_type() == ProgramType::Int64
-                            && matches!(producer.node(), KernelTermNode::MachineCast { .. }))
+                            && matches!(producer.node(), KernelTermNode::MachineCast { .. })))
+                        && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
                     {
-                        if let Some(fingerprint) = held_kernel_term_fingerprint(producer) {
-                            return Some(fingerprint);
-                        }
+                        return Some(fingerprint);
                     }
                 }
                 recorded_integer_operand(value.native()).and_then(recorded_operand_fingerprint)
@@ -8901,7 +8900,7 @@ impl SymbolicMemory {
             .or_else(|| numbered(rest, "frame:"))
             .or_else(|| rest.strip_prefix("value-parameter:").map(str::to_string))
             .unwrap_or_else(|| rest.to_string());
-        Some(BindingName::Named(name.into()))
+        Some(BindingName::Named(name))
     }
 
     pub(in crate::kernel) fn local_pointer(name: impl Into<BindingName>) -> Address {

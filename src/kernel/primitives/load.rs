@@ -358,11 +358,6 @@ impl LoadCell {
     pub(crate) fn address(&self) -> &Address {
         &self.address
     }
-
-    /// The address as the producer spelled it, boxed.
-    pub(crate) fn boxed(&self) -> Box<Address> {
-        self.address.clone()
-    }
 }
 
 impl std::ops::Deref for LoadCell {

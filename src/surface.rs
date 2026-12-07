@@ -1987,7 +1987,7 @@ pub(crate) struct RustSignatureSpelling(
 );
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(
+    pub(in crate::surface) fn rust(
         slice_parameters: Vec<String>,
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
     ) -> Self {
@@ -3937,7 +3937,7 @@ type ReadEventNames<T> =
 fn written_program_bool(
     value: &crate::kernel::ExecutionValue,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{ExecutionValue, MachineOperandView};
+    use crate::kernel::ExecutionValue;
 
     match value {
         ExecutionValue::Native(ProgramValue::Bool(word)) => Some(word.operand_view()),
@@ -4331,11 +4331,6 @@ impl ProofScopeNames {
     #[cfg(test)]
     pub(crate) fn lookup_comparisons(&self, name: &str) -> usize {
         self.names.lookup_comparisons(&name.to_string())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
-        self.binders.lookup_comparisons(&identity)
     }
 
     /// The comparisons `shadowed(k, name)` makes in the history maps.
@@ -6061,6 +6056,63 @@ impl RecordedStates {
             loop_point,
             region_index,
         );
+        if !loop_point {
+            self.name_released_instances(selector, region_index, &entry_log, state);
+        }
+    }
+
+    /// At a reference binding's release, `region`, puts each held instance
+    /// it produced in the proof scope under the name of the instance its
+    /// acquisition consumed under the same held binder, which the release
+    /// recorded as the instance it continues. The point `selector` names
+    /// the scope with them, so `at(release.exit, name.field)` reads the
+    /// released instance. An owner no name binds here gets no name. Costs
+    /// the mints the release made.
+    fn name_released_instances(
+        &mut self,
+        selector: &ProgramPointSelector,
+        region: usize,
+        entry_log: &crate::kernel::MintLog,
+        state: &ExecutionState,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| !layout.is_reference_release(region))
+        {
+            return;
+        }
+        let log = state.mint_log();
+        let start = entry_log.len();
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let mut renamed = false;
+        for &mint in log.made_in(start..log.len()) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            let Some(crate::kernel::BindingProvenance::Continues(owner)) = state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .and_then(|introduced| introduced.binding.as_ref())
+            else {
+                continue;
+            };
+            let Some(name) = self.scope_names.name_of(*owner).map(str::to_string) else {
+                continue;
+            };
+            let Some((_, resource)) = self.scope_names.get(&name).cloned() else {
+                continue;
+            };
+            self.bind_scope_name(&name, identity, &resource);
+            renamed = true;
+        }
+        if renamed {
+            self.scope_at
+                .insert(selector.clone(), self.scope_names.clone());
+        }
     }
 
     /// Names the points a statement's path passed on its way to the point
@@ -7524,11 +7576,6 @@ impl ContractSegment {
             ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
             ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
-    }
-
-    /// The cell type elaboration gave a plain range's base, where it ran.
-    pub(crate) fn elaborated_element_type(&self) -> Option<ProgramType> {
-        self.element_type
     }
 
     /// This range with the cell type elaboration gave its base.
@@ -9393,13 +9440,6 @@ pub(in crate::surface) enum FixedStateResult<'a> {
 }
 
 impl<'a> FixedStateResult<'a> {
-    fn program_type(self) -> ProgramType {
-        match self {
-            Self::Native(value) => value.program_type(),
-            Self::Retained(value) => value.program_type(),
-        }
-    }
-
     fn pointer(self) -> Option<&'a crate::kernel::Pointer> {
         match self {
             Self::Retained(value) => value.pointer(),
@@ -9456,6 +9496,7 @@ impl<'a> ParameterBinding<'a> {
     }
 
     /// This binding describing the terms of `state`'s path.
+    #[cfg(test)]
     pub(crate) fn with_mints_of(self, state: &'a ExecutionState) -> Self {
         Self {
             mints: Some(state.mint_log()),
@@ -10883,6 +10924,10 @@ struct ReportDetail {
     /// The step a proof search planned that the checker refused, as
     /// `click expand` writes it.
     planned_step: Option<proof::PlannedStep>,
+    /// The refused operation has several checked successors. A linear step
+    /// reports the split so a planner can route the proof at this frontier.
+    path_case_split: Option<PathCaseSplit>,
+    timing_tactic: Option<TimingTacticContext>,
     /// A selected source location names no proof: a mistake in the
     /// command, not a verifier failure.
     location_selection: bool,
@@ -10894,16 +10939,19 @@ impl ReportDetail {
         let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let contract_value_parameters = printing::contract_value_parameters_in_scope();
         let implicit_step = proof_trace::implicit_step();
+        let timing_tactic = current_timing_tactic();
         (model_accessors.is_some()
             || c_library_pointers.is_some()
             || contract_value_parameters.is_some()
-            || implicit_step.is_some())
+            || implicit_step.is_some()
+            || timing_tactic.is_some())
         .then(|| {
             std::sync::Arc::new(Self {
                 model_accessors,
                 c_library_pointers,
                 contract_value_parameters,
                 implicit_step,
+                timing_tactic,
                 ..Self::default()
             })
         })
@@ -10976,14 +11024,12 @@ pub struct ClickError {
     /// Report detail few errors carry, shared behind one pointer so the
     /// error stays small enough to return by value.
     report_detail: Option<std::sync::Arc<ReportDetail>>,
-    /// The refused operation has several checked successors. A linear step
-    /// reports the split so a planner can route the proof at this frontier.
-    path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
-    timing_tactic: Option<Box<TimingTacticContext>>,
     /// The thread state this error's lazily rendered report reads, taken
     /// where the error leaves a verification entry point.
     report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
+
+const _: () = assert!(std::mem::size_of::<ClickError>() < 128);
 
 /// How to split the checked successors of an operation that refused a linear step.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12937,8 +12983,6 @@ impl ClickError {
             search_failures: None,
             unresolved_requirement: None,
             report_detail: ReportDetail::capture(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
             report_context: None,
         }
     }
@@ -12968,8 +13012,6 @@ impl ClickError {
             search_failures: None,
             unresolved_requirement: None,
             report_detail: ReportDetail::capture(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
             report_context: None,
         }
     }
@@ -13730,23 +13772,31 @@ impl ClickError {
     /// Marks a refusal whose statement or condition has path cases that a
     /// case split on their facts would separate.
     pub(crate) fn with_path_case_split(mut self) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Unspelled));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Unspelled);
         self
     }
 
     /// Whether this refusal is a simple tactic declining to split path cases.
     pub(crate) fn is_path_case_split(&self) -> bool {
-        self.path_case_split.is_some() && !self.requires_call_outcomes()
+        self.report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+            .is_some()
+            && !self.requires_call_outcomes()
     }
 
     pub(crate) fn with_call_outcomes_split(mut self) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::CallOutcomes));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::CallOutcomes);
         self
     }
 
     pub(crate) fn requires_call_outcomes(&self) -> bool {
         matches!(
-            self.path_case_split.as_deref(),
+            self.report_detail
+                .as_ref()
+                .and_then(|detail| detail.path_case_split.as_ref()),
             Some(PathCaseSplit::CallOutcomes)
         )
     }
@@ -13754,14 +13804,19 @@ impl ClickError {
     /// Records the condition a proof-level case split separates this
     /// refusal's path cases on first.
     pub(crate) fn with_path_case_condition(mut self, condition: SyntaxProposition) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Condition(condition)));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Condition(condition));
         self
     }
 
     /// The condition a proof-level case split separates this refusal's path
     /// cases on first, when one has a Click spelling.
     pub(crate) fn path_case_condition(&self) -> Option<&SyntaxProposition> {
-        match self.path_case_split.as_deref() {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Condition(condition)) => Some(condition),
             _ => None,
         }
@@ -13770,14 +13825,19 @@ impl ClickError {
     /// Records the proof `match` that separates this refusal's path cases:
     /// the variants of an enum value a Rust `match` selects among.
     pub(crate) fn with_path_case_match(mut self, split: ProofMatch) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Match(split)));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Match(split));
         self
     }
 
     /// The proof `match` that separates this refusal's path cases, when they
     /// are an enum value's variants.
     pub(crate) fn path_case_match(&self) -> Option<&ProofMatch> {
-        match self.path_case_split.as_deref() {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Match(split)) => Some(split),
             _ => None,
         }
@@ -14078,8 +14138,6 @@ impl ClickError {
             search_failures: self.search_failures,
             unresolved_requirement: self.unresolved_requirement,
             report_detail: self.report_detail,
-            path_case_split: self.path_case_split,
-            timing_tactic: self.timing_tactic,
             report_context: self.report_context,
         }
     }
@@ -14088,7 +14146,11 @@ impl ClickError {
         if !instrumentation::enabled() {
             return;
         }
-        if let Some(tactic) = &self.timing_tactic {
+        if let Some(tactic) = self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.timing_tactic.as_ref())
+        {
             instrumentation::emit(VerificationEvent::TacticFailed(TacticEvent {
                 source_tactic_path: tactic.source_tactic_path.clone(),
                 claim: tactic.claim_label.clone(),
@@ -14115,8 +14177,6 @@ impl Clone for ClickError {
             search_failures: self.search_failures.clone(),
             unresolved_requirement: self.unresolved_requirement.clone(),
             report_detail: self.report_detail.clone(),
-            path_case_split: self.path_case_split.clone(),
-            timing_tactic: self.timing_tactic.clone(),
             report_context: self.report_context.clone(),
         }
     }
@@ -14133,8 +14193,6 @@ impl PartialEq for ClickError {
             && self.search_failures == other.search_failures
             && self.unresolved_requirement == other.unresolved_requirement
             && self.report_detail == other.report_detail
-            && self.path_case_split == other.path_case_split
-            && self.timing_tactic == other.timing_tactic
     }
 }
 

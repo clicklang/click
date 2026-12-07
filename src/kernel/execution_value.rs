@@ -1216,15 +1216,6 @@ impl StoredKey {
             return Self::for_value(payload.value());
         };
         let root = match written {
-            WrittenMachineProducer::Leaf(
-                WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf),
-            ) => Some(leaf.root().with_machine_observation_type(*carrier)),
-            WrittenMachineProducer::Leaf(WrittenOperandLeaf::Variable(variable))
-                if crate::kernel::registered_load_kind_for_variable(variable.variable())
-                    .is_none() =>
-            {
-                Some(variable.root().with_machine_observation_type(*carrier))
-            }
             WrittenMachineProducer::Word(slot) => match slot.as_ref() {
                 WrittenWordSlot::Read(read, _) => read.producer(*carrier),
                 WrittenWordSlot::Count(application, _) => Some(
@@ -2035,7 +2026,6 @@ impl WrittenPointerInteger {
 
 #[derive(Debug)]
 enum WrittenMachineProducer {
-    Leaf(WrittenOperandLeaf),
     Read {
         read: WrittenMachineRead,
         root: std::sync::OnceLock<Option<KernelTerm>>,
@@ -2246,7 +2236,6 @@ impl WrittenMachineProducer {
 
     fn legacy_word(&self) -> OldMachineTerm {
         match self {
-            Self::Leaf(leaf) => leaf.word(),
             Self::Binary(operation) => operation.word(),
             Self::Word(slot) => slot.word().clone(),
             Self::MixedCall(call) => call.native_call().clone(),
@@ -2296,7 +2285,6 @@ impl WrittenMachineProducer {
     fn key(&self) -> storage_keys::ScalarStorageKey {
         use storage_keys::{ScalarAtom, ScalarStorageKey};
         match self {
-            Self::Leaf(leaf) => ScalarStorageKey::from_atom(ScalarAtom::written(leaf.leaf())),
             Self::Read { read, .. } => {
                 let (load, kind) = read.identity();
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
@@ -2558,10 +2546,6 @@ impl StoredProgramPayload {
 
     fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::Machine {
-                written: WrittenMachineProducer::Leaf(leaf),
-                ..
-            } => Some(leaf.leaf()),
             Self::Machine {
                 written: WrittenMachineProducer::Word(slot),
                 ..
@@ -2845,9 +2829,7 @@ impl RetainedProgramValue {
                     .map(|root| root.with_machine_observation_type(*carrier)),
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
-                WrittenMachineProducer::MixedCall(_)
-                | WrittenMachineProducer::Binary(_)
-                | WrittenMachineProducer::Leaf(_) => None,
+                WrittenMachineProducer::MixedCall(_) | WrittenMachineProducer::Binary(_) => None,
                 WrittenMachineProducer::IntegerConversion(value, destination) => {
                     KernelTerm::integer_to_machine(*destination, value.root().clone())
                         .ok()

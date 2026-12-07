@@ -3273,7 +3273,7 @@ fn symbolic_match_premise_lookup_keeps_the_written_arms_cold() {
 
 #[test]
 fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
-    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, ProgramValue, VerificationSession};
+    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, VerificationSession};
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
     let operation = OverflowOperation::Add;
@@ -3631,7 +3631,7 @@ fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
 
 #[test]
 fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
-    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, ProgramValue, VerificationSession};
+    use crate::kernel::{ExecutionState, KernelTerm, LoadKind, VerificationSession};
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
     let relation = CompareRelation::LessThan;

@@ -12,6 +12,8 @@ use super::{PersistentOrderedSet, PersistentSequence, PureFactStore, SharedValue
 use crate::kernel::LoadKind;
 #[cfg(test)]
 use crate::kernel::MemoryRange;
+#[cfg(test)]
+use crate::kernel::OldMachineTerm;
 use crate::kernel::StoredExecutionValue;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
@@ -19,10 +21,10 @@ use crate::kernel::population_authority::storage_creation::{
 use crate::kernel::{
     Address, CompositeResourceDefinition, ConditionOutcome, ExecutionBudget, ExecutionLimit,
     ExecutionPureFact, ExecutionState, FunctionExecutionCandidates, FunctionOutcome,
-    OldMachineTerm, ProgramExpression, ProgramFunction, ProgramStatement, ProgramValue,
-    ProofObligation, Proposition, PureFactContext, Resource, ResourceContext, ResourceFact,
-    ResourceSpec, RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory, Theorem,
-    Variable, VerifiedLoopRule,
+    ProgramExpression, ProgramFunction, ProgramStatement, ProgramValue, ProofObligation,
+    Proposition, PureFactContext, Resource, ResourceContext, ResourceFact, ResourceSpec,
+    RuntimeError, SpecProposition, StatementOutcome, SymbolicMemory, Theorem, Variable,
+    VerifiedLoopRule,
 };
 use crate::kernel::{BindingName, InstanceId};
 use crate::kernel::{ExecutionFactSource, ExecutionFacts};

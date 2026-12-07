@@ -2,8 +2,6 @@
 // input sizes. Included into its `scaling_tests` module; see "Scaling
 // tests" in `docs/internals/testing.md`.
 
-use super::*;
-
 fn var(id: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(id))
 }

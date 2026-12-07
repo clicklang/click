@@ -139,10 +139,10 @@ fn same_name_structural_lookup_charge_is_flat() {
     let mut charges = Vec::new();
     let mut interned = 0;
     for size in [0, 16, 64, 256] {
-        for _ in interned..size {
-            TypeParameterName::of(&variant(format!("Other{interned}")));
-            interned += 1;
+        for index in interned..size {
+            TypeParameterName::of(&variant(format!("Other{index}")));
         }
+        interned = size;
         let fresh = variant(format!("Fresh{size}"));
         let (miss, miss_work) =
             crate::instrumentation::measure_deterministic_work(|| TypeParameterName::of(&fresh));

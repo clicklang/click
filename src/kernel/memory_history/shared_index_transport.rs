@@ -17,10 +17,60 @@ pub(super) fn transport_framed_index(
         |leaf| transport_framed_atomic_bitvector(leaf, after, assumptions),
         crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
         |_| true,
-        |_| Ok(None),
+        |root| transport_framed_index_read(root, after, assumptions),
         |guard| transport_framed_common_condition(guard, after, assumptions),
         &mut HashMap::new(),
     )
+}
+
+fn transport_framed_index_read(
+    root: &KernelTerm,
+    after: &ProgramPoint,
+    assumptions: Option<(&PureFactContext, bool)>,
+) -> Result<Option<KernelTerm>, ()> {
+    let KernelType::Program(ty) = root.ty() else {
+        return Ok(None);
+    };
+    let Some(format) = MachineIntegerType::from_program_type(*ty) else {
+        return Ok(None);
+    };
+    if format.format().bits() > 64
+        || !matches!(
+            root.node(),
+            KernelTermNode::MemoryLoad {
+                written_point: true,
+                ..
+            }
+        )
+    {
+        return Ok(None);
+    }
+    let Some((point, address, kind)) = root.borrowed_read_descriptor() else {
+        return Ok(None);
+    };
+    if point.read_version_id().is_none() {
+        return Ok(None);
+    }
+    let (target, unchanged) =
+        framed_atomic_read_target(point, address, kind, after, assumptions, |target| {
+            // The proof witness needs a load identity. Only obtain it when
+            // the cheaper frame checks cannot establish the transport.
+            let read = root.held_machine_read().unwrap_or_else(|| {
+                WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind)
+            });
+            checked_selected_load_equality(read, target.written_read(kind))
+        })
+        .ok_or(())?;
+    if !unchanged {
+        return Ok(Some(root.clone()));
+    }
+    let (point, address) = target.parts();
+    let address = address.written().map_err(|_| ())?;
+    Ok(Some(
+        KernelTerm::scalar_read_descriptor(format, point, address, kind).unwrap_or_else(|| {
+            KernelTerm::retained_native_machine_operand(format, &target.written_scalar(kind))
+        }),
+    ))
 }
 
 pub(in crate::kernel) fn normalize_exact_index(
@@ -32,11 +82,70 @@ pub(in crate::kernel) fn normalize_exact_index(
     if value.operand_view().written_leaf().is_some() {
         return Some(value.clone());
     }
-    map_index(
+    map_index_with_selected_roots(
         value,
         |leaf| Some(normalize_exact_memory_loads_in_bitvector(leaf, assumptions)),
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
+        |root| !matches!(root.node(), KernelTermNode::Fold(_)),
+        |root| Ok(normalize_stored_index_read(root)),
     )
+}
+
+fn normalize_stored_index_read(root: &KernelTerm) -> Option<KernelTerm> {
+    use MachineIntegerType::{Int32, UInt32};
+
+    if crate::kernel::assumptions::reasoning_interrupted()
+        || !matches!(
+            root.node(),
+            KernelTermNode::MemoryLoad {
+                written_point: true,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let KernelType::Program(ty) = root.ty() else {
+        return None;
+    };
+    let format @ (Int32 | UInt32) = MachineIntegerType::from_program_type(*ty)? else {
+        return None;
+    };
+    let (point, address, kind) = root.borrowed_read_descriptor()?;
+    let decoding = match kind {
+        LoadKind::Int32 => Int32,
+        LoadKind::UInt32 => UInt32,
+        _ => return None,
+    };
+    let stored = point.seen_memory().known_retained_value(address)?;
+    if stored.is_pointer_integer() {
+        return None;
+    }
+    let (source @ (Int32 | UInt32), MachineOperandView::Shared(operand)) =
+        stored.written_machine()?
+    else {
+        return None;
+    };
+    if stored.program_type() != source.program_type() {
+        return None;
+    }
+    let normalized = match operand.node() {
+        KernelTermNode::MachineLiteral(_) if source == decoding => operand.clone(),
+        KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(
+            &stored,
+            decoding,
+            crate::kernel::IntegerCastMode::Modulo,
+        )?,
+        KernelTermNode::Variable(variable)
+            if source == decoding && !crate::kernel::is_load_variable(variable) =>
+        {
+            KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
+        }
+        _ => return None,
+    };
+    // The exact-load walker visits the read and then the terminal value.
+    crate::instrumentation::record_deterministic_work(2);
+    Some(normalized.with_machine_observation_type(format))
 }
 
 /// Native syntax equality without materializing a shared arithmetic tree.
@@ -220,6 +329,9 @@ pub(in crate::kernel) fn transported_scaled_index(
     wide: Option<bool>,
 ) -> AddressOffset {
     let view = value.operand_view();
+    if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
+        return offset;
+    }
     if let Some(native) = view
         .literal()
         .map(std::borrow::Cow::Owned)
@@ -314,6 +426,93 @@ mod tests {
     use super::*;
     use crate::kernel::{KernelTermExport, VerificationSession};
 
+    #[test]
+    fn exact_index_normalization_reads_cold_terminal_cells() {
+        use MachineIntegerType::{Int32, UInt32};
+
+        let _session = VerificationSession::enter();
+        let pointer = Address::new(
+            AddressBase::Concrete("cold-index-cell".into()),
+            AddressOffset::constant(0),
+        );
+        let facts = PureFactContext::new();
+        for format in [Int32, UInt32] {
+            let word = KernelTerm::machine_word(format, u32::MAX.into());
+            let variable = KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                Variable(3_106_411),
+            );
+            for stored in [word, variable] {
+                let memory = SymbolicMemory::new()
+                    .with_block("cold-index-cell", 4)
+                    .store_retained(pointer.clone(), stored.clone().into());
+                let point = ProgramPoint::starting_at(&memory).for_exact_read();
+                for (read, kind) in [(Int32, LoadKind::Int32), (UInt32, LoadKind::UInt32)] {
+                    if read != format && matches!(stored.node(), KernelTermNode::Variable(_)) {
+                        continue;
+                    }
+                    let root =
+                        KernelTerm::scalar_read_descriptor(read, &point, &pointer, kind).unwrap();
+                    let input = SharedMachineIntegerTerm::from_shared(read, root.clone()).unwrap();
+                    let exports = KernelTermExport::machine_export_count();
+                    let actual = normalize_exact_index(&input, &facts).unwrap();
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                    assert!(!root.has_cached_machine_leaf());
+
+                    let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
+                    let expected = normalize_exact_memory_loads_in_bitvector(&native, &facts);
+                    assert!(
+                        actual
+                            .operand_view()
+                            .same_predicate_operand(MachineOperandView::Old(&expected))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn framed_index_reads_keep_cold_selected_producers() {
+        let _session = VerificationSession::enter();
+        let pointer = Address::new(
+            AddressBase::Concrete("cold-framed-index".into()),
+            AddressOffset::constant(0),
+        );
+        let word = |bits| crate::kernel::int32(OldMachineTerm::constant(bits));
+        let before = SymbolicMemory::new()
+            .with_block("cold-framed-index", 16)
+            .store(pointer.clone(), word(7));
+        let disjoint = before.clone().store(pointer.offset_by_bytes(8), word(9));
+        let changed = before.clone().store(pointer.clone(), word(9));
+        let point = ProgramPoint::starting_at(&before).for_exact_read();
+        let kind = LoadKind::Int32;
+        let format = MachineIntegerType::Int32;
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &pointer, kind).unwrap();
+        let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let targets = [&disjoint, &changed].map(ProgramPoint::starting_at);
+        let outcomes = targets
+            .each_ref()
+            .map(|after| transport_framed_index(&input, after, None).unwrap());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_machine_leaf());
+        assert_eq!(outcomes[1], input);
+        for (output, after) in outcomes.into_iter().zip(targets) {
+            let mapped = output.shared_operand().unwrap();
+            assert!(!mapped.has_cached_machine_leaf());
+            let (actual_point, actual_address, actual_kind) =
+                output.operand_view().written_read_parts().unwrap();
+            let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
+            let expected = transport_framed_atomic_bitvector(&native, &after, None).unwrap();
+            let (expected_point, expected_address, expected_kind) =
+                MachineOperandView::Old(&expected)
+                    .written_read_parts()
+                    .unwrap();
+            assert!(actual_point.written_read_key() == expected_point.written_read_key());
+            assert_eq!(actual_address, expected_address);
+            assert_eq!(actual_kind, expected_kind);
+        }
+    }
     #[test]
     fn scaled_unsized_pure_call_keeps_its_written_read_cold() {
         let _session = VerificationSession::enter();

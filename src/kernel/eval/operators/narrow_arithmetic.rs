@@ -5,8 +5,8 @@
 //! and its conversion back is its own node, which the cross-format relations
 //! (R-dist with R-comp) meet with the native node.
 use super::*;
+use crate::kernel::MachineBinaryOp;
 use crate::kernel::constant_u32;
-use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 
 /// Whether `format` is an 8- or 16-bit format.
 pub(in crate::kernel) fn is_narrow_format(format: MachineIntegerType) -> bool {

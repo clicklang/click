@@ -19,8 +19,8 @@ use super::cell_version_intervals::CellVersionIntervals;
 #[cfg(test)]
 use super::intern_memory;
 use super::{
-    Address, AddressBase, AddressOffset, LoadKind, MemoryDerivation, MemoryRange, OldMachineTerm,
-    ProgramType, ProgramValue, SharedMemory, StoredMemoryValue, SymbolicMemory, intern_memory_ref,
+    Address, AddressBase, AddressOffset, LoadKind, MemoryDerivation, MemoryRange, ProgramType,
+    ProgramValue, SharedMemory, StoredMemoryValue, SymbolicMemory, intern_memory_ref,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -4369,7 +4369,7 @@ mod tests {
         for _ in 0..200_000 {
             point = point.after(memory.clone(), None);
         }
-        drop(point);
+        let _ = point;
     }
 
     /// Two paths that write different values and then the same one end in

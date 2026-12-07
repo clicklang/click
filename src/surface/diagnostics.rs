@@ -646,7 +646,7 @@ pub(super) fn describe_pure_facts_for_diagnostic_spelled(
     use crate::surface::proof_diagnostics::render;
     let mut labels = render::MemoryStateLabels::naming(parameter_binding);
     let text = describe_bounded_list(pure_facts, |fact| {
-        (!render::renders_exactly(fact, &mut labels))
+        (!render::renders_exactly(fact, &labels))
             .then(|| spelling(fact))
             .flatten()
             .unwrap_or_else(|| render::render_proposition_labeled(fact, &mut labels))

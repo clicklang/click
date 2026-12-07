@@ -1427,7 +1427,7 @@ mod tests {
     fn machine_identity_normalization_keeps_a_retained_read_in_its_call() {
         use crate::kernel::{
             ExecutionState, KernelMemoryRead, KernelTermExport, LoadKind, MachineBinaryOp as Op,
-            ProgramType, ProgramValue, SymbolicMemory, VerificationSession,
+            ProgramType, SymbolicMemory, VerificationSession,
         };
 
         let _session = VerificationSession::enter();
@@ -1594,7 +1594,7 @@ mod tests {
     #[test]
     fn raw_comparison_normalization_keeps_both_selected_read_points_cold() {
         use crate::kernel::{
-            ExecutionState, KernelTermExport, LoadKind, ProgramPoint, ProgramValue, SymbolicMemory,
+            ExecutionState, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory,
             VerificationSession,
         };
         let _session = VerificationSession::enter();

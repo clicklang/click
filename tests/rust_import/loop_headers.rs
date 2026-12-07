@@ -64,37 +64,35 @@ fn charon_loop_phase_expands_by_label_over_the_prepared_program() {
     let count = "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {\n    step_until(loop(0).entry);\n    ";
     // Both phases are omitted, so the `loop` keyword names the first of
     // them, `initialize`.
-    for phase in ["initialize"] {
-        let label = claims::claim_prepared(
-            &sidecar,
-            &prepared,
-            &format!("{}‸loop {{", count.replace('‸', "")),
-        );
-        let expanded = click::surface::expand_program_prepared_claim_source_by_label(
-            &sidecar, &prepared, &label,
-        )
-        .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
-        // Both phases now retain ordinary arithmetic proofs without adding an
-        // import. Keep checking that only the selected phase changes.
-        let body = expanded.as_str();
-        let insertion = sidecar.find("}\n}\n\nfn accumulate").unwrap();
-        assert!(body.starts_with(&sidecar[..insertion]), "{expanded}");
-        assert!(body.ends_with(&sidecar[insertion..]), "{expanded}");
-        assert!(
-            body[insertion..].starts_with(&format!("    {phase} by {{\n")),
-            "{expanded}"
-        );
-        let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label)
+    let phase = "initialize";
+    let label = claims::claim_prepared(
+        &sidecar,
+        &prepared,
+        &format!("{}‸loop {{", count.replace('‸', "")),
+    );
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, &label)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
-        assert_eq!(generic.source, expanded, "{label}");
-        assert_eq!(
-            generic.proof_unit,
-            claims::claim_prepared(&sidecar, &prepared, count.trim_end()),
-            "{label}"
-        );
-        ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
-            .unwrap_or_else(|error| panic!("{label}: {}\n{expanded}", error.message()));
-    }
+    // Both phases now retain ordinary arithmetic proofs without adding an
+    // import. Keep checking that only the selected phase changes.
+    let body = expanded.as_str();
+    let insertion = sidecar.find("}\n}\n\nfn accumulate").unwrap();
+    assert!(body.starts_with(&sidecar[..insertion]), "{expanded}");
+    assert!(body.ends_with(&sidecar[insertion..]), "{expanded}");
+    assert!(
+        body[insertion..].starts_with(&format!("    {phase} by {{\n")),
+        "{expanded}"
+    );
+    let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label)
+        .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
+    assert_eq!(generic.source, expanded, "{label}");
+    assert_eq!(
+        generic.proof_unit,
+        claims::claim_prepared(&sidecar, &prepared, count.trim_end()),
+        "{label}"
+    );
+    ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
+        .unwrap_or_else(|error| panic!("{label}: {}\n{expanded}", error.message()));
 }
 
 #[test]

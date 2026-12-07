@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn boolean_call_casts_follow_argument_classes_without_exporting_the_calls() {
-        use crate::kernel::{ProgramValue, PureFunctionArgument, StoredConditionTerm};
+        use crate::kernel::{PureFunctionArgument, StoredConditionTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let mut classes = TermClasses::default();
         let mut register = |argument: &T| {
@@ -707,9 +707,7 @@ mod tests {
 
     #[test]
     fn common_call_registration_matches_native_classes() {
-        use crate::kernel::{
-            KernelTermExport, ProgramValue, PureFunctionArgument, SharedPureApplication,
-        };
+        use crate::kernel::{KernelTermExport, PureFunctionArgument, SharedPureApplication};
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(

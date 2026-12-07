@@ -4781,8 +4781,6 @@ fn compares_unsigned_bits_to_address(operands: [MachineOperandView<'_>; 2]) -> b
         })
 }
 
-/// Opaque specification applications retain their source boundary.
-
 fn raise_integer_comparison(
     operator: crate::kernel::IntegerComparisonOperator,
     operands: &[crate::kernel::SharedIntegerTerm; 2],
@@ -5212,7 +5210,7 @@ fn synthesize_pointer_equality_proposition(
                 | OffsetView::Int64Scaled { byte_width, .. } => Some(byte_width),
                 _ => None,
             };
-            if let [Some(left), Some(right)] = pair.each_ref().map(|offset| stride(offset))
+            if let [Some(left), Some(right)] = pair.each_ref().map(stride)
                 && left != right
             {
                 crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -7656,9 +7654,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 }
             }
         });
-        let Some(selector) = selector else {
-            return None;
-        };
+        let selector = selector?;
         return Some(ResourceSubject::At {
             selector,
             resource: Box::new(current),
@@ -7967,9 +7963,7 @@ fn synthesize_member_array_range(
         // as the program expression it lowers to.
         let address = ProgramExpression::AddressOf(Box::new(ProgramExpression::Index(
             Box::new(member),
-            Box::new(crate::kernel::program_expression::int32_literal(
-                index.into(),
-            )),
+            Box::new(crate::kernel::program_expression::int32_literal(index)),
         )));
         let zero = crate::kernel::program_expression::int32_literal(0);
         let one = crate::kernel::program_expression::int32_literal(1);
@@ -12036,9 +12030,6 @@ fn synthesize_pointer_equality_operand(
 
 /// A historic read's point wraps the complete cast, which Surface parses
 /// as a C expression at that point. A literal mask can move with the read.
-/// The struct a pointer's declared object class names, which a written
-/// conversion spells as `(struct tag *)`.
-
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
@@ -12819,6 +12810,25 @@ fn recorded_point_of_pointer_read(
     })
 }
 
+/// The Surface term the raise spells a model-field value with in `state`,
+/// at the proof's recorded points `points`: the same route the raise-lower
+/// audit takes, so a report names the value as a fact about it raises.
+/// `integer` selects the Integer variable numbering. Each step is one lookup.
+pub(in crate::surface) fn raised_model_field(
+    variable: Variable,
+    integer: bool,
+    state: &ExecutionState,
+    points: &crate::surface::RecordedStates,
+) -> Option<SyntaxTerm> {
+    let _points = SynthesisRecordedPointsScope::enter(points);
+    if integer {
+        let origin = model_field_origin_on_path(variable, state)?;
+        synthesize_integer_model_field(variable, &origin, state)
+    } else {
+        synthesize_scalar_model_field(variable, state)
+    }
+}
+
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
@@ -12924,7 +12934,6 @@ fn spell_minted_model_field(
         &crate::kernel::ResourceInstance,
     ) -> Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
-    use crate::kernel::model_fields::ModelMint;
     let refuse = |reason: String| {
         crate::surface::proof::raise_lower_audit::note_reason(|| reason);
         None
@@ -13046,6 +13055,7 @@ fn spell_model_field_at_mint(
                 point,
                 minted_by: minted_by.clone(),
                 mint_id: Some(mint_id),
+                binding: None,
             };
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();

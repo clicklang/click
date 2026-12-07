@@ -952,7 +952,7 @@ mod tests {
     fn an_integer_read_is_its_load_and_kind_whatever_selection_built_it() {
         use crate::kernel::{
             Address, AddressBase, AddressOffset, ExecutionState, LoadKind, ProgramType,
-            ProgramValue, SymbolicMemory,
+            SymbolicMemory,
         };
         use std::hash::{Hash, Hasher};
         let _session = crate::kernel::VerificationSession::enter();
@@ -1023,7 +1023,7 @@ mod tests {
     fn an_algebraic_read_is_its_load_decoded_at_its_algebraic_type() {
         use crate::kernel::{
             Address, AddressBase, AddressOffset, AlgebraicTermNode, AlgebraicType, LoadKind,
-            ProgramPoint, ProgramValue, SymbolicMemory, TypeParameterName,
+            ProgramPoint, SymbolicMemory, TypeParameterName,
         };
         use std::cmp::Ordering;
         use std::hash::{Hash, Hasher};
