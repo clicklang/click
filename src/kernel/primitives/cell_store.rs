@@ -4000,15 +4000,12 @@ mod tests {
                 IndexIntervals::default(),
             );
             for index in 0..2 {
-                let ProgramValue::Int32(read @ OldMachineTerm::MemoryLoad(..)) = run.value(index)
-                else {
+                let ProgramValue::Int32(read) = run.value(index) else {
                     panic!("typed symbolic read");
                 };
                 assert_eq!(
-                    crate::kernel::eval::scalar_read_observation(
-                        crate::kernel::MachineOperandView::Old(&read)
-                    )
-                    .map(|observation| observation.bytes),
+                    crate::kernel::eval::scalar_read_observation(read.operand_view())
+                        .map(|observation| observation.bytes),
                     Some(4)
                 );
             }

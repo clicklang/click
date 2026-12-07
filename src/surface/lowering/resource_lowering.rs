@@ -4443,12 +4443,7 @@ mod entry_cell_tests {
                     memory.load(&generic_base.offset_by_bytes(generic.byte_width())),
                 )
             });
-            let ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
-                integer,
-                _,
-                _,
-            ))) = word
-            else {
+            let ExpressionOutcome::Value(ProgramValue::Int32(word)) = word else {
                 panic!("seeded integer cell");
             };
             let ExpressionOutcome::Value(ProgramValue::Parameter(item)) = item else {
@@ -4458,6 +4453,10 @@ mod entry_cell_tests {
             else {
                 panic!("generic cell must name its read");
             };
+            let (integer, _, _) = word
+                .operand_view()
+                .written_read_parts()
+                .expect("seeded integer cell");
             assert_eq!(integer.read_version_id(), source.id());
             assert_eq!(generic.read_version_id(), source.id());
             let installed = entry.clone().with_function_entry_memory(memory);
@@ -4472,7 +4471,7 @@ mod entry_cell_tests {
                 installed
                     .program_point()
                     .ordinary_typed_version(&symbolic_element, ProgramType::Int32),
-                Some(crate::kernel::ProgramPoint::from(integer)),
+                Some(integer.clone()),
             );
             work.push(cost);
         }

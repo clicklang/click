@@ -715,9 +715,11 @@ fn match_on_symbolic_algebraic_value_remains_one_expression_path() {
     );
     assert!(paths[0].facts.is_empty());
     assert!(paths[0].obligations.is_empty());
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("unknown match should lower to an algebraic-match term");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) = written.as_ref() else {
         panic!("unknown match should lower to an algebraic-match term");
     };
     assert_eq!(
@@ -781,9 +783,11 @@ fn nested_match_binder_remains_symbolic_inside_its_arm() {
         matched.arguments[2].node(),
         crate::kernel::KernelTermNode::Match(_)
     ));
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { arms, .. }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("the outer match should remain symbolic");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
         panic!("the outer match should remain symbolic");
     };
     let OldMachineTerm::AlgebraicMatch { .. } = &arms[1].body else {
@@ -875,7 +879,11 @@ fn match_on_known_constructor_keeps_the_written_match() {
     // evaluation keeps the match with its constructor scrutinee.
     assert_eq!(paths.len(), 1);
     let value = paths[0].value.clone().into_native();
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = &value else {
+    let ProgramValue::Int32(word) = &value else {
+        panic!("a known constructor keeps its match: {value:?}");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = written.as_ref() else {
         panic!("a known constructor keeps its match: {value:?}");
     };
     let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
@@ -1009,9 +1017,11 @@ fn pure_function_application_retains_symbolic_algebraic_argument() {
     .expect("an ADT argument should remain one typed term");
 
     assert_eq!(paths.len(), 1);
-    let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("pure call should remain an application");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) = written.as_ref() else {
         panic!("pure call should remain an application");
     };
     assert_eq!(

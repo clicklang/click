@@ -610,7 +610,9 @@ mod tests {
                     unreachable!()
                 };
                 facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::written_int32_zero_test(&term),
+                    StoredConditionTerm::written_int32_zero_test(
+                        &term.export_written_word().unwrap(),
+                    ),
                     false,
                 ))
             });

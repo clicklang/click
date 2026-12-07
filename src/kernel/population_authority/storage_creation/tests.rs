@@ -1743,7 +1743,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     ));
     assert!(matches!(
         paths[0].value.clone().into_native(),
-        ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, _, _))
+        ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some()
     ));
     // A population entry in the ledger is insufficient without current
     // ownership. Preserve the same ledger while changing only custody.

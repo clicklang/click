@@ -800,12 +800,14 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
             panic!("expected a symbolic int32 value");
         };
         let value = value.native();
-        let ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, address, LoadKind::Int32)) =
+        let ProgramValue::Int32(word) =
             value.as_ref()
         else {
             panic!("expected a typed int32 load");
         };
-        assert_eq!(**address, cell);
+        let (point, address, kind) = word.operand_view().written_read_parts().expect("typed int32 load");
+        assert_eq!(kind, LoadKind::Int32);
+        assert_eq!(*address, cell);
         assert_eq!(point.read_version_id(), entry.program_point_id());
     }
     assert!(

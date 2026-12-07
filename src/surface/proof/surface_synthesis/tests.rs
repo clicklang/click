@@ -3572,7 +3572,7 @@ fn signed_division_domain_propositions_round_trip_at_both_widths() {
         let right = OldMachineTerm::var(Variable(972_002));
         let wrap = |word| {
             if format == MachineIntegerType::Int32 {
-                ProgramValue::Int32(word)
+                crate::kernel::int32(word)
             } else {
                 ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
             }
@@ -6340,15 +6340,18 @@ fn volatile_read_event_results_raise_and_lower_exactly() {
             value.clone().into()
         );
         let expected = match value {
-            ProgramValue::Int32(term) => Proposition::condition_is(
-                raw_machine_comparison(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::CompareRelation::Equal,
-                    term,
-                    term,
-                ),
-                true,
-            ),
+            ProgramValue::Int32(term) => {
+                let term = term.export_written_word().unwrap();
+                Proposition::condition_is(
+                    raw_machine_comparison(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::CompareRelation::Equal,
+                        &term,
+                        &term,
+                    ),
+                    true,
+                )
+            }
             ProgramValue::Pointer(pointer) => Proposition::condition_is(
                 StoredConditionTerm::written_address_equal(
                     &pointer.address().clone(),

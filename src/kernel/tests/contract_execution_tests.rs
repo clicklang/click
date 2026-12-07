@@ -1471,10 +1471,13 @@ fn verified_function_rule_applies_contract_without_executing_body() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::condition_is(
-            StoredConditionTerm::from_written_machine_comparison(
+            StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&result, &OldMachineTerm::constant(5)]
+                [
+                    result.operand_view(),
+                    crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(5))
+                ]
             ),
             true,
         )
@@ -2083,10 +2086,15 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 assert!(crate::kernel::search::ProofSearch::proves(
                     &(assumptions),
                     &Proposition::condition_is(
-                        StoredConditionTerm::from_written_machine_comparison(
+                        StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&value, &OldMachineTerm::constant(5)]
+                            [
+                                value.operand_view(),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    5
+                                ))
+                            ]
                         ),
                         true,
                     )
@@ -2094,10 +2102,15 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 assert!(!crate::kernel::search::ProofSearch::proves(
                     &(assumptions),
                     &Proposition::condition_is(
-                        StoredConditionTerm::from_written_machine_comparison(
+                        StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&value, &OldMachineTerm::constant(7)]
+                            [
+                                value.operand_view(),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    7
+                                ))
+                            ]
                         ),
                         true,
                     )
@@ -2122,10 +2135,15 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 assert!(crate::kernel::search::ProofSearch::proves(
                     &(assumptions),
                     &Proposition::condition_is(
-                        StoredConditionTerm::from_written_machine_comparison(
+                        StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&value, &OldMachineTerm::constant(7)]
+                            [
+                                value.operand_view(),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    7
+                                ))
+                            ]
                         ),
                         true,
                     )
@@ -2133,10 +2151,15 @@ fn verified_exceptional_rule_produces_isolated_outcome_paths() {
                 assert!(!crate::kernel::search::ProofSearch::proves(
                     &(assumptions),
                     &Proposition::condition_is(
-                        StoredConditionTerm::from_written_machine_comparison(
+                        StoredConditionTerm::written_machine_comparison(
                             MachineIntegerType::Int32,
                             CompareRelation::Equal,
-                            [&value, &OldMachineTerm::constant(5)]
+                            [
+                                value.operand_view(),
+                                crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(
+                                    5
+                                ))
+                            ]
                         ),
                         true,
                     )
@@ -2236,10 +2259,13 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
         assert!(crate::kernel::search::ProofSearch::proves(
             &(assumptions),
             &Proposition::condition_is(
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&value, &OldMachineTerm::constant(7)]
+                    [
+                        value.operand_view(),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(7))
+                    ]
                 ),
                 true,
             )
@@ -2247,10 +2273,13 @@ fn verified_exceptional_call_enters_int32_handler_with_only_exceptional_claims()
         assert!(!crate::kernel::search::ProofSearch::proves(
             &(assumptions),
             &Proposition::condition_is(
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&value, &OldMachineTerm::constant(99)]
+                    [
+                        value.operand_view(),
+                        crate::kernel::MachineOperandView::Old(&OldMachineTerm::constant(99))
+                    ]
                 ),
                 true,
             )

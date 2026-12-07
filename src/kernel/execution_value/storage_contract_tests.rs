@@ -457,10 +457,12 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
             };
             assert!(!root.has_cached_native_argument());
             assert!(!operand.has_cached_native_argument());
-            let ProgramValue::Int32(OldMachineTerm::RetainedUnary(unary)) = cell.native() else {
+            let ProgramValue::Int32(word) = cell.native() else {
                 panic!("written complement");
             };
-            let OldMachineTerm::MemoryLoad(point, _, _) = unary.written_child() else {
+            let (_, op, child) = word.operand_view().unary().expect("written complement");
+            assert_eq!(op, MachineUnaryOp::BitwiseNot);
+            let Some((point, _, _)) = child.written_read_parts() else {
                 panic!("written read");
             };
             assert_eq!(point.is_exact_read(), exact);
@@ -480,12 +482,17 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();
-            let Some(ProgramValue::Int32(OldMachineTerm::RetainedUnary(unary))) =
+            let Some(ProgramValue::Int32(word)) =
                 seen_memory.memory().indexed_stored_value(&target)
             else {
                 panic!("written branch complement");
             };
-            let OldMachineTerm::MemoryLoad(selected, _, _) = unary.written_child() else {
+            let (_, op, child) = word
+                .operand_view()
+                .unary()
+                .expect("written branch complement");
+            assert_eq!(op, MachineUnaryOp::BitwiseNot);
+            let Some((selected, _, _)) = child.written_read_parts() else {
                 panic!("branch's written read");
             };
             assert_eq!(selected.is_exact_read(), exact);
@@ -886,10 +893,16 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
             assert_eq!(matched.arms[0].binding_names.get(0), Some(name));
             assert_eq!(ProgramStorageKey::shared(root), expected_key);
             let seen_memory = point.seen_memory();
-            let Some(ProgramValue::UInt32(OldMachineTerm::AlgebraicMatch {
+            let Some(ProgramValue::UInt32(word)) =
+                seen_memory.memory().indexed_stored_value(&address)
+            else {
+                panic!("written match");
+            };
+            let written = word.export_written_word();
+            let Some(OldMachineTerm::AlgebraicMatch {
                 scrutinee: selected,
                 arms,
-            })) = seen_memory.memory().indexed_stored_value(&address)
+            }) = written.as_ref()
             else {
                 panic!("written match");
             };

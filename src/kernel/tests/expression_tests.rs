@@ -86,7 +86,8 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
     let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
         panic!("expected one logical word");
     };
-    let guard = word.bool_cast_operand().unwrap().root().unwrap();
+    let written = word.export_written_word().unwrap();
+    let guard = written.bool_cast_operand().unwrap().root().unwrap();
     assert_eq!(
         guard.children(),
         &[
@@ -1250,9 +1251,8 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     assert_eq!(paths.len(), 1);
     assert!(matches!(
         paths[0].outcome,
-        ExpressionOutcome::Value(ProgramValue::Int32(
-            OldMachineTerm::PureFunctionApplication { .. }
-        ))
+        ExpressionOutcome::Value(ProgramValue::Int32(ref word))
+            if matches!(word.export_written_word(), Some(OldMachineTerm::PureFunctionApplication { .. }))
     ));
     // The ordered range bounds establish finiteness as well as representability.
     assert_eq!(paths[0].obligations.len(), 2);

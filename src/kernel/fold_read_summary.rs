@@ -347,9 +347,12 @@ impl CheckedFoldReadSummary {
                 {
                     Some(value.clone())
                 }
-                PureFunctionArgument::Value(ProgramValue::Int32(value)) => Some(
-                    SharedMachineIntegerTerm::index(MachineIntegerType::Int32, value.clone()),
-                ),
+                PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
+                    Some(SharedMachineIntegerTerm::index(
+                        MachineIntegerType::Int32,
+                        value.export_written_word().unwrap(),
+                    ))
+                }
                 _ => None,
             },
         };

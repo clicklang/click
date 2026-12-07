@@ -884,12 +884,10 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
                 KernelTermNode::IntegerToMachine { destination: carrier, .. } if *carrier == destination
             )
         } else {
-            matches!(
-                &converted,
-                ProgramValue::Int32(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                | ProgramValue::UInt32(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                    if *d == destination
-            )
+            converted
+                .written_integer_operand()
+                .and_then(|(_, word)| word.integer_conversion_destination())
+                == Some(destination)
         };
         assert!(conversion_matches);
         assert_eq!(paths[0].obligations.len(), 2);

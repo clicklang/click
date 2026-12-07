@@ -1724,7 +1724,10 @@ mod tests {
         let ProgramValue::UInt32(term) = &native_argument else {
             unreachable!()
         };
-        let root = KernelTermImport::default().machine(MachineIntegerType::UInt32, term);
+        let root = KernelTermImport::default().machine(
+            MachineIntegerType::UInt32,
+            &term.export_written_word().unwrap(),
+        );
         let shared = StoredExecutionValue::from(ExecutionValue::Shared(root));
         let exported = shared.clone().into_native();
         for (stored, native) in [(native, native_argument), (retained, shared_argument)] {

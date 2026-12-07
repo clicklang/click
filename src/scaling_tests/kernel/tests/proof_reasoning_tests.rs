@@ -840,7 +840,7 @@ fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
                 path.outcome
             );
         };
-        value = next.clone();
+        value = next.export_written_word().unwrap();
         if [16, 64, 256].contains(&length) {
             samples.push((length, work));
         }

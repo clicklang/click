@@ -64,7 +64,7 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
             panic!("word");
         };
         let expected =
-            OldMachineTerm::bitwise_xor_at(format, native, OldMachineTerm::var(Variable(993480)));
+            OldMachineTerm::bitwise_xor_at(format, native.export_written_word().unwrap(), OldMachineTerm::var(Variable(993480)));
         assert_eq!(
             SpecValue::from(result.value).into_native(),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(expected))

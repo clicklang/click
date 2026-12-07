@@ -44,7 +44,9 @@ fn external_array_read_is_not_a_reserved_variable_occurrence() {
     };
     // A legacy alias for a read is not an occurrence in the copied bytes.
     // Substitution must not turn that alias into a write to the array.
-    let variable = crate::kernel::load_variable_for_term(&read).unwrap().0;
+    let variable = crate::kernel::load_variable_for_term(&read.export_written_word().unwrap())
+        .unwrap()
+        .0;
     let previous = typed_load(&memory, &target);
     let following = typed_load(&memory, &target.offset_by_bytes(8));
     let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {

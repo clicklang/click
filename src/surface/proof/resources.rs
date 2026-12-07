@@ -6211,8 +6211,7 @@ mod guarded_unmatched_materialization_tests {
             if names_entry_version {
                 assert!(matches!(
                     value,
-                    ProgramValue::Int32(OldMachineTerm::MemoryLoad(source, _, _))
-                        if source.read_version_id() == Some(point)
+                    ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some_and(|(source, _, _)| source.read_version_id() == Some(point))
                 ));
             }
             assert_eq!(named_view.observation_point_id(), Some(point));

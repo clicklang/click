@@ -185,14 +185,9 @@ fn actual_nested_call_production_and_native_handoffs_scale_linearly() {
                 };
                 assert_eq!(next.children(), &[root.clone()]);
                 let next = next.clone();
-                let ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                    arguments,
-                    ..
-                }) = value.into_native()
-                else {
-                    panic!()
-                };
-                let [PureFunctionArgument::SharedMachine(argument)] = arguments.as_slice() else {
+                let ProgramValue::UInt32(word) = value.into_native() else { panic!() };
+        let application = word.operand_root().captured_machine_application().expect("captured machine call");
+        let [PureFunctionArgument::SharedMachine(argument)] = application.arguments() else {
                     panic!("retained argument")
                 };
                 assert_eq!(argument.shared_operand(), Some(&root));

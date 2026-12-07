@@ -143,14 +143,12 @@ fn external_array_copy_statement_retains_the_uncached_source_point() {
         assert!(runs.next().is_none());
         assert_eq!(run.reading_source().id(), point.id());
         assert_eq!(run.count(), count);
-        let ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::MemoryLoad(
-            version,
-            address,
-            LoadKind::UInt32,
-        ))) = copied.memory().load(&target.offset_by_bytes(4))
+        let ExpressionOutcome::Value(ProgramValue::UInt32(word)) = copied.memory().load(&target.offset_by_bytes(4))
         else {
             panic!("expected a typed copied read");
         };
+        let (version, address, kind) = word.operand_view().written_read_parts().expect("typed copied read");
+        assert_eq!(kind, LoadKind::UInt32);
         assert_eq!(version.read_version_id(), point.id());
         assert_eq!(*address, source.offset_by_bytes(4));
         samples.push(work);

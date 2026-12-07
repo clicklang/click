@@ -2517,12 +2517,12 @@ mod call_tests {
         assert_eq!(result.name(), application.name());
         assert_eq!(result.arity(), 2);
         assert_eq!(result.argument(1), application.argument(1));
-        let PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::AlgebraicMatch {
-            arms,
-            ..
-        })) = result.argument(0)
-        else {
+        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = result.argument(0) else {
             panic!("the rewritten match keeps its written argument carrier");
+        };
+        let written = word.export_written_word();
+        let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
+            panic!("written match");
         };
         assert_eq!(arms[0].body, to);
     }
@@ -2600,12 +2600,12 @@ mod call_tests {
         let OldMachineTerm::ClickFunctionApplication { arguments, .. } = actual else {
             panic!()
         };
-        let PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::RangeFold {
-            accumulator,
-            ..
-        })) = &arguments[0]
-        else {
+        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = &arguments[0] else {
             panic!()
+        };
+        let written = word.export_written_word();
+        let Some(OldMachineTerm::RangeFold { accumulator, .. }) = written.as_ref() else {
+            panic!("written fold");
         };
         assert_ne!(*accumulator, Variable(995891));
     }

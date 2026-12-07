@@ -15895,7 +15895,7 @@ mod shared_load_atom_comparison_tests {
             if let Some(v) = word.operand_view().variable() {
                 *v
             } else {
-                crate::kernel::eval::load_variable_for_term(word)
+                crate::kernel::eval::load_variable_for_term(&word.export_written_word().unwrap())
                     .expect("observed Int32 read")
                     .0
             }

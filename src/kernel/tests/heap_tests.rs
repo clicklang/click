@@ -388,7 +388,7 @@ fn zeroed_heap_allocation_reads_zero_until_a_store() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(0)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))
     ));
 
     let stored = execute_execution_statement_paths(
@@ -423,7 +423,7 @@ fn zeroed_heap_allocation_reads_zero_until_a_store() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(7)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7))
     ));
 }
 
@@ -471,11 +471,13 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
                 .pending_reallocations
                 .get(&destination)
                 .expect("selected pending reallocation");
-            let ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, _, _)) =
-                pending.copied_cells[0].1.native()
-            else {
+            let ProgramValue::Int32(word) = pending.copied_cells[0].1.native() else {
                 panic!("copied read");
             };
+            let (point, _, _) = word
+                .operand_view()
+                .written_read_parts()
+                .expect("copied read");
             assert_eq!(point.is_exact_read(), exact);
         }
     }
@@ -597,7 +599,7 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(0)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))
     ));
 
     let tail_read = evaluate_program_expression_paths(
@@ -2282,7 +2284,10 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(7)),
+        StoredConditionTerm::int32_equal(
+            value.export_written_word().unwrap(),
+            OldMachineTerm::constant(7),
+        ),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(

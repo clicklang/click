@@ -830,7 +830,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
                 "prefix".into(),
                 vec![
                     array.clone(),
-                    PureFunctionArgument::Value(ProgramValue::Int32(endpoint)),
+                    PureFunctionArgument::Value(crate::kernel::int32(endpoint)),
                 ],
             ))
         };

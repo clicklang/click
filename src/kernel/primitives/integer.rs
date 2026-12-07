@@ -3855,7 +3855,10 @@ mod tests {
             panic!("kept boxed, shared, and replaced boxed arguments in order");
         };
         assert_eq!(shared.ty(), MachineIntegerType::UInt64);
-        assert_eq!(word, &OldMachineTerm::constant(7));
+        assert_eq!(
+            word.operand_view().written_literal_bits(),
+            Some((MachineIntegerType::Int32, 7))
+        );
         let native =
             SharedPureApplication::intern(rebuilt.name().into(), rebuilt.arguments().to_vec());
         assert_eq!(rebuilt.id(), native.id());
@@ -3971,7 +3974,8 @@ mod tests {
                 let [AlgebraicValue::Program(ProgramValue::Int32(word))] = fields.as_slice() else {
                     panic!("retained read field");
                 };
-                let (selected, _, _) = MachineOperandView::Old(word)
+                let (selected, _, _) = word
+                    .operand_view()
                     .written_read_point()
                     .expect("selected read");
                 assert!(selected.written_read_key() == point.written_read_key());
@@ -4185,11 +4189,14 @@ mod tests {
                 [(first, first_exact), (second, !first_exact)]
             {
                 let raised = branch.locals.get("result").unwrap().clone().into_native();
-                let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
-                    arguments, ..
-                }) = raised
+                let ProgramValue::Int32(word) = raised else {
+                    panic!("machine call");
+                };
+                let written = word.export_written_word();
+                let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
+                    written.as_ref()
                 else {
-                    panic!("machine call")
+                    panic!("machine call");
                 };
                 let MachineIntegerOperand::Application { producer, .. } = &observation.0.operand
                 else {

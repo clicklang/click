@@ -1364,7 +1364,7 @@ mod condition_transition_tests {
         assert!(transition.generated_load_source_events.is_empty());
         assert!(matches!(&transition.outcome,
             StatementOutcome::Return { value, .. }
-                if matches!(value.native().as_ref(), ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, at, crate::kernel::LoadKind::Int32)) if **at == pointer)));
+                if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some_and(|(_, at, kind)| *at == pointer && kind == crate::kernel::LoadKind::Int32))));
 
         // Feed the producer-issued transition metadata through the same
         // persistent presentation store used by the execution cursor. This
@@ -1459,7 +1459,7 @@ mod condition_transition_tests {
                 raw_machine_comparison(
                     crate::kernel::MachineIntegerType::UInt32,
                     crate::kernel::CompareRelation::Equal,
-                    &value,
+                    &value.export_written_word().unwrap(),
                     &OldMachineTerm::constant(0)
                 ),
                 true

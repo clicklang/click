@@ -12311,7 +12311,7 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
     for path in terminal_view.frontier.execution().unwrap().paths() {
         assert!(matches!(path.outcome(),
             FunctionOutcome::Return { value, .. }
-                if matches!(value.native().as_ref(), ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, at, crate::kernel::LoadKind::Int32)) if **at == pointer)));
+                if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some_and(|(_, at, kind)| *at == pointer && kind == crate::kernel::LoadKind::Int32))));
     }
 
     // A condition fact selects one arm, exercising the single-transition

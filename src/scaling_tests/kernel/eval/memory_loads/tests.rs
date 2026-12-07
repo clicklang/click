@@ -247,8 +247,10 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
             .are_int32_equal(left.operand_view(), right.operand_view()),
         "projection identity does not supply an address alias"
     );
+    let left_native = left.export_written_word().unwrap();
+    let right_native = right.export_written_word().unwrap();
     let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-    assert!(facts.memory_loads_proven_equal(left, right));
+    assert!(facts.memory_loads_proven_equal(&left_native, &right_native));
     let evidence = capture.finish();
     assert!(!evidence.is_empty());
     assert!(evidence.iter().all(|proof| proof.checks(&facts)));
@@ -271,7 +273,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         }
         let (valid, units) = crate::instrumentation::measure_deterministic_work(|| {
             let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-            let equal = context.memory_loads_proven_equal(left, right);
+            let equal = context.memory_loads_proven_equal(&left_native, &right_native);
             let evidence = capture.finish();
             equal && !evidence.is_empty() && evidence.iter().all(|proof| proof.checks(&context))
         });
@@ -283,7 +285,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         "ambient alias-equality scan: {work:?}"
     );
     let retained = facts.clone().assume_condition_field(
-        StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
+        StoredConditionTerm::int32_equal(right_native, 42u32.into()),
         true,
     );
     for value in [ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())), crate::kernel::uint8(7u32)] {
@@ -462,7 +464,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
                 context
                     .condition_facts
                     .stored_value(&StoredConditionTerm::int32_equal(
-                        read.clone(),
+                        read.export_written_word().unwrap(),
                         OldMachineTerm::constant(7)
                     ))
                     .is_none(),
