@@ -161,7 +161,14 @@ pub(super) fn lower_prefix(
         if universal {
             paths = paths
                 .into_iter()
-                .map(|path| wrap_spec_universal_path(path, &data, assumptions))
+                .map(|path| {
+                    wrap_spec_universal_path(
+                        path,
+                        &data,
+                        assumptions,
+                        budget.budget.binder_obligation_facts.as_ref(),
+                    )
+                })
                 .collect::<ExecutionResult<_>>()?;
         } else {
             let range_facts = machine_quantifier_range_facts(&data.sort, data.variable);

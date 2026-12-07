@@ -28202,9 +28202,9 @@ fn original_arena_write_expands_without_transport_and_rechecks() {
 fn scoped_conversion_requirements_expand_before_the_have() {
     let source = r#"
         theorem scoped_conversion(j: int32) {
-            requires 0 <= j and j <= 255;
+            requires 0 <= j and j <= 100;
             ensures 0 == 0 by {
-                have forall (k: int32) { k < j implies to_uint8(to_integer(j)) == to_uint8(to_integer(j)) } by {
+                have forall (k: int32) { k < j implies to_uint8(to_integer(j) + 100) == to_uint8(to_integer(j) + 100) } by {
                     intro() {
                         intro() {
                             close();

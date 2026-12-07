@@ -3409,6 +3409,7 @@ pub fn program_lower_spec_proposition_at_state_with_head_origins(
             proposition,
             entry_state,
             assumptions,
+            assumptions,
         )
         .map_err(|refusal| refusal.message)?;
     Ok((
@@ -3653,6 +3654,7 @@ pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
+    obligation_assumptions: &PureFactContext,
 ) -> Result<
     (
         Proposition,
@@ -3662,7 +3664,14 @@ pub(crate) fn program_lower_spec_proposition_with_checked_obligations(
     ),
     LoweringRefusal,
 > {
-    lower_checked_proof_proposition(state, proposition, entry_state, assumptions, false)
+    lower_checked_proof_proposition(
+        state,
+        proposition,
+        entry_state,
+        assumptions,
+        obligation_assumptions,
+        false,
+    )
 }
 
 /// [`program_lower_spec_proposition_with_checked_obligations`] for a `branch
@@ -3674,6 +3683,7 @@ pub(crate) fn program_lower_assumed_interface_proposition_with_checked_obligatio
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
+    obligation_assumptions: &PureFactContext,
 ) -> Result<
     (
         Proposition,
@@ -3683,7 +3693,14 @@ pub(crate) fn program_lower_assumed_interface_proposition_with_checked_obligatio
     ),
     LoweringRefusal,
 > {
-    lower_checked_proof_proposition(state, proposition, entry_state, assumptions, true)
+    lower_checked_proof_proposition(
+        state,
+        proposition,
+        entry_state,
+        assumptions,
+        obligation_assumptions,
+        true,
+    )
 }
 
 /// The reasoning policy a proposition a proof states is lowered under: a
@@ -3738,6 +3755,7 @@ fn lower_checked_proof_proposition(
     proposition: &SpecProposition,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
+    obligation_assumptions: &PureFactContext,
     assumed_interface: bool,
 ) -> Result<
     (
@@ -3750,6 +3768,9 @@ fn lower_checked_proof_proposition(
 > {
     let lowering_assumptions = proof_lowering_assumptions(assumptions, proposition);
     let mut budget = ExecutionBudget::beside_live_state();
+    if !std::ptr::eq(obligation_assumptions, assumptions) {
+        budget.binder_obligation_facts = Some(obligation_assumptions.clone());
+    }
     let choices = crate::kernel::fact_stability::ChoiceScope::enter();
     let lower = if assumed_interface {
         crate::kernel::spec::lower_assumed_interface_proposition

@@ -568,6 +568,7 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
         spec.as_ref(),
         Some(&states.entry_state),
         assumptions,
+        obligation_assumptions,
     )
     .map_err(|refusal| match refusal.dropped_fold_body {
         _ if let Some(stop) = refusal.limit => {

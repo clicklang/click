@@ -115,6 +115,7 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
                 &proposition,
                 None,
                 &context,
+                &context,
             )
             .unwrap()
         });

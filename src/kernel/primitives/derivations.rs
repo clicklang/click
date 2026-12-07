@@ -1606,6 +1606,7 @@ impl ExecutionBudget {
             dropped_symbolic_pointer_conditional: false,
             dropped_comparison: None,
             program_byte_order: None,
+            binder_obligation_facts: None,
         }
     }
 

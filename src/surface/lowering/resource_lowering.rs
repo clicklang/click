@@ -4005,6 +4005,7 @@ fn requirement_proposition_and_facts_with_assumptions(
             &spec,
             None,
             assumptions,
+            assumptions,
         )
         .map_err(|error| {
             let clause = crate::surface::diagnostics::describe_click_proposition(proposition);

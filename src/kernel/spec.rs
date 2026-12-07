@@ -1444,7 +1444,14 @@ fn lower_spec_universal_chain_in(
     for binder in binders.into_iter().rev() {
         paths = paths
             .into_iter()
-            .map(|path| wrap_spec_universal_path(path, &binder, assumptions))
+            .map(|path| {
+                wrap_spec_universal_path(
+                    path,
+                    &binder,
+                    assumptions,
+                    budget.budget.binder_obligation_facts.as_ref(),
+                )
+            })
             .collect::<ExecutionResult<_>>()?;
     }
     Ok(Some(paths))
@@ -1460,6 +1467,7 @@ fn wrap_spec_universal_path(
     path: SpecPropositionPath,
     binder: &SpecUniversalBinder,
     assumptions: &PureFactContext,
+    obligation_facts: Option<&PureFactContext>,
 ) -> ExecutionResult<SpecPropositionPath> {
     let (body, guards) = wrap_path_context_with_introductions(path.proposition, &path.facts, &[]);
     let mut introductions = vec![LoweringIntroduction::WrittenUniversal {
@@ -1489,14 +1497,21 @@ fn wrap_spec_universal_path(
             // An old-state expression can retain an evaluation requirement
             // already established in the current scope. Discharge it before
             // wrapping it in a binder: the ordinary requirement checker does
-            // not introduce quantifiers. Consult only the incoming facts,
-            // never the body's path guards or its assumable obligations.
+            // not introduce quantifiers. Consult only the incoming facts and
+            // the facts the statement's requirements are checked against
+            // (a theorem's earlier premises), never the body's path guards
+            // or its assumable obligations.
             .filter(|obligation| {
                 obligation.is_assumable()
-                    || !ProofObligation::evaluation_requirement_is_established(
+                    || !(ProofObligation::evaluation_requirement_is_established(
                         assumptions,
                         obligation.proposition(),
-                    )
+                    ) || obligation_facts.is_some_and(|facts| {
+                        ProofObligation::evaluation_requirement_is_established(
+                            facts,
+                            obligation.proposition(),
+                        )
+                    }))
             })
             .map(|obligation| {
                 let closed = close(&wrap_path_context(
@@ -1962,6 +1977,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                         integer: false,
                     },
                     assumptions,
+                    budget.budget.binder_obligation_facts.as_ref(),
                 )
             })
             .collect::<ExecutionResult<_>>()?)
