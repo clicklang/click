@@ -3536,6 +3536,45 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     }
 }
 
+/// `is_a<T>(p)` raises from the class its predicate names, so a pointer
+/// that carries no evidence of that class still spells the fact: with
+/// `parent == cid`, `rewrite(parent->rb_right, cid->rb_right)` focuses
+/// `is_a<struct rb_node>(cid->rb_right)`, and both it and the proved
+/// `is_a<struct rb_node>(parent->rb_right)` round-trip. The raiser used to
+/// take the class from the pointer's own evidence, which these pointers lack.
+#[test]
+fn an_is_a_fact_raises_from_the_class_its_predicate_names() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_pointer_equality_rewrites_the_argument_of_is_a.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let facts = lines
+        .iter()
+        .filter(|line| line.contains("is_a<struct rb_node>("))
+        .collect::<Vec<_>>();
+    for spelling in [
+        "is_a<struct rb_node>(cid->rb_right)",
+        "is_a<struct rb_node>(parent->rb_right)",
+    ] {
+        assert!(
+            facts.iter().any(|line| line.contains(spelling)),
+            "{spelling} is audited: {lines:#?}"
+        );
+    }
+    for line in &facts {
+        assert!(
+            line.starts_with("same\t"),
+            "the is_a fact round-trips: {line}"
+        );
+    }
+}
+
 /// A field of a call's prepared parameter object, a constant number of bytes
 /// in, raises from the object's introduction: after `first(q)` the fact about
 /// `p.b` is `load<uint32>(byte_offset(region(5).parameter(p), 4)) == 2`, which
