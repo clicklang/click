@@ -1344,9 +1344,24 @@ fn apply_program_int128_comparison(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    let Some(condition) = wide_integer_comparison_condition(operator, &left, &right) else {
+    let Some(operands) = left
+        .written_integer_operand()
+        .zip(right.written_integer_operand())
+        .and_then(|(left, right)| wide_integer_comparison_operands(left, right))
+    else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
+    apply_wide_integer_comparison(operator, operands, facts, obligations, assumptions)
+}
+
+pub(super) fn apply_wide_integer_comparison(
+    operator: ComparisonOperator,
+    [left, right]: [IntegerTerm; 2],
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    let condition = wide_integer_relation(operator).condition(left.clone(), right.clone());
     // Complementary relations have separate Integer nodes. Query the two
     // exact keys without scanning unrelated premises or changing the guard.
     let complement = match operator {
@@ -1358,7 +1373,7 @@ fn apply_program_int128_comparison(
         ComparisonOperator::GreaterEqual => ComparisonOperator::LessThan,
     };
     let known = decide_stored_with_facts(assumptions, &facts, &condition).or_else(|| {
-        let opposite = wide_integer_comparison_condition(complement, &left, &right)?;
+        let opposite = wide_integer_relation(complement).condition(left, right);
         decide_stored_with_facts(assumptions, &facts, &opposite).map(|truth| !truth)
     });
     if let Some(truth) = known {
@@ -1377,33 +1392,41 @@ pub(in crate::kernel) fn wide_integer_comparison_condition(
     left: &ProgramValue,
     right: &ProgramValue,
 ) -> Option<StoredConditionTerm> {
-    let (ty, left, right) = match (left, right) {
-        (ProgramValue::Int128(a), ProgramValue::Int128(b)) => (MachineIntegerType::Int128, a, b),
-        (ProgramValue::UInt128(a), ProgramValue::UInt128(b)) => (MachineIntegerType::UInt128, a, b),
-        _ => return None,
+    let [left, right] = wide_integer_comparison_operands(
+        left.written_integer_operand()?,
+        right.written_integer_operand()?,
+    )?;
+    Some(wide_integer_relation(operator).condition(left, right))
+}
+
+/// Observe matched wide formats without exporting a retained operand.
+pub(super) fn wide_integer_comparison_operands(
+    (format, left): (MachineIntegerType, MachineOperandView<'_>),
+    (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
+) -> Option<[IntegerTerm; 2]> {
+    if format != right_format || format.format().bits() != 128 {
+        return None;
+    }
+    let observe = |operand: MachineOperandView<'_>| match operand {
+        MachineOperandView::Old(word) => IntegerTerm::from_machine(format, word.clone()),
+        MachineOperandView::Shared(_) if format.accepts_wide_operand(operand) => {
+            operand.observe(format)
+        }
+        MachineOperandView::Shared(_) => None,
     };
-    let left = IntegerTerm::from_machine(ty, left.clone())?;
-    let right = IntegerTerm::from_machine(ty, right.clone())?;
-    Some(match operator {
-        ComparisonOperator::Equal => {
-            crate::kernel::IntegerComparisonOperator::Equal.condition(left, right)
-        }
-        ComparisonOperator::NotEqual => {
-            crate::kernel::IntegerComparisonOperator::NotEqual.condition(left, right)
-        }
-        ComparisonOperator::LessThan => {
-            crate::kernel::IntegerComparisonOperator::LessThan.condition(left, right)
-        }
-        ComparisonOperator::LessEqual => {
-            crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, right)
-        }
-        ComparisonOperator::GreaterThan => {
-            crate::kernel::IntegerComparisonOperator::GreaterThan.condition(left, right)
-        }
-        ComparisonOperator::GreaterEqual => {
-            crate::kernel::IntegerComparisonOperator::GreaterEqual.condition(left, right)
-        }
-    })
+    Some([observe(left)?, observe(right)?])
+}
+
+fn wide_integer_relation(operator: ComparisonOperator) -> crate::kernel::IntegerComparisonOperator {
+    use crate::kernel::IntegerComparisonOperator as Relation;
+    match operator {
+        ComparisonOperator::Equal => Relation::Equal,
+        ComparisonOperator::NotEqual => Relation::NotEqual,
+        ComparisonOperator::LessThan => Relation::LessThan,
+        ComparisonOperator::LessEqual => Relation::LessEqual,
+        ComparisonOperator::GreaterThan => Relation::GreaterThan,
+        ComparisonOperator::GreaterEqual => Relation::GreaterEqual,
+    }
 }
 
 /// Integer equality and inequality have separate representation nodes. Both
