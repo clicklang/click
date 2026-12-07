@@ -379,18 +379,7 @@ fn struct_owners(
             continue;
         };
         found.push(StructOwner {
-            base: ProgramExpression::Cast {
-                expression: Box::new(ProgramExpression::Variable(
-                    crate::surface::surface_parameter_binding(parameter.binding_name()),
-                )),
-                target_type: ProgramType::Int32Pointer,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: Some(struct_name.clone()),
-                pointee_struct_size: Some(layout.size_bytes()),
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
+            base: parameter_struct_cast(parameter, struct_name, layout),
             pointer: base.clone(),
             layout: layout.clone(),
         });
@@ -411,6 +400,62 @@ fn struct_owners(
         }
     }
     found
+}
+
+/// The declared sidecar cast of a `void *` parameter, `(parameter as
+/// (struct S *))`, as the contract writes it: a struct pointer is an
+/// `Int32Pointer` carrying the struct's size.
+fn parameter_struct_cast(
+    parameter: &crate::languages::interface::ImportedParameter,
+    struct_name: &str,
+    layout: &crate::languages::interface::RecordLayout,
+) -> ProgramExpression {
+    ProgramExpression::Cast {
+        expression: Box::new(ProgramExpression::Variable(
+            crate::surface::surface_parameter_binding(parameter.binding_name()),
+        )),
+        target_type: ProgramType::Int32Pointer,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: Some(struct_name.to_string()),
+        pointee_struct_size: Some(layout.size_bytes()),
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
+/// `expression` spelled through its parameter's declared struct cast when
+/// it names a cast `void *` parameter but `pointer`, the value it stands
+/// for, has the cast's struct-pointer type rather than the parameter's own:
+/// such a value is the parameter read through `(parameter as (struct S *))`.
+fn spelled_through_parameter_cast(
+    expression: SyntaxTerm,
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+) -> SyntaxTerm {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression else {
+        return expression;
+    };
+    if pointer.program_type() != ProgramType::Int32Pointer {
+        return expression;
+    }
+    let Some(owners) = SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.borrow().clone()) else {
+        return expression;
+    };
+    let cast = parameter_binding
+        .parameters
+        .iter()
+        .find(|parameter| {
+            crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+        })
+        .and_then(|parameter| {
+            let (struct_name, layout) = owners.cast_parameters.get(parameter.name())?;
+            Some(parameter_struct_cast(parameter, struct_name, layout))
+        });
+    match cast {
+        Some(cast) => SyntaxTerm::ProgramExpression(cast),
+        None => expression,
+    }
 }
 
 /// A program parameter or local raised as a Surface operand: `program::name`
@@ -5422,6 +5467,7 @@ fn raise_predicate_pointer_argument(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);
     spelled_at_character_view(expression, pointer.program_type())
 }
 
