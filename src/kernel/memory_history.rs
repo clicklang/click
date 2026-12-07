@@ -5423,11 +5423,7 @@ fn collect_condition_operand_read_points(
         } else if let Some(values) = leaf.pointer_values() {
             for value in &values {
                 for address in value.addresses() {
-                    if let AddressBase::PureFunctionApplication(call) = address.atom()
-                        && let Some(bits) = call.integer_address_bits()
-                    {
-                        collect_bitvector_read_points(bits, points);
-                    }
+                    collect_integer_address_read_points(address.atom(), points);
                     let mut seen = BTreeSet::new();
                     address.offset().visit_root_in_order(false, |node| {
                         if let Some(index) = node.index() {
@@ -5568,12 +5564,16 @@ fn collect_float_operand_read_points<'a>(
     }
 }
 
-fn collect_equality_address_base_read_points(block: &AddressBase, points: &mut Vec<ProgramPoint>) {
+fn collect_integer_address_read_points(block: &AddressBase, points: &mut Vec<ProgramPoint>) {
     if let AddressBase::PureFunctionApplication(application) = block
-        && let Some(bits) = application.integer_address_bits()
+        && let Some(word) = application.integer_address_word()
     {
-        collect_bitvector_read_points(bits, points);
+        collect_operand_read_points(word, points, &mut BTreeSet::new());
     }
+}
+
+fn collect_equality_address_base_read_points(block: &AddressBase, points: &mut Vec<ProgramPoint>) {
+    collect_integer_address_read_points(block, points);
     if let AddressBase::Symbolic(variable) = block
         && let Some((origin, _)) =
             crate::kernel::eval::registered_load_origin_point_for_variable(variable)
@@ -8740,6 +8740,49 @@ mod common_boolean_read_tests {
             vec![new]
         );
     }
+}
+
+#[test]
+fn reconstructed_pointer_dependencies_keep_selected_reads_cold_and_ordered() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = SymbolicMemory::new();
+    let first = ProgramPoint::starting_at(&memory).for_exact_read();
+    let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+    let cell = Address::symbolic(Variable(989_797));
+    let word = OldMachineTerm::uint64_add(
+        OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Bits64),
+        OldMachineTerm::read_named(second.clone(), cell, LoadKind::Bits64),
+    );
+    let address = Address::from_integer_address(word.clone()).expect("written address");
+    let AddressBase::PureFunctionApplication(application) = &address.base else {
+        panic!("expected reconstructed address");
+    };
+    let operand = application
+        .integer_address_operand()
+        .expect("written address word");
+    let null = Address::null();
+    let conditions = [
+        StoredConditionTerm::written_address_equal(&address, &null),
+        StoredConditionTerm::written_pointer_equal(
+            &Pointer::new(address.clone(), ProgramType::Int32Pointer),
+            &Pointer::new(null, ProgramType::Int32Pointer),
+        ),
+    ];
+    assert!(!operand.has_written_machine_output());
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let mut expected = Vec::new();
+    collect_bitvector_read_points(&word, &mut expected);
+    assert_eq!(expected, [first, second]);
+    for condition in conditions {
+        let mut actual = Vec::new();
+        collect_condition_operand_read_points(condition.producer_view(), &mut actual);
+        assert_eq!(actual, expected);
+    }
+    assert!(!operand.has_written_machine_output());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
 }
 
 #[test]
