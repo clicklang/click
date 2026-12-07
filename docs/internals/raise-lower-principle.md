@@ -634,7 +634,10 @@ Lowering never folds a comparison of two literals.
   `p == q` lowers to `PointerEqual` for them, and the round trip refuses.
 - An Integer comparison that lowering spells as a native comparison
   (`to_integer(u) > 126` at `uint8`) keeps its written orientation: it lowers
-  to `u > 126`, the term `u > 126` lowers to, not to `126 < u`.
+  to `u > 126`, the term `u > 126` lowers to, not to `126 < u`. The native
+  reading that rewriting and planning take of such a comparison
+  (`structural_native_comparison_of_integer_observation`) has the same
+  orientation, and the planners' goal readers accept either spelling.
 - A comparison of two `bool` literals, `true == false`, retains a
   `BoolEqual` of the two constants.
 - A comparison of same-width floating-point literals retains its operator,
