@@ -5447,10 +5447,8 @@ fn lower_spec_float_classification_proposition_at_state_in(
     )?
     .into_iter()
     .filter_map(|path| {
-        let operand = path.value.float()?;
-        let condition =
-            StoredConditionTerm::from_root(operand.evaluated_classification(classification))
-                .expect("logical float classification");
+        let condition = StoredConditionTerm::from_root(path.value.classify_float(classification)?)
+            .expect("logical float classification");
         Some(SpecPropositionPath {
             conjuncts: None,
             introductions: Vec::new(),

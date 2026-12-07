@@ -176,14 +176,11 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
                     .memory()
                     .indexed_stored_value(&target)
                     .expect("stored conditional");
-                let Some(FloatOperandView::Native(
-                    _,
-                    OldMachineTerm::If {
-                        condition,
-                        then_term,
-                        else_term,
-                    },
-                )) = FloatOperandView::from_value(stored)
+                let Some(OldMachineTerm::If {
+                    condition,
+                    then_term,
+                    else_term,
+                }) = FloatOperandView::from_value(stored).and_then(FloatOperandView::written_input)
                 else {
                     panic!("the written floating conditional");
                 };

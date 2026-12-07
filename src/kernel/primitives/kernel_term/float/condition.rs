@@ -263,7 +263,14 @@ impl FloatOperandView<'_> {
 
     /// Executable truth tests also read a selected native If carried by a shared input.
     pub(crate) fn program_zero_test(self) -> KernelTerm {
-        self.classification_with_bits(FloatClassification::Zero, self.constant_bits())
+        self.program_classification(FloatClassification::Zero)
+    }
+
+    pub(in crate::kernel) fn program_classification(
+        self,
+        classification: FloatClassification,
+    ) -> KernelTerm {
+        self.classification_with_bits(classification, self.constant_bits())
     }
 
     fn classification_with_bits(

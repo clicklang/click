@@ -410,9 +410,7 @@ impl ExecutionValue {
     /// at their execution boundary, preserving exact payload syntax.
     pub(in crate::kernel) fn retain_native(value: ProgramValue) -> Self {
         if let Some(view) = FloatOperandView::from_value(&value) {
-            return KernelTermImport::default()
-                .float(view.format(), view.old_form().expect("native float"))
-                .into();
+            return view.retained_operand().into();
         }
         if let ProgramValue::Parameter(term) = &value {
             return KernelTermImport::default().algebraic(term).into();
@@ -560,6 +558,19 @@ impl ExecutionValue {
             Self::Shared(root) => FloatOperandView::from_shared(root),
             Self::Native(value) => FloatOperandView::from_value(value),
         }
+    }
+
+    /// Classify an evaluated float. Boxed program values can select a written
+    /// conditional arm, while logical producers only fold closed arithmetic.
+    pub(in crate::kernel) fn classify_float(
+        &self,
+        classification: crate::kernel::FloatClassification,
+    ) -> Option<KernelTerm> {
+        let operand = self.float()?;
+        Some(match self {
+            Self::Native(_) => operand.program_classification(classification),
+            Self::Shared(_) => operand.evaluated_classification(classification),
+        })
     }
 
     /// Retain only the argument importer's exact logical Boolean carriers.
@@ -1343,12 +1354,11 @@ impl StoredExecutionValue {
     }
 
     pub fn native_payload(&self) -> Option<&ProgramValue> {
-        if self
-            .0
-            .value
-            .root()
-            .is_some_and(KernelTerm::requires_stored_boolean)
-        {
+        if self.0.value.root().is_some_and(|root| {
+            root.requires_stored_boolean()
+                || (matches!(root.node(), KernelTermNode::ImportedScalar(_))
+                    && FloatOperandView::from_shared(root).is_some())
+        }) {
             return Some(self.0.value.value().stored_native(&self.0.word_output));
         }
         self.0.value.value().native_payload()
