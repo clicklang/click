@@ -2486,21 +2486,17 @@ impl KernelTermImport {
                 .shared_operand()
                 .cloned()
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
-            PureFunctionArgument::Value(ProgramValue::Int64(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt64(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::Int8(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt8(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::Int16(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt16(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::Int32(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt32(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::Int128(word)) => word.operand_root().clone(),
-            PureFunctionArgument::Value(ProgramValue::UInt128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
-                integer_c_value!(_) => self.machine(
-                    MachineIntegerType::from_program_type(value.program_type())?,
-                    value.legacy_numeric_scalar_word()?,
-                ),
+                ProgramValue::Int64(word) => word.operand_root().clone(),
+                ProgramValue::UInt64(word) => word.operand_root().clone(),
+                ProgramValue::Int8(word) => word.operand_root().clone(),
+                ProgramValue::UInt8(word) => word.operand_root().clone(),
+                ProgramValue::Int16(word) => word.operand_root().clone(),
+                ProgramValue::UInt16(word) => word.operand_root().clone(),
+                ProgramValue::Int32(word) => word.operand_root().clone(),
+                ProgramValue::UInt32(word) => word.operand_root().clone(),
+                ProgramValue::Int128(word) => word.operand_root().clone(),
+                ProgramValue::UInt128(word) => word.operand_root().clone(),
                 ProgramValue::Float32(bits) => bits.root().clone(),
                 ProgramValue::Float64(bits) => bits.root().clone(),
                 ProgramValue::Bool(word) => {

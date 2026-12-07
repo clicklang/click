@@ -9,6 +9,43 @@ fn hash(value: &impl Hash) -> u64 {
 }
 
 #[test]
+fn boxed_float_call_keys_leave_the_legacy_word_cold() {
+    use crate::kernel::{FloatBinaryOperator, KernelFloatType, ScalarStorageKey};
+
+    let _session = VerificationSession::enter();
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let left = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(998_930),
+        );
+        let right = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(998_931),
+        );
+        let producer = KernelTerm::float_binary(
+            format,
+            FloatBinaryOperator::Subtract,
+            [left.clone(), right.clone()],
+        )
+        .unwrap();
+        let reversed =
+            KernelTerm::float_binary(format, FloatBinaryOperator::Subtract, [right, left]).unwrap();
+        let call = |operand| OldMachineTerm::ClickFunctionApplication {
+            name: "boxed_float_storage_input".into(),
+            arguments: vec![PureFunctionArgument::Value(format.retain(operand))],
+        };
+        let written = call(producer);
+        let reversed = call(reversed);
+        let exports = KernelTermExport::float_export_count();
+        let key = ScalarStorageKey::native(&written);
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert!(key.matches_native(&written));
+        assert!(!key.matches_native(&reversed));
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+    }
+}
+
+#[test]
 fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();
