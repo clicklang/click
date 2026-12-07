@@ -1083,6 +1083,28 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// The pointer offset `(char *)q + i * 4` records that its product is
+    /// defined as the range `defined(i * 4)` lowers to, so the fact raises
+    /// to `defined(i * 4)` and lowers back to itself.
+    #[test]
+    fn a_byte_product_fact_is_its_definedness_range() {
+        let lines = round_trips(
+            "a_word_read_through_a_byte_offset_is_the_element_read.md",
+            include_str!(
+                "../../../mdtests/a_word_read_through_a_byte_offset_is_the_element_read.md"
+            ),
+        );
+        let products = lines
+            .iter()
+            .filter(|(_, fact)| fact.contains("i * 4") || fact.contains("i) * 4"))
+            .collect::<Vec<_>>();
+        assert!(!products.is_empty(), "{lines:#?}");
+        assert!(
+            products.iter().all(|(outcome, _)| outcome == "same"),
+            "{products:#?}"
+        );
+    }
+
     /// A region that makes no transition enters and exits at one point,
     /// recorded under its exit; its footprint still raises as
     /// `region(2).footprint`.

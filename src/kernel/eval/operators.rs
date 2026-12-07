@@ -3320,18 +3320,19 @@ fn pointer_offset_by_elements_paths(
         }
     };
     // A byte displacement `i * K` keeps its written spelling. When the facts
-    // decide the product does not wrap, the path keeps that fact, so the
-    // equality graph relates the byte offset to element `i` at stride `K`
-    // (`byte_product_offsets`). The term is the same either way.
+    // decide the product does not wrap, the path keeps that it is defined,
+    // as the range of its exact value, so the equality graph relates the
+    // byte offset to element `i` at stride `K` (`byte_product_offsets`).
+    // The term is the same either way.
     let mut facts = facts;
     if !literally_zero
         && let MachineOperandView::Old(offset) = offset
-        && let Some(no_overflow) =
-            byte_product_no_overflow(offset, byte_width, unsigned, wide, &facts, assumptions)
+        && let Some(defined) =
+            byte_product_defined(offset, byte_width, unsigned, wide, &facts, assumptions)
     {
         // Only a path whose facts are already contradictory can refuse it,
         // and such a path decides every condition; it needs no relation.
-        let _ = add_decided_condition_path_fact(&mut facts, assumptions, no_overflow, false);
+        let _ = add_path_fact(&mut facts, assumptions, defined);
     }
     // The formation checks may use the facts: a displacement they prove zero
     // is checked as the pointer itself.
@@ -3472,23 +3473,24 @@ fn pointer_offset_by_elements_paths(
     owed
 }
 
-/// The overflow condition of a byte displacement `index * stride`, an `int32`
-/// product by a constant from two to `INT_MAX`, when the facts decide it
-/// false.
+/// That a byte displacement `index * stride`, an `int32` product by a
+/// constant from two to `INT_MAX`, is defined, when the facts decide it does
+/// not overflow: the range of its exact value, which `defined(index * stride)`
+/// states.
 ///
 /// The C multiplication that produced the product refused its overflowing
 /// path, so the facts decide it: as a path fact when the operands left it
-/// open, or from their bounds. The condition is stated on the product's own
+/// open, or from their bounds. The range is stated on the product's own
 /// operands, the ones the equality graph rebuilds the product from. One
 /// decision on the operation's operands; no fact is scanned.
-fn byte_product_no_overflow(
+fn byte_product_defined(
     offset: &OldMachineTerm,
     byte_width: u32,
     unsigned: bool,
     wide: bool,
     facts: &(impl ExecutionFactSource + ?Sized),
     assumptions: &PureFactContext,
-) -> Option<StoredConditionTerm> {
+) -> Option<Proposition> {
     if byte_width != 1 || unsigned || wide {
         return None;
     }
@@ -3507,12 +3509,16 @@ fn byte_product_no_overflow(
         normalize_exact_memory_loads_in_bitvector(left, assumptions),
         normalize_exact_memory_loads_in_bitvector(right, assumptions),
     );
-    (decide_stored_with_facts(assumptions, facts, &decided) == Some(false)).then(|| {
-        StoredConditionTerm::signed_multiply_overflows(
-            left.as_ref().clone(),
-            right.as_ref().clone(),
-        )
-    })
+    if decide_stored_with_facts(assumptions, facts, &decided) != Some(false) {
+        return None;
+    }
+    let query = crate::kernel::machine_integer::definedness::OverflowQueryView::from_operands(
+        MachineIntegerType::Int32,
+        crate::kernel::machine_integer::Operation::Multiply,
+        [left.as_ref(), right.as_ref()].map(MachineOperandView::Old),
+    )?;
+    let [upper, lower] = query.bounds();
+    Some(Proposition::And(Box::new(upper), Box::new(lower)))
 }
 
 pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
