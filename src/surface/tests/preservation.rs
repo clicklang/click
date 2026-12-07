@@ -2292,3 +2292,34 @@ fn a_statement_of_one_store_after_an_empty_step_is_the_store_footprint() {
         "{separations:#?}"
     );
 }
+
+/// The loop's first region makes no transition: it enters and exits at the
+/// point where the next region is entered. A separation fact about its
+/// footprint raises to that region, named by its exit, and lowers back.
+#[test]
+fn a_region_that_makes_no_transition_is_named_by_its_exit() {
+    let (source, programs) = mdtest_sources("mdtests/loop_entry_memory_capture_countdown.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact.
+    let separations = lines
+        .iter()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|fields| {
+            fields.get(2) == Some(&"ResourceSeparate")
+                && fields
+                    .get(6)
+                    .is_some_and(|fact| fact.contains("region(1).footprint"))
+        })
+        .collect::<Vec<_>>();
+    assert!(!separations.is_empty(), "{lines:#?}");
+    assert!(
+        separations.iter().all(|fields| fields[0] == "same"),
+        "{separations:#?}"
+    );
+}
