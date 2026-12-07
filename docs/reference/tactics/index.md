@@ -3693,7 +3693,7 @@ guards are false. Proofs should avoid relying on this behavior.
 
 **Specialized.** Write it to apply a `tactic` the project declares, such as a
 resource reshaping lemma. Apply the user-defined tactic `name` at a running
-frontier or on a finished return outcome. Bind each of its supplied
+frontier or on a returned or thrown outcome. Bind each of its supplied
 resource binders to an instance the proof holds and prove its `requires` at the
 call site. The application consumes its inputs, binds its outputs under the
 names of a `let { binder: name }` pattern, and adds its `ensures`.
@@ -3712,8 +3712,8 @@ See [the checked call examples](https://github.com/clicklang/click/blob/master/m
 the tactic itself, for recursion), when:
 
 - There is one argument per parameter. Use a C-valued expression over the
-  current state, including `result` at a return outcome, or the literal `0`
-  at a pointer parameter.
+  current state, including `result` on a return or `exception` on a throw,
+  or the literal `0` at a pointer parameter.
 - The map names every instance binder the tactic's `consumes`, `owns`, or
   `views` clauses declare, each mapped to an instance of the binder's
   resource that the proof holds. The map is left out only when the tactic
@@ -3737,12 +3737,12 @@ It consumes the mapped consumed instances, adds the produced ones under the
 **Failure, checking, and tools:**
 
 A missing requirement is refused by name, as are a map entry naming an unknown
-binder, an instance of the wrong resource, or a thrown outcome. Click applies
+binder and an instance of the wrong resource. Click applies
 the tactic's certified contract once. Expansion retains
 the call and its obligation proofs, and profiling charges the checked
 application and its proof steps.
 
-**Checked examples:** [`user_tactic_reshapes_owned_resources.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_reshapes_owned_resources.md), [`user_tactic_application_owes_its_requirements.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_application_owes_its_requirements.md), [`user_tactic_binder_map_checks_the_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_binder_map_checks_the_resource.md), [`user_tactic_consumes_its_inputs.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_consumes_its_inputs.md), [`user_tactic_at_return.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_at_return.md), [`user_tactic_accepts_null_pointer_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_accepts_null_pointer_arguments.md), [`user_tactic_recursion_converts_a_list.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_recursion_converts_a_list.md)
+**Checked examples:** [`user_tactic_reshapes_owned_resources.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_reshapes_owned_resources.md), [`user_tactic_application_owes_its_requirements.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_application_owes_its_requirements.md), [`user_tactic_binder_map_checks_the_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_binder_map_checks_the_resource.md), [`user_tactic_consumes_its_inputs.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_consumes_its_inputs.md), [`user_tactic_at_return.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_at_return.md), [`user_tactic_at_throw.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_at_throw.md), [`user_tactic_accepts_null_pointer_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_accepts_null_pointer_arguments.md), [`user_tactic_recursion_converts_a_list.md`](https://github.com/clicklang/click/blob/master/mdtests/user_tactic_recursion_converts_a_list.md)
 
 ### Observing resources
 
