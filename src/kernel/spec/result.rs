@@ -269,7 +269,7 @@ impl SpecValue {
         // producer payload; extending a shared prefix visits only new nodes.
         if matches!(
             self,
-            Self::Shared(_) | Self::Native(ProgramValue::UInt64(_))
+            Self::Shared(_) | Self::Native(ProgramValue::Int64(_) | ProgramValue::UInt64(_))
         ) {
             let (format, view) = self.machine()?;
             let observed = view.observe(format)?;

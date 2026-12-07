@@ -245,8 +245,16 @@ fn apply_spec_shift_with_count_width(
     if let ProgramValue::UInt64(word) = left.numeric_value() {
         return retained_uint64_spec_shift(op, word.clone(), right, facts, inherited, count_width);
     }
-    if let ProgramValue::UInt64(count) = right.numeric_value() {
-        let operands = shift_operands_with_retained_count(left, count)?;
+    if matches!(left.numeric_value(), ProgramValue::Int64(_))
+        || matches!(
+            right.numeric_value(),
+            ProgramValue::Int64(_) | ProgramValue::UInt64(_)
+        )
+    {
+        let operands = match right.numeric_value() {
+            ProgramValue::UInt64(count) => shift_operands_with_retained_count(left, count)?,
+            _ => shift_operands_with_signed_word(left, right)?,
+        };
         let format = operands.format;
         let mut obligations = inherited.to_vec();
         obligations.extend(operands.logical_domain(op, count_width));

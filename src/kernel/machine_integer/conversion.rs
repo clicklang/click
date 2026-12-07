@@ -747,16 +747,16 @@ fn matches_boxed_word(
     value: &ProgramValue,
     operand: MachineOperandView<'_>,
 ) -> bool {
-    use crate::kernel::{KernelTermNode, RetainedUInt64};
+    use crate::kernel::{KernelTermNode, RetainedInt64, RetainedUInt64};
     match (machine.operand_view_preserving_casts(), operand) {
         (_, MachineOperandView::Old(word)) => matches_word(machine, word),
-        (MachineOperandView::Old(actual), MachineOperandView::Shared(_)) => {
-            let ProgramValue::UInt64(expected) = value else {
-                return false;
-            };
-            RetainedUInt64::from_exact_word(actual.clone())
-                .is_some_and(|actual| &actual == expected)
-        }
+        (MachineOperandView::Old(actual), MachineOperandView::Shared(_)) => match value {
+            ProgramValue::Int64(expected) => RetainedInt64::from_exact_word(actual.clone())
+                .is_some_and(|actual| &actual == expected),
+            ProgramValue::UInt64(expected) => RetainedUInt64::from_exact_word(actual.clone())
+                .is_some_and(|actual| &actual == expected),
+            _ => false,
+        },
         (actual @ MachineOperandView::Shared(root), MachineOperandView::Shared(expected))
             if matches!(root.node(), KernelTermNode::MachineObservationInput { observation, .. }
                 if observation.written_call_parts().is_some()) =>

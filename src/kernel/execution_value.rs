@@ -3070,7 +3070,7 @@ mod owned_integer_tests {
             let (carrier, owned) = raw.into_written_integer().unwrap();
             assert_eq!(carrier, format);
             match (format, owned) {
-                (Format::UInt64, OwnedIntegerOperand::Retained(producer)) => {
+                (Format::Int64 | Format::UInt64, OwnedIntegerOperand::Retained(producer)) => {
                     assert!(!producer.has_written_output());
                     assert_eq!(
                         producer.operand_view().variable(),

@@ -128,6 +128,8 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
             | KernelTermNode::ThreadHandle(_)
             | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::IntegerToMachine { .. } => {}
+            KernelTermNode::BoolCast { operand, .. }
+                if RetainedWord64::<false>::accepts_boolean_guard(operand) => {}
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}

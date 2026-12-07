@@ -12935,15 +12935,16 @@ mod dynamic_current_load_tests {
         let memory = SymbolicMemory::new();
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&retained_state),
+            ProgramPoint::at(&retained_state).for_exact_read(),
             pointer.clone(),
             crate::kernel::LoadKind::Int32,
         );
+        let widened = crate::kernel::OldMachineTerm::int64_from_32(load.clone());
         let value = Term::ProgramValue(
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(load.clone())).into(),
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(widened)).into(),
         );
-        // A read named at a point reads its own kind's bytes: the wider
-        // carrier around it reads no more memory.
+        // A read named at a point reads its own kind's bytes, including
+        // when a signed widening consumes it.
         assert_eq!(
             current_memory_loads_in_term(&value, &memory).unwrap(),
             vec![(pointer.clone(), 4)]
