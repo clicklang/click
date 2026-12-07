@@ -3284,16 +3284,30 @@ fn required_functions(
     runtime: crate::languages::c::thread_runtime::CThreadRuntime,
     mut report: Option<AssumptionWalk<'_>>,
 ) -> Result<BTreeSet<String>, ClickError> {
-    if !function_blocks
-        .iter()
-        .any(|function| function.signature().name() == function_name)
+    // A function address names a translation-unit-local function by its
+    // file-qualified kernel name: keep that identity and find the
+    // declaration written for that definition.
+    let kernel_target = parsed_sources
+        .get_key_value(function_name)
+        .filter(|(_, (path, function))| {
+            function_blocks
+                .iter()
+                .any(|block| block.signature().matches_c_definition(path, function))
+        })
+        .map(|(kernel_name, _)| kernel_name.clone());
+    if kernel_target.is_none()
+        && !function_blocks
+            .iter()
+            .any(|function| function.signature().name() == function_name)
     {
         return Err(ClickError::new(format!(
             "source location selected unknown function `{function_name}`"
         )));
     }
     let mut required = BTreeSet::new();
-    let mut pending = if let Some((kernel_name, _, _)) = parsed_function_for_source_name(
+    let mut pending = if let Some(kernel_name) = kernel_target {
+        vec![kernel_name]
+    } else if let Some((kernel_name, _, _)) = parsed_function_for_source_name(
         parsed_sources,
         function_name,
         function_blocks
