@@ -2218,7 +2218,7 @@ impl TermClasses {
         };
         // This internal constructor names numeric coordinates only. Equal
         // words cannot identify the provenance or bounds of their casts.
-        if application.integer_address_bits().is_some() {
+        if application.integer_address_word().is_some() {
             return;
         }
         if !matches!(origin.offset.view(), OffsetView::Constant(0)) {

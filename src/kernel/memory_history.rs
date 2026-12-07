@@ -5978,7 +5978,7 @@ fn transport_framed_atomic_pointer_value(
 ) -> Option<Pointer> {
     // Only reconstructed complete words need their read provenance moved
     // alongside their numeric address. Ordinary pointers keep their origin.
-    let reconstructed_word = value.address().integer_address_bits().is_some();
+    let reconstructed_word = value.address().shared().integer_address_word().is_some();
     let map_address = |pointer: &Address| {
         if reconstructed_word && let Some(read) = pointer.as_loaded_value() {
             // The supplied endpoint names this observation. Check its one

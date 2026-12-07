@@ -103,8 +103,8 @@ impl SharedPointer {
             || (matches!(a.program_type, ProgramType::FunctionPointer(_))
                 && matches!(b.program_type, ProgramType::FunctionPointer(_)))
         {
-            if a.address.integer_address_bits().is_some()
-                || b.address.integer_address_bits().is_some()
+            if a.address.integer_address_word().is_some()
+                || b.address.integer_address_word().is_some()
             {
                 return PointerEqualityKind::IntegerAddress;
             }
