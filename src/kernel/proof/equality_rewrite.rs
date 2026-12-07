@@ -1747,14 +1747,18 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::Int16(term) => {
                 ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::Int32(term) => ProgramValue::Int32(rewrite_term(term)),
+            ProgramValue::Int32(term) => {
+                ProgramValue::Int32(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::UInt8(term) => {
                 ProgramValue::UInt8(rewrite_retained_integer(term, rewrite_shared))
             }
             ProgramValue::UInt16(term) => {
                 ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
+            ProgramValue::UInt32(term) => {
+                ProgramValue::UInt32(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::Int64(term) => {
                 ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
             }
@@ -2725,10 +2729,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ));
                             }
                             PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                                ProgramValue::Int32(rewrite_leaf(value))
+                                ProgramValue::Int32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt32(value)) => {
-                                ProgramValue::UInt32(rewrite_leaf(value))
+                                ProgramValue::UInt32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
                                 ProgramValue::Int64(rewrite_retained_word64(value, |word| {

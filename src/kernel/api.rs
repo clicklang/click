@@ -7662,8 +7662,10 @@ pub fn integer_range_fold_predecessor_application(
             )?)
         }
         PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::subtract(
-                endpoint.clone(),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::subtract(
+                MachineOperandView::Shared(endpoint.operand_root())
+                    .written_predicate_operand()
+                    .into_owned(),
                 OldMachineTerm::constant(1),
             )))
         }

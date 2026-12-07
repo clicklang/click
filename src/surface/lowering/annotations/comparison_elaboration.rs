@@ -1441,7 +1441,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::value(if index == RangeFoldIndex::UInt64 {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
-                        ProgramValue::Int32(item_term)
+                        crate::kernel::int32(item_term)
                     }),
                 );
                 let (start, end) = (Box::new(start), Box::new(end));

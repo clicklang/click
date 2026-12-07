@@ -150,7 +150,9 @@ fn guard_cell_value(
         .known_value(&cell)
         .and_then(|stored| iterated.guard().cell_type.read_cell(&stored))
     {
-        return Ok(value);
+        return value
+            .export_written_word()
+            .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into());
     }
     let point = state.program_point();
     let value_type = iterated.guard().cell_type;
@@ -185,7 +187,9 @@ fn guard_cell_value(
             .all(|fact| assumptions.proves_exact(fact.proposition()))
             && obligations.is_empty() =>
         {
-            Ok(value.clone())
+            value
+                .export_written_word()
+                .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into())
         }
         _ => Err("the iterated guard does not denote one logical int32 value".into()),
     }
@@ -743,7 +747,9 @@ pub(in crate::kernel) fn plan_iterated_guard_store(
                 }
             },
         };
-        let stored_guard = guard_holds_for(assumptions, iterated, stored);
+        let stored_guard = stored
+            .export_written_word()
+            .and_then(|word| guard_holds_for(assumptions, iterated, &word));
         let after = if out_of_range || stored_guard == Some(false) {
             let position = during.holes().len() - 1;
             during.without_hole_at(position)

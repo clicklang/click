@@ -362,7 +362,11 @@ fn preserve_field(
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(b)),
-        ) => integer_equality(MachineIntegerType::Int32, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::Int32,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
         // The byte equality uses the written unsigned carrier.
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(a)),
@@ -375,7 +379,11 @@ fn preserve_field(
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(b)),
-        ) => integer_equality(MachineIntegerType::UInt32, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::UInt32,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(b)),
@@ -490,7 +498,8 @@ fn observation_equality(
 
 fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
     match value {
-        ProgramValue::Int32(t) | ProgramValue::UInt32(t) => Some(t),
+        ProgramValue::Int32(word) => word.export_written_word(),
+        ProgramValue::UInt32(word) => word.export_written_word(),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)

@@ -6397,7 +6397,7 @@ impl AnnotationLowerer<'_> {
         let item_carrier = if wide {
             crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
         } else {
-            ProgramValue::Int32(OldMachineTerm::var(variable))
+            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
         };
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.clone();
@@ -7667,7 +7667,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::value(if unsigned64 {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
-                        ProgramValue::Int32(item_term)
+                        crate::kernel::int32(item_term)
                     }),
                 );
                 let body = self.lower_contract_integer_to_spec(body, &body_environment)?;

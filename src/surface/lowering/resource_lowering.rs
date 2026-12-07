@@ -2996,7 +2996,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 && let Ok(value) = text.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Ok(ProgramExpression::value(ProgramValue::Int32(
+                return Ok(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                 )));
             }

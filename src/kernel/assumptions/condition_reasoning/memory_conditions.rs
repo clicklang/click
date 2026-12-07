@@ -283,10 +283,10 @@ impl PureFactContext {
                 }
                 _ => return None,
             },
-            ProgramValue::Bool(value)
-            | ProgramValue::Int32(value)
-            | ProgramValue::UInt32(value) => value,
-            value @ (ProgramValue::Int8(_)
+            ProgramValue::Bool(value) => value,
+            value @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)
             | ProgramValue::UInt16(_)

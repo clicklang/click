@@ -2587,9 +2587,9 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
                 ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
 
                 ProgramValue::Bool(term) => (ProgramType::Bool, term),
-                ProgramValue::Int32(term) => (ProgramType::Int32, term),
-                ProgramValue::UInt32(term) => (ProgramType::UInt32, term),
-                ProgramValue::Int8(_)
+                ProgramValue::Int32(_)
+                | ProgramValue::UInt32(_)
+                | ProgramValue::Int8(_)
                 | ProgramValue::UInt8(_)
                 | ProgramValue::Int16(_)
                 | ProgramValue::UInt16(_)

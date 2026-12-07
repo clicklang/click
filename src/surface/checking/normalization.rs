@@ -190,9 +190,12 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
                 return Term::ProgramValue(ExecutionValue::Shared(root).into());
             }
             match value.old_form() {
-                ProgramValue::Int32(word) => {
-                    Term::ProgramValue(ProgramValue::Int32(normalize_bitvector(word)).into())
-                }
+                ProgramValue::Int32(word) => word.export_written_word().map_or_else(
+                    || Term::ProgramValue(value.into()),
+                    |word| {
+                        Term::ProgramValue(crate::kernel::int32(normalize_bitvector(&word)).into())
+                    },
+                ),
                 scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                     let (_, operand) = scalar
                         .written_integer_operand()

@@ -3387,15 +3387,15 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
                 variables,
             );
         }
-        ProgramValue::Bool(bits)
-        | ProgramValue::Int32(bits)
-        | ProgramValue::UInt32(bits)
-        | ProgramValue::Float32(bits)
-        | ProgramValue::Float64(bits) => collect_bitvector_bound_variables(bits, variables),
+        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
+            collect_bitvector_bound_variables(bits, variables)
+        }
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -7805,9 +7805,9 @@ fn substitute_bitvector_variable_in_memory_contents<'r>(
         "substitute scalar variable",
         vec![memory.clone()],
         vec![
-            ProgramValue::Int32(OldMachineTerm::var(from)).into(),
+            MachineIntegerType::Int32.symbolic_value(from).into(),
             match substitution.operand() {
-                MachineOperandView::Old(bits) => ProgramValue::Int32(bits.clone()).into(),
+                MachineOperandView::Old(bits) => int32(bits.clone()).into(),
                 MachineOperandView::Shared(root) => root.clone().into(),
             },
         ],
@@ -7832,8 +7832,14 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         )),
         ProgramValue::Void => ProgramValue::Void,
         ProgramValue::Bool(bits) => ProgramValue::Bool(substitution.bitvector(bits)),
-        ProgramValue::Int32(bits) => int32(substitution.bitvector(bits)),
-        ProgramValue::UInt32(bits) => uint32(substitution.bitvector(bits)),
+        ProgramValue::Int32(word) => word.export_written_word().map_or_else(
+            || value.clone(),
+            |bits| int32(substitution.bitvector(&bits)),
+        ),
+        ProgramValue::UInt32(word) => word.export_written_word().map_or_else(
+            || value.clone(),
+            |bits| uint32(substitution.bitvector(&bits)),
+        ),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)

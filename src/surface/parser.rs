@@ -19484,7 +19484,7 @@ impl Parser {
             Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value)),
             Some(Token::CharLiteral(value)) => Ok(
                 match self.character_constant_value(value)? {
-                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
+                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.operand_view().written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
                     _ => CExpression::UInt8Literal(value),
                 },
             ),

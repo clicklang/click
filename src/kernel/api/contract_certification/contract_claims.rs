@@ -2814,6 +2814,8 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -2828,11 +2830,7 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => {
+        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
             let OldMachineTerm::RetainedLiteral(_) = term else {
                 return None;
             };

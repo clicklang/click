@@ -2897,9 +2897,11 @@ impl<'a> Proof<'a> {
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
             let value = if unsigned {
-                ProgramValue::UInt32(machine.value().clone())
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    machine.value().clone(),
+                ))
             } else {
-                ProgramValue::Int32(machine.value().clone())
+                crate::kernel::int32(machine.value().clone())
             };
             if let Some(value) = crate::surface::proof::surface_synthesis::synthesize_surface_value(
                 &value,

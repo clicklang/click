@@ -126,6 +126,10 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         &self.root
     }
 
+    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(self.operand_root())
+    }
+
     pub(crate) fn export_written_word(&self) -> Option<OldMachineTerm> {
         KernelTermExport::condition_machine_operand(&self.root).ok()
     }

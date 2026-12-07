@@ -396,7 +396,7 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     else {
         return None;
     };
-    Some(value.clone())
+    value.export_written_word()
 }
 
 /// A native comparison can read a literal already stored at its exact

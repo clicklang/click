@@ -3794,7 +3794,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .and_then(|word| word.written_input_view().written_word32())
                         == Some(bound) =>
             {
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::uint32(
                     OldMachineTerm::uint32_constant(bound + 1),
                 )))
             }

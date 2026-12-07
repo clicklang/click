@@ -1890,10 +1890,10 @@ impl EqualityGraph {
                 },
                 Work::Value(value) => match value {
                     ProgramValue::Pointer(pointer) => pointers.push(pointer.address().clone()),
-                    ProgramValue::Bool(t) | ProgramValue::Int32(t) | ProgramValue::UInt32(t) => {
-                        pending.push(Work::Machine(t))
-                    }
-                    value @ (ProgramValue::Int8(_)
+                    ProgramValue::Bool(t) => pending.push(Work::Machine(t)),
+                    value @ (ProgramValue::Int32(_)
+                    | ProgramValue::UInt32(_)
+                    | ProgramValue::Int8(_)
                     | ProgramValue::UInt8(_)
                     | ProgramValue::Int16(_)
                     | ProgramValue::UInt16(_)

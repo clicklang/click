@@ -2161,6 +2161,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = left
         && let Some(ProgramValue::Int32(value)) =
             stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
+        && let Some(value) = value.export_written_word()
         && &value != left
         && bitvector_terms_proven_equal_for_memory_resolution(&value, right, assumptions)
     {
@@ -2169,6 +2170,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = right
         && let Some(ProgramValue::Int32(value)) =
             stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
+        && let Some(value) = value.export_written_word()
         && &value != right
         && bitvector_terms_proven_equal_for_memory_resolution(left, &value, assumptions)
     {
@@ -2345,7 +2347,7 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
             if let Some((memory, pointer, LoadKind::Int32)) = read.read()
                 && let Some(ProgramValue::Int32(value)) =
                     stored_value_at_equal_pointer(&memory, pointer, assumptions)
-                && equal(V::Old(&value), other)
+                && equal(V::Shared(value.operand_root()), other)
             {
                 return true;
             }
@@ -2966,18 +2968,18 @@ fn memory_has_materialized_load_from(
     load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
-        retained_state,
-        load_pointer,
-        LoadKind::Int32,
-    ))) = materialized.known_value(pointer)
+    let Some(ProgramValue::Int32(word)) = materialized.known_value(pointer) else {
+        return false;
+    };
+    let Some((retained_state, load_pointer, LoadKind::Int32)) =
+        crate::kernel::MachineOperandView::Shared(word.operand_root()).written_read_parts()
     else {
         return false;
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
     load_bytes <= 4
-        && pointers_proven_equal_for_memory_resolution(&load_pointer, pointer, assumptions)
+        && pointers_proven_equal_for_memory_resolution(load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(
             source,
             retained_state.seen_memory().memory(),
@@ -5203,10 +5205,25 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             return (pointer == *cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
-        ProgramValue::Bool(bits)
-        | ProgramValue::Int32(bits)
-        | ProgramValue::Float32(bits)
-        | ProgramValue::Float64(bits) => bits,
+        ProgramValue::Int32(word) => {
+            let operand = crate::kernel::MachineOperandView::Shared(word.operand_root());
+            if let Some((point, pointer, kind)) = operand.written_read_parts() {
+                return (pointer == cell_pointer && kind.reads_value(value))
+                    .then(|| point.seen_memory());
+            }
+            let variable = operand.variable()?;
+            if !crate::kernel::eval::is_load_variable(variable) {
+                return None;
+            }
+            let source = crate::kernel::eval::registered_load_term_for_variable(variable)?;
+            let (point, pointer, kind) =
+                crate::kernel::MachineOperandView::Old(&source).written_read_parts()?;
+            return (pointer == cell_pointer && kind.reads_value(value))
+                .then(|| point.seen_memory());
+        }
+        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
+            bits
+        }
         // A pointer cell is a materialization when it holds the pointer a
         // typed load of this same cell produces (`symbolic_pointer_load`):
         // that read's own name, which records the complete value and

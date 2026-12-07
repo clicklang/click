@@ -136,10 +136,13 @@ fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u12
             Some((value < 0, value.unsigned_abs()))
         }
         ProgramValue::Int32(bits) => {
-            let value = bits.as_const()? as i32;
+            let value = MachineOperandView::Shared(bits.operand_root()).word32_constant()? as i32;
             Some((value < 0, u128::from(value.unsigned_abs())))
         }
-        ProgramValue::UInt32(bits) => Some((false, u128::from(bits.as_const()?))),
+        ProgramValue::UInt32(bits) => Some((
+            false,
+            u128::from(MachineOperandView::Shared(bits.operand_root()).word32_constant()?),
+        )),
         ProgramValue::Int64(bits) => {
             let value = MachineOperandView::Shared(bits.operand_root()).int64_constant()?;
             Some((value < 0, u128::from(value.unsigned_abs())))

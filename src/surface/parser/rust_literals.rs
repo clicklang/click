@@ -276,12 +276,12 @@ impl IntegerLiteral {
         }
         Ok(match value {
             ProgramValue::Int32(literal_word)
-                if let Some(bits) = literal_word.written_word32_bits() =>
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
             {
                 CExpression::Int32Literal(constant_u32(bits))
             }
             ProgramValue::UInt32(literal_word)
-                if let Some(bits) = literal_word.written_word32_bits() =>
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
             {
                 CExpression::UInt32Literal(constant_u32(bits))
             }

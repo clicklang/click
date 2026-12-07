@@ -6731,18 +6731,20 @@ pub(super) fn describe_program_value(
             let (_, word) = value.written_integer_operand().expect("Int16 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i16")
         }
-        ProgramValue::Int32(value) => describe_bitvector_with_context(value, parameter_binding),
+        ProgramValue::Int32(word) => {
+            describe_machine_operand(word.operand_view(), parameter_binding)
+        }
         value @ ProgramValue::UInt8(_) => {
             let (_, word) = value.written_integer_operand().expect("UInt8 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u8")
         }
         ProgramValue::UInt32(literal_word)
-            if let Some(value) = &literal_word.written_word32_bits() =>
+            if let Some(value) = &literal_word.operand_view().written_word32_bits() =>
         {
             format!("{value}u32", value = constant_u32(*value))
         }
         ProgramValue::UInt32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
+            describe_machine_operand(value.operand_view(), parameter_binding),
             "u32",
         ),
         value @ ProgramValue::UInt16(_) => {

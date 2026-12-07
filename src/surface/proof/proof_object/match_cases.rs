@@ -153,7 +153,7 @@ pub(in crate::surface::proof) fn match_arm_group_condition(
                 .collect(),
         },
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::constant(1),
         ))),
     }

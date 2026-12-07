@@ -1007,7 +1007,12 @@ pub(in crate::kernel) fn memory_range_anchor(range: &MemoryRange) -> Option<Addr
 pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resource) -> bool {
     let values_match = |left: &ProgramValue, right: &ProgramValue| match (left, right) {
         (ProgramValue::Int32(left), ProgramValue::Int32(right)) => {
-            terms_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
+            match (left.export_written_word(), right.export_written_word()) {
+                (Some(left), Some(right)) => {
+                    terms_equal_with_load_atoms(&left, &right, &load_atoms_equal_ignoring_memories)
+                }
+                _ => false,
+            }
         }
         (ProgramValue::Int8(_), ProgramValue::Int8(_))
         | (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
@@ -2467,6 +2472,9 @@ fn exact_materialized_load_fixed_point(term: &OldMachineTerm) -> OldMachineTerm 
         let Some(ProgramValue::Int32(value)) = memory.seen_memory().known_value(pointer) else {
             break;
         };
+        let Some(value) = value.export_written_word() else {
+            break;
+        };
         current = value;
     }
     current
@@ -3859,15 +3867,28 @@ fn collect_cvalue_memory_loads(
                 seen_integers,
             )
         }
-        ProgramValue::Int32(term) | ProgramValue::UInt32(term) | ProgramValue::Float32(term) => {
-            collect_bitvector_memory_loads_with_width(
-                term,
+        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
+            let (_, MachineOperandView::Shared(root)) = value
+                .written_integer_operand()
+                .expect("retained 32-bit operand")
+            else {
+                unreachable!("retained 32-bit operand");
+            };
+            collect_shared_machine_root_memory_loads(
+                root,
                 current_memory,
                 loads,
                 Some(4),
                 seen_integers,
             )
         }
+        ProgramValue::Float32(term) => collect_bitvector_memory_loads_with_width(
+            term,
+            current_memory,
+            loads,
+            Some(4),
+            seen_integers,
+        ),
         ProgramValue::Int64(word) => collect_shared_machine_root_memory_loads(
             word.operand_root(),
             current_memory,
@@ -13196,8 +13217,8 @@ fn aliased_overflow_operands(
     let holds = |memory: &SharedMemory, pointer: &Address, variable: &Variable| match memory
         .known_value(pointer)
     {
-        Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(held))) => {
-            held.variable() == variable
+        Some(ProgramValue::Int32(held)) => {
+            MachineOperandView::Shared(held.operand_root()).variable() == Some(variable)
         }
         Some(value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_))) => {
             let (_, operand) = value
