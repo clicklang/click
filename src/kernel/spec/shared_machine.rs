@@ -20,10 +20,13 @@ pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
 /// Retained identity shortcuts must preserve that refusal without exporting
 /// arguments merely to discover the unsupported root.
 pub(super) fn call_cast_refused(value: &SpecValue, target: ProgramType) -> bool {
-    matches!(value, SpecValue::Shared(root)
-        if matches!(root.node(), KernelTermNode::Call { .. })
-            && matches!(value.program_type(), ProgramType::Int128 | ProgramType::UInt128)
-            && MachineIntegerType::from_program_type(target).is_some())
+    MachineIntegerType::from_program_type(target).is_some()
+        && matches!(
+            value.machine(),
+            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, MachineOperandView::Shared(root)))
+                if matches!(root.node(), KernelTermNode::Call { .. })
+                    || matches!(root.node().written_word_slot(), Some(crate::kernel::WrittenWordSlot::MixedCall(_)))
+        )
 }
 
 pub(super) struct PreparedExpression {

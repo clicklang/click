@@ -549,13 +549,7 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                     crate::kernel::wrap_exact_machine_value(format, OldMachineTerm::var(variable))
                         .expect("written declaration")
                 }
-                MachineOperandView::Shared(_) => {
-                    let root =
-                        KernelTerm::variable(KernelType::Program(format.program_type()), variable);
-                    ProgramValue::UInt64(
-                        RetainedUInt64::from_operator_result(root).expect("retained declaration"),
-                    )
-                }
+                MachineOperandView::Shared(_) => format.symbolic_value(variable),
             };
         }
         return;

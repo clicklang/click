@@ -44,9 +44,29 @@ impl<const SIGNED: bool> RetainedWord128<SIGNED> {
     /// Box exact syntax from a compatibility caller. Numeric consumers check
     /// the wide observation profile separately from this written envelope.
     pub(in crate::kernel) fn from_written_word(word: OldMachineTerm) -> Self {
-        Self::from_admitted_root(KernelTerm::owned_written_machine_operand(
+        let root = match word {
+            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
+                KernelMatch::from_written_machine_arms(Self::FORMAT, &scrutinee, arms).into_term()
+            }
+            word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
+                KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
+            }
+            word => KernelTerm::owned_written_machine_operand(Self::FORMAT, word),
+        };
+        Self::from_admitted_root(root)
+    }
+
+    /// The conversion table already checked this nonliteral operand.
+    pub(in crate::kernel) fn from_checked_cast(
+        source: MachineIntegerType,
+        operand: &KernelTerm,
+    ) -> Self {
+        debug_assert_eq!(operand.ty(), &KernelType::Program(source.program_type()));
+        Self::from_admitted_root(KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            source,
             Self::FORMAT,
-            word,
+            operand.clone(),
         ))
     }
 
