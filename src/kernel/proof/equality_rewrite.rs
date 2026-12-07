@@ -178,7 +178,6 @@ use crate::kernel::CompareRelation;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use std::cell::RefCell;
@@ -1335,39 +1334,11 @@ fn rewrite_term(
         (rewrite_term(left, from, to), rewrite_term(right, from, to))
     };
     // Substituting a constant can leave a two-constant operation
-    // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal); folding
-    // it is deterministic arithmetic on the rewritten node only, so the
-    // rewritten goal states the value the substitution denotes.
+    // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal). It folds
+    // through the constructor lowering uses, so the rewritten goal lowers
+    // back to itself; the fold reads only the two literals.
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        binary_term!(Int32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            match (&left, &right) {
-                (left_word, right_word)
-                    if let Some(first) = &left_word.written_word32_bits()
-                        && let Some(second) = &right_word.written_word32_bits() =>
-                {
-                    OldMachineTerm::constant(
-                        constant_u32(*first).wrapping_add(constant_u32(*second)),
-                    )
-                }
-                _ => binary_node!(Int32, Add, left, right),
-            }
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            match (&left, &right) {
-                (left_word, right_word)
-                    if let Some(first) = &left_word.written_word32_bits()
-                        && let Some(second) = &right_word.written_word32_bits() =>
-                {
-                    OldMachineTerm::constant(
-                        constant_u32(*first).wrapping_sub(constant_u32(*second)),
-                    )
-                }
-                _ => binary_node!(Int32, Subtract, left, right),
-            }
-        }
         binary_term!(Int32, Multiply, left, right) => {
             OldMachineTerm::multiply(rewrite_term(left, from, to), rewrite_term(right, from, to))
         }
@@ -1386,24 +1357,6 @@ fn rewrite_term(
         }
         // The same at `uint32`, whose operators and constants keep their
         // format.
-        binary_term!(UInt32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            match (left.constant32(), right.constant32()) {
-                (Some(first), Some(second)) => {
-                    OldMachineTerm::uint32_constant(first.wrapping_add(second))
-                }
-                _ => binary_node!(UInt32, Add, left, right),
-            }
-        }
-        binary_term!(UInt32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            match (left.constant32(), right.constant32()) {
-                (Some(first), Some(second)) => {
-                    OldMachineTerm::uint32_constant(first.wrapping_sub(second))
-                }
-                _ => binary_node!(UInt32, Subtract, left, right),
-            }
-        }
         binary_term!(UInt32, Multiply, left, right) => OldMachineTerm::multiply_at(
             MachineIntegerType::UInt32,
             rewrite_term(left, from, to),
@@ -1467,38 +1420,37 @@ fn rewrite_term(
         }
         OldMachineTerm::RetainedLiteral(_) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
-            (
-                Some((
-                    op @ crate::kernel::BitvectorBinaryOp::Machine(
+            (Some((op, left, right)), _) => {
+                let (left, right) = binary(left, right);
+                if let crate::kernel::BitvectorBinaryOp::Machine(format, operator) = op
+                    && let Some(folded) = literal_binary(format, operator, &left, &right)
+                {
+                    return folded;
+                }
+                let written_words = || {
+                    [&left, &right].into_iter().all(|word| {
+                        crate::kernel::MachineOperandView::from(word)
+                            .written_word32()
+                            .is_some()
+                    })
+                };
+                if !op.is_bitvector32() {
+                    op.build(left, right)
+                } else if matches!(
+                    op,
+                    crate::kernel::BitvectorBinaryOp::Machine(
                         _,
                         MachineBinaryOp::Divide
-                        | MachineBinaryOp::Remainder
-                        | MachineBinaryOp::ShiftRight,
-                    ),
-                    left,
-                    right,
-                )),
-                _,
-            ) if op.is_bitvector32() => {
-                let left = rewrite_term(left, from, to);
-                let right = rewrite_term(right, from, to);
-                if [&left, &right].into_iter().all(|word| {
-                    crate::kernel::MachineOperandView::from(word)
-                        .written_word32()
-                        .is_some()
-                }) {
+                            | MachineBinaryOp::Remainder
+                            | MachineBinaryOp::ShiftRight,
+                    )
+                ) && written_words()
+                {
                     op.build(left, right)
                 } else {
+                    // Other 32-bit word operators are rebuilt as bare nodes.
                     op.build_raw(left, right)
                 }
-            }
-            // Other 32-bit word operators are rebuilt as bare nodes, the rest
-            // through their smart constructors.
-            (Some((op, left, right)), _) if op.is_bitvector32() => {
-                op.build_raw(rewrite_term(left, from, to), rewrite_term(right, from, to))
-            }
-            (Some((op, left, right)), _) => {
-                op.build(rewrite_term(left, from, to), rewrite_term(right, from, to))
             }
             (_, Some((op, value))) if op.is_bitvector32() => {
                 op.build_raw(rewrite_term(value, from, to))
@@ -1507,6 +1459,22 @@ fn rewrite_term(
             _ => unreachable!("every other variant has its own arm"),
         },
     }
+}
+
+/// Two written literals that substitution leaves under one machine operator,
+/// folded by the constructor lowering uses for the same operation.
+pub(super) fn literal_binary(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> Option<OldMachineTerm> {
+    let literal = |term: &OldMachineTerm| {
+        let (written, bits) = term.written_literal_bits()?;
+        Some(KernelTerm::machine_word(written, bits))
+    };
+    let folded = KernelTerm::literal_machine_binary(format, op, &literal(left)?, &literal(right)?)?;
+    KernelTermExport::machine(&folded).ok()
 }
 
 fn rewrite_atomic_by_word_equality(

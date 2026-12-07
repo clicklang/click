@@ -279,6 +279,51 @@ impl KernelTerm {
         Self::machine_binary_shared(format, op, operands)
     }
 
+    /// The operation on two written literals that lowering builds: their
+    /// value when both are constants at `format`, or the checking
+    /// constructor for two words of the operator's width. `None` keeps the
+    /// written operation. Every builder of a machine operation over literals
+    /// calls this, so a rebuilt term lowers back unchanged.
+    pub(in crate::kernel) fn literal_machine_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        left: &Self,
+        right: &Self,
+    ) -> Option<Self> {
+        let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
+            (left.node(), right.node())
+        else {
+            return None;
+        };
+        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
+        if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
+            return a
+                .logical_result(format, op, b)
+                .map(|bits| Self::machine_word(format, bits));
+        }
+        if ![a, b]
+            .iter()
+            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
+        {
+            return None;
+        }
+        match format.format().bits() {
+            64 => Some(Self::checked_wide_literal_binary(
+                format,
+                op,
+                (left, a),
+                (right, b),
+            )),
+            32 => Some(Self::checked_word32_literal_binary(
+                format,
+                op,
+                (left, a),
+                (right, b),
+            )),
+            _ => None,
+        }
+    }
+
     /// Wide shifts accept a literal count at either word width.
     pub(super) fn literal_shift_count(&self) -> Option<u32> {
         self.machine_literal()?.shift_count()
