@@ -3280,16 +3280,16 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
     use crate::kernel::MachineOperandView;
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        value @ (ProgramValue::Int64(_)
+        value @ (ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
         ProgramValue::Int8(term) => Some(MachineOperandView::Old(term)),
         ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => Some(MachineOperandView::Old(term)),

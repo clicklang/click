@@ -385,13 +385,13 @@ mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
-    ConditionFacts, RetainedWord64, RetainedWord128, WrittenConditionKey,
+    ConditionFacts, RetainedWord64, RetainedWord128, RetainedWrittenInteger, WrittenConditionKey,
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedInt64, RetainedInt128, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
-    StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm, StoredPointerOffset,
-    StoredProgramValue,
+    RetainedInt16, RetainedInt64, RetainedInt128, RetainedUInt16, RetainedUInt64, RetainedUInt128,
+    StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
+    StoredPointerOffset, StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3541,10 +3541,10 @@ pub enum ProgramValue {
     /// ABI-defined one byte width exposed by `ProgramType::Bool`.
     Bool(OldMachineTerm),
     Int8(OldMachineTerm),
-    Int16(OldMachineTerm),
+    Int16(RetainedInt16),
     Int32(OldMachineTerm),
     UInt8(OldMachineTerm),
-    UInt16(OldMachineTerm),
+    UInt16(RetainedUInt16),
     UInt32(OldMachineTerm),
     Int64(RetainedInt64),
     UInt64(RetainedUInt64),
@@ -5345,19 +5345,21 @@ impl AlgebraicTerm {
                     ProgramValue::Void => {}
                     ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Int8(v) => visit(MachineOperandView::Old(v)),
-                    ProgramValue::Int16(v)
-                    | ProgramValue::UInt16(v)
+                    ProgramValue::Int8(v)
                     | ProgramValue::UInt8(v)
                     | ProgramValue::Int32(v)
                     | ProgramValue::UInt32(v)
                     | ProgramValue::Float32(v)
                     | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
-                    value @ (ProgramValue::Int64(_)
+                    value @ (ProgramValue::Int16(_)
+                    | ProgramValue::UInt16(_)
+                    | ProgramValue::Int64(_)
                     | ProgramValue::UInt64(_)
                     | ProgramValue::Int128(_)
                     | ProgramValue::UInt128(_)) => {
-                        let (_, word) = value.written_integer_operand().expect("wide integer word");
+                        let (_, word) = value
+                            .written_integer_operand()
+                            .expect("retained integer word");
                         visit(word);
                     }
                 },

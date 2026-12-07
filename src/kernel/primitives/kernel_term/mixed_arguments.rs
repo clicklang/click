@@ -406,11 +406,13 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
             "selected_argument".into(),
             vec![
                 PureFunctionArgument::Value(ProgramValue::UInt32(inner.clone())),
-                PureFunctionArgument::Value(ProgramValue::UInt16(OldMachineTerm::read_named(
-                    point.clone(),
-                    cell.clone(),
-                    LoadKind::UInt16,
-                ))),
+                PureFunctionArgument::Value(ProgramValue::UInt16(
+                    crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::read_named(
+                        point.clone(),
+                        cell.clone(),
+                        LoadKind::UInt16,
+                    )),
+                )),
             ],
         );
         let descriptor = KernelTerm::written_call_argument(&application, 0);
@@ -471,10 +473,20 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
             LoadKind::UInt16,
         )],
     };
+    let expected_observation = SharedMachineIntegerTerm::from_shared(
+        format,
+        KernelTerm::machine_observation_leaf(
+            format,
+            SharedMachineIntegerTerm::intern(format, call.clone()),
+        ),
+    )
+    .unwrap();
     let application = SharedPureApplication::intern(
         "mixed".into(),
         vec![
-            PureFunctionArgument::Value(ProgramValue::UInt16(call)),
+            PureFunctionArgument::Value(ProgramValue::UInt16(
+                crate::kernel::RetainedUInt16::from_written_word(call),
+            )),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
         ],
     );
@@ -503,6 +515,10 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!application.has_written_scalar_argument_output(0));
     assert!(!application.has_native_call_output());
+    assert_eq!(
+        SharedMachineIntegerTerm::observe_shared(format, root.clone()),
+        Some(expected_observation),
+    );
     assert!(!root.node().written_call_has_native_output());
 }
 

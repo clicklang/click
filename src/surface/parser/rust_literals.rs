@@ -247,37 +247,38 @@ impl IntegerLiteral {
                 return Ok(CExpression::UInt64Literal(magnitude));
             }
         };
-        // A narrow value's constant is native; its literal reads its value.
-        let value = match &value {
-            ProgramValue::Int8(term)
-            | ProgramValue::UInt8(term)
-            | ProgramValue::Int16(term)
-            | ProgramValue::UInt16(term) => {
-                let ty = crate::kernel::MachineIntegerType::from_program_type(value.program_type())
-                    .expect("a narrow integer type");
-                let word = ty
-                    .constant_from_term(term)
-                    .and_then(crate::kernel::MachineIntegerConstant::to_i128)
-                    .expect("literal constants") as i32 as u32;
-                match value {
-                    ProgramValue::Int8(_) => ProgramValue::Int8(OldMachineTerm::constant(word)),
-                    ProgramValue::UInt8(_) => ProgramValue::UInt8(OldMachineTerm::constant(word)),
-                    ProgramValue::Int16(_) => ProgramValue::Int16(OldMachineTerm::constant(word)),
-                    _ => ProgramValue::UInt16(OldMachineTerm::constant(word)),
-                }
-            }
-            _ => value,
-        };
+        // Narrow literal casts spell the signed or unsigned mathematical value
+        // as an int32 literal, which is wide enough for all four formats.
+        if let Some((format, operand)) = value.written_integer_operand()
+            && format.format().bits() < 32
+        {
+            let word = operand
+                .written_literal()
+                .and_then(|literal| literal.constant_at(format))
+                .and_then(crate::kernel::MachineIntegerConstant::to_i128)
+                .expect("literal constants") as i32 as u32;
+            let interface_type = match value {
+                ProgramValue::Int8(_) => InterfaceType::Int8,
+                ProgramValue::Int16(_) => InterfaceType::Int16,
+                ProgramValue::UInt16(_) => InterfaceType::UInt16,
+                ProgramValue::UInt8(_) => return Ok(CExpression::UInt8Literal(word as u8)),
+                _ => unreachable!("narrow literal type"),
+            };
+            return Ok(CExpression::Cast {
+                interface_type,
+                expression: Box::new(CExpression::Int32Literal(word)),
+                struct_name: None,
+                struct_size: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            });
+        }
         Ok(match value {
             ProgramValue::Int32(literal_word)
                 if let Some(bits) = literal_word.written_word32_bits() =>
             {
                 CExpression::Int32Literal(constant_u32(bits))
-            }
-            ProgramValue::UInt8(literal_word)
-                if let Some(bits) = literal_word.written_word32_bits() =>
-            {
-                CExpression::UInt8Literal(constant_u32(bits) as u8)
             }
             ProgramValue::UInt32(literal_word)
                 if let Some(bits) = literal_word.written_word32_bits() =>
@@ -290,26 +291,6 @@ impl IntegerLiteral {
                         .written_literal_bits() =>
             {
                 CExpression::Int64Literal(constant_i64(value))
-            }
-            ProgramValue::Int8(ref word)
-            | ProgramValue::Int16(ref word)
-            | ProgramValue::UInt16(ref word)
-                if let Some(bits) =
-                    crate::kernel::MachineOperandView::from(word).written_word32() =>
-            {
-                CExpression::Cast {
-                    interface_type: match value {
-                        ProgramValue::Int8(_) => InterfaceType::Int8,
-                        ProgramValue::Int16(_) => InterfaceType::Int16,
-                        _ => InterfaceType::UInt16,
-                    },
-                    expression: Box::new(CExpression::Int32Literal(bits)),
-                    struct_name: None,
-                    struct_size: None,
-                    pointee_volatile: false,
-                    pointee_constant: false,
-                    explicit_qualification: false,
-                }
             }
             _ => unreachable!("literal constants"),
         })

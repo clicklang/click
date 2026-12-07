@@ -934,10 +934,14 @@ pub(crate) fn checked_cell_run_value(
         // The byte rule (Stage 5): the `Bool` `load != 0`.
         ProgramType::Bool => crate::kernel::bool_value(load),
         ProgramType::Int8 => ProgramValue::Int8(load),
-        ProgramType::Int16 => ProgramValue::Int16(load),
+        ProgramType::Int16 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::Int16, load);
+        }
         ProgramType::Int32 => ProgramValue::Int32(load),
         ProgramType::UInt8 => ProgramValue::UInt8(load),
-        ProgramType::UInt16 => ProgramValue::UInt16(load),
+        ProgramType::UInt16 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt16, load);
+        }
         ProgramType::UInt32 => ProgramValue::UInt32(load),
         ProgramType::Int64 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::Int64, load);

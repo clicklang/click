@@ -378,7 +378,9 @@ fn local_scalar_array_tail_fill_replaces_values_independent_of_length_and_other_
     let format = MachineIntegerType::Int16;
     let short = |bits| {
         let constant = MachineIntegerConstant::from_bits(format.format(), bits).unwrap();
-        ProgramValue::Int16(format.constant_term(constant).unwrap())
+        ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
+            format.constant_term(constant).unwrap(),
+        ))
     };
     let samples = [(4, 0), (1024, 64), (1_000_000, 1024)].map(|(count, unrelated)| {
         let _session = crate::kernel::VerificationSession::enter();

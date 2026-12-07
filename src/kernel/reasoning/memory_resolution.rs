@@ -5190,7 +5190,9 @@ impl StoreByteInterval {
 fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
     let bits = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        numeric @ (ProgramValue::Int64(_)
+        numeric @ (ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => {
@@ -5201,8 +5203,6 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         }
         ProgramValue::Int8(bits)
         | ProgramValue::Bool(bits)
-        | ProgramValue::Int16(bits)
-        | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt8(bits)
         | ProgramValue::Float32(bits)

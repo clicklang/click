@@ -153,21 +153,8 @@ fn float_to_integer_conversion_value(
         format!("c_{source_name}_to_{target_name}"),
         value.clone(),
     );
-    let converted = match target_type {
-        ProgramType::Int8 => ProgramValue::Int8(term),
-        ProgramType::Int16 => ProgramValue::Int16(term),
-        ProgramType::Int32 => ProgramValue::Int32(term),
-        ProgramType::UInt8 => ProgramValue::UInt8(term),
-        ProgramType::UInt16 => ProgramValue::UInt16(term),
-        ProgramType::UInt32 => ProgramValue::UInt32(term),
-        ProgramType::Int64 => {
-            ProgramValue::Int64(crate::kernel::RetainedInt64::from_exact_word(term)?)
-        }
-        ProgramType::UInt64 => {
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_exact_word(term)?)
-        }
-        _ => unreachable!(),
-    };
+    let format = MachineIntegerType::from_program_type(target_type)?;
+    let converted = crate::kernel::wrap_exact_machine_value(format, term)?;
     add_float_to_integer_obligations(&value, source_type, target_type, obligations, assumptions)?;
     Some(converted)
 }
@@ -416,7 +403,9 @@ fn checked_c_integer_value(
                     .ok()
                     .map(ProgramValue::UInt64);
             }
-            // Other result carriers still store a written word.
+            if let Some(value) = ProgramValue::from_narrow16_root(&converted) {
+                return Some(value);
+            }
             destination.value_from_term(KernelTermExport::machine(&converted).ok()?)
         }
     }
@@ -590,25 +579,25 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
         // C's widening between narrow formats is a conversion node of the
         // destination's width, as the source writes it.
         (ProgramType::Int16, ProgramValue::Int8(value)) => {
-            Some(ProgramValue::Int16(OldMachineTerm::machine_integer_cast(
-                MachineIntegerType::Int8,
-                MachineIntegerType::Int16,
-                value,
-            )))
+            let destination = MachineIntegerType::Int16;
+            crate::kernel::wrap_exact_machine_value(
+                destination,
+                OldMachineTerm::machine_integer_cast(MachineIntegerType::Int8, destination, value),
+            )
         }
         (ProgramType::Int16, ProgramValue::UInt8(value)) => {
-            Some(ProgramValue::Int16(OldMachineTerm::machine_integer_cast(
-                MachineIntegerType::UInt8,
-                MachineIntegerType::Int16,
-                value,
-            )))
+            let destination = MachineIntegerType::Int16;
+            crate::kernel::wrap_exact_machine_value(
+                destination,
+                OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, destination, value),
+            )
         }
         (ProgramType::UInt16, ProgramValue::UInt8(value)) => {
-            Some(ProgramValue::UInt16(OldMachineTerm::machine_integer_cast(
-                MachineIntegerType::UInt8,
-                MachineIntegerType::UInt16,
-                value,
-            )))
+            let destination = MachineIntegerType::UInt16;
+            crate::kernel::wrap_exact_machine_value(
+                destination,
+                OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, destination, value),
+            )
         }
         (
             target @ (ProgramType::Int8
@@ -796,13 +785,17 @@ fn narrow_integer(
         // context-dependent choice of representation here.
         _ if !checked => finish(),
         _ => {
-            // The narrow range identity still takes its written operand.
+            // The range identity still builds the original written bounds.
+            // A retained halfword supplies its selected operand at that boundary.
             let term = match operand {
-                MachineOperandView::Old(term) => term,
+                MachineOperandView::Old(term) => std::borrow::Cow::Borrowed(term),
+                MachineOperandView::Shared(_) if source.format().bits() == 16 => {
+                    operand.try_written_predicate_operand().ok()?
+                }
                 MachineOperandView::Shared(_) => return None,
             };
             let (bounds, _) =
-                crate::kernel::assumptions::narrowed_cast_identity(term, source, destination)?;
+                crate::kernel::assumptions::narrowed_cast_identity(&term, source, destination)?;
             for bound in bounds {
                 let condition = bound.conditions.into_iter().next()?;
                 add_narrowing_bound_obligation(
@@ -849,13 +842,17 @@ fn checked_narrowing_identity_readings(
 ) -> Option<Vec<Proposition>> {
     let (source_type, _) = source.numeric_value().written_integer_operand()?;
     let operand = crate::kernel::spec::program_value_bitvector_term(source)?;
-    let converted = converted_term(converted)?;
+    let (carrier, converted) = converted.written_integer_operand()?;
+    if carrier.format().bits() >= 32 {
+        return None;
+    }
+    let converted = converted.written_predicate_operand();
     let OldMachineTerm::Cast {
         spelling: MachineCastSpelling::Generic,
         value,
         from: cast_source,
         to: destination,
-    } = converted
+    } = converted.as_ref()
     else {
         return None;
     };
@@ -864,7 +861,7 @@ fn checked_narrowing_identity_readings(
         return None;
     }
 
-    let observed = IntegerTerm::from_machine(*destination, converted.clone())?;
+    let observed = IntegerTerm::from_machine(*destination, converted.as_ref().clone())?;
     let original = IntegerTerm::from_machine(source_type, operand.clone())?;
     let mut identities = vec![Proposition::condition_is(
         crate::kernel::IntegerComparisonOperator::Equal.condition(observed, original),
@@ -882,23 +879,13 @@ fn checked_narrowing_identity_readings(
         };
         identities.push(Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                word(*destination, converted),
+                word(*destination, converted.as_ref()),
                 word(source_type, &operand),
             ),
             true,
         ));
     }
     Some(identities)
-}
-
-fn converted_term(value: &ProgramValue) -> Option<&OldMachineTerm> {
-    match value {
-        ProgramValue::Int8(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::UInt16(term) => Some(term),
-        _ => None,
-    }
 }
 
 /// Files one bound of a checked integer narrowing conversion as the
@@ -2464,16 +2451,10 @@ pub(super) fn evaluate_cast_value_paths(
                             | IntegerCastMode::ResultConversion
                             | IntegerCastMode::Modulo
                     )
-                    && matches!(
-                        crate::kernel::program_narrow_integer_range(value),
-                        Some((
-                            OldMachineTerm::Cast {
-                                spelling: MachineCastSpelling::Generic,
-                                ..
-                            },
-                            _,
-                            _
-                        ))
+                    && crate::kernel::program_narrow_integer_range(value).is_some_and(
+                        |(operand, _, _)| {
+                            matches!(operand.cast(), Some((MachineCastSpelling::Generic, ..)))
+                        },
                     )
                 {
                     add_narrow_integer_range_execution_pure_facts(&mut facts, assumptions, value);
@@ -4837,12 +4818,16 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 }
             }
         }
-        ProgramValue::Int16(bits)
-        | ProgramValue::Int32(bits)
-        | ProgramValue::UInt8(bits)
-        | ProgramValue::UInt16(bits)
-        | ProgramValue::UInt32(bits) => {
-            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
+        value @ (ProgramValue::Int16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::UInt32(_)) => {
+            let (_, word) = value.written_integer_operand().expect("integer truthiness");
+            let is_zero = StoredConditionTerm::int32_equal(
+                word.written_predicate_operand().into_owned(),
+                OldMachineTerm::constant(0),
+            );
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,

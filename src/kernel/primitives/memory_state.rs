@@ -9234,7 +9234,10 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int16_load(&self, pointer: &Address) -> ProgramValue {
-        int16(self.symbolic_scalar_read(pointer, LoadKind::Int16))
+        {
+            let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int16);
+            ProgramValue::Int16(RetainedInt16::from_read(read).expect("selected Int16 read"))
+        }
     }
 
     #[cfg_attr(test, track_caller)]
@@ -9244,7 +9247,10 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint16_load(&self, pointer: &Address) -> ProgramValue {
-        uint16(self.symbolic_scalar_read(pointer, LoadKind::UInt16))
+        {
+            let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt16);
+            ProgramValue::UInt16(RetainedUInt16::from_read(read).expect("selected UInt16 read"))
+        }
     }
 
     #[cfg_attr(test, track_caller)]

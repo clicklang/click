@@ -329,6 +329,9 @@ pub(crate) fn convert_value(
                     .ok()
                     .map(ProgramValue::UInt64),
                 _ => {
+                    if let Some(value) = ProgramValue::from_narrow16_root(&result) {
+                        return Some(value);
+                    }
                     let word = result
                         .written_machine_atom()
                         .or_else(|| result.written_operator())

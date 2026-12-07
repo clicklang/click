@@ -2570,8 +2570,14 @@ fn allocation_size_value(
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(term, true, false)),
         ProgramValue::Int8(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        ProgramValue::Int16(term) | ProgramValue::UInt8(term) | ProgramValue::UInt16(term) => {
-            Some(RequestedAllocationSize::int32(term, false, false))
+        ProgramValue::UInt8(term) => Some(RequestedAllocationSize::int32(term, false, false)),
+        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+            let (_, word) = value.written_integer_operand()?;
+            Some(RequestedAllocationSize::int32(
+                word.written_predicate_operand().into_owned(),
+                false,
+                false,
+            ))
         }
         ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(term, false, false)),
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),

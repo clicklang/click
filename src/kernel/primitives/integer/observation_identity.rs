@@ -80,10 +80,20 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 roots.borrow_mut().insert(term.id(), observed);
                 continue;
             }
+            if let Some(observation) =
+                SharedMachineIntegerTerm::narrow_call_with_unsized_read(format, &term)
+            {
+                let normalized = KernelTerm::machine_observation_leaf(format, observation);
+                roots.borrow_mut().insert(term.id(), normalized);
+                continue;
+            }
             if !finish {
-                let retained = term
-                    .written_machine_slot()
-                    .and_then(|slot| slot.retained_uint64_operand());
+                let retained = term.written_machine_slot().and_then(|slot| {
+                    match slot.program_type() {
+                        ProgramType::Int16 | ProgramType::UInt16 => slot.root().cloned(),
+                        _ => slot.retained_uint64_operand(),
+                    }
+                });
                 let read = || {
                     let crate::kernel::WrittenWordSlot::Read(read, _) =
                         term.node().written_word_slot()?

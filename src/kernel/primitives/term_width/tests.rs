@@ -237,8 +237,10 @@ fn a_bool_constant_is_the_byte_zero_or_one() {
         ProgramValue::Bool(c(1)),
         ProgramValue::Int8(c(127)),
         ProgramValue::UInt8(c(255)),
-        ProgramValue::Int16(c(-32768i32 as u32)),
-        ProgramValue::UInt16(c(65535)),
+        ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(c(
+            -32768i32 as u32,
+        ))),
+        ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(c(65535))),
     ] {
         assert!(value_mismatch(&word).is_some(), "{word:?}");
     }

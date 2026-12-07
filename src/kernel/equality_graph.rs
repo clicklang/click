@@ -1893,11 +1893,12 @@ impl EqualityGraph {
                     ProgramValue::Bool(t)
                     | ProgramValue::Int8(t)
                     | ProgramValue::UInt8(t)
-                    | ProgramValue::Int16(t)
-                    | ProgramValue::UInt16(t)
                     | ProgramValue::Int32(t)
                     | ProgramValue::UInt32(t) => pending.push(Work::Machine(t)),
-                    value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+                    value @ (ProgramValue::Int16(_)
+                    | ProgramValue::UInt16(_)
+                    | ProgramValue::Int128(_)
+                    | ProgramValue::UInt128(_)) => {
                         let (_, MachineOperandView::Shared(root)) =
                             value.written_integer_operand().expect("wide integer")
                         else {

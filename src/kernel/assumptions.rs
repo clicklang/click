@@ -1013,9 +1013,15 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
         (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
             terms_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
         }
-        (ProgramValue::Int16(left), ProgramValue::Int16(right))
-        | (ProgramValue::UInt16(left), ProgramValue::UInt16(right)) => {
-            terms_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
+        (ProgramValue::Int16(_), ProgramValue::Int16(_))
+        | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
+            let (_, left) = left.written_integer_operand().expect("16-bit operand");
+            let (_, right) = right.written_integer_operand().expect("16-bit operand");
+            terms_equal_with_load_atoms(
+                &left.written_predicate_operand(),
+                &right.written_predicate_operand(),
+                &load_atoms_equal_ignoring_memories,
+            )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
             pointers_equal_ignoring_memories(left.address(), right.address())
@@ -3846,9 +3852,15 @@ fn collect_cvalue_memory_loads(
             Some(1),
             seen_integers,
         ),
-        ProgramValue::Int16(term) | ProgramValue::UInt16(term) => {
-            collect_bitvector_memory_loads_with_width(
-                term,
+        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+            let (_, MachineOperandView::Shared(root)) = value
+                .written_integer_operand()
+                .expect("retained 16-bit operand")
+            else {
+                unreachable!("retained 16-bit operand")
+            };
+            collect_shared_machine_root_memory_loads(
+                root,
                 current_memory,
                 loads,
                 Some(2),
