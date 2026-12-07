@@ -7,6 +7,7 @@ use crate::kernel::WrittenPointerEquality;
 use crate::kernel::binary_term;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
+use crate::kernel::primitives::{ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
     PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
@@ -18,13 +19,14 @@ use crate::kernel::{MachineCastSpelling, cast_op};
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
     TypedMachine(&'a str, &'a [A]),
+    WrittenMachine(&'a str, &'a [ApplicationSlot]),
 }
 
 impl<'a> CallInput<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Captured(application) => application.name(),
-            Self::TypedMachine(name, _) => name,
+            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) => name,
         }
     }
 
@@ -32,6 +34,7 @@ impl<'a> CallInput<'a> {
         match self {
             Self::Captured(application) => application.arity(),
             Self::TypedMachine(_, arguments) => arguments.len(),
+            Self::WrittenMachine(_, slots) => slots.len(),
         }
     }
 
@@ -39,6 +42,7 @@ impl<'a> CallInput<'a> {
         match self {
             Self::Captured(application) => application.argument(index),
             Self::TypedMachine(_, arguments) => &arguments[index],
+            Self::WrittenMachine(_, slots) => slots[index].written(),
         }
     }
 }
@@ -1043,7 +1047,23 @@ impl TermClasses {
                     continue;
                 }
                 Work::CommonMachine(root, width) => {
-                    values.push(self.intern_shared_machine(root, width));
+                    // Keep mixed calls and their typed arguments on this worklist.
+                    // Reentering shared registration here would recurse for every
+                    // nested boxed argument.
+                    if let Some(WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot() {
+                        let (name, slots) = call.parts();
+                        pending.push(Work::Application(
+                            CallInput::WrittenMachine(name, slots),
+                            CallHead::Machine(width),
+                        ));
+                    } else if let Some(application) = root.captured_machine_application() {
+                        pending.push(Work::Application(
+                            CallInput::Captured(application),
+                            CallHead::Machine(width),
+                        ));
+                    } else {
+                        values.push(self.intern_shared_machine(root, width));
+                    }
                     continue;
                 }
                 Work::RetainedMachine(term, width) => {
