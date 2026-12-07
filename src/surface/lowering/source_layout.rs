@@ -2065,6 +2065,14 @@ impl SourceExecutionLayout {
             .copied()
     }
 
+    /// Whether `region` is a reference binding's release: one lookup.
+    pub(in crate::surface) fn is_reference_release(&self, region: usize) -> bool {
+        self.data
+            .reference_binding_sites
+            .get(&region)
+            .is_some_and(|&(_, _, release)| release)
+    }
+
     /// The call region and reference parameter an acquisition region binds:
     /// the inverse of [`Self::reference_parameter_binding`].
     pub(in crate::surface) fn reference_parameter_at(

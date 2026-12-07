@@ -12154,6 +12154,10 @@ impl ReferenceBindingKind {
         }
     }
 
+    pub(crate) fn is_release(self) -> bool {
+        matches!(self, Self::ReleaseMutable | Self::ReleaseShared)
+    }
+
     pub(crate) fn release(self) -> Self {
         match self {
             Self::AcquireMutable | Self::ReleaseMutable => Self::ReleaseMutable,
@@ -12232,6 +12236,13 @@ pub enum ReferenceBindingContract {
 }
 
 impl ReferenceBindingContract {
+    pub(crate) fn kind(&self) -> ReferenceBindingKind {
+        match self {
+            Self::Cpp(contract) => contract.kind,
+            Self::Rust(contract) => contract.kind,
+        }
+    }
+
     pub(crate) fn release(&self) -> Self {
         match self {
             Self::Cpp(contract) => Self::Cpp(contract.release()),
@@ -13981,6 +13992,23 @@ pub(crate) struct IntroducedAt {
     pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
     /// The mint itself, which the path that made it logs.
     pub(crate) mint_id: Option<crate::kernel::model_fields::MintId>,
+    /// What a reference binding's transition retained about the caller's
+    /// held instances, when a binding made this instance.
+    pub(crate) binding: Option<BindingProvenance>,
+}
+
+/// What a reference binding retains about the held instances it moves: the
+/// acquisition records, on the instances it produces, the caller instance
+/// it consumed under each held binder; the release records, on each held
+/// instance it produces, the one that binder consumed at the acquisition,
+/// which owned the instance the release restores.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum BindingProvenance {
+    /// Each held binder the acquisition consumed, by its declared name, with
+    /// the caller instance bound to it.
+    Holds(Arc<[(Arc<str>, InstanceId)]>),
+    /// The caller instance the acquisition consumed under this held binder.
+    Continues(InstanceId),
 }
 
 impl InstanceIntroduction {
@@ -13995,10 +14023,19 @@ impl InstanceIntroduction {
                     point,
                     minted_by: minted_by.clone(),
                     mint_id,
+                    binding: None,
                 })
             }),
             source_name: None,
         }
+    }
+
+    /// The same introduction with what a reference binding retained.
+    pub(crate) fn with_binding(mut self, binding: BindingProvenance) -> Self {
+        if let Some(at) = &mut self.at {
+            Arc::make_mut(at).binding = Some(binding);
+        }
+        self
     }
 
     pub(crate) fn get(&self) -> Option<&IntroducedAt> {
@@ -14086,13 +14123,28 @@ impl ResourceInstance {
         })
     }
 
-    /// This instance, recorded as minted at `introduction`. A source name
-    /// already recorded stays.
+    /// This instance, recorded as minted at `introduction`. The source
+    /// binder that first named it, and what a reference binding retained on
+    /// it, stay with the identity when the new introduction has none of its
+    /// own: a call that returns the instance mints its fields again, but it
+    /// is the instance the binding acquired, which its release reads.
     pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
         let source_name = self.introduction.source_name.take();
+        let binding = self
+            .introduction
+            .get()
+            .and_then(|introduced| introduced.binding.clone());
         self.introduction = introduction;
         if self.introduction.source_name.is_none() {
             self.introduction.source_name = source_name;
+        }
+        if let Some(binding) = binding
+            && self
+                .introduction
+                .get()
+                .is_some_and(|introduced| introduced.binding.is_none())
+        {
+            self.introduction = std::mem::take(&mut self.introduction).with_binding(binding);
         }
         self
     }
