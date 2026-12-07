@@ -2028,6 +2028,29 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn a_narrow_call_with_a_compound_argument_round_trips() {
+        // A `uint8` library result whose argument is an arithmetic word is
+        // retained as a mixed call, not a captured application; it was
+        // refused as a narrow observation and raised to nothing.
+        let name = "retained_call_arguments_preserve_mathematical_conditional_guards.md";
+        let lines = round_trips(
+            name,
+            include_str!(
+                "../../../mdtests/retained_call_arguments_preserve_mathematical_conditional_guards.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| original.contains("decimal_digit(v, k - "))
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 8, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
     fn a_narrow_library_call_result_round_trips() {
         // A `uint8` result of a Click function raised to nothing, with no
         // reason noted: a narrow machine observation was refused before its
