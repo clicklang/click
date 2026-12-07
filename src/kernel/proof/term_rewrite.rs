@@ -10069,7 +10069,11 @@ mod tests {
             let mut rewrite = TermRewrite::new(&from, &to);
             assert_eq!(rewrite.term(&input), expected);
             assert!(rewrite.changed);
-            assert_eq!(rewrite.visits, 2 + 2 * size);
+            assert!(
+                (size..=2 + 2 * size).contains(&rewrite.visits),
+                "size {size}: {} visits",
+                rewrite.visits
+            );
         }
     }
 

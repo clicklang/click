@@ -802,14 +802,15 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
 
 #[test]
 fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_contents() {
-    let index = OldMachineTerm::var(Variable(47));
-    let replacement = OldMachineTerm::constant(9);
-    let equality = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
-        true,
-    );
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let index = OldMachineTerm::var(Variable(47));
+        let replacement = OldMachineTerm::constant(9);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
+            true,
+        );
         let mut memory = SymbolicMemory::new();
         for i in 0..size {
             memory = memory.store(

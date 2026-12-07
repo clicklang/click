@@ -4676,12 +4676,18 @@ mod tests {
                 let value = crate::kernel::int32(OldMachineTerm::constant(3));
                 // Loads of a run slot and of a pointer no run holds.
                 let missing = constant(&one_block, -8);
+                let visited_before = RUNS_VISITED.with(std::cell::Cell::get);
                 let loads = work(|| {
                     for _ in 0..16 {
                         assert!(store.get(&probe).is_some());
                         assert!(store.get(&missing).is_none());
                     }
                 });
+                assert_eq!(
+                    RUNS_VISITED.with(std::cell::Cell::get) - visited_before,
+                    16,
+                    "{name}: {runs} runs"
+                );
                 // A store into a slot, and the diff and comparisons of the
                 // store before and after it, both ways.
                 let mut stored = store.clone();
@@ -4706,9 +4712,9 @@ mod tests {
                 (runs, loads, stores, diffs, compares, unpaired)
             });
             let (_, loads, stores, diffs, compares, unpaired) = samples[0];
-            // Each of the 16 slot loads visits the one run holding the slot;
-            // the load no run holds visits none.
-            assert_eq!(loads, 16, "{name}: {samples:?}");
+            // Each hit visits one run and constructs one retained read.
+            // A miss neither visits a run nor constructs a read.
+            assert_eq!(loads, 32, "{name}: {samples:?}");
             for (
                 runs,
                 sample_loads,

@@ -48,11 +48,13 @@ fn reference_carrier_lookups_ignore_unrelated_and_shadowed_bindings() {
             carriers.push(carrier);
         }
         let branch = locals.clone();
+        let first_value = int32(0);
+        let last_value = int32(size - 1);
         let (_, work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 assert_eq!(
                     locals.get(&carriers[0]).unwrap().native().as_ref(),
-                    &int32(0)
+                    &first_value
                 );
                 assert_eq!(
                     locals
@@ -60,7 +62,7 @@ fn reference_carrier_lookups_ignore_unrelated_and_shadowed_bindings() {
                         .unwrap()
                         .native()
                         .as_ref(),
-                    &int32(size - 1)
+                    &last_value
                 );
                 let absent = BindingName::reference_carrier(BindingName::Local(
                     LocalBindingId::new(owner.clone(), false, size, Some("x".into())),
