@@ -35,6 +35,22 @@ const BYTE_VIEW_OF_NO_SCALAR_POINTER: &str =
 const ALGEBRAIC_AS_NATIVE: &str =
     "an algebraic value is valid only as a comparison operand or match scrutinee";
 
+/// Lowering's refusal of a sequence value where a C value is expected.
+const NATIVE_SEQUENCE_VALUE: &str = "a sequence value is only valid as an operand of `==` or `!=`";
+
+/// Lowering's refusal of `value` read as a C value, where `value` is an
+/// algebraic or a sequence value it refuses whatever the scope.
+fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
+    if algebraic_value(value) {
+        return Some(ALGEBRAIC_AS_NATIVE);
+    }
+    matches!(
+        value,
+        SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _)
+    )
+    .then_some(NATIVE_SEQUENCE_VALUE)
+}
+
 /// Whether `term` is an algebraic constructor or variable, read now or at
 /// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
 fn algebraic_value(term: &SyntaxTerm) -> bool {
@@ -2586,6 +2602,13 @@ impl Elaborator<'_> {
                         }),
                         name,
                     },
+                    // Lowering lowers the value as a C value, which refuses
+                    // an algebraic or a sequence value.
+                    (_, None) if let Some(message) = native_value_refusal(&value) => {
+                        SurfaceTerm::Refused {
+                            message: message.to_string(),
+                        }
+                    }
                     (_, None) => SurfaceTerm::Untyped(SyntaxTerm::Let {
                         name,
                         click_type,
@@ -3058,6 +3081,20 @@ impl Elaborator<'_> {
                     name,
                     click_type,
                     value: Box::new(bound),
+                },
+                // Lowering refuses an Integer value before it lowers the
+                // value, and a sequence value as it lowers it.
+                None if matches!(click_type, Some(ClickType::Integer))
+                    || self.contract_expression_is_integer(&value, typing) =>
+                {
+                    SurfaceTerm::Refused {
+                        message:
+                            "an Integer let expression must be lowered as a comparison operand"
+                                .to_string(),
+                    }
+                }
+                None if let Some(message) = native_value_refusal(&value) => SurfaceTerm::Refused {
+                    message: message.to_string(),
                 },
                 None => SurfaceTerm::Untyped(SyntaxTerm::Let {
                     name,
