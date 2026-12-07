@@ -150,8 +150,8 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
 #[test]
 fn float_comparison_keeps_the_widened_operand_in_its_written_position() {
     let _session = VerificationSession::enter();
-    let narrow = ProgramValue::Float32(OldMachineTerm::var(Variable(10993750)));
-    let wide = ProgramValue::Float64(OldMachineTerm::var(Variable(10993751)));
+    let narrow = crate::kernel::float32(OldMachineTerm::var(Variable(10993750)));
+    let wide = crate::kernel::float64(OldMachineTerm::var(Variable(10993751)));
     for (left, right, widened) in [(&narrow, &wide, 0), (&wide, &narrow, 1)] {
         let Some(Proposition::ConditionIs(condition, true)) =
             program_value_comparison_proposition(left, ComparisonOperator::NotEqual, right)

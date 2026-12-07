@@ -1803,8 +1803,14 @@ fn collect_program_value_bound_identities(
                 .expect("retained integer operand");
             collect_bitvector_integer_variables(operand, variables);
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
+        ProgramValue::Bool(bits) => {
             collect_bitvector_integer_variables(bits, variables);
+        }
+        ProgramValue::Float32(bits) => {
+            collect_bitvector_integer_variables(bits.old_form(), variables);
+        }
+        ProgramValue::Float64(bits) => {
+            collect_bitvector_integer_variables(bits.old_form(), variables);
         }
     }
 }
@@ -3480,8 +3486,14 @@ fn collect_program_value_integer_variables(
                 });
             }
         }
-        ProgramValue::Bool(value) | ProgramValue::Float32(value) | ProgramValue::Float64(value) => {
+        ProgramValue::Bool(value) => {
             collect_bitvector_integer_variables_seen(value, variables, seen)
+        }
+        ProgramValue::Float32(value) => {
+            collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
+        }
+        ProgramValue::Float64(value) => {
+            collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
         }
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {}
     }
@@ -4479,8 +4491,14 @@ fn collect_capture_variables_in_program_value(
                 .expect("retained integer operand");
             collect_machine_capture_variables_seen(operand, variables, integer_seen)
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
+        ProgramValue::Bool(bits) => {
             collect_bitvector_capture_variables_seen(bits, variables, integer_seen)
+        }
+        ProgramValue::Float32(bits) => {
+            collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
+        }
+        ProgramValue::Float64(bits) => {
+            collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
         }
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
@@ -5545,9 +5563,9 @@ fn collect_program_value_scope_summary(
                 .expect("retained integer operand");
             collect_machine_operand_scope_summary(operand, summaries)
         }
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            collect_bitvector_scope_summary(term, summaries)
-        }
+        ProgramValue::Bool(term) => collect_bitvector_scope_summary(term, summaries),
+        ProgramValue::Float32(term) => collect_bitvector_scope_summary(term.old_form(), summaries),
+        ProgramValue::Float64(term) => collect_bitvector_scope_summary(term.old_form(), summaries),
         ProgramValue::Pointer(pointer) => {
             let mut summary = IntegerScopeSummary::default();
             for address in pointer.pointers() {
@@ -6325,14 +6343,24 @@ fn collect_binder_variables_in_program_value(
                 integer_seen,
             )
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-            collect_bitvector_binder_variables_seen(
-                bits,
-                integer_variables,
-                bitvector_variables,
-                integer_seen,
-            )
-        }
+        ProgramValue::Bool(bits) => collect_bitvector_binder_variables_seen(
+            bits,
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        ProgramValue::Float32(bits) => collect_bitvector_binder_variables_seen(
+            bits.old_form(),
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
+        ProgramValue::Float64(bits) => collect_bitvector_binder_variables_seen(
+            bits.old_form(),
+            integer_variables,
+            bitvector_variables,
+            integer_seen,
+        ),
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
                 collect_pointer_binder_variables(
@@ -7819,9 +7847,9 @@ pub(crate) fn collect_program_value_bitvector_variables(
                 .expect("retained integer operand");
             collect_machine_term_variables(operand, false, variables)
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-            collect_bitvector_variables(bits, variables)
-        }
+        ProgramValue::Bool(bits) => collect_bitvector_variables(bits, variables),
+        ProgramValue::Float32(bits) => collect_bitvector_variables(bits.old_form(), variables),
+        ProgramValue::Float64(bits) => collect_bitvector_variables(bits.old_form(), variables),
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
                 collect_pointer_bitvector_variables(address, variables);

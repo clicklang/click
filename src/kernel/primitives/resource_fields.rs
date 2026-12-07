@@ -483,10 +483,10 @@ mod tests {
                 MachineIntegerType::UInt8,
                 2,
             ))),
-            AlgebraicValue::Program(ProgramValue::Float32(OldMachineTerm::uint32_constant(
+            AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
                 0x7fc00123,
             ))),
-            AlgebraicValue::Program(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+            AlgebraicValue::Program(crate::kernel::float64(OldMachineTerm::uint64_constant(
                 0x8000000000000000,
             ))),
             AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993303))),

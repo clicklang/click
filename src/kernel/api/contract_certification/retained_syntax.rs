@@ -166,9 +166,9 @@ impl<'a> CallArgument<'a> {
 
 fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
     match value {
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(Operand::Old(term))
-        }
+        ProgramValue::Bool(term) => Some(Operand::Old(term)),
+        ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
@@ -774,8 +774,11 @@ impl Comparison {
                 if a.ty() == &KernelType::Program(b.program_type()) =>
             {
                 match b {
-                    ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-                        self.machine(Operand::Shared(a), Operand::Old(bits))
+                    ProgramValue::Float32(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
+                    }
+                    ProgramValue::Float64(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
                     }
                     value => value.written_integer_operand().is_some_and(|(_, word)| {
                         self.machine_operands_at_boundary(
@@ -1752,9 +1755,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let variable = OldMachineTerm::var(Variable(999984));
         for argument in [
-            A::Value(ProgramValue::Float32(variable.clone())),
-            A::Value(ProgramValue::Float64(variable.clone())),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(variable.clone())),
+            A::Value(crate::kernel::float64(variable.clone())),
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32.written_negate(&variable),
             )),
         ] {
@@ -2294,11 +2297,11 @@ mod float_call_tests {
                 1,
             ))),
             A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
-            A::Value(ProgramValue::Float32(OldMachineTerm::var(Variable(
+            A::Value(crate::kernel::float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
-            A::Value(ProgramValue::Float32(
+            A::Value(crate::kernel::float32(
                 crate::kernel::KernelFloatType::Float32
                     .written_negate(&OldMachineTerm::var(Variable(1008212))),
             )),

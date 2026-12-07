@@ -1862,9 +1862,9 @@ pub(in crate::surface) fn synthesize_surface_value(
         )));
     }
     let operand = match value {
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-            Some(MachineOperandView::Old(word))
-        }
+        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
+        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     };
     if let Some(MachineOperandView::Shared(root)) = operand

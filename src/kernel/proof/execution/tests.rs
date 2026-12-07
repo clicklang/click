@@ -3053,7 +3053,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
     let slot = base.offset_by_bytes(24);
     assert_eq!(
         after.memory().known_value(&slot),
-        Some(ProgramValue::Float32(OldMachineTerm::read_named(
+        Some(crate::kernel::float32(OldMachineTerm::read_named(
             point.for_exact_read(),
             Box::new(slot),
             LoadKind::Float32

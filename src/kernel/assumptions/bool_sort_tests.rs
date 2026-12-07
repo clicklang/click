@@ -301,9 +301,9 @@ fn float_load_index_keeps_the_written_fact_and_skips_boolean_call_arguments() {
         )
     };
     let mut import = KernelTermImport::default();
-    let argument = import.boolean_call_operand(PureFunctionArgument::Value(ProgramValue::Float32(
-        read(&hidden),
-    )));
+    let argument = import.boolean_call_operand(PureFunctionArgument::Value(
+        crate::kernel::float32(read(&hidden)),
+    ));
     let call = KernelTerm::checked_call(KernelType::Bool, "contains_read".into(), vec![argument]);
     let comparison = crate::kernel::KernelFloatType::Float32
         .classification(read(&visible), FloatClassification::Finite)

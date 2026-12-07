@@ -362,12 +362,12 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
     let bool_call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
     for bodies in [
         [
-            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x8000_0000)),
-            ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_1234)),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x8000_0000)),
+            crate::kernel::float32(OldMachineTerm::constant(0x7fc0_1234)),
         ],
         [
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
         ],
         [
             ProgramValue::Bool(OldMachineTerm::var(variable)),

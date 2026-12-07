@@ -15057,7 +15057,7 @@ mod support_removal_tests {
             .store(short_pointer.clone(), int16(0))
             .store(
                 wide_pointer.clone(),
-                ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             );
         let short_load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),

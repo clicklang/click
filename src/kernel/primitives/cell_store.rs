@@ -961,8 +961,8 @@ pub(crate) fn checked_cell_run_value(
         ProgramType::UInt128 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::UInt128, load);
         }
-        ProgramType::Float32 => ProgramValue::Float32(load),
-        ProgramType::Float64 => ProgramValue::Float64(load),
+        ProgramType::Float32 => crate::kernel::float32(load),
+        ProgramType::Float64 => crate::kernel::float64(load),
         program_type if program_type.is_pointer() => {
             // A seeded pointer cell is already a typed read, even before a
             // C load observes it. Retain its exact producer definition so a

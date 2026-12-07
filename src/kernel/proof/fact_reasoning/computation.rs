@@ -2096,7 +2096,7 @@ mod tests {
         );
         assert_eq!(
             constructor_payload_variable(
-                &ProgramValue::Float64(OldMachineTerm::var(variable)).into()
+                &crate::kernel::float64(OldMachineTerm::var(variable)).into()
             ),
             None
         );

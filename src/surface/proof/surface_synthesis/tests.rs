@@ -7071,7 +7071,7 @@ fn float_bit_literals_round_trip_exact_native_values() {
         0, 0x80000000, 0x3f800000, 1, 0x007fffff, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800123,
         0xffc12345,
     ] {
-        values.push(ProgramValue::Float32(OldMachineTerm::constant(bits)));
+        values.push(crate::kernel::float32(OldMachineTerm::constant(bits)));
     }
     for bits in [
         0,
@@ -7085,7 +7085,9 @@ fn float_bit_literals_round_trip_exact_native_values() {
         0x7ff0000000000123,
         0xfff8123456789abc,
     ] {
-        values.push(ProgramValue::Float64(OldMachineTerm::uint64_constant(bits)));
+        values.push(crate::kernel::float64(OldMachineTerm::uint64_constant(
+            bits,
+        )));
     }
     for value in values {
         let state = ExecutionState::new();
@@ -7177,16 +7179,17 @@ fn float_bit_literals_refuse_wrong_widths_expressions_and_arity() {
 fn common_float_atoms_round_trip_printed_surface_bits() {
     let _session = crate::kernel::VerificationSession::enter();
     let values = [
-        ProgramValue::Float32(OldMachineTerm::var(Variable(999804))),
-        ProgramValue::Float64(OldMachineTerm::var(Variable(999805))),
-        ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
-        ProgramValue::Float32(OldMachineTerm::constant(0x7f800123)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8000000000123)),
+        crate::kernel::float32(OldMachineTerm::var(Variable(999804))),
+        crate::kernel::float64(OldMachineTerm::var(Variable(999805))),
+        crate::kernel::float32(OldMachineTerm::constant(0x80000000)),
+        crate::kernel::float32(OldMachineTerm::constant(0x7f800123)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8000000000123)),
     ];
     for value in values {
         let variable = match &value {
-            ProgramValue::Float32(word) | ProgramValue::Float64(word) => word.written_variable(),
+            ProgramValue::Float32(word) => word.old_form().written_variable(),
+            ProgramValue::Float64(word) => word.old_form().written_variable(),
             _ => None,
         };
         let values = if variable.is_some() {
@@ -7341,14 +7344,14 @@ fn float_pointer_casts_round_trip_native_load_spelling() {
             .unwrap();
             let value = value.into_native();
             assert_eq!(value.program_type(), value_type, "{text}");
-            let (ProgramValue::Float32(read) | ProgramValue::Float64(read)) = value else {
-                panic!("{text}: expected a float value");
-            };
-            let OldMachineTerm::MemoryLoad(point, address, actual_kind) = read else {
+            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
+            let Some(OldMachineTerm::MemoryLoad(point, address, actual_kind)) =
+                operand.written_operand()
+            else {
                 panic!("{text}: expected a float load");
             };
-            assert_eq!(actual_kind, kind, "{text}");
-            assert_eq!(*address, pointer, "{text}");
+            assert_eq!(*actual_kind, kind, "{text}");
+            assert_eq!(**address, pointer, "{text}");
             assert_eq!(
                 point.read_version_id(),
                 state.observation_point_id(),
@@ -7532,16 +7535,15 @@ fn evaluate_float_cell_read(
     .unwrap();
     let value = value.into_native();
     assert_eq!(value.program_type(), ty);
-    let (ProgramValue::Float32(read) | ProgramValue::Float64(read)) = value else {
-        panic!("expected a float value");
-    };
-    let OldMachineTerm::MemoryLoad(point, address, kind) = &read else {
+    let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
+    let read = operand.written_operand().unwrap();
+    let OldMachineTerm::MemoryLoad(point, address, kind) = read else {
         panic!("expected a float load");
     };
     assert_eq!(point.read_version_id(), state.observation_point_id());
     assert_eq!(address.as_ref(), pointer);
     assert_eq!(*kind, format.load_kind());
-    read
+    read.clone()
 }
 
 #[test]
@@ -7750,8 +7752,8 @@ fn click_float_unary_negation_preserves_positive_zero_sign() {
     assert_eq!(
         actual,
         vec![
-            ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000))
+            crate::kernel::float32(OldMachineTerm::constant(0x80000000)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000))
         ]
     );
 }
@@ -7793,15 +7795,15 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
         {
             let (value, expected) = if wide {
                 (
-                    ProgramValue::Float64(term.clone()),
-                    ProgramValue::Float64(
+                    crate::kernel::float64(term.clone()),
+                    crate::kernel::float64(
                         crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(term),
                     ),
                 )
             } else {
                 (
-                    ProgramValue::Float32(term.clone()),
-                    ProgramValue::Float32(
+                    crate::kernel::float32(term.clone()),
+                    crate::kernel::float32(
                         crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(term),
                     ),
                 )
@@ -8293,31 +8295,31 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
         ("uint64", ProgramValue::uint64_literal(u64::MAX)),
         (
             "float",
-            ProgramValue::Float32(OldMachineTerm::constant(0x80000000)),
+            crate::kernel::float32(OldMachineTerm::constant(0x80000000)),
         ),
         (
             "float",
-            ProgramValue::Float32(OldMachineTerm::constant(0x7f800123)),
+            crate::kernel::float32(OldMachineTerm::constant(0x7f800123)),
         ),
         (
             "float",
-            ProgramValue::Float32(OldMachineTerm::var(Variable(999941))),
+            crate::kernel::float32(OldMachineTerm::var(Variable(999941))),
         ),
         (
             "double",
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
         ),
         (
             "double",
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0xfff8000000000123)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0xfff8000000000123)),
         ),
         (
             "double",
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x3ff0000010000000)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff0000010000000)),
         ),
         (
             "double",
-            ProgramValue::Float64(OldMachineTerm::var(Variable(999942))),
+            crate::kernel::float64(OldMachineTerm::var(Variable(999942))),
         ),
     ];
     for (source_name, value) in sources {
@@ -8428,7 +8430,7 @@ fn numeric_float_casts_read_historical_and_current_operands() {
     let value = value.into_native();
     assert_eq!(
         value,
-        ProgramValue::Float64(OldMachineTerm::uint64_constant(0x4010000000000000))
+        crate::kernel::float64(OldMachineTerm::uint64_constant(0x4010000000000000))
     );
     assert!(obligations.is_empty());
 }
@@ -8469,8 +8471,8 @@ fn common_float_conversions_round_trip_existing_casts() {
         ("double", ProgramType::Float64),
     ] {
         let source_value = match source_type {
-            ProgramType::Float32 => ProgramValue::Float32(variable.clone()),
-            ProgramType::Float64 => ProgramValue::Float64(variable.clone()),
+            ProgramType::Float32 => crate::kernel::float32(variable.clone()),
+            ProgramType::Float64 => crate::kernel::float64(variable.clone()),
             _ => MachineIntegerType::from_program_type(source_type)
                 .unwrap()
                 .value_from_term(variable.clone())
@@ -8555,8 +8557,8 @@ fn common_float_to_integer_conversions_round_trip_with_definedness() {
         ("double", ProgramType::Float64),
     ] {
         let source_value = match source_type {
-            ProgramType::Float32 => ProgramValue::Float32(variable.clone()),
-            ProgramType::Float64 => ProgramValue::Float64(variable.clone()),
+            ProgramType::Float32 => crate::kernel::float32(variable.clone()),
+            ProgramType::Float64 => crate::kernel::float64(variable.clone()),
             _ => MachineIntegerType::from_program_type(source_type)
                 .unwrap()
                 .value_from_term(variable.clone())
@@ -8640,8 +8642,8 @@ fn common_float_predicates_round_trip_existing_spelling() {
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
     for (spelling, value) in [
-        ("float", ProgramValue::Float32(variable.clone())),
-        ("double", ProgramValue::Float64(variable.clone())),
+        ("float", crate::kernel::float32(variable.clone())),
+        ("double", crate::kernel::float64(variable.clone())),
     ] {
         let state = ExecutionState::new().with_local("x", value);
         let mut conditions = vec![];
@@ -8800,7 +8802,7 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
         .into_iter()
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
-    let state = ExecutionState::new().with_local("x", ProgramValue::Float32(variable.clone()));
+    let state = ExecutionState::new().with_local("x", crate::kernel::float32(variable.clone()));
     let condition = crate::kernel::KernelFloatType::Float32.written_predicate(
         &crate::kernel::FloatCondition::Comparison {
             operator: crate::kernel::ComparisonOperator::LessThan,
@@ -8812,11 +8814,11 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
         name: "mixed_sink".into(),
         arguments: vec![
             crate::kernel::PureFunctionArgument::Value(ProgramValue::of_stored_bool(condition)),
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::Float32(
+            crate::kernel::PureFunctionArgument::Value(crate::kernel::float32(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "mixed_seed".into(),
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                        ProgramValue::Float32(variable),
+                        crate::kernel::float32(variable),
                     )],
                 },
             )),
@@ -8866,7 +8868,7 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
     )
     .unwrap();
     let value = value.into_native();
-    assert_eq!(value, ProgramValue::Float64(source), "{text}");
+    assert_eq!(value, crate::kernel::float64(source), "{text}");
     assert!(obligations.is_empty());
 }
 
