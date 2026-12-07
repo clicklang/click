@@ -7134,6 +7134,26 @@ impl<'a> TermRewrite<'a> {
             };
         }
         let view = value.operand_view();
+        if self.resolve_registered_loads
+            && let MachineOperandView::Shared(root) = view
+            && matches!(root.node(), KernelTermNode::MachineLiteral(_))
+            && let Some((format, bits)) = view.written_literal_bits()
+        {
+            let displacement = match (wide, format) {
+                (None, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
+                    Some(i64::from(bits as i32) * byte_width)
+                }
+                (Some(false), MachineIntegerType::Int64) => (bits as i64).checked_mul(byte_width),
+                (Some(true), MachineIntegerType::UInt64) => i64::try_from(bits as u64)
+                    .ok()
+                    .and_then(|index| index.checked_mul(byte_width)),
+                _ => None,
+            };
+            if let Some(displacement) = displacement {
+                crate::instrumentation::record_deterministic_work(1);
+                return AddressOffset::constant(displacement);
+            }
+        }
         // Native input and fixed-size leaves use the existing constant policy.
         let native = view
             .literal()
@@ -10429,6 +10449,43 @@ mod tests {
         }),) if matches!(value.as_ref(), IntegerTerm::Machine(machine)
             if machine.value() == &OldMachineTerm::var(Variable(881)))))
         );
+    }
+
+    #[test]
+    fn retained_offset_literal_folding_matches_written_scale_rules() {
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let _session = VerificationSession::enter();
+        let empty = HashMap::new();
+        for (format, bits, wide, width) in [
+            (Int32, u32::MAX as u128, None, 4),
+            (UInt32, u32::MAX as u128, None, 4),
+            (Int64, u64::MAX as u128, Some(false), 8),
+            (UInt64, 3, Some(true), 8),
+            (UInt64, i64::MAX as u128, Some(true), 8),
+            (UInt64, 1 << 63, Some(true), 0),
+        ] {
+            let root = KernelTerm::machine_word(format, bits);
+            let native = root.retained_machine_leaf().unwrap();
+            let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+            for resolve_reads in [false, true] {
+                let mut rewrite = TermRewrite::for_conditions(&empty);
+                if resolve_reads {
+                    rewrite.enable_registered_load_resolution();
+                }
+                let expected = match (wide, resolve_reads) {
+                    (None, true) => AddressOffset::scale_int32(native.clone(), width),
+                    (None, false) => AddressOffset::scaled_int32_node(native.clone(), width),
+                    (Some(unsigned), true) => {
+                        AddressOffset::scale_int64(native.clone(), width, unsigned)
+                    }
+                    (Some(unsigned), false) => {
+                        AddressOffset::scaled_int64_node(native.clone(), width, unsigned)
+                    }
+                };
+                assert_eq!(rewrite.rebuilt_index(index.clone(), width, wide), expected);
+            }
+        }
     }
 
     #[test]
