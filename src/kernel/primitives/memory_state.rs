@@ -2128,6 +2128,15 @@ impl LocalEnvironment {
         )
     }
 
+    /// The storage address of a global object binding.
+    pub(crate) fn global_object_pointer(&self, name: impl Into<BindingName>) -> Option<&Address> {
+        let name = self.resolve_binding(&name.into());
+        match self.binding(&name) {
+            Some(LocalBinding::GlobalObject { slot, .. }) => Some(slot),
+            _ => None,
+        }
+    }
+
     pub(crate) fn aggregate_object_pointer(
         &self,
         name: impl Into<BindingName>,
