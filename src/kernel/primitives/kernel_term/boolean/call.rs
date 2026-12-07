@@ -215,16 +215,14 @@ mod tests {
                 vec![guard.clone()],
             );
             let application = outer.boolean_call_application().unwrap();
-            let [
-                PureFunctionArgument::Value(ProgramValue::from_written_bool(
-                    OldMachineTerm::BoolCast { to, value },
-                )),
-            ] = application.arguments()
+            let [PureFunctionArgument::Value(ProgramValue::Bool(word))] = application.arguments()
             else {
                 panic!("expected a Boolean word argument");
             };
-            assert_eq!(*to, MachineIntegerType::UInt8);
-            assert_eq!(value.root(), Some(&guard));
+            let (format, root) = word.cast_operand().expect("written Boolean cast");
+            assert_eq!(format, MachineIntegerType::UInt8);
+            assert_eq!(root, &guard);
+            let value = StoredConditionTerm::from_root(root.clone()).expect("Boolean guard");
 
             assert!(
                 value
