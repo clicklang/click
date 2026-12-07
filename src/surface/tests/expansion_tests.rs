@@ -25543,7 +25543,7 @@ fn call_outcomes_expand_and_replay_only_at_the_frontier() {
         assert!(
             error
                 .message()
-                .contains("`outcomes` requires a maybe-throwing call at the execution frontier"),
+                .contains("no `outcomes` arm reaches the continuation"),
             "{error}"
         );
     }

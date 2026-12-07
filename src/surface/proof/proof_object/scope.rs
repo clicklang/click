@@ -1126,6 +1126,11 @@ impl<'a> ProofScope<'a> {
             }
             let mut facts = body.facts().clone();
             if deferred {
+                // The terminal split ends the written body of this scope.
+                // Return proofs outside the scope still need to route
+                // through its deferred restoration.
+                execution.presentation.finished_execution_split =
+                    root_execution.and_then(|root| root.presentation.finished_execution_split);
                 // Terminal matches already route deferred operations to their
                 // lexical arms. Other scopes need their close to mark the end
                 // of any operations they added after execution.
