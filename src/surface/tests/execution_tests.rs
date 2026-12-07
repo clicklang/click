@@ -2806,6 +2806,36 @@ fn recorded_points_are_named_by_the_point_each_path_reached() {
     );
 }
 
+/// A later pass that records a selector again takes the selector over: the
+/// earlier pass's point is no longer named by it, so a read named at that
+/// point is not raised at the later pass's state. A second name the earlier
+/// point carries is kept.
+#[test]
+fn a_rerecorded_selector_no_longer_names_the_earlier_pass() {
+    let start = ExecutionState::new().with_memory(crate::kernel::SymbolicMemory::new());
+    let mut first = start.clone();
+    first.complete_staged_memory_at_new_point();
+    let mut second = start;
+    second.complete_staged_memory_at_new_point();
+    let mut states = RecordedStates::default();
+    let body = ProgramPointSelector::Mark("body".into());
+    let other = ProgramPointSelector::Mark("other".into());
+    states.insert(body.clone(), first.clone());
+    states.insert(body.clone(), second.clone());
+    let name = |state: &ExecutionState| states.point_name(state.program_point_id().unwrap());
+    assert_eq!(name(&first), None);
+    assert_eq!(name(&second), Some(&body));
+    // The earlier point recorded last under another name keeps that name
+    // when the first selector is taken over.
+    let mut states = RecordedStates::default();
+    states.insert(body.clone(), first.clone());
+    states.insert(other.clone(), first.clone());
+    states.insert(body.clone(), second.clone());
+    let name = |state: &ExecutionState| states.point_name(state.program_point_id().unwrap());
+    assert_eq!(name(&first), Some(&other));
+    assert_eq!(name(&second), Some(&body));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.58s in the parallel gate; source-point separation stays in the fast layout test"]
