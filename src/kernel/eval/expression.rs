@@ -2183,6 +2183,7 @@ pub(super) fn evaluate_cast_value_paths(
             && let Some(result) =
                 crate::kernel::spec::execution_machine_cast(value, destination, integer_mode)
         {
+            let result = super::retained_expression::retain_read_for_signed_widening(result);
             paths.push(path.map_value(|_| ExecutionValue::Shared(result)));
             continue;
         }

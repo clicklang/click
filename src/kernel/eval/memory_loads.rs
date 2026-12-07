@@ -899,15 +899,10 @@ fn evaluate_indexed_read_with_output(
                 stored: None,
             }),
         }
-    // Program arithmetic can keep this registered 32-bit operand under a
-    // wider signed or unsigned result. Keep the original read at its own kind.
     } else if matches!(output, IndexedReadOutput::Program)
         && matches!(
             format,
-            MachineIntegerType::UInt8
-                | MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::UInt64
+            MachineIntegerType::UInt8 | MachineIntegerType::UInt32 | MachineIntegerType::UInt64
         )
         && cell.parts().0.read_version_id().is_some()
         && !crate::kernel::fact_stability::shadowing()

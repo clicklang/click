@@ -783,7 +783,7 @@ fn evaluate_binary_paths(
                         }
                         let (_, operands) =
                             crate::kernel::spec::promoted_machine_operands(left, right)?;
-                        Some(operands.map(ExecutionValue::from))
+                        Some(operands.map(|root| retain_read_for_signed_widening(root).into()))
                     });
             let [a, b] = promoted
                 .as_ref()
@@ -1276,6 +1276,34 @@ pub(super) fn c_shift_paths(
     } else {
         upper_bound(facts, obligations)
     }
+}
+
+/// Carry the original selected read when program evaluation consumes it in
+/// a signed widening. Standalone reads and descriptor inspection stay cold.
+pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
+    let KernelTermNode::MachineCast {
+        encoding,
+        source: MachineIntegerType::Int32,
+        destination: MachineIntegerType::Int64,
+        operand,
+    } = root.node()
+    else {
+        return root;
+    };
+    let Some((point, address, LoadKind::Int32)) = operand.written_read_descriptor() else {
+        return root;
+    };
+    if point.read_version_id().is_none() || crate::kernel::fact_stability::shadowing() {
+        return root;
+    }
+    let read =
+        crate::kernel::KernelMemoryRead::at(point.clone(), &address).written_read(LoadKind::Int32);
+    KernelTerm::machine_cast_shared(
+        *encoding,
+        MachineIntegerType::Int32,
+        MachineIntegerType::Int64,
+        KernelTerm::from_owned_machine_read(MachineIntegerType::Int32, read),
+    )
 }
 
 pub(super) fn retained_binary(
