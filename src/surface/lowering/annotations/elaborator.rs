@@ -667,6 +667,8 @@ impl Elaborator<'_> {
             | SyntaxTerm::At { expression, .. } => {
                 self.contract_operand_is_void_pointer(expression, typing)
             }
+            // A `void *` stepped by bytes is a `void *`.
+            SyntaxTerm::Add(pointer, _) => self.contract_operand_is_void_pointer(pointer, typing),
             _ => false,
         }
     }

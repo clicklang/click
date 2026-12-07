@@ -213,8 +213,12 @@ fn native_contract_byte_casts_check_their_type_boundary() {
         let proof =
             format!("verifying \"bytes.c\"; int32 probe({parameter}) {{ ensures {expression}; }}");
         let source = format!("int32 probe({parameter}) {{ return 0; }}");
-        let error = verify_c_sources(&proof, &[("bytes.c", &source)]).unwrap_err();
+        let (outcome, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+            verify_c_sources(&proof, &[("bytes.c", &source)])
+        });
+        let error = outcome.unwrap_err();
         assert!(error.message().contains(diagnostic), "{}", error.message());
+        assert!(untyped.is_empty(), "{expression}: {untyped:#?}");
     }
 }
 
@@ -3104,8 +3108,13 @@ fn casts_of_resource_fields_keep_their_declared_scalar_types() {
         "{refusal:?}"
     );
     let mathematical = source.replace("field size: int32", "field size: Integer");
-    verify_c_sources(&mathematical, &[("field.c", c)])
-        .expect_err("a C cast cannot replace an explicit Integer conversion");
+    let (outcome, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+        verify_c_sources(&mathematical, &[("field.c", c)])
+    });
+    outcome.expect_err("a C cast cannot replace an explicit Integer conversion");
+    // The contract's cast of the Integer field is refused at elaboration,
+    // as lowering refuses it.
+    assert!(untyped.is_empty(), "{untyped:#?}");
 }
 
 #[test]
