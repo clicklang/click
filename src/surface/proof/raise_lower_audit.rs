@@ -2331,6 +2331,34 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// A conditional operand of a 64-bit equality raises with its arms as
+    /// written: `if flag { x } else { 3u64 }` and a call declared `uint64`,
+    /// not converted to the equality's `int64` filing, which lowers to a
+    /// different term.
+    #[test]
+    fn a_conditional_in_a_wide_equality_round_trips_with_its_arms_as_written() {
+        let lines = raised_round_trips(
+            "a_conditional_in_a_wide_equality_raises_its_arms_as_written.md",
+            include_str!(
+                "../../../mdtests/a_conditional_in_a_wide_equality_raises_its_arms_as_written.md"
+            ),
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        for raised in [
+            "(if flag == true { x } else { 3u64 }) == x",
+            "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
+        ] {
+            assert!(
+                lines.iter().any(|(_, line)| line == raised),
+                "{raised}: {lines:#?}"
+            );
+        }
+    }
+
     /// A read in a 64-bit equality raises as the read as written, not as a
     /// typed word read at the equality's signedness (`load<int64>(..)`),
     /// which lowers to a different read: `left()`'s result equals the

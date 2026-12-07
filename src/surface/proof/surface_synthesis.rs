@@ -4247,6 +4247,35 @@ fn synthesize_surface_atomic_proposition(
                 {
                     read
                 }
+                // A conditional there reads no sign either: its arms are
+                // spelled as written, not at the equality's `int64` filing,
+                // which would cast an unsigned arm and lower to a cast node.
+                crate::kernel::KernelTermNode::MachineIf { arguments }
+                    if relation == CompareRelation::Equal =>
+                {
+                    raise_conditional(
+                        &root,
+                        arguments,
+                        true,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )?
+                }
+                // A literal compared with such a conditional is spelled as
+                // written too, beside arms that no longer read at `int64`.
+                crate::kernel::KernelTermNode::MachineLiteral(literal)
+                    if relation == CompareRelation::Equal
+                        && matches!(
+                            crate::kernel::KernelTermImport::default()
+                                .machine(format, sibling)
+                                .node(),
+                            crate::kernel::KernelTermNode::MachineIf { .. }
+                        )
+                        && let Some(written) = written_wide_literal(literal) =>
+                {
+                    written
+                }
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
@@ -5718,6 +5747,151 @@ fn raise_machine_word_arguments(
     })
 }
 
+/// A Boolean or machine conditional. With `sign_agnostic`, the conditional
+/// is an operand of a 64-bit equality, which files its operands at `int64`
+/// but reads no sign: each arm is spelled at its own type, as written, so
+/// the spelling lowers back to the same conditional.
+/// A 64-bit literal spelled at the type it was written at, `3u64`, as the
+/// parser reads it; `None` for any other width.
+fn written_wide_literal(literal: &crate::kernel::KernelMachineLiteral) -> Option<SyntaxTerm> {
+    let expression = match literal.written_bits() {
+        (MachineIntegerType::UInt64, bits) => {
+            crate::kernel::program_expression::uint64_literal(bits as u64)
+        }
+        (MachineIntegerType::Int64, bits) => {
+            crate::kernel::program_expression::int64_literal(bits as u64 as i64)
+        }
+        _ => return None,
+    };
+    Some(SyntaxTerm::ProgramExpression(expression))
+}
+
+fn raise_conditional(
+    term: &crate::kernel::KernelTerm,
+    arguments: &[crate::kernel::KernelTerm],
+    sign_agnostic: bool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::{KernelTermNode as Node, KernelType};
+    let recurse = |term| raise_kernel_term(term, parameter_binding, state, bound_variables);
+    let signed_reading_of_unsigned_variable = |term: &crate::kernel::KernelTerm| {
+        let Node::Variable(variable) = term.node() else {
+            return false;
+        };
+        term.ty() == &KernelType::Program(ProgramType::Int64)
+            && !bound_variables.contains_key(variable)
+            && folds::binder_name(false, *variable).is_none()
+            && variable_spells_uint64(*variable, parameter_binding, state)
+    };
+    // Whether an arm of a sign-agnostic conditional is spelled signed: a
+    // literal written `int64`, a conditional with such an arm, or another
+    // `int64` term other than a variable naming an unsigned value or a call,
+    // whose word lowering reads at the format it is joined at.
+    fn spells_int64_with(
+        term: &crate::kernel::KernelTerm,
+        unsigned_variable: &dyn Fn(&crate::kernel::KernelTerm) -> bool,
+    ) -> bool {
+        let int64 = KernelType::Program(ProgramType::Int64);
+        match term.node() {
+            Node::MachineLiteral(_) => {
+                term.machine_literal_at_written_type()
+                    .as_ref()
+                    .map_or(term.ty(), crate::kernel::KernelTerm::ty)
+                    == &int64
+            }
+            Node::MachineIf { arguments } => arguments[1..]
+                .iter()
+                .any(|arm| spells_int64_with(arm, unsigned_variable)),
+            Node::Call { .. } => false,
+            _ => term.ty() == &int64 && !unsigned_variable(term),
+        }
+    }
+    let spells_int64 = |term: &crate::kernel::KernelTerm| {
+        spells_int64_with(term, &signed_reading_of_unsigned_variable)
+    };
+    let arm = |index: usize| {
+        let term = &arguments[index];
+        // Lowering joins the two arms at one format. A literal arm
+        // filed at a format its sibling arm's spelling does not lower
+        // at is spelled at that format, so the arms join again. A
+        // machine operation's spelling lowers at its own format,
+        // whatever format the conditional files it at.
+        let sibling = &arguments[3 - index];
+        let sibling_format = match sibling.node() {
+            Node::MachineBinary { format, .. } => Some(*format),
+            _ => match sibling.ty() {
+                KernelType::Program(sibling_type) => {
+                    MachineIntegerType::from_program_type(*sibling_type)
+                }
+                _ => None,
+            },
+        };
+        if let Node::MachineLiteral(literal) = term.node()
+            && let Some(format) = sibling_format
+            && term.ty() != &KernelType::Program(format.program_type())
+        {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                literal.value_at(format)?,
+            )));
+        }
+        // An arm of a sign-agnostic 64-bit equality operand is spelled
+        // at its own type, as the conditional was written; so is a
+        // conditional nested in it.
+        if sign_agnostic && let Node::MachineIf { arguments } = term.node() {
+            return raise_conditional(
+                term,
+                arguments,
+                true,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
+        }
+        // A literal arm filed at `int64` keeps the type it was written at,
+        // `3u64`: at the filing it would be an `int64` value.
+        if sign_agnostic
+            && let Node::MachineLiteral(literal) = term.node()
+            && let Some(written) = written_wide_literal(literal)
+        {
+            return Some(written);
+        }
+        // A call arm is the call as declared, as a call operand of the
+        // equality itself is: lowering reads its word at the joined format.
+        if sign_agnostic && let Node::Call { name, arguments } = term.node() {
+            return raise_call(name, arguments, parameter_binding, state, bound_variables);
+        }
+        let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
+        // The signed 64-bit reading of an unsigned variable retains
+        // the word, so its name needs the arm's type on the surface. Under
+        // a sign-agnostic equality it needs it only to join a sibling arm
+        // that is not spelled unsigned too.
+        if (!sign_agnostic || spells_int64(sibling)) && signed_reading_of_unsigned_variable(term) {
+            synthesize_observation_operand(expression, ProgramType::Int64)
+        } else {
+            Some(expression)
+        }
+    };
+    let condition = if matches!(term.node(), Node::MachineIf { .. })
+        && let Some(condition) =
+            raise_machine_comparison_guard(&arguments[0], parameter_binding, state, bound_variables)
+    {
+        condition
+    } else if matches!(arguments[0].node(), Node::BoolLiteral(_)) {
+        // A literal guard stays a retained comparison, `true == true`:
+        // bare `true` would lower to its selected arm alone.
+        bool_truth(recurse(&arguments[0])?)
+    } else {
+        raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
+    };
+    Some(SyntaxTerm::If {
+        condition: Box::new(condition),
+        then_branch: Box::new(arm(1)?),
+        else_branch: Box::new(arm(2)?),
+    })
+}
+
 fn raise_kernel_term_dispatch(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -5827,67 +6001,14 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::BoolLiteral(value) => bool_literal(*value),
-        Node::BoolIf { arguments } | Node::MachineIf { arguments } => {
-            let arm = |index: usize| {
-                let term = &arguments[index];
-                // Lowering joins the two arms at one format. A literal arm
-                // filed at a format its sibling arm's spelling does not lower
-                // at is spelled at that format, so the arms join again. A
-                // machine operation's spelling lowers at its own format,
-                // whatever format the conditional files it at.
-                let sibling = &arguments[3 - index];
-                let sibling_format = match sibling.node() {
-                    Node::MachineBinary { format, .. } => Some(*format),
-                    _ => match sibling.ty() {
-                        KernelType::Program(sibling_type) => {
-                            MachineIntegerType::from_program_type(*sibling_type)
-                        }
-                        _ => None,
-                    },
-                };
-                if let Node::MachineLiteral(literal) = term.node()
-                    && let Some(format) = sibling_format
-                    && term.ty() != &KernelType::Program(format.program_type())
-                {
-                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        literal.value_at(format)?,
-                    )));
-                }
-                let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
-                // The signed 64-bit reading of an unsigned variable retains
-                // the word, so its name needs the arm's type on the surface.
-                if term.ty() == &KernelType::Program(ProgramType::Int64)
-                    && let Node::Variable(variable) = term.node()
-                    && !bound_variables.contains_key(variable)
-                    && folds::binder_name(false, *variable).is_none()
-                    && variable_spells_uint64(*variable, parameter_binding, state)
-                {
-                    synthesize_observation_operand(expression, ProgramType::Int64)
-                } else {
-                    Some(expression)
-                }
-            };
-            let condition = if matches!(term.node(), Node::MachineIf { .. })
-                && let Some(condition) = raise_machine_comparison_guard(
-                    &arguments[0],
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                ) {
-                condition
-            } else if matches!(arguments[0].node(), Node::BoolLiteral(_)) {
-                // A literal guard stays a retained comparison, `true == true`:
-                // bare `true` would lower to its selected arm alone.
-                bool_truth(recurse(&arguments[0])?)
-            } else {
-                raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
-            };
-            SyntaxTerm::If {
-                condition: Box::new(condition),
-                then_branch: Box::new(arm(1)?),
-                else_branch: Box::new(arm(2)?),
-            }
-        }
+        Node::BoolIf { arguments } | Node::MachineIf { arguments } => raise_conditional(
+            term,
+            arguments,
+            false,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
         Node::BoolEqual { arguments } => proposition_bool_value(SyntaxProposition::Comparison {
             left: recurse(&arguments[0])?,
             operator: ComparisonOperator::Equal,
