@@ -10150,6 +10150,12 @@ fn spec_if_comparison_retention(
     let Some((format, relation, [left, right])) = view.comparison() else {
         return (false, false);
     };
+    let closed = [left, right].into_iter().all(|operand| {
+        operand
+            .written_literal()
+            .and_then(|literal| literal.constant_at(format))
+            .is_some()
+    });
     if !matches!(
         format,
         MachineIntegerType::Int32
@@ -10157,7 +10163,9 @@ fn spec_if_comparison_retention(
             | MachineIntegerType::Int64
             | MachineIntegerType::UInt64
     ) {
-        return (false, false);
+        // Closed literals below a word are retained as written, as a
+        // rewrite rebuilds them: checking, not lowering, decides them.
+        return (closed, false);
     }
     if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
@@ -10170,12 +10178,6 @@ fn spec_if_comparison_retention(
             false,
         );
     }
-    let closed = [left, right].into_iter().all(|operand| {
-        operand
-            .written_literal()
-            .and_then(|literal| literal.constant_at(format))
-            .is_some()
-    });
     let closed_word_equality =
         closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
     (
