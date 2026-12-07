@@ -3969,9 +3969,8 @@ fn complete_loaded_word(
     if !matches!(value, ProgramValue::Int64(_) | ProgramValue::UInt64(_)) {
         return Ok(value);
     }
-    let bits = crate::kernel::spec::program_value_bitvector_term(&value)
-        .ok_or(RuntimeError::TypeMismatch)?;
-    let numeric_address = Address::from_integer_address(bits).ok_or(RuntimeError::TypeMismatch)?;
+    let numeric_address =
+        Address::from_numeric_program_word(&value).ok_or(RuntimeError::TypeMismatch)?;
     Ok(complete_loaded_word_with_address(
         value,
         numeric_address,
@@ -8975,6 +8974,60 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
         assert!(!matched.has_cached_native_argument());
+    }
+
+    #[test]
+    fn complete_word_load_and_pointer_cast_keep_the_selected_uint64_read_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _complete = WordRepresentationScope::enter(true);
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let site = state.program_point();
+        let storage = Address::symbolic(Variable(1_047_044));
+        let selected_cell = Address::symbolic(Variable(1_047_045));
+        let point = site.clone().for_exact_read();
+        let unregistered = capture_load_variable_registry();
+        let read =
+            KernelMemoryRead::at(point.clone(), &selected_cell).written_read(LoadKind::Bits64);
+        let word = ProgramValue::UInt64(RetainedUInt64::from_read(read.clone()).unwrap());
+        let exports = KernelTermExport::machine_export_count();
+        let completed = complete_loaded_word(word.clone(), &site, &storage).unwrap();
+        let ProgramValue::PointerInteger(record) = &completed else {
+            panic!("expected a complete loaded word");
+        };
+        let provenance = record.pointer.provenance().clone();
+        let ProgramValue::Pointer(pointer) = cast_program_value_to_type(
+            completed,
+            ProgramType::UInt64Pointer,
+            IntegerConversion::Modular,
+            &mut Vec::new(),
+            &PureFactContext::new(),
+        )
+        .unwrap() else {
+            panic!("expected a pointer");
+        };
+        let operand = pointer
+            .integer_cast_operand()
+            .expect("reconstructed address word");
+        let (format, actual) = operand.written_machine_read().expect("selected read");
+        let (selected, address, kind) = actual.written_read_parts();
+        assert_eq!(format, MachineIntegerType::UInt64);
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (&selected_cell, LoadKind::Bits64));
+        assert_eq!(actual.identity(), read.identity());
+        assert_eq!(pointer.provenance(), &provenance);
+        assert!(!operand.has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        assert_eq!(
+            Address::from_numeric_program_word(&ProgramValue::uint64_literal(0)),
+            Some(Address::null()),
+        );
+        restore_load_variable_registry(&unregistered);
+        assert!(!read.is_registered());
+        assert!(matches!(
+            complete_loaded_word(word, &site, &storage),
+            Err(RuntimeError::TypeMismatch),
+        ));
     }
 
     #[test]

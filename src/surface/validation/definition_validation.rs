@@ -2376,6 +2376,7 @@ fn collect_resource_fact_reads_from_resource_subject(
             )
         }
         ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Captured { .. } => Ok(()),

@@ -1244,6 +1244,7 @@ fn execute_modeled_pthread_create_paths(
                                     neutral.borrow_ledger = success.borrow_ledger.clone();
                                     neutral.borrow_bindings = success.borrow_bindings.clone();
                                     neutral.mutex_ledger = success.mutex_ledger.clone();
+                                    neutral.carry_mint_log(success.mint_log());
                                     neutral.mutex_input_reservations =
                                         success.mutex_input_reservations.clone();
                                     neutral.opaque_mutex_acquisitions =

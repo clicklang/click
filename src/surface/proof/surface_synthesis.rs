@@ -7730,6 +7730,9 @@ pub(super) fn synthesize_surface_resource_subject(
     {
         return Some(subject);
     }
+    if let Some(subject) = prepared_parameter_memory(range) {
+        return Some(subject);
+    }
     let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
@@ -12838,7 +12841,9 @@ fn recorded_point_of_pointer_read(
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = model_field_origin_on_path(variable, state)?;
+    let origin = model_field_origin_on_path(variable, state).or_declined(|| {
+        "machine variable: no model-field mint on this path records it".to_string()
+    })?;
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
         let owner = holder.owner.as_ref()?;
@@ -12981,6 +12986,56 @@ fn spell_minted_model_field(
             return Some(field);
         }
     }
+    // A value its binder named before a later binding replaced it is spelled
+    // `shadowed(k, binder)`: one keyed lookup of its mint in the proof scope's
+    // history, then `field_at` confirms the kept instance holds it. Used
+    // where no other spelling names the value: a proof step's mint, which no
+    // program point names, or a mint whose point or entry no longer reads it.
+    let shadowed = || {
+        let mint = origin.mint_id?;
+        SYNTHESIS_RECORDED_POINTS.with(|slot| {
+            let points = slot.borrow();
+            let (depth, name, instance) = points.as_ref()?.scope_names().shadowed_by_mint(mint)?;
+            let holder = crate::kernel::model_fields::ModelFieldHolder {
+                identity: instance.identity(),
+                field: origin.field.clone(),
+                field_index: origin.field_index,
+                owner: Some(std::sync::Arc::from(name)),
+            };
+            match field_at(&holder, instance)? {
+                SyntaxTerm::ResourceField(mut access) => {
+                    access.point_scope = crate::surface::PointScope::Shadowed(depth);
+                    Some(SyntaxTerm::ResourceField(access))
+                }
+                _ => None,
+            }
+        })
+    };
+    if let Some(callee) = origin.minted_by.proof_step_callee() {
+        return shadowed().or_else(|| {
+            refuse(format!(
+                "model field: minted by a proof step (`{callee}`), and no binder or binder history names it here"
+            ))
+        });
+    }
+    spell_model_field_at_mint(origin, current, &field_at).or_else(shadowed)
+}
+
+/// The spelling of a model-field value where its mint names it: `old(..)` for
+/// a contract-entry mint, `at(P, ..)` at the C statement that made it.
+fn spell_model_field_at_mint(
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+    current: &ExecutionState,
+    field_at: &impl Fn(
+        &crate::kernel::model_fields::ModelFieldHolder,
+        &crate::kernel::ResourceInstance,
+    ) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::model_fields::ModelMint;
+    let refuse = |reason: String| {
+        crate::surface::proof::raise_lower_audit::note_reason(|| reason);
+        None
+    };
     match &origin.minted_by {
         // A contract-entry value is read at the entry, as `old`.
         ModelMint::ContractEntry { .. } => {
@@ -13003,11 +13058,6 @@ fn spell_minted_model_field(
             refuse("model field: a refinement mint records no point".to_string())
         }
         minted_by => {
-            if let Some(callee) = minted_by.proof_step_callee() {
-                return refuse(format!(
-                    "model field: minted by a proof step (`{callee}`), which no program point names"
-                ));
-            }
             let (Some(mint_id), Some(point)) = (origin.mint_id, origin.minted_at) else {
                 return refuse("model field: its mint drew no fresh value".to_string());
             };
@@ -13426,6 +13476,28 @@ fn prepared_parameter_place(pointer: &Address) -> Option<SyntaxTerm> {
         return Some(object);
     }
     synthesize_byte_offset(object, u32::try_from(bytes).ok()?)
+}
+
+/// A call's whole prepared parameter object, `memory(R.parameter(name))`:
+/// the one element of the object's size at its address that the call's
+/// allocation of it holds, which that spelling lowers to.
+fn prepared_parameter_memory(range: &crate::kernel::MemoryRange) -> Option<ResourceSubject> {
+    let (start, end) = range.bound_terms();
+    if range.wide_bounds().is_some() || start.as_const() != Some(0) || end.as_const() != Some(1) {
+        return None;
+    }
+    let SyntaxTerm::RegionParameter { region, name } = prepared_parameter_object(range.base())?
+    else {
+        return None;
+    };
+    let binding = range.base().base.prepared_argument_binding()?;
+    let binding = crate::kernel::BindingName::from(binding.clone());
+    let size = SYNTHESIS_RECORDED_POINTS.with(|points| {
+        let (_, _, layout) = points.borrow().as_ref()?.prepared_parameter(&binding)?;
+        Some(layout.size())
+    })?;
+    (size == crate::kernel::LayoutSize::Bytes(range.element_width()))
+        .then_some(ResourceSubject::ParameterObject { region, name })
 }
 
 /// A call's prepared parameter object, by its address: the call's

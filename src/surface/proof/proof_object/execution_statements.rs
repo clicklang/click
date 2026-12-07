@@ -926,12 +926,19 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        if let ProofStep::StepCall(transport) = &step {
+        let shadow_start = if let ProofStep::StepCall(transport) = &step {
+            let start = (
+                execution.presentation.recorded_states.scope_names().clone(),
+                execution.core.state.clone(),
+            );
             execution
                 .presentation
                 .recorded_states
                 .bind_produced_scope_names(transport.produced());
-        }
+            Some(start)
+        } else {
+            None
+        };
         // Every statement step executes in the whole proof context.
         let mut checked = check_statement_step_with_policy(
             &mut execution,
@@ -945,6 +952,23 @@ impl<'a> Proof<'a> {
                 transport.binders().iter().chain(transport.produced()),
             )
             .into();
+            if let Some((scope_before, before)) = &shadow_start {
+                let after = checked.execution.core.state.clone();
+                checked
+                    .execution
+                    .presentation
+                    .recorded_states
+                    .record_shadowed_binders(
+                        transport
+                            .binders()
+                            .iter()
+                            .chain(transport.produced())
+                            .map(crate::surface::CallBinderBinding::instance),
+                        scope_before,
+                        before,
+                        &after,
+                    );
+            }
         }
         // A fact the statement introduces (a callee's `ensures`, a store's
         // value) is recorded under its readable spelling at the successor
@@ -1042,10 +1066,7 @@ impl<'a> Proof<'a> {
             ));
         };
         let outcome = match self.focused_obligation() {
-            Some(Obligation::FunctionOutcome(goal)) if !goal.data.core.is_exceptional => Some(goal),
-            Some(Obligation::FunctionOutcome(_)) => {
-                return Err(self.step_error("a tactic application requires a return outcome"));
-            }
+            Some(Obligation::FunctionOutcome(goal)) => Some(goal),
             _ => {
                 self.require_execution_frontier("a tactic application")?;
                 None
@@ -1056,6 +1077,7 @@ impl<'a> Proof<'a> {
             .execution()
             .cloned()
             .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
+        let scope_before = execution.presentation.recorded_states.scope_names().clone();
         execution
             .presentation
             .recorded_states
@@ -1099,7 +1121,9 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result));
+        let result = outcome
+            .filter(|goal| !goal.data.core.is_exceptional)
+            .map(|goal| FixedStateResult::Retained(&goal.data.core.result));
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
@@ -1202,6 +1226,23 @@ impl<'a> Proof<'a> {
             state,
             application.binders().iter().chain(application.produced()),
         );
+        let before = outcome.map_or_else(
+            || execution.core.state.clone(),
+            |goal| goal.data.core.state.clone(),
+        );
+        execution
+            .presentation
+            .recorded_states
+            .record_shadowed_binders(
+                application
+                    .binders()
+                    .iter()
+                    .chain(application.produced())
+                    .map(crate::surface::CallBinderBinding::instance),
+                &scope_before,
+                &before,
+                &state,
+            );
         let state = if let Some(outcome) = outcome {
             let mut updated = outcome.clone();
             Arc::make_mut(&mut updated.data).core.state = state.into();

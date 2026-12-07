@@ -239,6 +239,7 @@ fn native_existential_conversion_obligations_share_the_claim_witness() {
             &claim,
             None,
             &PureFactContext::new(),
+            &PureFactContext::new(),
         )
         .expect("one existential");
     assert!(

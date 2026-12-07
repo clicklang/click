@@ -7431,10 +7431,13 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
             CheckedExecutionEvent::TacticApplication(application) => {
                 fallthrough = None;
                 if let Some(effect) = &application.return_effect {
-                    let Some((StatementOutcome::Return { state, .. }, executed_under)) =
-                        &mut completed
+                    let Some((
+                        StatementOutcome::Return { state, .. }
+                        | StatementOutcome::Throw { state, .. },
+                        executed_under,
+                    )) = &mut completed
                     else {
-                        return Err("an outcome tactic application requires a returned state");
+                        return Err("an outcome tactic application requires a completed state");
                     };
                     **state = application.after_state.clone();
                     for fact in &effect.facts {
@@ -10635,11 +10638,14 @@ impl ExecutionProofCore {
             opened.accept_environment(environment)?;
         }
         if let Some((path, outcome)) = outcome {
-            if !self.evidence_completed
-                || outcome.is_exceptional
-                || !self.has_return_producer(path, &outcome.identity)
+            if self.evidence_completed
+                && outcome.is_exceptional
+                && self.return_producers.get(&path).is_none()
             {
-                return Err("a tactic application requires the selected checked return".into());
+                self.open_outcome_rewrite_producer(path, outcome, before_facts);
+            }
+            if !self.evidence_completed || !self.has_return_producer(path, &outcome.identity) {
+                return Err("a tactic application requires the selected checked outcome".into());
             }
         } else if self.evidence_completed {
             return Err(

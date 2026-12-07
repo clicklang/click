@@ -1150,14 +1150,11 @@ fn cast_program_value_to_type_with_integer_origin(
                             )
                             .map_err(RuntimeError::PointerConversion)?;
                         }
-                        let bits =
-                            crate::kernel::spec::program_value_bitvector_term(&record.numeric)
-                                .ok_or(RuntimeError::TypeMismatch)?;
                         // A logical cast must name the same value before its
                         // own relationship is assumed. Numeric address choices
                         // belong to execution, never to this carrier's name.
                         record.pointer.with_address(
-                            Address::from_integer_address(bits)
+                            Address::from_numeric_program_word(&record.numeric)
                                 .ok_or(RuntimeError::TypeMismatch)?,
                         )
                     }
@@ -2276,13 +2273,13 @@ pub(super) fn evaluate_cast_value_paths(
                 } else {
                     None
                 };
-                let word_bits = match &value {
+                let pointer_word = match &value {
                     ProgramValue::PointerInteger(record)
                         if target_type.is_pointer()
                             && matches!(record.kind, PointerIntegerKind::Word { .. })
                             && !SPECIFICATION_READS.with(|depth| depth.get() > 0) =>
                     {
-                        crate::kernel::spec::program_value_bitvector_term(&record.numeric)
+                        Some(record.numeric.clone())
                     }
                     _ => None,
                 };
@@ -2439,15 +2436,36 @@ pub(super) fn evaluate_cast_value_paths(
                     );
                 }
                 let coerced = coerced.and_then(|value| {
-                    let (Some(bits), ProgramValue::Pointer(pointer)) = (&word_bits, &value) else {
+                    let (Some(word), ProgramValue::Pointer(pointer)) = (&pointer_word, &value)
+                    else {
                         return Ok(value);
                     };
+                    let written;
+                    let bits = match word.numeric_value() {
+                        ProgramValue::UInt64(word)
+                            if word.written_read().is_some()
+                                || matches!(
+                                    word.written_leaf(),
+                                    Some(WrittenMachineLeaf::Literal(
+                                        MachineIntegerType::UInt64,
+                                        _
+                                    ))
+                                ) =>
+                        {
+                            MachineOperandView::Shared(word.operand_root())
+                        }
+                        _ => {
+                            let Some(bits) =
+                                crate::kernel::spec::program_value_bitvector_term(word)
+                            else {
+                                return Ok(value);
+                            };
+                            written = bits;
+                            MachineOperandView::Old(&written)
+                        }
+                    };
                     if effective_assumptions.decide_boolean_operand(
-                        StoredConditionTerm::uint64_equal(
-                            bits.clone(),
-                            OldMachineTerm::uint64_constant(0),
-                        )
-                        .producer_view(),
+                        StoredConditionTerm::pointer_word_is_zero(bits).producer_view(),
                     ) == Some(true)
                     {
                         crate::kernel::fact_stability::chosen_by_facts(
@@ -2458,7 +2476,7 @@ pub(super) fn evaluate_cast_value_paths(
                     // Conversion retains the pointer's structural domain. Checks
                     // resolve complete-value bounds without rewriting the value.
                     let pointer = pointer.clone();
-                    let address = super::pointer_tags::cast_tagged_address_to_pointer(
+                    let address = super::pointer_tags::cast_tagged_address_to_pointer_view(
                         bits,
                         &effective_assumptions,
                         &mut obligations,
@@ -5276,6 +5294,64 @@ mod pointer_integer_partial_write_tests {
 #[cfg(test)]
 mod pointer_integer_cast_identity_tests {
     use super::*;
+
+    #[test]
+    fn evaluated_complete_word_cast_checks_null_on_the_retained_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let cell = Address::symbolic(Variable(997_010));
+        let read = KernelMemoryRead::at(point, &cell).written_read(LoadKind::Bits64);
+        let bits = RetainedUInt64::from_read(read.clone()).unwrap();
+        let source = Pointer::new(
+            Address::symbolic(Variable(997_011)),
+            ProgramType::UInt64Pointer,
+        );
+        let null_check = StoredConditionTerm::pointer_word_is_zero(MachineOperandView::Shared(
+            bits.operand_root(),
+        ));
+        let expression =
+            ProgramExpression::value(ProgramValue::PointerInteger(PointerIntegerValue {
+                numeric: Box::new(ProgramValue::UInt64(bits)),
+                pointer: Box::new(source.clone()),
+                kind: PointerIntegerKind::unchanged_word(),
+            }));
+        let exports = KernelTermExport::machine_export_count();
+        for zero in [false, true] {
+            let context = PureFactContext::new().assume_condition_field(null_check.clone(), zero);
+            let paths = evaluate_cast_value_paths(
+                &state,
+                &expression,
+                ProgramType::UInt64Pointer,
+                IntegerCastMode::CConversion,
+                None,
+                false,
+                &context,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            let [path] = &paths[..] else {
+                panic!("one evaluated cast");
+            };
+            let ExpressionOutcome::Value(value) = &path.outcome else {
+                panic!("expected pointer value");
+            };
+            let value = value.native();
+            let ProgramValue::Pointer(pointer) = value.as_ref() else {
+                panic!("expected a pointer");
+            };
+            if zero {
+                assert_eq!(pointer.address(), &Address::null());
+            } else {
+                assert_eq!(pointer.provenance(), source.provenance());
+                let operand = pointer.integer_cast_operand().expect("numeric address");
+                let (_, selected) = operand.written_machine_read().expect("selected read");
+                assert_eq!(selected.identity(), read.identity());
+                assert!(!operand.has_written_machine_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn identical_numeric_bits_cannot_copy_a_casts_established_bounds() {

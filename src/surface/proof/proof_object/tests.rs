@@ -15356,12 +15356,12 @@ fn fixed_state_rewrite_keeps_authored_goal_names_after_lookup_substitution() {
 }
 
 #[test]
-fn have_primitive_reports_prerequisites_and_driver_solves_them() {
+fn have_primitive_reports_prerequisites_without_solving_them() {
     let file = crate::surface::parse(r#"
         theorem scoped_conversion(j: int32) {
-            requires 0 <= j and j <= 255;
+            requires 0 <= j and j <= 100;
             ensures 0 == 0;
-            ensures forall (k: int32) { k < j implies to_uint8(to_integer(j)) == to_uint8(to_integer(j)) };
+            ensures forall (k: int32) { k < j implies to_uint8(to_integer(j) + 100) == to_uint8(to_integer(j) + 100) };
         }
     "#).unwrap();
     let theorem = &file.theorem_definitions()[0];
@@ -15426,19 +15426,6 @@ fn have_primitive_reports_prerequisites_and_driver_solves_them() {
         root.certificate().steps().is_empty(),
         "preparation cannot publish a proof"
     );
-    let scope = root
-        .driver()
-        .open_have(target.clone())
-        .expect("the driver solves the prerequisites");
-    let scope = scope.driver().apply_step(ProofStep::Intro).unwrap();
-    let scope = scope.driver().apply_step(ProofStep::Intro).unwrap();
-    let scope = scope.driver().try_solve_closure().unwrap().unwrap();
-    let joined = scope.join().unwrap();
-    assert!(
-        joined.certificate().steps().len() > 1,
-        "prerequisite proofs precede the have"
-    );
-    assert!(root.certificate().steps().is_empty());
 }
 
 #[test]

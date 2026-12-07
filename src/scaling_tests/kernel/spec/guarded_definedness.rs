@@ -29,6 +29,7 @@ fn guarded_conjunction_chains_scale_with_their_length() {
                 &proposition,
                 None,
                 &PureFactContext::new(),
+                &PureFactContext::new(),
             )
             .unwrap()
         });
@@ -67,6 +68,7 @@ fn operation_definedness_scales_with_expression_depth() {
                 &ExecutionState::new(),
                 &proposition,
                 None,
+                &PureFactContext::new(),
                 &PureFactContext::new(),
             )
             .unwrap()
@@ -113,6 +115,7 @@ fn guarded_conjunction_chains_past_the_limit_are_refused_by_name() {
             &ExecutionState::new(),
             proposition,
             None,
+            &PureFactContext::new(),
             &PureFactContext::new(),
         )
     };

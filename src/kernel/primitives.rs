@@ -9140,6 +9140,12 @@ pub struct ExecutionBudget {
     /// `None` until a statement installs it: an expression evaluated with no
     /// environment in hand has no byte view of integer cells at all.
     pub(super) program_byte_order: Option<ByteOrder>,
+    /// Facts a stated proposition's evaluation requirements are checked
+    /// against, when they differ from the facts it is lowered under: a
+    /// theorem's earlier premises while its next premise is lowered. A
+    /// quantifier settles its body's requirements against these before
+    /// wrapping the rest in its binder.
+    pub(crate) binder_obligation_facts: Option<PureFactContext>,
 }
 
 /// A constant element range a lowering refused as a byte span, for the
@@ -12422,6 +12428,16 @@ impl ExecutionState {
     /// mints the returning statement's facts are stated over.
     pub(crate) fn carry_mints_of(&mut self, path: &ExecutionState) {
         self.mint_log = path.mint_log.clone();
+    }
+
+    /// Adopt the log of a step applied from this path whose result this
+    /// path now holds, such as a created worker's contract: what that step
+    /// minted is this path's. Only a log that continues this one is
+    /// adopted; the check is constant work.
+    pub(crate) fn carry_mint_log(&mut self, log: &MintLog) {
+        if log.continues(&self.mint_log) {
+            self.mint_log = log.clone();
+        }
     }
 
     /// [`Self::carry_mints_of`] for several returned paths of one statement:

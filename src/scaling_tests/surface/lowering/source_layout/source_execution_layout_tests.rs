@@ -302,3 +302,74 @@ fn cpp_reference_binding_lookup_uses_the_call_and_argument_indexes() {
         "{counts:?}"
     );
 }
+
+/// `memory(R.parameter(p))` lowers through the call's region and the
+/// `(region, parameter)` index, and its whole-object range raises back through
+/// the object's own index entry: the same work however many other calls
+/// prepare parameter objects, before or after the selected one.
+#[test]
+fn call_parameter_objects_resolve_through_the_region_and_object_indexes() {
+    use crate::kernel::{
+        AggregateLayout, BindingName, LocalBindingId, LocalFunctionId, ProgramExpression,
+        ProgramType, program_call, program_declare_aggregate, program_function, program_seq,
+    };
+    use crate::languages::interface::{ImportedFunction, InterfaceType};
+    use crate::surface::{CodeRegionRef, ProgramPointKind, SourcePathStep};
+
+    let mut counts = Vec::new();
+    for count in [8, 64, 512] {
+        let owner = LocalFunctionId::new(None, "f".into());
+        let objects = (0..count)
+            .map(|ordinal| {
+                BindingName::from(LocalBindingId::prepared_argument_for(
+                    owner.clone(),
+                    ordinal,
+                    "p",
+                ))
+            })
+            .collect::<Vec<_>>();
+        let mut body = program_call("other", vec![]);
+        for object in objects.iter().rev() {
+            body = program_seq(
+                program_declare_aggregate(
+                    object.clone(),
+                    AggregateLayout::holding_value(ProgramType::UInt32),
+                ),
+                program_seq(
+                    program_call("first", vec![ProgramExpression::Variable(object.clone())]),
+                    body,
+                ),
+            );
+        }
+        let function = ImportedFunction::external(InterfaceType::Int32, "f".into(), Vec::new())
+            .with_prelowered_kernel_function(program_function(
+                ProgramType::Int32,
+                "f",
+                Vec::new(),
+                body,
+            ));
+        let layout = SourceExecutionLayout::for_function(&function).unwrap();
+        let selected = count as usize / 2;
+        let steps = [SourcePathStep::Call("first".into(), selected)];
+        let ((region, object, prepared), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                let region = layout
+                    .source_path_region(&steps, ProgramPointKind::Exit)
+                    .unwrap();
+                let (object, aggregate) = layout.call_parameter_object(region, "p").unwrap();
+                assert_eq!(aggregate.size_bytes(), 4);
+                let prepared = layout.prepared_parameter(object).unwrap();
+                (region, object.clone(), (prepared.0, prepared.1.to_owned()))
+            });
+        assert_eq!(object, objects[selected]);
+        // A prelowered body records no call target to spell a source path
+        // from, so the object's call is named by its region.
+        assert_eq!(prepared, (CodeRegionRef::Region(region), "p".to_owned()));
+        assert!(layout.call_parameter_object(region, "q").is_none());
+        counts.push(work);
+    }
+    assert!(
+        counts.windows(2).all(|window| window[0] == window[1]),
+        "{counts:?}"
+    );
+}

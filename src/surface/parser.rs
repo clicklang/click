@@ -8554,6 +8554,18 @@ impl Parser {
         if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
+            // `memory(R.parameter(name))`: the call's whole parameter object.
+            if self.looks_like_region_result() {
+                let saved = self.position;
+                if let Ok(SyntaxTerm::RegionParameter { region, name }) =
+                    self.parse_contract_primary()
+                    && self.peek() == Some(&Token::RParen)
+                {
+                    self.position += 1;
+                    return Ok(ResourceSubject::ParameterObject { region, name });
+                }
+                self.position = saved;
+            }
             if matches!(self.peek_ident(), Some("at" | "old"))
                 && self.peek_next() == Some(&Token::LParen)
             {
@@ -18257,6 +18269,17 @@ impl Parser {
             return Ok(SyntaxTerm::Exact(Box::new(place)));
         }
 
+        // A declaration or binder named `shadowed` keeps its own meaning.
+        if self.peek_ident() == Some("shadowed")
+            && self.peek_next() == Some(&Token::LParen)
+            && matches!(self.tokens.get(self.position + 2), Some(Token::Number(_)))
+            && self.tokens.get(self.position + 3) == Some(&Token::Comma)
+            && !self.names.is_bound("shadowed")
+            && self.specification_binding_kind("shadowed").is_none()
+        {
+            return self.parse_shadowed_field();
+        }
+
         if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
             self.position += 2;
             let selector = self.parse_program_point_selector()?;
@@ -19584,6 +19607,57 @@ impl Parser {
             .map(str::to_string);
         let name = self.expect_ident(expected)?;
         Ok(written.unwrap_or(name))
+    }
+
+    /// `shadowed(k, name).field`: a field of the instance value `name` named
+    /// before its `k`-th latest binding. The value is resolved in lowering,
+    /// from the path's proof scope; here `name` must name a resource
+    /// instance.
+    fn parse_shadowed_field(&mut self) -> Result<SyntaxTerm, ClickError> {
+        self.position += 2;
+        let Some(Token::Number(depth)) = self.peek().cloned() else {
+            return Err(self.error(
+                "`shadowed(k, name)` takes a positive integer literal `k`: how many bindings of `name` back",
+            ));
+        };
+        if depth == 0 {
+            return Err(
+                self.error("`shadowed(0, name)` is `name` itself; `k` counts bindings back from 1")
+            );
+        }
+        self.position += 1;
+        self.expect(Token::Comma)?;
+        let owner = self.expect_ident("resource instance name")?;
+        self.expect(Token::RParen)?;
+        if self.at_depth > 0 {
+            return Err(self.error(
+                "`shadowed(k, name)` reads the current proof scope, so it is not written inside `at(point, ..)`",
+            ));
+        }
+        let Some((identity, resource_name)) = self.names.resource_bindings.get(&owner).cloned()
+        else {
+            return Err(self.unknown_instance(&owner, "resource instance"));
+        };
+        if self.peek() != Some(&Token::Dot) {
+            return Err(
+                self.error("`shadowed(k, name)` is read by a field: `shadowed(k, name).field`")
+            );
+        }
+        self.position += 1;
+        let field = self.expect_ident("resource field name")?;
+        Ok(SyntaxTerm::ResourceField(ResourceFieldAccess {
+            owner,
+            resource_name,
+            identity: identity
+                .instance()
+                .ok_or_else(|| self.error("a mutex authority has no fields"))?
+                .into(),
+            children: vec![],
+            field,
+            field_index: 0,
+            click_type: None,
+            point_scope: crate::surface::PointScope::Shadowed(depth),
+        }))
     }
 
     fn expect_ident(&mut self, expected: &str) -> Result<String, ClickError> {

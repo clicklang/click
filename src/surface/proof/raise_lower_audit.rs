@@ -1105,6 +1105,23 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A created worker's contract re-mints the protected resource it locks;
+    /// the creator adopts the worker's mints with the mutex ledger, so after
+    /// `pthread_mutex_destroy` hands the resource back its field raises by
+    /// name instead of as an unnamed variable.
+    #[test]
+    fn a_protected_field_minted_by_a_created_worker_raises_by_name() {
+        let records = round_trip_records(
+            "authority_mutex_locked_workers.md",
+            include_str!("../../../mdtests/authority_mutex_locked_workers.md"),
+        );
+        let unraised = records
+            .iter()
+            .filter(|fields| fields[0] == "unraised")
+            .collect::<Vec<_>>();
+        assert!(unraised.is_empty(), "{unraised:#?}");
+    }
+
     /// A region that makes no transition enters and exits at one point,
     /// recorded under its exit; its footprint still raises as
     /// `region(2).footprint`.
@@ -1661,6 +1678,53 @@ void caller(struct node* child, int32* slot) {
         assert!(
             rows.iter()
                 .all(|(outcome, _, reason)| outcome == "same" || !reason.contains("model field")),
+            "{rows:#?}"
+        );
+    }
+
+    /// A value a tactic minted and a later application of it replaced is
+    /// raised through its binder's history, `shadowed(k, m)`, which no
+    /// program point could name, and lowers back to the same fact. `m`
+    /// keeps its identity across the `owns` hand-backs.
+    #[test]
+    fn a_value_a_tactic_hand_back_replaced_is_raised_as_shadowed() {
+        let text =
+            include_str!("../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md");
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new("a_tactic_hand_back_keeps_the_value_it_replaced.md"),
+            text,
+        )
+        .unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        let rows = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields[0].to_string(), fields[7].to_string())
+        })
+        .collect::<Vec<_>>();
+        for expected in [
+            "(m.total : Integer) == (shadowed(1, m).total + 1)",
+            "(shadowed(1, m).total : Integer) == (shadowed(2, m).total + 1)",
+            "(shadowed(2, m).total : Integer) == 0",
+        ] {
+            assert!(
+                rows.iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised == expected),
+                "{expected}: {rows:#?}"
+            );
+        }
+        assert!(
+            rows.iter().all(|(outcome, _)| outcome == "same"),
             "{rows:#?}"
         );
     }

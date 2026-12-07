@@ -3040,6 +3040,121 @@ fn recorded_point_scopes_share_the_path_map_and_look_up_logarithmically() {
     }
 }
 
+/// `shadowed(k, name)` and the raise's lookup of a shadowed value by its mint
+/// are keyed lookups in the proof scope's history: neither grows with how
+/// often `name` was rebound beyond the maps' logarithmic height, nor with the
+/// other names in scope. Recording a step's binders does one unit of work per
+/// binder of the step, whatever the scope holds.
+#[test]
+fn shadowed_values_are_kept_and_found_by_keyed_lookups() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{
+        AlgebraicValue, InstanceIntroduction, Resource, ResourceContext, ResourceFact,
+        ResourceFieldSchema, ResourceFieldType, ResourceInstance,
+    };
+    let schema = ResourceFieldSchema::new(vec![(
+        "total".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let point = ExecutionState::new()
+        .with_memory(SymbolicMemory::new())
+        .observation_point_id();
+    let instance = |identity: crate::kernel::InstanceId, value: u64, mint: u64| {
+        ResourceInstance::new(
+            identity,
+            "account".into(),
+            vec![].into(),
+            schema.clone(),
+            vec![AlgebraicValue::Program(crate::kernel::int32(
+                crate::kernel::OldMachineTerm::var(crate::kernel::Variable(value)),
+            ))]
+            .into(),
+        )
+        .unwrap()
+        .introduced(InstanceIntroduction::at(
+            point,
+            &crate::kernel::model_fields::ModelMint::LoopHead,
+            Some(crate::kernel::model_fields::MintId::for_test(mint)),
+        ))
+    };
+    let holding = |instance: ResourceInstance| {
+        ExecutionState::new().with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
+        )
+    };
+    let identity = |index: u64| {
+        crate::kernel::InstanceId::from_variable(crate::kernel::Variable(940_000 + index))
+    };
+    let mut samples = Vec::new();
+    for size in [4_u32, 16, 64] {
+        let mut states = RecordedStates::new();
+        for other in 0..size {
+            states.bind_scope_name(
+                &format!("other{other:03}"),
+                identity(10_000 + u64::from(other)),
+                "account",
+            );
+        }
+        states.bind_scope_name("m", identity(0), "account");
+        let mut record_work = Vec::new();
+        for binding in 1..=size {
+            let before_scope = states.scope_names().clone();
+            let before = holding(instance(
+                identity(u64::from(binding - 1)),
+                u64::from(binding - 1),
+                u64::from(binding - 1),
+            ));
+            states.bind_scope_name("m", identity(u64::from(binding)), "account");
+            let after = holding(instance(
+                identity(u64::from(binding)),
+                u64::from(binding),
+                u64::from(binding),
+            ));
+            let ((), work) = measure_deterministic_work(|| {
+                states.record_shadowed_binders(["m"], &before_scope, &before, &after);
+            });
+            record_work.push(work);
+        }
+        let scope = states.scope_names();
+        // The earliest value is `size` bindings back, and its mint finds it.
+        let earliest = scope.shadowed(size, "m").expect("the first value is kept");
+        assert_eq!(earliest.identity(), identity(0));
+        assert!(scope.shadowed(size + 1, "m").is_err());
+        let (k, name, found) = scope
+            .shadowed_by_mint(crate::kernel::model_fields::MintId::for_test(0))
+            .expect("the first value's mint finds it");
+        assert_eq!((k, name), (size, "m"));
+        assert_eq!(found.identity(), identity(0));
+        // Unrelated names have no history.
+        assert!(scope.shadowed(1, "other000").is_err());
+        // One unit of recording work per binder of the step, whatever the
+        // scope and history hold.
+        assert!(
+            record_work.iter().all(|work| *work == record_work[0]),
+            "size {size} recording work varied: {record_work:?}"
+        );
+        let comparisons = scope.shadowed_lookup_comparisons(size, "m")
+            + scope.shadowed_by_mint_comparisons(crate::kernel::model_fields::MintId::for_test(0));
+        samples.push((
+            size,
+            (u32::BITS - size.leading_zeros()) as usize,
+            comparisons,
+            record_work[0],
+        ));
+    }
+    let (_, base_height, base_comparisons, base_work) = samples[0];
+    for (size, height, comparisons, work) in samples {
+        let bound = base_comparisons + 10 * (height - base_height);
+        assert!(
+            comparisons <= bound,
+            "size {size} shadowed lookups made {comparisons} comparisons (logarithmic bound {bound})"
+        );
+        assert_eq!(work, base_work, "size {size} recording work grew");
+    }
+}
+
 /// A ranked loop's back-edge bundle cites its arithmetic premises, so the
 /// ranking members cost the same whatever else is in scope. Growing the
 /// function's unrelated inequalities must not grow the work of checking that
@@ -12697,6 +12812,20 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
                 "{size}: lookup {comparisons} > {bound}"
             );
         }
+        // A creator adopts a worker's log that continues its own in constant
+        // work, and with it the origins of what the worker minted; a log
+        // from a sibling path is not adopted.
+        let mut worker = state.clone();
+        worker.record_mint(Some(MintId::for_test(997_000)), [origin(997_001)]);
+        let mut creator = state.clone();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            creator.carry_mint_log(worker.mint_log());
+        });
+        assert!(work <= 2, "{size}: adopting a worker log {work}");
+        assert!(creator.model_field_origin(Variable(997_001)).is_some());
+        let mut unrelated = sibling.clone();
+        unrelated.carry_mint_log(worker.mint_log());
+        assert!(unrelated.model_field_origin(Variable(997_001)).is_none());
         // A later mint that draws an earlier variable again replaces its
         // origin in the same constant work as recording a new one.
         let mut redrawn = state.clone();

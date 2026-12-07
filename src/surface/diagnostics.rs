@@ -2380,6 +2380,12 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
         ResourceSubject::Footprint(region) => {
             format!("{}.footprint", describe_code_region_ref(region))
         }
+        ResourceSubject::ParameterObject { region, name } => {
+            format!(
+                "memory({}.parameter({name}))",
+                describe_code_region_ref(region)
+            )
+        }
         ResourceSubject::Instance {
             name,
             at: Some(selector),
@@ -3830,6 +3836,9 @@ fn unheld_model_field_access<'a>(
     let mut pending = vec![expression];
     while let Some(expression) = pending.pop() {
         match expression {
+            // `shadowed(k, X).f` reads a value the proof's scope keeps.
+            SyntaxTerm::ResourceField(access)
+                if matches!(access.point_scope, crate::surface::PointScope::Shadowed(_)) => {}
             SyntaxTerm::ResourceField(access) => {
                 if state
                     .resource_instance_at_path(access.identity, &access.children)
@@ -8491,6 +8500,9 @@ fn describe_contract_expression_grouping_casts(
 
         SyntaxTerm::IntegerLiteral(value) => value.clone(),
         SyntaxTerm::ResourceField(access) => {
+            if let crate::surface::PointScope::Shadowed(depth) = access.point_scope {
+                return format!("shadowed({depth}, {}).{}", access.owner, access.field);
+            }
             // A body names its own fields bare.
             let mut parts = Vec::new();
             if access.identity != crate::kernel::InstanceRef::Body {

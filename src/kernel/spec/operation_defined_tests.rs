@@ -15,6 +15,7 @@ fn lower(fragment: ProgramExpression) -> (Proposition, Vec<ProofObligation>) {
             &SpecProposition::OperationDefined(SpecExpression::ProgramExpression(fragment)),
             None,
             &PureFactContext::new(),
+            &PureFactContext::new(),
         )
         .unwrap();
     (claim, obligations)
@@ -107,6 +108,7 @@ fn a_conjunction_guards_its_right_sides_path_conditions() {
             &proposition,
             None,
             &PureFactContext::new(),
+            &PureFactContext::new(),
         )
         .unwrap();
     assert!(facts.is_empty(), "unguarded path conditions: {facts:?}");
@@ -135,6 +137,7 @@ fn a_right_side_undefined_wherever_it_is_read_is_refused_by_name() {
             ),
         )),
         None,
+        &PureFactContext::new(),
         &PureFactContext::new(),
     )
     .unwrap_err();
