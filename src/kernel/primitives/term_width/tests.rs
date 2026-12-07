@@ -95,6 +95,40 @@ fn a_value_tag_and_its_term_agree_on_the_carrier() {
 }
 
 #[test]
+fn retained_word64_value_width_checks_keep_valid_words_cold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(4_710_081);
+    let signed = OldMachineTerm::written_binary(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(variable),
+        OldMachineTerm::int64_constant(1),
+    );
+    let unsigned = OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(variable),
+        OldMachineTerm::uint64_constant(1),
+    );
+    let values = [
+        ProgramValue::Int64(RetainedInt64::from_test_word(signed)),
+        ProgramValue::UInt64(RetainedUInt64::from_test_word(unsigned)),
+    ];
+    let before = KernelTermExport::machine_export_count();
+    for value in &values {
+        assert_eq!(value_width_mismatch(value), None);
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+
+    for value in &values {
+        assert_eq!(
+            collect_condition_variable_widths(|| value_width_mismatch(value)),
+            Ok(vec![(variable, CarrierWidth::Bits64)]),
+        );
+    }
+}
+
+#[test]
 fn a_comparison_takes_operands_of_the_width_it_names() {
     let wide = OldMachineTerm::int64_constant(1);
     assert!(
