@@ -6766,11 +6766,11 @@ pub(super) fn describe_program_value(
             exact_float_literal_spelling(value).unwrap()
         }
         ProgramValue::Float32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
+            describe_bitvector_with_context(value.old_form(), parameter_binding),
             "f32",
         ),
         ProgramValue::Float64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
+            describe_bitvector_with_context(value.old_form(), parameter_binding),
             "f64",
         ),
         ProgramValue::Pointer(pointer)

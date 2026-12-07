@@ -166,9 +166,9 @@ impl<'a> CallArgument<'a> {
 
 fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
     match value {
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(Operand::Old(term))
-        }
+        ProgramValue::Bool(term) => Some(Operand::Old(term)),
+        ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
@@ -774,8 +774,11 @@ impl Comparison {
                 if a.ty() == &KernelType::Program(b.program_type()) =>
             {
                 match b {
-                    ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-                        self.machine(Operand::Shared(a), Operand::Old(bits))
+                    ProgramValue::Float32(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
+                    }
+                    ProgramValue::Float64(bits) => {
+                        self.machine(Operand::Shared(a), Operand::Old(bits.old_form()))
                     }
                     value => value.written_integer_operand().is_some_and(|(_, word)| {
                         self.machine_operands_at_boundary(

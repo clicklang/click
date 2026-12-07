@@ -3290,9 +3290,9 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(MachineOperandView::Old(term))
-        }
+        ProgramValue::Bool(term) => Some(MachineOperandView::Old(term)),
+        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }

@@ -2996,9 +2996,9 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
                 .expect("retained integer operand");
             integer_carrier_in_machine_operand(word, variable)
         }
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            integer_carrier_in_bitvector(term, variable)
-        }
+        ProgramValue::Bool(term) => integer_carrier_in_bitvector(term, variable),
+        ProgramValue::Float32(term) => integer_carrier_in_bitvector(term.old_form(), variable),
+        ProgramValue::Float64(term) => integer_carrier_in_bitvector(term.old_form(), variable),
     }
 }
 

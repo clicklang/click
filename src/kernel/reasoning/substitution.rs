@@ -3393,8 +3393,12 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
                 variables,
             );
         }
-        ProgramValue::Bool(bits) | ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
-            collect_bitvector_bound_variables(bits, variables)
+        ProgramValue::Bool(bits) => collect_bitvector_bound_variables(bits, variables),
+        ProgramValue::Float32(bits) => {
+            collect_bitvector_bound_variables(bits.old_form(), variables)
+        }
+        ProgramValue::Float64(bits) => {
+            collect_bitvector_bound_variables(bits.old_form(), variables)
         }
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
@@ -7905,8 +7909,12 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                 })
                 .unwrap_or_else(|| value.clone())
         }
-        ProgramValue::Float32(bits) => crate::kernel::float32(substitution.bitvector(bits)),
-        ProgramValue::Float64(bits) => crate::kernel::float64(substitution.bitvector(bits)),
+        ProgramValue::Float32(bits) => {
+            crate::kernel::float32(substitution.bitvector(bits.old_form()))
+        }
+        ProgramValue::Float64(bits) => {
+            crate::kernel::float64(substitution.bitvector(bits.old_form()))
+        }
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(substitution.pointer_value(pointer))
         }

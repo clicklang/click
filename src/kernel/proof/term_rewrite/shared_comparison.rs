@@ -346,17 +346,7 @@ impl TermRewrite<'_> {
                     operand,
                 } => {
                     let precision = KernelFloatType::from_program_type(*source)?;
-                    let output;
-                    let original =
-                        if let Some(word) = FloatOperandView::from_shared(operand)?.old_form() {
-                            word
-                        } else {
-                            output = KernelTermExport::float(operand).ok()?;
-                            match &output {
-                                ProgramValue::Float32(word) | ProgramValue::Float64(word) => word,
-                                _ => return None,
-                            }
-                        };
+                    let original = FloatOperandView::from_shared(operand)?.written_operand()?;
                     let rewritten = self.bits(original);
                     if let Some(value) =
                         crate::kernel::primitives::float_conversion::fold_numeric_conversion(

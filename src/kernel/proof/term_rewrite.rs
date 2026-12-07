@@ -352,9 +352,13 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     }
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            Some(TypedProgramValueReplacement::Bitvector(term.clone()))
-        }
+        ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Bitvector(term.clone())),
+        ProgramValue::Float32(term) => Some(TypedProgramValueReplacement::Bitvector(
+            term.old_form().clone(),
+        )),
+        ProgramValue::Float64(term) => Some(TypedProgramValueReplacement::Bitvector(
+            term.old_form().clone(),
+        )),
         ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -516,9 +520,9 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
         ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
             value.operand_view().variable().copied()
         }
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-            word.written_variable().copied()
-        }
+        ProgramValue::Bool(word) => word.written_variable().copied(),
+        ProgramValue::Float32(word) => word.old_form().written_variable().copied(),
+        ProgramValue::Float64(word) => word.old_form().written_variable().copied(),
         ProgramValue::Pointer(pointer)
             if matches!(
                 &pointer.address().base,
@@ -574,10 +578,14 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
                 .negated();
             }
         }
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word)
-            if word.written_variable().is_some() =>
-        {
+        ProgramValue::Bool(word) if word.written_variable().is_some() => {
             *word = OldMachineTerm::var(variable);
+        }
+        ProgramValue::Float32(word) if word.old_form().written_variable().is_some() => {
+            *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
+        }
+        ProgramValue::Float64(word) if word.old_form().written_variable().is_some() => {
+            *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
         }
         ProgramValue::Pointer(pointer)
             if matches!(
@@ -1433,9 +1441,9 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         }
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
-        ProgramValue::Bool(term) | ProgramValue::Float32(term) | ProgramValue::Float64(term) => {
-            collect_bitvector_carriers(term, variables)
-        }
+        ProgramValue::Bool(term) => collect_bitvector_carriers(term, variables),
+        ProgramValue::Float32(term) => collect_bitvector_carriers(term.old_form(), variables),
+        ProgramValue::Float64(term) => collect_bitvector_carriers(term.old_form(), variables),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
@@ -5477,8 +5485,8 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
             }
-            ProgramValue::Float32(v) => crate::kernel::float32(self.bits(v)),
-            ProgramValue::Float64(v) => crate::kernel::float64(self.bits(v)),
+            ProgramValue::Float32(v) => crate::kernel::float32(self.bits(v.old_form())),
+            ProgramValue::Float64(v) => crate::kernel::float64(self.bits(v.old_form())),
             ProgramValue::Pointer(v) => {
                 // A wide value equals only a wide one; an equality between a
                 // slice and a thin pointer is false and substitutes nothing.

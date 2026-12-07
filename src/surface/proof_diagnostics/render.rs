@@ -132,9 +132,9 @@ pub(in crate::surface) fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
-        ProgramValue::Bool(word) | ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-            Some(MachineOperandView::Old(word))
-        }
+        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
+        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     }
 }
@@ -3676,12 +3676,12 @@ impl Renderer<'_> {
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             crate::kernel::ProgramValue::Float32(v) => {
                 self.push("float32(");
-                self.bitvector(v);
+                self.bitvector(v.old_form());
                 self.push(")");
             }
             crate::kernel::ProgramValue::Float64(v) => {
                 self.push("float64(");
-                self.bitvector(v);
+                self.bitvector(v.old_form());
                 self.push(")");
             }
             crate::kernel::ProgramValue::Pointer(p) => {

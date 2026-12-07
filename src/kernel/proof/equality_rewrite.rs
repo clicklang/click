@@ -1739,8 +1739,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::Float32(term) => crate::kernel::float32(rewrite_term(term)),
-            ProgramValue::Float64(term) => crate::kernel::float64(rewrite_term(term)),
+            ProgramValue::Float32(term) => crate::kernel::float32(rewrite_term(term.old_form())),
+            ProgramValue::Float64(term) => crate::kernel::float64(rewrite_term(term.old_form())),
             ProgramValue::Pointer(pointer) => {
                 ProgramValue::Pointer(pointer.map_addresses(rewrite_pointer, rewrite_term))
             }

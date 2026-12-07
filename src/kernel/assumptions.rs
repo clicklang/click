@@ -3888,7 +3888,7 @@ fn collect_cvalue_memory_loads(
             )
         }
         ProgramValue::Float32(term) => collect_bitvector_memory_loads_with_width(
-            term,
+            term.old_form(),
             current_memory,
             loads,
             Some(4),
@@ -3909,7 +3909,7 @@ fn collect_cvalue_memory_loads(
             seen_integers,
         ),
         ProgramValue::Float64(term) => collect_bitvector_memory_loads_with_width(
-            term,
+            term.old_form(),
             current_memory,
             loads,
             Some(8),

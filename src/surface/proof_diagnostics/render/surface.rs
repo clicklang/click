@@ -3195,9 +3195,8 @@ impl Printer<'_> {
                     crate::surface::diagnostics::exact_float_literal_spelling(value).unwrap(),
                 ))
             }
-            ProgramValue::Float32(value) | ProgramValue::Float64(value) => {
-                self.bitvector(value, None, depth)
-            }
+            ProgramValue::Float32(value) => self.bitvector(value.old_form(), None, depth),
+            ProgramValue::Float64(value) => self.bitvector(value.old_form(), None, depth),
             ProgramValue::Pointer(pointer) if pointer.is_wide() => self.slice(pointer, depth),
             // A pointer converted from an integer word is the written
             // conversion, `(word as (struct node *))`, as the raiser spells it.

@@ -5347,9 +5347,8 @@ impl AlgebraicTerm {
                     ProgramValue::Void => {}
                     ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Float32(v) | ProgramValue::Float64(v) => {
-                        visit(MachineOperandView::Old(v))
-                    }
+                    ProgramValue::Float32(v) => visit(MachineOperandView::Old(v.old_form())),
+                    ProgramValue::Float64(v) => visit(MachineOperandView::Old(v.old_form())),
                     value @ (ProgramValue::Int8(_)
                     | ProgramValue::UInt8(_)
                     | ProgramValue::Int16(_)
