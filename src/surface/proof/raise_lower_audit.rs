@@ -2028,6 +2028,8 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.77s in the parallel gate"]
     fn a_narrow_call_with_a_compound_argument_round_trips() {
         // A `uint8` library result whose argument is an arithmetic word is
         // retained as a mixed call, not a captured application; it was
@@ -2047,6 +2049,28 @@ int32 keep(int32* p) {
         assert!(
             calls.iter().all(|(outcome, _)| outcome == "same"),
             "{calls:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.6s in the parallel gate"]
+    fn a_match_over_an_observed_pointer_binder_round_trips() {
+        // A goal matching on a model whose arm binds a pointer field raised
+        // to nothing: the binder's declaration is an observed pointer, whose
+        // binder variable was not read through it.
+        let lines = round_trips(
+            "a_match_over_an_observed_pointer_binder_raises.md",
+            include_str!("../../../mdtests/a_match_over_an_observed_pointer_binder_raises.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.contains("match old(s.model)"))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
         );
     }
 

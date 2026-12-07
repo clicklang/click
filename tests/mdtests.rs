@@ -419,6 +419,7 @@ const NIGHTLY: &[&str] = &[
     "a_loop_writes_every_element_of_a_64_bit_block.md",      // 0.6s
     "a_loop_writing_through_the_struct_forgets_the_union_view.md", // 1.4s
     "a_mark_names_a_loop_head_value_after_a_long_body.md",   // 0.7s
+    "a_match_over_an_observed_pointer_binder_raises.md",     // 2.5s
     "a_measure_that_counts_passes_up_is_refused.md",         // 8.7s
     "a_member_pointer_kept_across_a_loop_keeps_its_subobject.md", // 1.9s
     "a_narrow_specification_sum_wraps_at_its_type.md",       // 0.6s
