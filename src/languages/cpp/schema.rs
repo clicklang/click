@@ -3756,6 +3756,22 @@ impl CppFunction {
                     logical_source,
                     &self.name,
                 )?;
+            } else if let CppStatement::While {
+                condition,
+                body,
+                span,
+            } = statement
+                && exception_behavior == CppExceptionBehavior::ScalarInt32
+                && matches!(
+                    self.function_kind,
+                    CppFunctionKind::Free | CppFunctionKind::StaticMethod { .. }
+                )
+                && destructible_locals == 0
+            {
+                span.validate(logical_source)?;
+                condition.validate(&places, records, logical_source)?;
+                require_bool(condition.value_type(), false, "while condition")?;
+                validate_loop_body(body, &places, records, logical_source, true)?;
             } else {
                 if matches!(
                     statement,
@@ -4255,7 +4271,7 @@ impl CppStatement {
                 span.validate(logical_source)?;
                 condition.validate(places, records, logical_source)?;
                 require_bool(condition.value_type(), false, "while condition")?;
-                validate_loop_body(body, places, records, logical_source)
+                validate_loop_body(body, places, records, logical_source, false)
             }
             Self::Call { callee, arguments, span } => validate_call_in_context(
                 callee, arguments, span, places, records, logical_source, false, true,
@@ -5747,10 +5763,47 @@ fn validate_loop_body(
     places: &ValidationPlaces<'_>,
     records: &RecordIndex<'_>,
     logical_source: &str,
+    allow_scalar_handler: bool,
 ) -> Result<(), String> {
     let mut scope = places.child();
     for statement in body {
         crate::instrumentation::record_deterministic_work(1);
+        if allow_scalar_handler
+            && let CppStatement::TryCatchInt32 {
+                try_body,
+                binding,
+                handler,
+                span,
+            } = statement
+        {
+            span.validate(logical_source)?;
+            binding.span.validate(logical_source)?;
+            if binding.declaration_id.is_empty() || binding.name.is_empty() {
+                return Err("C++ catch binding is missing declaration identity".into());
+            }
+            require_int32(&binding.value_type, false, "catch binding")?;
+            if scope.contains_key(&binding.declaration_id) || scope.contains_name(&binding.name) {
+                return Err(format!(
+                    "C++ catch binding `{}` shadows another supported place",
+                    binding.name
+                ));
+            }
+            for statement in try_body {
+                statement.validate(&scope, records, logical_source)?;
+            }
+            let mut handler_scope = scope.child();
+            handler_scope.insert_name(binding.name.clone());
+            handler_scope
+                .insert(
+                    binding.declaration_id.clone(),
+                    (binding.name.clone(), binding.value_type.clone()),
+                )
+                .map_err(|()| "duplicate C++ catch binding identity")?;
+            for statement in handler {
+                statement.validate(&handler_scope, records, logical_source)?;
+            }
+            continue;
+        }
         let CppStatement::Declare {
             local,
             initializer,

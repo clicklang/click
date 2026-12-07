@@ -1386,6 +1386,10 @@ at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler. When both arms reach
 the same continuation, they rejoin there and keep their common facts. Each
 joining arm also owes any assertion in the `ensuring` interface.
+Inside `maintain`, a call caught within the iteration can use `outcomes`
+when both arms reach the same live point in the loop. The rest of
+`maintain` is checked once with their common facts.
+See [the checked loop example](https://github.com/clicklang/click/blob/master/mdtests/outcomes_inside_maintain.md).
 
 Outside any `try` the `threw` arm ends at function exit with that throw.
 In a function's outer proof block, tactics after a split with one continuing

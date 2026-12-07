@@ -354,7 +354,9 @@ and check each exceptional postcondition implication alongside the normal
 one. The separate C++ scalar-exception import profile accepts typed `throw int32`, one typed `try`/`catch (int name)`
 with a fresh payload binding, and the narrow single-guard cleanup shape
 documented by the import reference. It still rejects nested handlers and other
-catch forms. A direct modular call whose normal
+catch forms. A scalar handler can appear directly in a top-level `while`
+body in a free function or static method, where neither the handler nor the
+try body has object cleanup. A direct modular call whose normal
 continuation is a single return can certify both caller outcome families:
 
 <!-- verified-example: mdtests/exceptional_terminal_call.md -->

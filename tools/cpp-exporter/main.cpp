@@ -1904,7 +1904,8 @@ private:
   std::optional<Json> lower_statement(const clang::Stmt *statement,
                                       const clang::FunctionDecl *function,
                                       bool allow_local_declaration,
-                                      bool allow_nested_scope) {
+                                      bool allow_nested_scope,
+                                      bool allow_loop_handler = false) {
     statement = without_branch_weights(statement);
     if (!statement) return std::nullopt;
     if (const auto *loop = llvm::dyn_cast<clang::DoStmt>(statement)) {
@@ -1996,7 +1997,7 @@ private:
              "try/catch is outside the normal-only C++ profile");
         return std::nullopt;
       }
-      if (!allow_nested_scope) {
+      if (!allow_nested_scope && !allow_loop_handler) {
         fail(try_statement->getTryLoc(),
              "nested try/catch is outside the scalar int32 exception profile");
         return std::nullopt;
@@ -2454,7 +2455,8 @@ private:
         members.push_back(loop->getBody());
       for (const clang::Stmt *member : members) {
         if (is_checked_runtime_noop(member)) continue;
-        auto lowered = lower_statement(member, function, true, false);
+        auto lowered = lower_statement(member, function, true, false,
+                                       allow_nested_scope);
         if (!lowered) {
           --loop_depth_;
           return std::nullopt;

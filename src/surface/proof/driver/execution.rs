@@ -4891,9 +4891,55 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     unfinished,
                 );
             }
-            InternalProofNode::CallOutcomes { .. } => Err(ClickError::new(
-                "loop preservation proofs cannot split a call with `outcomes`",
-            )),
+            InternalProofNode::CallOutcomes {
+                index,
+                source_index,
+                ensuring,
+                payload_bindings,
+                returned_branch,
+                threw_branch,
+                continuation,
+            } => {
+                let owner = proof.clone();
+                let at_call = proof
+                    .with_execution_tactic_index(*index)?
+                    .at_source_tactic(*source_index);
+                let Some((split, record)) =
+                    at_call.split_focused_call_outcomes(payload_bindings.clone())?
+                else {
+                    return Err(at_call.step_error(
+                        "`outcomes` requires a maybe-throwing call at the execution frontier",
+                    ));
+                };
+                let Ok([returned, threw]) = advance_call_outcome_arms(
+                    &at_call,
+                    split,
+                    &record,
+                    [returned_branch, threw_branch],
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    0,
+                )?
+                else {
+                    return Err(at_call
+                        .step_error("an `outcomes` arm did not reach its checked continuation"));
+                };
+                if !same_live_execution_point(&returned, &threw) {
+                    return Err(at_call.step_error(
+                        "`outcomes` in a loop's `maintain` block requires both arms to reach the same live program point",
+                    ));
+                }
+                proof = threw
+                    .join_focused_call_outcomes_interface(
+                        &record,
+                        ensuring.clone().unwrap_or_default(),
+                    )?
+                    .restore_execution_tactic_attribution(&owner)?;
+                node = continuation;
+                last_tactic = Some((*index, "outcomes"));
+                continue;
+            }
             InternalProofNode::Open {
                 index,
                 source_index,
@@ -6014,6 +6060,35 @@ fn advance_focused_execution_region<'a>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn advance_call_outcome_arms<'a>(
+    owner: &Proof<'a>,
+    split: Proof<'a>,
+    record: &ExecutionSplit<'a>,
+    arms: [&InternalProofNode; 2],
+    mut expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+    depth: usize,
+) -> Driven<[Proof<'a>; 2]> {
+    let mut advance = |proof: Proof<'a>, returned, arm| -> Driven<Proof<'a>> {
+        let focused = proof.focus_call_outcome_arm(record, returned, owner)?;
+        let next = driven!(advance_focused_execution_region(
+            focused,
+            Some(record),
+            arm,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+            depth + 1,
+        ));
+        Ok(Ok(next.leave_call_outcome_arm(owner)))
+    };
+    let returned = driven!(advance(split, true, arms[0]));
+    let threw = driven!(advance(returned.clone(), false, arms[1]));
+    Ok(Ok([returned, threw]))
+}
+
 /// Discharges every retained terminal-case join through its original Proof
 /// lineage. No case can escape without reaching exit and checking its join.
 fn join_terminal_execution_cases<'a>(
@@ -6250,32 +6325,17 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                 else {
                     return decline_unplaced("outcomes", *index);
                 };
-                let mut advanced = split;
-                let mut first_arm = None;
-                for (take_returned, arm) in [
-                    (true, returned_branch.as_ref()),
-                    (false, threw_branch.as_ref()),
-                ] {
-                    let focused =
-                        advanced.focus_call_outcome_arm(&record, take_returned, &owner)?;
-                    let next = driven!(advance_focused_execution_region(
-                        focused,
-                        Some(&record),
-                        arm,
-                        expansion_capture.as_deref_mut(),
-                        proof_site,
-                        owning_source_index,
-                        depth + 1,
-                    ));
-                    advanced = next.leave_call_outcome_arm(&owner);
-                    if take_returned {
-                        first_arm = Some(advanced.clone());
-                    }
-                }
-                if same_live_execution_point(
-                    &first_arm.expect("the split checks its returned arm"),
-                    &advanced,
-                ) {
+                let [returned, mut advanced] = driven!(advance_call_outcome_arms(
+                    &owner,
+                    split,
+                    &record,
+                    [returned_branch, threw_branch],
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    depth,
+                ));
+                if same_live_execution_point(&returned, &advanced) {
                     proof = advanced
                         .join_focused_call_outcomes_interface(
                             &record,
