@@ -306,6 +306,62 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
 }
 
 #[test]
+fn unsigned_byte_view_keeps_a_selected_uint64_read_cold() {
+    use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineOperandView, RetainedUInt64};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let selected = state.program_point().for_exact_read();
+    let source = Address::symbolic(Variable(7304));
+    let kind = LoadKind::Bits64;
+    let read = KernelMemoryRead::at(selected.clone(), &source).written_read(kind);
+    let value = ProgramValue::UInt64(RetainedUInt64::from_read(read).unwrap());
+    let storage = word(0);
+    let memory = SymbolicMemory::new().store(storage.clone(), value);
+    let exports = KernelTermExport::machine_export_count();
+
+    let byte = crate::kernel::eval::known_integer_byte(
+        &memory,
+        &storage.offset_by_bytes(5),
+        Some(ByteOrder::Little),
+    )
+    .expect("retained byte");
+    let (_, _, MachineIntegerType::UInt8, shifted) = byte.operand_view().cast().unwrap() else {
+        panic!("expected byte conversion");
+    };
+    let Some((MachineIntegerType::UInt64, MachineBinaryOp::ShiftRight, [operand, count])) =
+        shifted.binary()
+    else {
+        panic!("expected unsigned byte shift");
+    };
+    assert_eq!(
+        count.written_literal_bits(),
+        Some((MachineIntegerType::UInt64, 40))
+    );
+    let (point, cell, actual_kind) = operand.written_read_parts().expect("selected read");
+    assert!(point.written_read_key() == selected.written_read_key());
+    assert_eq!((cell, actual_kind), (&source, kind));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let ExpressionOutcome::Value(ProgramValue::UInt8(loaded)) =
+        load_byte(&memory, 5, ProgramType::UInt8, Some(ByteOrder::Little))
+    else {
+        panic!("expected loaded byte");
+    };
+    assert_eq!(loaded, byte);
+    assert!(matches!(
+        loaded.operand_view(),
+        MachineOperandView::Shared(_)
+    ));
+    assert!(is_load_type_mismatch(&load_byte(
+        &memory,
+        5,
+        ProgramType::Int8,
+        Some(ByteOrder::Little)
+    )));
+}
+
+#[test]
 fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
     let memory = SymbolicMemory::new().store(
         word(0),
