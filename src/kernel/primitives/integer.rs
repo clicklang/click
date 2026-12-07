@@ -1967,6 +1967,13 @@ impl SharedMachineIntegerTerm {
     }
 
     pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        if let MachineIntegerOperand::Selected {
+            producer: WrittenObservation::Root(root),
+            ..
+        } = &self.0.operand
+        {
+            return root.node().written_word_slots();
+        }
         let WrittenWordSlot::Call(call) = self.written_call_slot()? else {
             return None;
         };

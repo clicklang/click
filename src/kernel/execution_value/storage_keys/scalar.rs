@@ -1088,6 +1088,14 @@ impl PartialOrd for ScalarStorageKey {
 }
 impl Ord for ScalarStorageKey {
     fn cmp(&self, other: &Self) -> Ordering {
+        if let (Some(left), Some(right)) = (self.atom(), other.atom())
+            && matches!(left, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
+            && matches!(right, ScalarAtom::Constant(..) | ScalarAtom::Variable(_))
+        {
+            // The native leaf comparison is fixed-width. Only compound
+            // operands need the bounded traversal below.
+            return left.cmp(right);
+        }
         enum Task<'a> {
             Term(&'a ScalarStorageKey, &'a ScalarStorageKey),
             Argument(&'a ArgumentKey, &'a ArgumentKey),
