@@ -603,8 +603,9 @@ impl SpecValue {
 
 /// Borrow a machine read's written atom for the native comparison rules.
 ///
-/// A `uint64` call whose argument is a complete pointer word has no native
-/// carrier yet; it is refused by name rather than exported.
+/// A `uint64` call whose argument is a complete pointer word, and a 64-bit
+/// operation over a widened `match`, have no native carrier yet; each is
+/// refused by name rather than exported.
 fn native_comparison_operand(
     value: &SpecValue,
 ) -> ExecutionResult<Option<std::borrow::Cow<'_, ProgramValue>>> {
@@ -624,8 +625,30 @@ fn native_comparison_operand(
     match value.clone().try_into_native() {
         Ok(native) => Ok(Some(std::borrow::Cow::Owned(native))),
         Err(_) if calls_with_a_pointer_word(root) => Err(ExecutionLimit::PointerWordCallArgument),
+        Err(_) if widens_a_match_operand(root) => Err(ExecutionLimit::WidenedMatchOperand),
         Err(error) => panic!("machine expression result: {error:?}"),
     }
+}
+
+/// A 64-bit operation with a widened `match` as a direct operand,
+/// `w & (match c { .. } as uint64)`.
+fn widens_a_match_operand(root: &KernelTerm) -> bool {
+    let operands: &[KernelTerm] = match root.node() {
+        KernelTermNode::MachineBinary {
+            format, arguments, ..
+        } if format.format().bits() == 64 => arguments,
+        KernelTermNode::MachineUnary {
+            format, operand, ..
+        } if format.format().bits() == 64 => std::slice::from_ref(operand),
+        _ => return false,
+    };
+    operands.iter().any(|operand| {
+        matches!(
+            operand.node(),
+            KernelTermNode::MachineCast { operand, .. }
+                if matches!(operand.node(), KernelTermNode::Match(_))
+        )
+    })
 }
 
 /// A `uint64` call with an argument that is a complete pointer word.
