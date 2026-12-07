@@ -13122,22 +13122,10 @@ fn spell_model_field_at_mint(
                 let field = match (view, field) {
                     // As the parser reads `R.parameter(s).field`.
                     (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
-                        let base = SyntaxTerm::RegionParameter { region, name };
-                        let lowered = ProgramExpression::Variable(
-                            format!(
-                                "<{} read at its call>",
-                                crate::surface::diagnostics::describe_contract_expression(&base)
-                            )
-                            .into(),
-                        );
-                        SyntaxTerm::Field {
-                            pointee_struct: None,
-                            base: Box::new(base),
-                            field: access.field,
-                            field_type: None,
-                            lowered,
-                            offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
-                        }
+                        SyntaxTerm::region_parameter_field(
+                            SyntaxTerm::RegionParameter { region, name },
+                            access.field,
+                        )
                     }
                     (_, field) => field,
                 };
