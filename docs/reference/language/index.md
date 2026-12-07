@@ -3905,18 +3905,19 @@ ensures found: (lo..hi).any(|k| { p[k] == result }) by {
 
 ## Special forms
 
-`old`, `at`, `exact` and `defined` are the four special forms: built-in syntax
-that looks like an application but changes how its argument is read or
-lowered, so none of them can be written as a Click function. The first three
-are point selectors, which pick the point that names a read and produce a
-value; `defined` is a proposition about whether evaluating its argument is
-defined.
+`old`, `at`, `exact`, `shadowed` and `defined` are the five special forms:
+built-in syntax that looks like an application but changes how its argument
+is read or lowered, so none of them can be written as a Click function. The
+first three are point selectors, which pick the point that names a read and
+produce a value; `shadowed` picks an earlier value of a proof binder; `defined`
+is a proposition about whether evaluating its argument is defined.
 
 | Form | Kind | Written where | Reference |
 |---|---|---|---|
 | `old(e)` | point selector | term | [`old(...)`](#old) |
 | `at(point, e)` | point selector | term, proposition or resource | [`at(...)`](#at) |
 | `exact(place)` | point selector | term | [`exact(...)`](#exact) |
+| `shadowed(k, name).field` | binder history | term, in a proof | [`shadowed(...)`](#shadowed) |
 | `defined(e)` | definedness | proposition | [requirements](#requirements) |
 
 See [special forms](../glossary.md#special-forms) in the glossary for what
@@ -4169,6 +4170,27 @@ What a point is, every region selector (`function`, `statement(i)` chains,
 point names (`let name = <point>;`), scoping at joins and in loops, and how a
 read at a point relates to its version point are in
 [Program points](../program-points.md).
+
+## `shadowed(...)`
+
+`shadowed(k, name).field` reads a field of the value the resource instance
+name `name` named just before its `k`-th latest binding, counting from 1. A
+binding is a call step or tactic or lemma application that hands `name` a
+new instance value through `owns` or `produces`, including
+`let { a: name } = t();`. An `unfold`, a consuming call, or the end of a
+block is not a binding. Values are immutable: a binding hides the earlier
+value but never changes it, so `shadowed` names a value no program point
+names, such as one a tactic minted. It is written only in a proof, outside
+`at(...)`, and `k` must not exceed the number of times `name` has been bound
+with a new value on the path.
+
+<!-- verified-example: mdtests/a_shadowed_binder_names_its_earlier_value.md -->
+```click
+let { a: m } = make();
+step(consume, { model: m });
+let { a: m } = make();
+have to_integer(statement(1).result) == shadowed(1, m).total by close();
+```
 
 ## `exact(...)`
 

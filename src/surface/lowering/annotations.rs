@@ -7077,7 +7077,11 @@ impl AnnotationLowerer<'_> {
         // fresh field variables were registered under. One insert per access,
         // so that a refusal downstream can spell a model-field variable
         // instead of printing it (`crate::kernel::model_fields`).
+        if let crate::surface::PointScope::Shadowed(depth) = access.point_scope {
+            return self.shadowed_resource_field(depth, access).map(Some);
+        }
         let identity = match access.point_scope {
+            crate::surface::PointScope::Shadowed(_) => unreachable!("read above"),
             crate::surface::PointScope::Lexical => access.identity,
             crate::surface::PointScope::PointThenLexical => {
                 match self.point_scope_binding(access, environment) {
@@ -7116,6 +7120,54 @@ impl AnnotationLowerer<'_> {
             });
         }
         Ok(self.retired_bare_resource_field(identity, access, environment))
+    }
+
+    /// `shadowed(k, X).f`: the field of the instance value `X` named before
+    /// its `k`-th latest binding on this path. Two keyed lookups in the
+    /// path's proof scope; the term depends only on that scope, never on
+    /// facts.
+    fn shadowed_resource_field(
+        &self,
+        depth: u32,
+        access: &ResourceFieldAccess,
+    ) -> Result<AlgebraicValue, String> {
+        let owner = &access.owner;
+        let Some(states) = self.retained_states else {
+            return Err(format!(
+                "`shadowed({depth}, {owner})` reads a proof's scope, so it is written only in a proof"
+            ));
+        };
+        let instance = states
+            .scope_names()
+            .shadowed(depth, owner)
+            .map_err(|gap| match gap {
+                crate::surface::ShadowedGap::TooDeep { bound } => format!(
+                    "`{owner}` has been bound to a new value only {bound} time(s) here; `shadowed({depth}, {owner})` needs {depth}"
+                ),
+                crate::surface::ShadowedGap::Zero => {
+                    format!("`shadowed(0, {owner})` is `{owner}` itself")
+                }
+            })?;
+        if instance.name() != access.resource_name {
+            return Err(format!(
+                "`shadowed({depth}, {owner})` is a `{}` instance, not a `{}` instance",
+                instance.name(),
+                access.resource_name
+            ));
+        }
+        if !access.children.is_empty()
+            || access.field_index == crate::kernel::ResourceFieldProjection::WITNESS
+        {
+            return Err(format!(
+                "`shadowed({depth}, {owner})` is read by one of its own fields"
+            ));
+        }
+        crate::kernel::record_transport_field(instance, access.field_index);
+        instance
+            .fields()
+            .get(access.field_index)
+            .map(crate::kernel::ResourceFieldValue::into_native)
+            .ok_or_else(|| format!("`shadowed({depth}, {owner})` has no field `{}`", access.field))
     }
 
     /// The value a bare `X.f` in a fixed-state proof clause reads when the

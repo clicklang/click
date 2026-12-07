@@ -12981,6 +12981,56 @@ fn spell_minted_model_field(
             return Some(field);
         }
     }
+    // A value its binder named before a later binding replaced it is spelled
+    // `shadowed(k, binder)`: one keyed lookup of its mint in the proof scope's
+    // history, then `field_at` confirms the kept instance holds it. Used
+    // where no other spelling names the value: a proof step's mint, which no
+    // program point names, or a mint whose point or entry no longer reads it.
+    let shadowed = || {
+        let mint = origin.mint_id?;
+        SYNTHESIS_RECORDED_POINTS.with(|slot| {
+            let points = slot.borrow();
+            let (depth, name, instance) = points.as_ref()?.scope_names().shadowed_by_mint(mint)?;
+            let holder = crate::kernel::model_fields::ModelFieldHolder {
+                identity: instance.identity(),
+                field: origin.field.clone(),
+                field_index: origin.field_index,
+                owner: Some(std::sync::Arc::from(name)),
+            };
+            match field_at(&holder, instance)? {
+                SyntaxTerm::ResourceField(mut access) => {
+                    access.point_scope = crate::surface::PointScope::Shadowed(depth);
+                    Some(SyntaxTerm::ResourceField(access))
+                }
+                _ => None,
+            }
+        })
+    };
+    if let Some(callee) = origin.minted_by.proof_step_callee() {
+        return shadowed().or_else(|| {
+            refuse(format!(
+                "model field: minted by a proof step (`{callee}`), and no binder or binder history names it here"
+            ))
+        });
+    }
+    spell_model_field_at_mint(origin, current, &field_at).or_else(shadowed)
+}
+
+/// The spelling of a model-field value where its mint names it: `old(..)` for
+/// a contract-entry mint, `at(P, ..)` at the C statement that made it.
+fn spell_model_field_at_mint(
+    origin: &crate::kernel::model_fields::ModelFieldOrigin,
+    current: &ExecutionState,
+    field_at: &impl Fn(
+        &crate::kernel::model_fields::ModelFieldHolder,
+        &crate::kernel::ResourceInstance,
+    ) -> Option<SyntaxTerm>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::model_fields::ModelMint;
+    let refuse = |reason: String| {
+        crate::surface::proof::raise_lower_audit::note_reason(|| reason);
+        None
+    };
     match &origin.minted_by {
         // A contract-entry value is read at the entry, as `old`.
         ModelMint::ContractEntry { .. } => {
@@ -13003,11 +13053,6 @@ fn spell_minted_model_field(
             refuse("model field: a refinement mint records no point".to_string())
         }
         minted_by => {
-            if let Some(callee) = minted_by.proof_step_callee() {
-                return refuse(format!(
-                    "model field: minted by a proof step (`{callee}`), which no program point names"
-                ));
-            }
             let (Some(mint_id), Some(point)) = (origin.mint_id, origin.minted_at) else {
                 return refuse("model field: its mint drew no fresh value".to_string());
             };

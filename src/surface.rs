@@ -318,6 +318,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "same_allocation",
     "little_endian",
     "separate",
+    "shadowed",
     "float32_from_bits",
     "float64_from_bits",
     "sizeof",
@@ -370,6 +371,7 @@ pub const SURFACE_CLICK_FORMS: &[&str] = &[
     "at",
     "at-expression",
     "exact-expression",
+    "shadowed-expression",
     "region-allocation",
     "region-footprint",
     "region-parameter",
@@ -2515,6 +2517,9 @@ pub(crate) enum PointScope {
     /// only the names in scope at the point; `identity` is the parser's
     /// placeholder of the same resource.
     PointOnly,
+    /// `shadowed(k, owner).field`: the instance value `owner` named before
+    /// its `k`-th latest binding in the path's proof scope.
+    Shadowed(u32),
 }
 
 impl ResourceFieldAccess {
@@ -4201,6 +4206,27 @@ pub(crate) struct ProofScopeNames {
     /// The name each instance in scope is bound under: the latest binding
     /// that named it, while that name still names it.
     binders: crate::persistent::PersistentMap<crate::kernel::InstanceId, String>,
+    /// Each name's earlier values, which `shadowed(k, name)` reads: the
+    /// instance value the name named just before each binding that changed
+    /// it, by the name and that binding's ordinal (from 1).
+    shadows: crate::persistent::PersistentMap<
+        (String, u32),
+        std::sync::Arc<crate::kernel::ResourceInstance>,
+    >,
+    /// How many bindings have changed each name's value.
+    depth: crate::persistent::PersistentMap<String, u32>,
+    /// The name and ordinal each shadowed value is kept under, by the mint
+    /// that made the instance value.
+    by_mint: crate::persistent::PersistentMap<crate::kernel::model_fields::MintId, (String, u32)>,
+}
+
+/// Why `shadowed(k, name)` names no value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ShadowedGap {
+    /// `name` has been bound with a new value only `bound` times here.
+    TooDeep { bound: u32 },
+    /// `k` is 0: `shadowed(0, name)` is the name itself.
+    Zero,
 }
 
 impl ProofScopeNames {
@@ -4235,6 +4261,52 @@ impl ProofScopeNames {
         self.names.insert(name, (identity, resource));
     }
 
+    /// Records that a binding of `name` replaced the instance value it named,
+    /// `earlier`. Three keyed inserts.
+    pub(crate) fn shadow(&mut self, name: &str, earlier: crate::kernel::ResourceInstance) {
+        let ordinal = self.depth.get(name).copied().unwrap_or(0) + 1;
+        if let Some(mint) = earlier
+            .introduction()
+            .and_then(|introduced| introduced.mint_id)
+        {
+            self.by_mint.insert(mint, (name.to_string(), ordinal));
+        }
+        self.shadows
+            .insert((name.to_string(), ordinal), std::sync::Arc::new(earlier));
+        self.depth.insert(name.to_string(), ordinal);
+    }
+
+    /// The value `name` named before its `k`-th latest binding: two keyed
+    /// lookups.
+    pub(crate) fn shadowed(
+        &self,
+        k: u32,
+        name: &str,
+    ) -> Result<&std::sync::Arc<crate::kernel::ResourceInstance>, ShadowedGap> {
+        if k == 0 {
+            return Err(ShadowedGap::Zero);
+        }
+        let bound = self.depth.get(name).copied().unwrap_or(0);
+        if k > bound {
+            return Err(ShadowedGap::TooDeep { bound });
+        }
+        self.shadows
+            .get(&(name.to_string(), bound + 1 - k))
+            .ok_or(ShadowedGap::TooDeep { bound })
+    }
+
+    /// The `(k, name)` that spells, here, the shadowed instance value `mint`
+    /// made, with that value: one keyed lookup, then the history lookup.
+    pub(crate) fn shadowed_by_mint(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<(u32, &str, &std::sync::Arc<crate::kernel::ResourceInstance>)> {
+        let (name, ordinal) = self.by_mint.get(&mint)?;
+        let depth = *self.depth.get(name.as_str())?;
+        let instance = self.shadows.get(&(name.clone(), *ordinal))?;
+        Some((depth + 1 - ordinal, name, instance))
+    }
+
     #[cfg(test)]
     pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
         self.names.shares_root_with(&other.names) && self.binders.shares_root_with(&other.binders)
@@ -4248,6 +4320,30 @@ impl ProofScopeNames {
     #[cfg(test)]
     pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
         self.binders.lookup_comparisons(&identity)
+    }
+
+    /// The comparisons `shadowed(k, name)` makes in the history maps.
+    #[cfg(test)]
+    pub(crate) fn shadowed_lookup_comparisons(&self, k: u32, name: &str) -> usize {
+        let depth = self.depth.get(name).copied().unwrap_or(0);
+        self.depth.lookup_comparisons(&name.to_string())
+            + self
+                .shadows
+                .lookup_comparisons(&(name.to_string(), depth + 1 - k))
+    }
+
+    /// The comparisons `shadowed_by_mint(mint)` makes in the history maps.
+    #[cfg(test)]
+    pub(crate) fn shadowed_by_mint_comparisons(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> usize {
+        let Some((name, ordinal)) = self.by_mint.get(&mint) else {
+            return self.by_mint.lookup_comparisons(&mint);
+        };
+        self.by_mint.lookup_comparisons(&mint)
+            + self.depth.lookup_comparisons(name)
+            + self.shadows.lookup_comparisons(&(name.clone(), *ordinal))
     }
 }
 
@@ -4459,6 +4555,52 @@ impl RecordedStates {
             {
                 self.bind_scope_name(binding.instance(), identity, resource);
             }
+        }
+    }
+
+    /// After a call step or tactic application, keeps the earlier value of
+    /// each of the step's binders, `names`, whose instance value the step
+    /// replaced, for `shadowed(k, name)`. `scope_before` and `before` are the
+    /// scope and state the step started from, `after` the state it made.
+    /// One scope lookup and one instance lookup per binder of the step,
+    /// whatever else the scope or state holds. Consumption alone, with no
+    /// new value under the name, is not a binding.
+    pub(crate) fn record_shadowed_binders<'a>(
+        &mut self,
+        names: impl IntoIterator<Item = &'a str>,
+        scope_before: &ProofScopeNames,
+        before: &crate::kernel::ExecutionState,
+        after: &crate::kernel::ExecutionState,
+    ) {
+        for name in names {
+            crate::instrumentation::record_deterministic_work(1);
+            if name.contains('.') {
+                continue;
+            }
+            let Some((earlier_identity, _)) = scope_before.get(name) else {
+                continue;
+            };
+            let Some(earlier) = before
+                .resource_instance_at_path(*earlier_identity, &[])
+                .or_else(|| before.retired_resource_instance(*earlier_identity))
+            else {
+                continue;
+            };
+            let Some((identity, _)) = self.scope_names.get(name) else {
+                continue;
+            };
+            let Some(now) = after.resource_instance_at_path(*identity, &[]) else {
+                continue;
+            };
+            let mint = |instance: &crate::kernel::ResourceInstance| {
+                instance
+                    .introduction()
+                    .and_then(|introduced| introduced.mint_id)
+            };
+            if *identity == *earlier_identity && mint(now) == mint(earlier) && now == earlier {
+                continue;
+            }
+            self.scope_names.shadow(name, earlier.clone());
         }
     }
 

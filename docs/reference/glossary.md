@@ -1208,13 +1208,14 @@ A concrete term supplied to prove an existential proposition. The `witness`
 
 A **special form** is built-in syntax that looks like an application but
 changes how its argument is read or lowered, so it can't be written as a
-Click function. Click has four:
+Click function. Click has five:
 
 | Form | Kind | Written where | Effect on its argument |
 |---|---|---|---|
 | [`old(e)`](#old) | point selector | term | read at the function's entry |
 | [`at(x, e)`](#at) | point selector | term, proposition or resource | read at point `x` |
 | [`exact(e)`](#exact) | point selector | term | outermost read named at the point in scope, not its version point |
+| [`shadowed(k, name).f`](#shadowed) | binder history | term, in a proof | the value `name` named before its `k`-th latest binding |
 | [`defined(e)`](#defined) | definedness | proposition | asks whether `e`'s root operation is defined over its operands' values, not what it is |
 
 A **point selector** picks the point that names a read; in term position its
@@ -1267,3 +1268,10 @@ stay ordinary. Combine it with the other point selectors, as in
 `old(e)` is `at(function.entry, e)`: `e` when the path was at the function's
 entry point, rather than at the current point. See
 [`old(...)`](language/index.md#old).
+
+### `shadowed`
+
+`shadowed(k, name).f` is field `f` of the value proof binder `name` named
+just before its `k`-th latest binding, such as a value a tactic minted before
+`name` was bound again. A binding hides a value but never changes it. See
+[`shadowed(...)`](language/index.md#shadowed).
