@@ -3529,6 +3529,26 @@ fn raise_narrow_literal_comparison(
     })
 }
 
+/// Notes why a raise route declined, for the raise-lower audit, and passes
+/// the result on: an `unraised` record then names the route and its cause
+/// instead of the bare proposition kind. A cause noted beneath the route
+/// takes precedence ([`note_decline`]); the reason is built only while the
+/// audit raises a fact.
+///
+/// [`note_decline`]: crate::surface::proof::raise_lower_audit::note_decline
+trait OrDeclined<T> {
+    fn or_declined(self, reason: impl FnOnce() -> String) -> Option<T>;
+}
+
+impl<T> OrDeclined<T> for Option<T> {
+    fn or_declined(self, reason: impl FnOnce() -> String) -> Option<T> {
+        if self.is_none() {
+            crate::surface::proof::raise_lower_audit::note_decline(reason);
+        }
+        self
+    }
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -3743,12 +3763,19 @@ fn synthesize_surface_atomic_proposition(
         // the pointer's evidence carries, and names this exact fact.
         if crate::kernel::is_object_type_predicate_name(name) {
             let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
-                return None;
+                return None
+                    .or_declined(|| format!("predicate {name}: is_a takes one program value"));
             };
-            let pointer = argument.pointer()?;
-            let class = pointer.object_class()?;
+            let pointer = argument
+                .pointer()
+                .or_declined(|| format!("predicate {name}: is_a argument is not a pointer"))?;
+            let class = pointer
+                .object_class()
+                .or_declined(|| format!("predicate {name}: pointer has no object class"))?;
             if crate::kernel::object_type_predicate_name(&class) != *name {
-                return None;
+                return None.or_declined(|| {
+                    format!("predicate {name}: pointer's object class names another predicate")
+                });
             }
             return Some(SyntaxProposition::IsA {
                 class,
@@ -3768,18 +3795,33 @@ fn synthesize_surface_atomic_proposition(
         while index < kernel_arguments.len() {
             match &kernel_arguments[index] {
                 Term::ArrayReadPoint(point) => {
-                    let Term::ProgramValue(value) = kernel_arguments.get(index + 1)? else {
-                        return None;
+                    let Some(Term::ProgramValue(value)) = kernel_arguments.get(index + 1) else {
+                        return None.or_declined(|| {
+                            format!(
+                                "predicate {name}: argument {index} is a read point \
+                                 without a program value after it"
+                            )
+                        });
                     };
-                    let pointer = value.pointer()?;
-                    call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
-                        raise_predicate_pointer_argument(
-                            pointer,
-                            parameter_binding,
-                            selected,
-                            bound_variables,
-                        )
-                    })?);
+                    let pointer = value.pointer().or_declined(|| {
+                        format!("predicate {name}: argument {index}'s value is not a pointer")
+                    })?;
+                    call_arguments.push(
+                        synthesize_at_read_origin(point, state, |selected| {
+                            raise_predicate_pointer_argument(
+                                pointer,
+                                parameter_binding,
+                                selected,
+                                bound_variables,
+                            )
+                        })
+                        .or_declined(|| {
+                            format!(
+                                "predicate {name}: argument {index}'s pointer is unspelled \
+                                 at its read point"
+                            )
+                        })?,
+                    );
                     index += 2;
                 }
                 Term::ProgramValue(value) => {
@@ -3789,37 +3831,71 @@ fn synthesize_surface_atomic_proposition(
                             parameter_binding,
                             state,
                             bound_variables,
-                        )?
+                        )
+                        .or_declined(|| {
+                            format!("predicate {name}: argument {index}'s pointer is unspelled")
+                        })?
                     } else {
-                        MachineIntegerType::from_program_type(value.program_type())?;
+                        MachineIntegerType::from_program_type(value.program_type()).or_declined(
+                            || {
+                                format!(
+                                    "predicate {name}: argument {index} is a {:?}, \
+                                     not a pointer or machine integer",
+                                    value.program_type()
+                                )
+                            },
+                        )?;
                         if let Some(root) = value.producer_root() {
-                            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
+                            raise_kernel_term(&root, parameter_binding, state, bound_variables)
+                                .or_declined(|| {
+                                    format!(
+                                        "predicate {name}: argument {index}'s value is unspelled"
+                                    )
+                                })?
                         } else {
-                            let (_, MachineOperandView::Old(word)) =
-                                value.value().written_machine()?
+                            let Some((_, MachineOperandView::Old(word))) =
+                                value.value().written_machine()
                             else {
-                                return None;
+                                return None.or_declined(|| {
+                                    format!(
+                                        "predicate {name}: argument {index} has no written \
+                                         machine word"
+                                    )
+                                });
                             };
                             synthesize_surface_bitvector(
                                 word,
                                 parameter_binding,
                                 state,
                                 bound_variables,
-                            )?
+                            )
+                            .or_declined(|| {
+                                format!("predicate {name}: argument {index}'s word is unspelled")
+                            })?
                         }
                     };
                     call_arguments.push(expression);
                     index += 1;
                 }
-                _ => return None,
+                other => {
+                    return None.or_declined(|| {
+                        format!(
+                            "predicate {name}: argument {index} is a {}",
+                            crate::surface::proof::raise_lower_audit::term_head("term", other)
+                        )
+                    });
+                }
             }
         }
         // A generic predicate's instance is spelled by its source name, as a
         // generic function call is: Surface has no explicit type arguments,
         // and the arguments infer them again.
         return Some(SyntaxProposition::PredicateCall {
-            name: generic_instance_source_name(crate::kernel::predicate_source_name(name)?)
-                .to_string(),
+            name: generic_instance_source_name(
+                crate::kernel::predicate_source_name(name)
+                    .or_declined(|| format!("predicate {name}: no source name"))?,
+            )
+            .to_string(),
             arguments: call_arguments,
         });
     }
@@ -4154,7 +4230,15 @@ fn synthesize_surface_atomic_proposition(
             SyntaxProposition::Not(Box::new(literal))
         });
     }
-    let (format, relation, operands @ [left, right], _) = machine_comparison?;
+    let (format, relation, operands @ [left, right], _) = machine_comparison.or_declined(|| {
+        format!(
+            "condition {}: no raise route",
+            crate::surface::proof::raise_lower_audit::term_head(
+                "node",
+                condition.operand_view().root().node()
+            )
+        )
+    })?;
     let operator = match relation {
         CompareRelation::Equal => ComparisonOperator::Equal,
         CompareRelation::LessThan => ComparisonOperator::LessThan,
@@ -4250,7 +4334,9 @@ fn synthesize_surface_atomic_proposition(
         )
     };
     if !direct_format {
-        return None;
+        return None.or_declined(|| {
+            format!("comparison: no direct spelling of a {format:?} {relation:?}")
+        });
     }
     // An `int32` order reads its operands' words as `int32`. An operand
     // spelled in `uint32` (a `uint32` local or parameter whose word a sign
@@ -4488,7 +4574,14 @@ fn synthesize_surface_atomic_proposition(
     } else {
         (operand(left), operand(right))
     };
-    let (mut surface_left, mut surface_right) = (surface_left?, surface_right?);
+    let (mut surface_left, mut surface_right) = (
+        surface_left.or_declined(|| {
+            format!("comparison {format:?} {relation:?}: left operand is unspelled")
+        })?,
+        surface_right.or_declined(|| {
+            format!("comparison {format:?} {relation:?}: right operand is unspelled")
+        })?,
+    );
     if observed.get() {
         for expression in [&mut surface_left, &mut surface_right] {
             if !is_integer_observation(expression) {
@@ -10135,7 +10228,23 @@ fn synthesize_at_program_point(
     let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
         let points = slot.as_ref()?;
-        let (selector, state) = points.point_naming_read(point)?;
+        let Some((selector, state)) = points.point_naming_read(point) else {
+            // Name which of the lookup's three steps missed: two indexed
+            // lookups, made only while the audit collects reasons.
+            crate::surface::proof::raise_lower_audit::note_decline(|| {
+                match point.id().and_then(|id| points.point_name(id)) {
+                    None => "point read: its version point has no name",
+                    Some(selector) if points.get_exact(selector).is_none() => {
+                        "point read: its named point has no recorded state"
+                    }
+                    Some(_) => {
+                        "point read: the recorded state at its point selects another version"
+                    }
+                }
+                .to_string()
+            });
+            return None;
+        };
         Some((selector.clone(), state.clone()))
     })?;
     Some(SyntaxTerm::At {
@@ -10172,11 +10281,13 @@ fn synthesize_at_memory(
     {
         return Some(SyntaxTerm::Old(Box::new(raise(&entry)?)));
     }
-    let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_memory(memory)?;
-        Some((selector.clone(), recorded.clone()))
-    })?;
+    let (selector, recorded) = SYNTHESIS_RECORDED_POINTS
+        .with(|slot| {
+            let slot = slot.borrow();
+            let (selector, recorded) = slot.as_ref()?.point_reading_memory(memory)?;
+            Some((selector.clone(), recorded.clone()))
+        })
+        .or_declined(|| "memory read: no recorded point holds its memory".to_string())?;
     Some(SyntaxTerm::At {
         selector,
         expression: Box::new(raise(&recorded)?),
