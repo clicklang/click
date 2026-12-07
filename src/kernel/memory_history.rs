@@ -1613,6 +1613,28 @@ pub(crate) enum AddressOffsetEqualityEvidence {
     },
 }
 
+/// Borrow already-selected read coordinates. An unselected shared
+/// descriptor still uses the compatibility selection at this boundary.
+fn with_atomic_read_parts<T>(
+    operand: crate::kernel::MachineOperandView<'_>,
+    inspect: impl FnOnce((&ProgramPoint, &Address, LoadKind)) -> T,
+) -> Option<T> {
+    use crate::kernel::{KernelTermNode, MachineOperandView};
+    match operand {
+        MachineOperandView::Old(_) => return operand.read_point().map(inspect),
+        MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                && let Some(parts) = root.borrowed_read_descriptor()
+                && parts.0.read_version_id().is_some() =>
+        {
+            return Some(inspect(parts));
+        }
+        _ => {}
+    }
+    let source = operand.read_source()?;
+    MachineOperandView::Old(&source).read_point().map(inspect)
+}
+
 pub(super) fn address_offset_equality_evidence(
     left: &AddressOffset,
     right: &AddressOffset,
@@ -1649,9 +1671,13 @@ pub(super) fn address_offset_equality_evidence(
                 byte_width: right_width,
             },
         ) if left_width == right_width => {
-            let left = left.operand_view().read_source()?;
-            let right = right.operand_view().read_source()?;
-            let values = atomic_memory_load_equality_evidence(&left, &right)?;
+            let values = with_atomic_read_parts(left.operand_view(), |left| {
+                with_atomic_read_parts(right.operand_view(), |right| {
+                    atomic_memory_load_equality_parts(left, right)
+                })
+                .flatten()
+            })
+            .flatten()?;
             values
                 .is_fully_typed()
                 .then_some(AddressOffsetEqualityEvidence::Int32Scaled {
@@ -1701,16 +1727,13 @@ impl AddressOffsetEqualityEvidence {
                 if left_width != *byte_width || right_width != *byte_width {
                     return false;
                 }
-                let (Some(left), Some(right)) = (
-                    left.operand_view().read_source(),
-                    right.operand_view().read_source(),
-                ) else {
-                    return false;
-                };
-                values.checks(&Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(left.into_owned(), right.into_owned()),
-                    true,
-                ))
+                with_atomic_read_parts(left.operand_view(), |left| {
+                    with_atomic_read_parts(right.operand_view(), |right| {
+                        values.checks_read_parts(left, right)
+                    })
+                    .unwrap_or(false)
+                })
+                .unwrap_or(false)
             }
         }
     }
@@ -3148,10 +3171,14 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
     let _assumptions_id_scope = assumptions.enter_id_scope();
     let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
     let result = with_extended_dag_bridging(|| {
-        if left
-            .read_source()
-            .zip(right.read_source())
-            .is_some_and(|(left, right)| atomic_loads_equal_along_memory_derivations(&left, &right))
+        if with_atomic_read_parts(left, |left| {
+            with_atomic_read_parts(right, |right| {
+                atomic_memory_load_equality_parts(left, right)
+            })
+            .flatten()
+        })
+        .flatten()
+        .is_some()
         {
             return true;
         }
@@ -8336,6 +8363,30 @@ mod retained_offset_evidence_tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
+    }
+
+    #[test]
+    fn checked_atomic_comparison_keeps_selected_read_leaves_cold() {
+        let _session = VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let other = point.clone().for_indexed_cell_read();
+        let cell = Address::symbolic(Variable(1_018_816));
+        let make_read = |point| {
+            crate::kernel::KernelMemoryRead::at(point, &cell)
+                .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32)
+        };
+        let left = make_read(point);
+        let right = make_read(other);
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!right.has_cached_machine_leaf());
+        assert!(explicit_atomic_equality_from_memory_derivations_views(
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+            &PureFactContext::new(),
+        ));
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!right.has_cached_machine_leaf());
     }
 
     #[test]
