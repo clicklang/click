@@ -26,6 +26,7 @@ mod written_binary;
 pub use written_binary::StoredBinaryOperand;
 mod written_unary;
 pub use written_unary::StoredMachineUnary;
+mod written_key;
 mod written_word;
 pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, RetainedFloat, StoredFloatArithmetic};
@@ -472,75 +473,21 @@ pub struct KernelWrittenMachine {
 
 #[derive(Clone, Debug)]
 enum WrittenMachineSource {
-    Expression {
-        identity: u64,
-        value: Arc<WrittenWordInput>,
-    },
+    Expression(Arc<WrittenWordInput>),
     AddressIndex(SharedMachineIntegerTerm),
-}
-
-#[derive(Eq, PartialEq, Hash)]
-enum WrittenMachineIdentity {
-    Expression(u64),
-    AddressIndex(usize),
 }
 
 impl KernelWrittenMachine {
     fn expression(format: MachineIntegerType, value: WrittenWordInput) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let identity = NEXT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("written machine leaf identity exhausted");
         Self {
             format,
-            source: WrittenMachineSource::Expression {
-                identity,
-                value: Arc::new(value),
-            },
+            source: WrittenMachineSource::Expression(Arc::new(value)),
         }
-    }
-
-    fn identity(&self) -> WrittenMachineIdentity {
-        match &self.source {
-            WrittenMachineSource::Expression { identity, .. } => {
-                WrittenMachineIdentity::Expression(*identity)
-            }
-            WrittenMachineSource::AddressIndex(index) => {
-                WrittenMachineIdentity::AddressIndex(index.payload_id())
-            }
-        }
-    }
-
-    /// The leaf's own key, when its payload has one: two leaves with one
-    /// key are one term, whichever lowering built them. A read is keyed by
-    /// its selected read; an address by its handle and the object class an
-    /// integer-to-pointer cast reads, which address equality ignores; a
-    /// Boolean cast and an Integer conversion by their operand's root. The
-    /// key reads only these handles, never a payload's subtree.
-    fn content_key(&self) -> Option<LeafKey<'_>> {
-        let WrittenMachineSource::Expression { value, .. } = &self.source else {
-            return None;
-        };
-        let WrittenWordInput::Word(slot) = value.as_ref() else {
-            return None;
-        };
-        Some(match slot {
-            WrittenWordSlot::Read(read, _) => LeafKey::Read(read),
-            WrittenWordSlot::Address(address, class, _) => LeafKey::Address(address, class),
-            WrittenWordSlot::BoolCast(format, condition, _) => {
-                LeafKey::BoolCast(*format, condition.root()?)
-            }
-            WrittenWordSlot::IntegerConversion(value, format, _) => {
-                LeafKey::IntegerConversion(value, *format)
-            }
-            _ => return None,
-        })
     }
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
         match &self.source {
-            WrittenMachineSource::Expression { value, .. } => value.value(),
+            WrittenMachineSource::Expression(value) => value.value(),
             WrittenMachineSource::AddressIndex(index) => index.structural_value(),
         }
     }
@@ -549,91 +496,36 @@ impl KernelWrittenMachine {
         self.format
     }
 }
+/// A written leaf is identified by its own parts
+/// ([`written_key::LeafKey`]): two leaves with one key are one term,
+/// whichever lowering built them. An address index is its term's payload.
 impl PartialEq for KernelWrittenMachine {
     fn eq(&self, other: &Self) -> bool {
-        match (self.content_key(), other.content_key()) {
-            (Some(left), Some(right)) => self.format == other.format && left == right,
-            (None, None) => self.identity() == other.identity(),
-            _ => false,
-        }
+        self.format == other.format
+            && match (&self.source, &other.source) {
+                (
+                    WrittenMachineSource::Expression(left),
+                    WrittenMachineSource::Expression(right),
+                ) => {
+                    Arc::ptr_eq(left, right)
+                        || written_key::LeafKey::of(left) == written_key::LeafKey::of(right)
+                }
+                (
+                    WrittenMachineSource::AddressIndex(left),
+                    WrittenMachineSource::AddressIndex(right),
+                ) => left.payload_id() == right.payload_id(),
+                _ => false,
+            }
     }
 }
 impl Eq for KernelWrittenMachine {}
 impl Hash for KernelWrittenMachine {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        match self.content_key() {
-            Some(key) => {
-                self.format.hash(state);
-                key.hash(state);
-            }
-            None => self.identity().hash(state),
-        }
-    }
-}
-
-/// The parts of a written leaf that are its identity
-/// ([`KernelWrittenMachine::content_key`]).
-enum LeafKey<'a> {
-    Read(&'a WrittenMachineRead),
-    Address(&'a Address, &'a AddressObjectClass),
-    BoolCast(MachineIntegerType, &'a KernelTerm),
-    IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
-}
-
-impl PartialEq for LeafKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Read(left), Self::Read(right)) => {
-                let (lp, la, lk) = left.written_read_parts();
-                let (rp, ra, rk) = right.written_read_parts();
-                left.load_payload_id() == right.load_payload_id()
-                    && lp.written_read_key() == rp.written_read_key()
-                    && la.shared() == ra.shared()
-                    && la.base.block_payload() == ra.base.block_payload()
-                    && lk == rk
-            }
-            (Self::Address(left, left_class), Self::Address(right, right_class)) => {
-                left.shared() == right.shared()
-                    && left.base.block_payload() == right.base.block_payload()
-                    && left_class.class() == right_class.class()
-            }
-            (Self::BoolCast(left_format, left), Self::BoolCast(right_format, right)) => {
-                left_format == right_format && left == right
-            }
-            (
-                Self::IntegerConversion(left, left_format),
-                Self::IntegerConversion(right, right_format),
-            ) => left_format == right_format && left == right,
-            _ => false,
-        }
-    }
-}
-
-impl Hash for LeafKey<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
-        match self {
-            Self::Read(read) => {
-                let (point, address, kind) = read.written_read_parts();
-                read.load_payload_id().hash(state);
-                point.written_read_key().hash(state);
-                address.shared().hash(state);
-                address.base.block_payload().hash(state);
-                kind.hash(state);
-            }
-            Self::Address(address, class) => {
-                address.shared().hash(state);
-                address.base.block_payload().hash(state);
-                class.class().hash(state);
-            }
-            Self::BoolCast(format, root) => {
-                format.hash(state);
-                root.hash(state);
-            }
-            Self::IntegerConversion(value, format) => {
-                value.hash(state);
-                format.hash(state);
-            }
+        self.format.hash(state);
+        std::mem::discriminant(&self.source).hash(state);
+        match &self.source {
+            WrittenMachineSource::Expression(value) => written_key::LeafKey::of(value).hash(state),
+            WrittenMachineSource::AddressIndex(index) => index.payload_id().hash(state),
         }
     }
 }
