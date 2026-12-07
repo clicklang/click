@@ -150,6 +150,9 @@ impl ProofSourceIndex {
                     .unwrap_or_default();
             }
             "cases" | "match" | "all" => result.arms = parsed.child_blocks(range),
+            // An `intro` body is its one arm, as the verifier addresses it
+            // (`in_arm(0, "intro", _)`) and expansion selects it.
+            "intro" => result.arms = parsed.child_blocks(range).into_iter().take(1).collect(),
             kind @ ("branch" | "outcomes") => {
                 let labels = match kind {
                     "branch" => ["true", "false"],
@@ -302,31 +305,45 @@ impl ProofSourceIndex {
     ) -> Result<SourcePosition, ClickError> {
         let mut current = self.token(outer)?;
         let mut indices = nested.iter().copied();
+        // Each refusal names the written tactic the path stopped at, so a
+        // reader can tell a step the verifier generated there from a written
+        // tactic this index failed to find.
+        let at = |current: usize, what: &str| {
+            let position = &self.positions[current];
+            ClickError::new(format!(
+                "the `{}` at line {}, column {} {what}",
+                self.tokens[current].text, position.line, position.column
+            ))
+        };
         while let Some(index) = indices.next() {
             crate::instrumentation::record_deterministic_work(1);
             let tactic = self
                 .tactics
                 .get(&current)
-                .ok_or_else(|| ClickError::new("source tactic has no nested body"))?;
+                .ok_or_else(|| at(current, "is not an indexed tactic"))?;
             let (open, child) = if matches!(
                 self.tokens[current].text.as_str(),
-                "if" | "cases" | "all" | "match"
+                "if" | "cases" | "all" | "match" | "intro"
             ) {
-                let &(open, _) = tactic
-                    .arms
-                    .get(index)
-                    .ok_or_else(|| ClickError::new("source arm is missing"))?;
+                let &(open, _) = tactic.arms.get(index).ok_or_else(|| {
+                    at(
+                        current,
+                        &format!("has no written arm {}", index.saturating_add(1)),
+                    )
+                })?;
                 (
                     open,
                     indices
                         .next()
-                        .ok_or_else(|| ClickError::new("source arm tactic is missing"))?,
+                        .ok_or_else(|| at(current, "path names an arm but no step in it"))?,
                 )
             } else {
                 (
                     tactic
                         .body
-                        .ok_or_else(|| ClickError::new("source tactic body is missing"))?
+                        .ok_or_else(|| {
+                            at(current, "has no written body; the step is one the verifier generated inside it")
+                        })?
                         .0,
                     index,
                 )
@@ -335,7 +352,15 @@ impl ProofSourceIndex {
                 .blocks
                 .get(&open)
                 .and_then(|children| children.get(child))
-                .ok_or_else(|| ClickError::new("nested source tactic is missing"))?;
+                .ok_or_else(|| {
+                    at(
+                        current,
+                        &format!(
+                            "has no written step {} in its body; the step is one the verifier generated there",
+                            child.saturating_add(1)
+                        ),
+                    )
+                })?;
         }
         Ok(self.positions[current].clone())
     }

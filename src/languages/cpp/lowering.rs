@@ -511,7 +511,14 @@ struct LoweringContext<'a> {
     /// The packs the call being lowered needs, with their unpacks and the
     /// derived class's address: one for each reference argument that
     /// converts a derived class reference to a polymorphic base.
-    pending_coercions: Vec<(usize, crate::kernel::CppBindingContract, ProgramExpression)>,
+    /// Each pending binding's argument position, the callee's name for that
+    /// parameter where known, its contract and the bound address.
+    pending_coercions: Vec<(
+        usize,
+        Option<std::sync::Arc<str>>,
+        crate::kernel::CppBindingContract,
+        ProgramExpression,
+    )>,
     /// The receiver of the call being lowered when it converts to a base
     /// whose method runs as itself, on memory: it is not packed.
     direct_receiver: Option<CppPlaceReference>,
@@ -642,13 +649,17 @@ impl LoweringContext<'_> {
             _ => 1,
         };
         let mut statement = call;
-        for (index, (position, contract, address)) in coercions.iter().enumerate().rev() {
+        for (index, (position, parameter, contract, address)) in coercions.iter().enumerate().rev()
+        {
             crate::instrumentation::record_deterministic_work(1);
             let remaining = coercions.len() - index;
-            let slot = if has_receiver && *position == 0 {
-                ReferenceBindingSlot::Receiver
+            let (slot, parameter) = if has_receiver && *position == 0 {
+                (ReferenceBindingSlot::Receiver, None)
             } else {
-                ReferenceBindingSlot::Argument(position - usize::from(has_receiver))
+                (
+                    ReferenceBindingSlot::Argument(position - usize::from(has_receiver)),
+                    parameter.clone(),
+                )
             };
             let transition = |contract, source| ProgramStatement::Call {
                 function_name: String::new(),
@@ -666,6 +677,7 @@ impl LoweringContext<'_> {
                     slot,
                     call_offset: remaining,
                     release_offset: remaining + call_regions + remaining - 1,
+                    parameter,
                 }),
             );
             let release = transition(contract.release(), None);
@@ -687,6 +699,7 @@ impl LoweringContext<'_> {
         &mut self,
         place: &super::CppPlaceReference,
         position: usize,
+        parameter: Option<&str>,
     ) -> Result<(), String> {
         let trailing = place
             .projections
@@ -727,13 +740,21 @@ impl LoweringContext<'_> {
             self.lower_place(&derived_place)?,
             ProgramType::Int32Pointer,
         );
-        self.record_binding(position, &derived, &base.base_name, base.is_const, address);
+        self.record_binding(
+            position,
+            parameter,
+            &derived,
+            &base.base_name,
+            base.is_const,
+            address,
+        );
         Ok(())
     }
 
     fn record_binding(
         &mut self,
         position: usize,
+        parameter: Option<&str>,
         derived: &str,
         base: &str,
         shared: bool,
@@ -747,6 +768,7 @@ impl LoweringContext<'_> {
             .insert(conversion.clone());
         self.pending_coercions.push((
             position,
+            parameter.map(std::sync::Arc::from),
             CppBindingContract {
                 conversion,
                 kind: ReferenceBindingKind::acquire(shared),
@@ -832,7 +854,14 @@ impl LoweringContext<'_> {
                 self.lower_place(place)?,
                 ProgramType::Int32Pointer,
             );
-            self.record_binding(position, class, class, *is_const, address);
+            self.record_binding(
+                position,
+                Some(parameter.name.as_str()),
+                class,
+                class,
+                *is_const,
+                address,
+            );
         }
         let Some(CppType::LvalueReference { pointee }) =
             receiver.map(|parameter| &parameter.value_type)
@@ -1110,7 +1139,7 @@ impl LoweringContext<'_> {
                         crate::kernel::program_expression::variable(local.name.clone()),
                         ProgramType::Int32Pointer,
                     )];
-                    lowered_arguments.extend(self.lower_call_arguments(arguments)?);
+                    lowered_arguments.extend(self.lower_call_arguments(callee, arguments)?);
                     Ok(program_seq(
                         program_allocate_aggregate_destination(local.name.clone(), layout),
                         self.coerced(program_call(self.callee_name(callee)?, lowered_arguments)),
@@ -1291,7 +1320,7 @@ impl LoweringContext<'_> {
                     ProgramType::Int32Pointer,
                 );
                 let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(arguments)?);
+                lowered.extend(self.lower_call_arguments(callee, arguments)?);
                 Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
             }
             CppStatement::BaseDestruct {
@@ -1348,7 +1377,7 @@ impl LoweringContext<'_> {
                     ProgramType::Int32Pointer,
                 );
                 let mut lowered = vec![destination];
-                lowered.extend(self.lower_call_arguments(arguments)?);
+                lowered.extend(self.lower_call_arguments(callee, arguments)?);
                 Ok(self.coerced(program_call(self.callee_name(callee)?, lowered)))
             }
             CppStatement::MemberStore {
@@ -2189,7 +2218,11 @@ impl LoweringContext<'_> {
                 lowered.push(inner.value);
             } else {
                 // Remaining siblings are stable and total across the call.
-                lowered.push(self.lower_call_argument(argument, position)?);
+                lowered.push(self.lower_call_argument(
+                    argument,
+                    position,
+                    parameter_name.map(String::as_str),
+                )?);
             }
         }
         Ok((evaluation, lowered, temporaries))
@@ -2476,14 +2509,24 @@ impl LoweringContext<'_> {
         Ok(binding)
     }
 
+    /// The arguments of a call of `callee`, each with the callee's name for
+    /// its parameter, which a reference binding retains.
     fn lower_call_arguments(
         &mut self,
+        callee: &super::CppFunctionReference,
         arguments: &[CppCallArgument],
     ) -> Result<Vec<ProgramExpression>, String> {
+        let parameter_names = self.callee_parameter_names(callee);
         arguments
             .iter()
             .enumerate()
-            .map(|(position, argument)| self.lower_call_argument(argument, position))
+            .map(|(position, argument)| {
+                let parameter = parameter_names
+                    .get(position)
+                    .map(String::as_str)
+                    .filter(|name| !name.is_empty());
+                self.lower_call_argument(argument, position, parameter)
+            })
             .collect()
     }
 
@@ -2507,6 +2550,7 @@ impl LoweringContext<'_> {
         &mut self,
         argument: &CppCallArgument,
         position: usize,
+        parameter: Option<&str>,
     ) -> Result<ProgramExpression, String> {
         match argument {
             CppCallArgument::RecordCopy { place, .. } => {
@@ -2520,7 +2564,7 @@ impl LoweringContext<'_> {
                 if self.direct_receiver.as_ref() == Some(place) {
                     self.direct_receiver = None;
                 } else {
-                    self.note_object_coercion(place, position)?;
+                    self.note_object_coercion(place, position, parameter)?;
                 }
                 let root = self.place(place)?;
                 // A scalar local bound to a native reference: its address.

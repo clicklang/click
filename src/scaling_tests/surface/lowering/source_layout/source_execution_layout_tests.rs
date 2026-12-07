@@ -260,6 +260,7 @@ fn cpp_reference_binding_lookup_uses_the_call_and_argument_indexes() {
                 slot: ReferenceBindingSlot::Argument(0),
                 call_offset: 1,
                 release_offset: 2,
+                parameter: None,
             }),
         );
         let release = transition(contract.release(), None);
@@ -295,6 +296,97 @@ fn cpp_reference_binding_lookup_uses_the_call_and_argument_indexes() {
         assert_eq!(result.0, Ok(count));
         assert_eq!(result.1, Ok(&contract));
         assert_eq!(result.2, Ok(&contract.release()));
+        counts.push(work);
+    }
+    assert!(
+        counts.windows(2).all(|window| window[0] == window[1]),
+        "{counts:?}"
+    );
+}
+
+/// `R.parameter(shape)` for a C++ reference parameter finds the binding that
+/// produced its view through the call's region and the `(region, parameter)`
+/// index, and raising finds the call and parameter back from the binding's
+/// region: the same work however many other calls bind reference parameters,
+/// before the selected one, or under the same parameter name.
+#[test]
+fn cpp_reference_parameters_resolve_through_the_call_and_binding_indexes() {
+    use crate::kernel::{
+        CppBindingContract, CppObjectConversion, ReferenceBindingKind, ReferenceBindingOperation,
+        ReferenceBindingSlot, ReferenceBindingSource, program_call,
+    };
+    use crate::surface::{ProgramPointKind, SourcePathStep};
+
+    let contract = crate::kernel::ReferenceBindingContract::Cpp(CppBindingContract {
+        conversion: CppObjectConversion::new("Derived", "Base"),
+        kind: ReferenceBindingKind::AcquireMutable,
+    });
+    // One call of `callee` that binds its argument as `shape`: the
+    // acquisition, the call, the release.
+    let bound_call = |callee: &str| {
+        let transition = |contract, source| ProgramStatement::Call {
+            function_name: String::new(),
+            arguments: vec![],
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            reference_binding: Some(std::sync::Arc::new(ReferenceBindingOperation {
+                contract,
+                source,
+            })),
+        };
+        program_seq(
+            transition(
+                contract.clone(),
+                Some(ReferenceBindingSource {
+                    slot: ReferenceBindingSlot::Argument(0),
+                    call_offset: 1,
+                    release_offset: 2,
+                    parameter: Some("shape".into()),
+                }),
+            ),
+            program_seq(
+                program_call(callee, vec![]),
+                transition(contract.release(), None),
+            ),
+        )
+    };
+    let steps = [SourcePathStep::Call("target".into(), 0)];
+    let mut counts = Vec::new();
+    for count in [8, 64, 512] {
+        let mut body = bound_call("target");
+        for _ in 0..count {
+            body = program_seq(bound_call("other"), body);
+        }
+        let function = syntax::parse_function("int32 f() { return 0; }")
+            .unwrap()
+            .with_prelowered_kernel_function(program_function(
+                ProgramType::Int32,
+                "f",
+                vec![],
+                body,
+            ));
+        let layout = SourceExecutionLayout::for_function(&function).unwrap();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let call = layout.source_path_region(&steps, ProgramPointKind::Entry);
+            let binding = call
+                .as_ref()
+                .ok()
+                .and_then(|&call| layout.reference_parameter_binding(call, "shape"));
+            let missing = call
+                .as_ref()
+                .ok()
+                .and_then(|&call| layout.reference_parameter_binding(call, "other"));
+            let back = binding.and_then(|binding| {
+                layout
+                    .reference_parameter_at(binding)
+                    .map(|(call, name)| (call, name.to_string()))
+            });
+            (call, binding, missing, back)
+        });
+        assert_eq!(result.0, Ok(3 * count + 1));
+        assert_eq!(result.1, Some(3 * count));
+        assert_eq!(result.2, None);
+        assert_eq!(result.3, Some((3 * count + 1, "shape".to_string())));
         counts.push(work);
     }
     assert!(

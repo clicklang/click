@@ -10143,6 +10143,9 @@ impl AnnotationLowerer<'_> {
         accesses: &[RegionParameterAccess<'_>],
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
+        if let Some(view) = resolve_region_view_read(self.retained_states, region, name, accesses) {
+            return self.lower_native_resource_field(&view?, environment);
+        }
         let read = resolve_region_parameter_read(self.retained_states, region, name, accesses)?;
         self.lower_contract_expression_to_spec_one(
             &SyntaxTerm::ProgramExpression(read),
@@ -13083,6 +13086,66 @@ pub(super) fn resolve_region_result_read(
         })
     });
     Ok((read, exit))
+}
+
+/// The model field a read of the view a call's reference parameter binds
+/// names, `call(f, k).parameter(s).field`: the field of the instance the
+/// binding produced, read in the state in scope as a binder's field is.
+/// `None` when `name` is no reference parameter the call binds, for the
+/// by-value reading. Each step is one keyed lookup, and the field one
+/// lookup by name in the instance's schema.
+pub(super) fn resolve_region_view_read(
+    retained_states: Option<&RecordedStates>,
+    region: &CodeRegionRef,
+    name: &str,
+    accesses: &[RegionParameterAccess<'_>],
+) -> Option<Result<crate::surface::ResourceFieldAccess, String>> {
+    let instance = match retained_states?.region_view(region, name)? {
+        Ok(instance) => instance,
+        Err(message) => return Some(Err(message)),
+    };
+    let spelled = format!(
+        "{}.parameter({name})",
+        diagnostics::describe_code_region_ref(region)
+    );
+    let [RegionParameterAccess::Field(field)] = accesses else {
+        return Some(Err(format!("read one model field of `{spelled}`")));
+    };
+    let Some((field_index, (_, field_type))) = instance
+        .schema()
+        .fields()
+        .iter()
+        .enumerate()
+        .find(|(_, (declared, _))| declared == field)
+    else {
+        return Some(Err(format!("`{spelled}` has no model field `{field}`")));
+    };
+    let click_type = match field_type {
+        crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
+        crate::kernel::ResourceFieldType::Program(field_type) => ClickType::Program(
+            crate::surface::generics::interface_type_from_program_type(*field_type),
+        ),
+        crate::kernel::ResourceFieldType::Algebraic(field_type) => {
+            let Some(application) =
+                crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type)
+            else {
+                return Some(Err(format!(
+                    "`{spelled}.{field}` has a type no Surface term spells"
+                )));
+            };
+            ClickType::Algebraic(application)
+        }
+    };
+    Some(Ok(crate::surface::ResourceFieldAccess {
+        owner: spelled,
+        resource_name: instance.name().to_string(),
+        identity: instance.identity().into(),
+        children: vec![],
+        field: field.to_string(),
+        field_index,
+        click_type: Some(click_type),
+        point_scope: crate::surface::PointScope::Lexical,
+    }))
 }
 
 /// The typed load a read of a call's by-value aggregate parameter

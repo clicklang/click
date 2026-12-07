@@ -512,17 +512,30 @@ impl KernelWrittenMachine {
         }
     }
 
-    fn wide_read(&self) -> Option<&WrittenMachineRead> {
-        if self.format.format().bits() != 128 {
-            return None;
-        }
+    /// The leaf's own key, when its payload has one: two leaves with one
+    /// key are one term, whichever lowering built them. A read is keyed by
+    /// its selected read; an address by its handle and the object class an
+    /// integer-to-pointer cast reads, which address equality ignores; a
+    /// Boolean cast and an Integer conversion by their operand's root. The
+    /// key reads only these handles, never a payload's subtree.
+    fn content_key(&self) -> Option<LeafKey<'_>> {
         let WrittenMachineSource::Expression { value, .. } = &self.source else {
             return None;
         };
-        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = value.as_ref() else {
+        let WrittenWordInput::Word(slot) = value.as_ref() else {
             return None;
         };
-        Some(read)
+        Some(match slot {
+            WrittenWordSlot::Read(read, _) => LeafKey::Read(read),
+            WrittenWordSlot::Address(address, class, _) => LeafKey::Address(address, class),
+            WrittenWordSlot::BoolCast(format, condition, _) => {
+                LeafKey::BoolCast(*format, condition.root()?)
+            }
+            WrittenWordSlot::IntegerConversion(value, format, _) => {
+                LeafKey::IntegerConversion(value, *format)
+            }
+            _ => return None,
+        })
     }
 
     pub(crate) fn value(&self) -> &OldMachineTerm {
@@ -538,17 +551,8 @@ impl KernelWrittenMachine {
 }
 impl PartialEq for KernelWrittenMachine {
     fn eq(&self, other: &Self) -> bool {
-        match (self.wide_read(), other.wide_read()) {
-            (Some(left), Some(right)) => {
-                let (lp, la, lk) = left.written_read_parts();
-                let (rp, ra, rk) = right.written_read_parts();
-                self.format == other.format
-                    && left.load_payload_id() == right.load_payload_id()
-                    && lp.written_read_key() == rp.written_read_key()
-                    && la.shared() == ra.shared()
-                    && la.base.block_payload() == ra.base.block_payload()
-                    && lk == rk
-            }
+        match (self.content_key(), other.content_key()) {
+            (Some(left), Some(right)) => self.format == other.format && left == right,
             (None, None) => self.identity() == other.identity(),
             _ => false,
         }
@@ -557,16 +561,79 @@ impl PartialEq for KernelWrittenMachine {
 impl Eq for KernelWrittenMachine {}
 impl Hash for KernelWrittenMachine {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        if let Some(read) = self.wide_read() {
-            let (point, address, kind) = read.written_read_parts();
-            self.format.hash(state);
-            read.load_payload_id().hash(state);
-            point.written_read_key().hash(state);
-            address.shared().hash(state);
-            address.base.block_payload().hash(state);
-            kind.hash(state);
-        } else {
-            self.identity().hash(state);
+        match self.content_key() {
+            Some(key) => {
+                self.format.hash(state);
+                key.hash(state);
+            }
+            None => self.identity().hash(state),
+        }
+    }
+}
+
+/// The parts of a written leaf that are its identity
+/// ([`KernelWrittenMachine::content_key`]).
+enum LeafKey<'a> {
+    Read(&'a WrittenMachineRead),
+    Address(&'a Address, &'a AddressObjectClass),
+    BoolCast(MachineIntegerType, &'a KernelTerm),
+    IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
+}
+
+impl PartialEq for LeafKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Read(left), Self::Read(right)) => {
+                let (lp, la, lk) = left.written_read_parts();
+                let (rp, ra, rk) = right.written_read_parts();
+                left.load_payload_id() == right.load_payload_id()
+                    && lp.written_read_key() == rp.written_read_key()
+                    && la.shared() == ra.shared()
+                    && la.base.block_payload() == ra.base.block_payload()
+                    && lk == rk
+            }
+            (Self::Address(left, left_class), Self::Address(right, right_class)) => {
+                left.shared() == right.shared()
+                    && left.base.block_payload() == right.base.block_payload()
+                    && left_class.class() == right_class.class()
+            }
+            (Self::BoolCast(left_format, left), Self::BoolCast(right_format, right)) => {
+                left_format == right_format && left == right
+            }
+            (
+                Self::IntegerConversion(left, left_format),
+                Self::IntegerConversion(right, right_format),
+            ) => left_format == right_format && left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Hash for LeafKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Read(read) => {
+                let (point, address, kind) = read.written_read_parts();
+                read.load_payload_id().hash(state);
+                point.written_read_key().hash(state);
+                address.shared().hash(state);
+                address.base.block_payload().hash(state);
+                kind.hash(state);
+            }
+            Self::Address(address, class) => {
+                address.shared().hash(state);
+                address.base.block_payload().hash(state);
+                class.class().hash(state);
+            }
+            Self::BoolCast(format, root) => {
+                format.hash(state);
+                root.hash(state);
+            }
+            Self::IntegerConversion(value, format) => {
+                value.hash(state);
+                format.hash(state);
+            }
         }
     }
 }
@@ -1270,12 +1337,44 @@ impl NodeKey {
 #[derive(Clone)]
 pub struct KernelTerm(Arc<TermData>);
 
+thread_local! {
+    /// The depth of terms printed with their content, while
+    /// [`KernelTerm::with_content_debug`] runs.
+    static CONTENT_DEBUG_DEPTH: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// How many nested terms print their content; deeper terms print only
+/// their id and type, so a shared DAG prints in bounded size.
+const CONTENT_DEBUG_LIMIT: u32 = 8;
+
+impl KernelTerm {
+    /// Runs `print` with each term's `Debug` showing its node, to
+    /// [`CONTENT_DEBUG_LIMIT`] levels, as well as its id and type. A report
+    /// that compares two printed terms (`kernel::fact_stability`) needs
+    /// their content: the id is an allocation counter.
+    pub(crate) fn with_content_debug<R>(print: impl FnOnce() -> R) -> R {
+        struct Restore(Option<u32>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                CONTENT_DEBUG_DEPTH.with(|depth| depth.set(self.0));
+            }
+        }
+        let _restore = Restore(CONTENT_DEBUG_DEPTH.with(|depth| depth.replace(Some(0))));
+        print()
+    }
+}
+
 impl std::fmt::Debug for KernelTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KernelTerm")
-            .field("id", &self.0.id)
-            .field("type", &self.0.key.0.ty)
-            .finish()
+        let depth = CONTENT_DEBUG_DEPTH.with(std::cell::Cell::get);
+        let mut out = f.debug_struct("KernelTerm");
+        out.field("id", &self.0.id).field("type", &self.0.key.0.ty);
+        if let Some(depth) = depth.filter(|depth| *depth < CONTENT_DEBUG_LIMIT) {
+            CONTENT_DEBUG_DEPTH.with(|cell| cell.set(Some(depth + 1)));
+            out.field("node", &self.0.key.0.node);
+            CONTENT_DEBUG_DEPTH.with(|cell| cell.set(Some(depth)));
+        }
+        out.finish()
     }
 }
 impl PartialEq for KernelTerm {
@@ -1981,6 +2080,11 @@ impl KernelTerm {
             KernelTermNode::MachineWordCall { name, arguments },
         )
     }
+    /// Whether the producer can furnish its exact written machine syntax.
+    pub(in crate::kernel::primitives) fn has_known_machine_output(&self) -> bool {
+        self.0.key.0.known_machine_output
+    }
+
     /// Retain an already-native opaque machine operand at a shared parent.
     /// The identity belongs to its explicit typed input, never to an export of
     /// a shared tree.

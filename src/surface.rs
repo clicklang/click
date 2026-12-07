@@ -4094,6 +4094,15 @@ struct RecordedStates {
     /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
     /// points that share an id cannot take each other's mints.
     mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
+    /// The instance each recorded reference binding of a named parameter
+    /// produced, by the binding's acquisition region: what
+    /// `R.parameter(name)` names for a reference parameter. Written where
+    /// the binding's exit names its mints, together with its inverse, so
+    /// each holds exactly the pairs the other does.
+    reference_views: imbl::HashMap<usize, crate::kernel::InstanceId>,
+    /// The acquisition region whose binding produced each instance: the
+    /// inverse of `reference_views`.
+    view_bindings: imbl::HashMap<crate::kernel::InstanceId, usize>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4400,6 +4409,8 @@ impl Default for RecordedStates {
             exit_spans: imbl::HashMap::new(),
             region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
+            reference_views: imbl::HashMap::new(),
+            view_bindings: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
@@ -5448,11 +5459,64 @@ impl RecordedStates {
         };
         let (object, aggregate) = layout.call_parameter_object(index, name).ok_or_else(|| {
             format!(
-                "the call at `{}` has no by-value aggregate parameter `{name}`",
+                "the call at `{}` has no by-value aggregate or reference parameter `{name}`",
                 diagnostics::describe_code_region_ref(region)
             )
         })?;
         Ok((object.clone(), aggregate.clone()))
+    }
+
+    /// The view the call `region` names binds for its reference parameter
+    /// `name`, as the binding's exit holds it: what `<region>.parameter(name)`
+    /// names for a reference parameter. `None` when `name` is no reference
+    /// parameter the call binds. Each step is one keyed lookup: the call's
+    /// region, its binding's region, the instance that binding produced.
+    pub(crate) fn region_view(
+        &self,
+        region: &CodeRegionRef,
+        name: &str,
+    ) -> Option<Result<&crate::kernel::ResourceInstance, String>> {
+        let layout = self.source_layout.as_ref()?;
+        let index = match region {
+            CodeRegionRef::Path(steps) => layout
+                .source_path_region(steps, ProgramPointKind::Exit)
+                .ok()?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return None,
+        };
+        let binding = layout.reference_parameter_binding(index, name)?;
+        let refused = || {
+            format!(
+                "the call at `{}` binds no view for reference parameter `{name}`",
+                diagnostics::describe_code_region_ref(region)
+            )
+        };
+        let Some(&identity) = self.reference_views.get(&binding) else {
+            return Some(Err(refused()));
+        };
+        let exit = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(binding),
+            kind: ProgramPointKind::Exit,
+        });
+        Some(
+            self.get(&exit)
+                .and_then(|state| state.resource_instance_at_path(identity, &[]))
+                .ok_or_else(refused),
+        )
+    }
+
+    /// The call and reference parameter whose binding produced `identity`,
+    /// spelled as `<call>.parameter(name)` names it: the inverse of
+    /// [`Self::region_view`], by two keyed lookups.
+    pub(crate) fn view_parameter(
+        &self,
+        identity: crate::kernel::InstanceId,
+    ) -> Option<(CodeRegionRef, String)> {
+        let layout = self.source_layout.as_ref()?;
+        let binding = *self.view_bindings.get(&identity)?;
+        let (call, name) = layout.reference_parameter_at(binding)?;
+        let selector = layout.call_region_source(call)?;
+        Some((selector, name.to_string()))
     }
 
     /// The call region selector, parameter, and layout of a prepared
@@ -6100,6 +6164,9 @@ impl RecordedStates {
             region: std::cmp::Reverse(region_index),
         };
         let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        if !loop_point {
+            self.name_reference_view(region_index, &mints, log);
+        }
         for mint in mints {
             crate::instrumentation::record_deterministic_work(1);
             if self
@@ -6115,6 +6182,50 @@ impl RecordedStates {
                     },
                 );
             }
+        }
+    }
+
+    /// Records the instance the reference binding acquired at `region`
+    /// produced, when `region` binds a named reference parameter and its
+    /// transition made mints of one instance. The pair replaces any earlier
+    /// one for the region or the instance in both maps, so a lookup either
+    /// way finds only a pair the other also holds. Costs the mints made.
+    fn name_reference_view(
+        &mut self,
+        region: usize,
+        mints: &[crate::kernel::model_fields::MintId],
+        log: &crate::kernel::MintLog,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| layout.reference_parameter_at(region).is_none())
+        {
+            return;
+        }
+        let mut produced = None;
+        for &mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            if produced.is_some_and(|produced| produced != identity) {
+                return;
+            }
+            produced = Some(identity);
+        }
+        let Some(identity) = produced else {
+            return;
+        };
+        if let Some(previous) = self.reference_views.insert(region, identity)
+            && previous != identity
+        {
+            self.view_bindings.remove(&previous);
+        }
+        if let Some(previous) = self.view_bindings.insert(identity, region)
+            && previous != region
+        {
+            self.reference_views.remove(&previous);
         }
     }
 

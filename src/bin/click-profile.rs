@@ -1584,8 +1584,9 @@ impl ProfiledSource {
             .map_err(|error| error.message().to_owned())?;
         let outer = positions.get(key.source_index).ok_or_else(|| {
             format!(
-                "`{}` has no source tactic occurrence {}",
-                key.claim, key.source_index
+                "`{}` has no written tactic {}; the step is one the verifier planned itself",
+                key.claim,
+                key.source_index.saturating_add(1)
             )
         })?;
         match key.source_tactic_path.as_deref() {

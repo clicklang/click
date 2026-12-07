@@ -9931,13 +9931,7 @@ impl std::fmt::Debug for AllocationSize {
 
 impl AllocationSize {
     pub(crate) fn from_value(value: crate::kernel::ExecutionValue) -> Option<Self> {
-        use crate::kernel::execution_value::OwnedIntegerOperand;
-        let (carrier, operand) = value.into_written_integer().ok()?;
-        let bytes = match operand {
-            OwnedIntegerOperand::Written(word) => StoredMachineTerm::new(carrier, word),
-            OwnedIntegerOperand::Retained(producer) => producer,
-        };
-        Self::from_stored(bytes)
+        Self::from_stored(value.into_written_integer().ok()?)
     }
 
     fn from_stored(bytes: StoredMachineTerm) -> Option<Self> {
@@ -12013,11 +12007,20 @@ pub struct ExecutionState {
 pub(crate) struct MintLog {
     mints: imbl::Vector<crate::kernel::model_fields::MintId>,
     origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
+    /// The instance each mint drew its fields for, where they all belong to
+    /// one, written by the step that made the mint.
+    instances: imbl::HashMap<crate::kernel::model_fields::MintId, InstanceId>,
 }
 
 impl MintLog {
     pub(crate) fn len(&self) -> usize {
         self.mints.len()
+    }
+
+    /// The one instance `mint` drew its fields for, if it drew any for
+    /// exactly one: one lookup.
+    pub(crate) fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
+        self.instances.get(&mint).copied()
     }
 
     /// What a model-field variable this path minted stands for: one lookup.
@@ -12262,11 +12265,15 @@ pub struct ReferenceBindingOperation {
 
 /// The regions of a checked reference binding, relative to its acquisition.
 /// Its lowering places all acquisitions before the call and releases after it.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReferenceBindingSource {
     pub slot: ReferenceBindingSlot,
     pub call_offset: usize,
     pub release_offset: usize,
+    /// The callee's name for the reference parameter this binding passes,
+    /// as the source declares it: `R.parameter(name)` names the view the
+    /// binding produced. `None` for the receiver and an unknown callee.
+    pub parameter: Option<Arc<str>>,
 }
 
 /// The function pointer a call goes through, with its type.
@@ -12417,8 +12424,16 @@ impl ExecutionState {
         mint: Option<crate::kernel::model_fields::MintId>,
         origins: impl IntoIterator<Item = (Variable, crate::kernel::model_fields::ModelFieldOrigin)>,
     ) {
+        let origins = origins.into_iter().collect::<Vec<_>>();
         if let Some(mint) = mint {
             self.mint_log.mints.push_back(mint);
+            if let Some((_, first)) = origins.first()
+                && origins
+                    .iter()
+                    .all(|(_, origin)| origin.identity == first.identity)
+            {
+                self.mint_log.instances.insert(mint, first.identity);
+            }
         }
         self.mint_log.record_origins(origins, true);
     }

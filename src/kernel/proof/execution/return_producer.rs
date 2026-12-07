@@ -254,7 +254,7 @@ impl ExecutionProofCore {
         self.open_outcome_rewrite_producer(index, outcome, facts);
     }
 
-    pub(super) fn open_outcome_rewrite_producer(
+    fn open_outcome_rewrite_producer(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
@@ -288,6 +288,21 @@ impl ExecutionProofCore {
         self.return_producers
             .get(&index)
             .is_some_and(|producer| producer.outcome.same_as(outcome))
+    }
+
+    pub(super) fn ensure_outcome_rewrite_producer(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+    ) -> bool {
+        if !self.evidence_completed {
+            return false;
+        }
+        if outcome.is_exceptional && self.return_producers.get(&index).is_none() {
+            self.open_outcome_rewrite_producer(index, outcome, facts);
+        }
+        self.has_return_producer(index, &outcome.identity)
     }
 
     pub(crate) fn retain_return_tactic_dependencies(
@@ -434,15 +449,15 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
-    pub(crate) fn record_return_view_release(
+    pub(crate) fn record_outcome_view_release(
         &mut self,
         index: usize,
         outcome: &super::super::OutcomeProofCore,
         facts: &PureFactStore,
         view: &ResourceFact,
     ) -> Result<ExecutionState, String> {
-        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
-            return Err("release_view requires a checked return outcome".into());
+        if !self.ensure_outcome_rewrite_producer(index, outcome, facts) {
+            return Err("release_view requires a checked function outcome".into());
         }
         let after = outcome
             .state
@@ -480,12 +495,16 @@ impl ExecutionProofCore {
         retained.locals = before.locals().clone();
         retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
         let state = match &mut producer.completion {
-            StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state) => state,
-            _ => return Err("resource exchange requires a returning path".into()),
+            StatementOutcome::Return { state, .. }
+            | StatementOutcome::Throw { state, .. }
+            | StatementOutcome::Normal(state) => state,
+            _ => return Err("resource exchange requires a completed path".into()),
         };
         **state = retained.clone();
-        let FunctionOutcome::Return { state, .. } = &mut producer.visible else {
-            return Err("resource exchange requires a visible return".into());
+        let (FunctionOutcome::Return { state, .. } | FunctionOutcome::Throw { state, .. }) =
+            &mut producer.visible
+        else {
+            return Err("resource exchange requires a visible outcome".into());
         };
         **state = after.clone();
         trace.retained = Some(Arc::new(retained));

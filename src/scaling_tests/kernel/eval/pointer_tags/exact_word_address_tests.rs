@@ -366,7 +366,9 @@ fn mixed_tag_syntax_comparison_reuses_growing_shared_prefixes() {
         let opaque = OldMachineTerm::integer_address(Address::symbolic(Variable(986050)));
         let mut left = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&opaque));
         let mut right = KernelTerm::retained_machine_operand(ty, MachineOperandView::Old(&opaque));
-        assert_ne!(left, right);
+        // Retaining one address twice is one written-machine leaf: its
+        // identity comes from its content, not from a per-retention counter.
+        assert_eq!(left, right);
         let one = KernelTerm::retained_machine_operand(
             ty,
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(1)),

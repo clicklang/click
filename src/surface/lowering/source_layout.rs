@@ -137,6 +137,12 @@ struct SourceExecutionLayoutData {
         (usize, crate::kernel::ReferenceBindingContract),
     >,
     reference_binding_sites: BTreeMap<usize, (usize, crate::kernel::ReferenceBindingSlot, bool)>,
+    /// The acquisition region of each named reference parameter's binding,
+    /// by the call region and the parameter's name: `R.parameter(name)`
+    /// names the view it produced. Filled with its inverse, one insert each.
+    reference_parameters: BTreeMap<(usize, String), usize>,
+    /// The call region and parameter name of each such acquisition region.
+    reference_parameter_regions: BTreeMap<usize, (usize, String)>,
     /// Exact written expressions for closure creation regions, in both directions.
     closure_regions: BTreeMap<Vec<crate::surface::SourcePathStep>, Option<usize>>,
     closure_paths: BTreeMap<usize, Vec<crate::surface::SourcePathStep>>,
@@ -1057,7 +1063,7 @@ impl SourceExecutionLayout {
                         reference_binding: Some(binding),
                         ..
                     } = statement
-                        && let Some(source) = binding.source
+                        && let Some(source) = &binding.source
                     {
                         let call = statement_index + source.call_offset;
                         let release = statement_index + source.release_offset;
@@ -1074,6 +1080,14 @@ impl SourceExecutionLayout {
                         layout
                             .reference_binding_sites
                             .insert(release, (call, source.slot, true));
+                        if let Some(parameter) = &source.parameter {
+                            layout
+                                .reference_parameters
+                                .insert((call, parameter.to_string()), statement_index);
+                            layout
+                                .reference_parameter_regions
+                                .insert(statement_index, (call, parameter.to_string()));
+                        }
                     }
                     if let ProgramStatement::Call {
                         arguments,
@@ -2038,6 +2052,29 @@ impl SourceExecutionLayout {
         Some((object, self.data.prepared_layouts.get(object)?))
     }
 
+    /// The acquisition region of the reference binding the call at `region`
+    /// makes for its reference parameter `name`: one keyed lookup.
+    pub(in crate::surface) fn reference_parameter_binding(
+        &self,
+        region: usize,
+        name: &str,
+    ) -> Option<usize> {
+        self.data
+            .reference_parameters
+            .get(&(region, name.to_owned()))
+            .copied()
+    }
+
+    /// The call region and reference parameter an acquisition region binds:
+    /// the inverse of [`Self::reference_parameter_binding`].
+    pub(in crate::surface) fn reference_parameter_at(
+        &self,
+        binding: usize,
+    ) -> Option<(usize, &str)> {
+        let (call, name) = self.data.reference_parameter_regions.get(&binding)?;
+        Some((*call, name.as_str()))
+    }
+
     /// The call region and parameter a prepared argument object is, with
     /// that region's source selector and the object's layout.
     pub(in crate::surface) fn prepared_parameter(
@@ -2069,7 +2106,10 @@ impl SourceExecutionLayout {
 
     /// The source selector of direct-call region `region`:
     /// `statement(...).call(f, j)`.
-    fn call_region_source(&self, region: usize) -> Option<crate::surface::CodeRegionRef> {
+    pub(in crate::surface) fn call_region_source(
+        &self,
+        region: usize,
+    ) -> Option<crate::surface::CodeRegionRef> {
         use crate::surface::{CodeRegionRef, SourcePathStep};
         let callee = self.data.call_targets.get(&region)?;
         let path = self.data.region_paths.get(&region).map(Vec::as_slice);
@@ -3568,6 +3608,8 @@ mod source_execution_layout_tests {
                 reference_bindings: BTreeMap::new(),
                 reference_releases: BTreeMap::new(),
                 reference_binding_sites: BTreeMap::new(),
+                reference_parameters: BTreeMap::new(),
+                reference_parameter_regions: BTreeMap::new(),
                 closure_regions: BTreeMap::new(),
                 closure_paths: BTreeMap::new(),
                 call_argument_counts: BTreeMap::new(),

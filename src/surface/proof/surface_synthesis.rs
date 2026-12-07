@@ -13078,13 +13078,26 @@ fn spell_model_field_at_mint(
                 };
                 let described =
                     crate::surface::diagnostics::describe_program_point_selector(&selector);
-                let Some(owner) = points
+                let binder = points
                     .as_ref()
-                    .and_then(|points| points.scope_binder_at(&selector, origin.identity))
-                else {
-                    return refuse(format!(
-                        "model field: no proof binder names its instance at `{described}`, where its {minted_by:?} mint is named"
-                    ));
+                    .and_then(|points| points.scope_binder_at(&selector, origin.identity));
+                // No binder names the view a reference binding produced; the
+                // call names it by its parameter, `call(f, k).parameter(s)`.
+                let view = binder
+                    .is_none()
+                    .then(|| points.as_ref()?.view_parameter(origin.identity))
+                    .flatten();
+                let owner = match (&binder, &view) {
+                    (Some(owner), _) => owner.to_string(),
+                    (None, Some((region, name))) => format!(
+                        "{}.parameter({name})",
+                        crate::surface::diagnostics::describe_code_region_ref(region)
+                    ),
+                    (None, None) => {
+                        return refuse(format!(
+                            "model field: no proof binder names its instance at `{described}`, where its {minted_by:?} mint is named"
+                        ));
+                    }
                 };
                 let Ok(instance) = crate::surface::point_instance(
                     at_point,
@@ -13105,6 +13118,28 @@ fn spell_model_field_at_mint(
                     return refuse(format!(
                         "model field: the instance `at({described}, ...)` reads, where its {minted_by:?} mint is named, holds another value"
                     ));
+                };
+                let field = match (view, field) {
+                    // As the parser reads `R.parameter(s).field`.
+                    (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
+                        let base = SyntaxTerm::RegionParameter { region, name };
+                        let lowered = ProgramExpression::Variable(
+                            format!(
+                                "<{} read at its call>",
+                                crate::surface::diagnostics::describe_contract_expression(&base)
+                            )
+                            .into(),
+                        );
+                        SyntaxTerm::Field {
+                            pointee_struct: None,
+                            base: Box::new(base),
+                            field: access.field,
+                            field_type: None,
+                            lowered,
+                            offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
+                        }
+                    }
+                    (_, field) => field,
                 };
                 Some(SyntaxTerm::At {
                     selector,
@@ -13448,7 +13483,7 @@ fn synthesize_surface_algebraic_unaudited(
 }
 
 /// The Surface application of a kernel datatype at its type arguments.
-fn surface_algebraic_type(
+pub(in crate::surface) fn surface_algebraic_type(
     algebraic_type: &crate::kernel::AlgebraicType,
 ) -> Option<AlgebraicTypeApplication> {
     Some(AlgebraicTypeApplication {

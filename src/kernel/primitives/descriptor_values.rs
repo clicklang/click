@@ -1122,6 +1122,20 @@ impl RetainedUInt64 {
         ))
     }
 
+    /// These written forms pass numeric address admission directly. The
+    /// arithmetic case also requires total written output: other typed
+    /// arithmetic may contain children that legacy address admission refuses.
+    pub(super) fn is_direct_numeric_address_operand(&self) -> bool {
+        match &self.0 {
+            WideWordProducer::Atom(_, ExactWrittenKey::Word(leaf)) => {
+                Self::accepts_exact_leaf(leaf) || matches!(leaf, WrittenOperandLeaf::Variable(_))
+            }
+            WideWordProducer::Atom(_, ExactWrittenKey::ApplicationCount(_)) => true,
+            WideWordProducer::Arithmetic(word) => word.root().has_known_machine_output(),
+            _ => false,
+        }
+    }
+
     /// A numeric address can preserve a raw load name without selecting any read.
     /// Keep this spelling at the address boundary; general scalar admission
     /// still requires a registered read producer for reserved names.
@@ -1677,11 +1691,7 @@ mod tests {
             panic!("symbolic writer must wrap the retained UInt64 directly");
         };
         assert_eq!(payload, &retained);
-        let (format, operand) = value.into_written_integer().ok().unwrap();
-        assert_eq!(format, MachineIntegerType::UInt64);
-        let crate::kernel::execution_value::OwnedIntegerOperand::Retained(stored) = operand else {
-            panic!("the writer must hand the descriptor through extraction");
-        };
+        let stored = value.into_written_integer().ok().unwrap();
         assert_eq!(stored.format(), MachineIntegerType::UInt64);
         assert!(!stored.has_written_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -4929,6 +4939,37 @@ mod checked_uint64_constructor_tests {
     }
 
     #[test]
+    fn reconstructing_retained_address_arithmetic_preserves_the_written_word() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let literal = |bits| KernelTerm::machine_word(format, bits);
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(994_608));
+        let variable_add =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [variable, literal(8)]);
+        let zero = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [literal(7), literal(7)],
+        );
+        for root in [variable_add, zero] {
+            let value = RetainedUInt64::from_written_operator(root.clone()).unwrap();
+            let legacy =
+                Address::from_integer_address(value.export_written_word().unwrap()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let actual = Address::from_numeric_program_word(&ProgramValue::UInt64(value)).unwrap();
+            assert_eq!(actual, legacy);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            if let Some(slot) = actual.shared().integer_address_operand() {
+                assert_eq!(slot.written_operand_root(), Some(&root));
+                assert!(!slot.has_written_machine_output());
+            } else {
+                assert_eq!(actual, Address::null());
+            }
+        }
+    }
+
+    #[test]
     fn actual_uint64_boxed_complete_word_returns_its_original_pointer_record() {
         let _session = VerificationSession::enter();
         let origin = Address::symbolic(Variable(994_610));
@@ -5135,8 +5176,6 @@ mod checked_uint64_constructor_tests {
 
     #[test]
     fn checked_owned_rewrap_preserves_the_registered_selection_and_refuses_cold_reads() {
-        use crate::kernel::execution_value::OwnedIntegerOperand;
-
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
         let point = ExecutionState::new()
@@ -5151,10 +5190,7 @@ mod checked_uint64_constructor_tests {
         let root = legacy.operand_root().clone();
         let stored = StoredMachineTerm::from_root(root.clone()).unwrap();
         let exports = KernelTermExport::machine_export_count();
-        let admitted = OwnedIntegerOperand::from(stored)
-            .into_checked_uint64(format)
-            .ok()
-            .unwrap();
+        let admitted = RetainedUInt64::from_stored(&stored).unwrap();
         assert_eq!(root, *admitted.operand_root());
         assert_eq!(legacy, admitted);
         assert_eq!(legacy.cmp(&admitted), std::cmp::Ordering::Equal);
@@ -5172,14 +5208,10 @@ mod checked_uint64_constructor_tests {
 
         let cold = KernelTerm::scalar_read_descriptor(format, &point, &address, kind).unwrap();
         let cold_input = StoredMachineTerm::from_root(cold.clone()).unwrap();
-        for carrier in [format, MachineIntegerType::Int64] {
-            let Err(OwnedIntegerOperand::Retained(returned)) =
-                OwnedIntegerOperand::from(cold_input.clone()).into_checked_uint64(carrier)
-            else {
-                panic!("a cold descriptor lacks an existing registered word")
-            };
-            assert_eq!(returned.root(), Some(&cold));
-        }
+        assert!(RetainedUInt64::from_stored(&cold_input).is_none());
+        assert_eq!(cold_input.root(), Some(&cold));
+        let signed = StoredMachineTerm::from_written_read(MachineIntegerType::Int64, read);
+        assert!(RetainedUInt64::from_stored(&signed).is_none());
         assert!(!cold.has_cached_native_argument());
         assert!(
             matches!(root.node().written_word_slot(), Some(WrittenWordSlot::Read(_, output)) if output.get().is_none())
