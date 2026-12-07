@@ -24,8 +24,12 @@ fn evaluated(expression: ProgramExpression) -> ExpressionOutcome {
 
 fn value(ty: MachineIntegerType, variable: Variable) -> ProgramValue {
     match ty {
-        MachineIntegerType::Int128 => ProgramValue::Int128(OldMachineTerm::var(variable)),
-        MachineIntegerType::UInt128 => ProgramValue::UInt128(OldMachineTerm::var(variable)),
+        MachineIntegerType::Int128 => {
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(variable)
+        }
+        MachineIntegerType::UInt128 => {
+            crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable)
+        }
         _ => unreachable!(),
     }
 }
@@ -200,28 +204,19 @@ fn wide_division_symbolic_paths_keep_native_guards_and_certified_observation() {
             let ExpressionOutcome::Value(ref value) = normal.outcome else {
                 unreachable!()
             };
-            let term = match value {
-                ProgramValue::Int128(t) | ProgramValue::UInt128(t) => t,
-                _ => unreachable!(),
-            };
-            let OldMachineTerm::IntegerToMachine {
-                value: result,
-                destination,
-            } = term
-            else {
-                unreachable!()
-            };
-            assert_eq!(*destination, ty);
+            let (format, operand) = value.written_integer_operand().unwrap();
+            let (destination, result) = operand.integer_conversion().unwrap();
+            assert_eq!(format, ty);
+            assert_eq!(destination, ty);
+            let result = SharedIntegerTerm::from_root(result.clone());
             assert!(matches!(
                 (remainder, result.as_ref()),
                 (false, IntegerTerm::TruncatingQuotient(_, _))
                     | (true, IntegerTerm::TruncatingRemainder(_, _))
             ));
             let equation = Proposition::condition_is(
-                crate::kernel::IntegerComparisonOperator::Equal.condition(
-                    IntegerTerm::from_machine(ty, term.clone()).unwrap(),
-                    result.as_ref().clone(),
-                ),
+                crate::kernel::IntegerComparisonOperator::Equal
+                    .condition(operand.observe(ty).unwrap(), result.as_ref().clone()),
                 true,
             );
             assert!(

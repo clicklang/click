@@ -363,7 +363,9 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt128),
-                PureFunctionArgument::Value(ProgramValue::UInt128(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(
+                    crate::kernel::MachineIntegerType::UInt128.symbolic_value(variable),
+                ),
             ),
             (
                 AlgebraicValueType::Integer,

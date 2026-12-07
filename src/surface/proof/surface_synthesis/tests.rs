@@ -8237,7 +8237,7 @@ fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
         ),
         (
             "int128",
-            ProgramValue::Int128(OldMachineTerm::var(Variable(999943))),
+            crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(999943)),
         ),
         (
             "int32",

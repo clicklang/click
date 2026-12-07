@@ -17,7 +17,10 @@ fn input(format: MachineIntegerType, value: &OldMachineTerm, shared: bool) -> Sp
     if shared {
         KernelTerm::retained_machine_operand(format, MachineOperandView::Old(value)).into()
     } else {
-        format.value_from_term(value.clone()).expect("written test value").into()
+        format
+            .value_from_term(value.clone())
+            .expect("written test value")
+            .into()
     }
 }
 
@@ -116,7 +119,8 @@ fn check_shift_parity(rust: bool) {
                             crate::kernel::eval::apply_spec_rust_shift(
                                 op,
                                 &a.value_from_term(left.clone()).expect("written test value"),
-                                &b.value_from_term(right.clone()).expect("written test value"),
+                                &b.value_from_term(right.clone())
+                                    .expect("written test value"),
                                 &ExecutionFacts::default(),
                                 &[],
                             )
@@ -125,7 +129,8 @@ fn check_shift_parity(rust: bool) {
                                 op,
                                 SpecDivision::Total,
                                 &a.value_from_term(left.clone()).expect("written test value"),
-                                &b.value_from_term(right.clone()).expect("written test value"),
+                                &b.value_from_term(right.clone())
+                                    .expect("written test value"),
                                 &ExecutionFacts::default(),
                                 &[],
                             )
@@ -148,8 +153,9 @@ fn check_shift_parity(rust: bool) {
                             }
                             .unwrap();
                             assert_eq!(KernelTermExport::machine_export_count(), exports);
-                            let expected_word = crate::kernel::spec::program_value_bitvector_term(&expected_value)
-                                .expect("written shift result");
+                            let expected_word =
+                                crate::kernel::spec::program_value_bitvector_term(&expected_value)
+                                    .expect("written shift result");
                             let result_format = MachineIntegerType::from_program_type(
                                 expected_value.program_type(),
                             )
@@ -231,7 +237,9 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     for format in FORMATS {
         for op in OPS {
             let leaf = SpecExpression::value(
-                format.value_from_term(OldMachineTerm::var(Variable(995490))).expect("written test value"),
+                format
+                    .value_from_term(OldMachineTerm::var(Variable(995490)))
+                    .expect("written test value"),
             );
             let count = || {
                 Box::new(SpecExpression::value(ProgramValue::UInt64(
@@ -262,7 +270,8 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             assert_eq!(paths[0].value.program_type(), format.program_type());
             assert_eq!(native_results(paths), evaluate(&expression, true));
             let value = format
-                .value_from_term(OldMachineTerm::var(Variable(995491))).expect("written test value")
+                .value_from_term(OldMachineTerm::var(Variable(995491)))
+                .expect("written test value")
                 .into();
             let count = ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(u64::from(
                 format.format().bits(),
@@ -277,7 +286,9 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
             );
         }
     }
-    let wide = ProgramValue::Int128(OldMachineTerm::var(Variable(995492))).into();
+    let wide = crate::kernel::MachineIntegerType::Int128
+        .symbolic_value(Variable(995492))
+        .into();
     let word = ProgramValue::Int32(OldMachineTerm::constant(1)).into();
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &wide, &word).is_none());
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &word, &wide).is_none());

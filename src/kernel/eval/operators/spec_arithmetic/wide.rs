@@ -33,20 +33,9 @@ pub(super) fn apply(
     let (result, obligation) = wide_spec::result_and_domain(op, division, destination, left, right);
     let mut obligations = inherited.to_vec();
     obligations.extend(obligation);
-    let term = result
-        .as_const()
-        .and_then(|constant| {
-            crate::kernel::machine_integer::range::constant_word(destination, constant)
-        })
-        .unwrap_or_else(|| OldMachineTerm::IntegerToMachine {
-            value: result.into(),
-            destination,
-        });
+    let root = wide_spec::result_root(destination, &result);
     Some(ExpressionPath {
-        outcome: ExpressionOutcome::Value(crate::kernel::wrap_exact_machine_value(
-            destination,
-            term,
-        )?),
+        outcome: ExpressionOutcome::Value(ProgramValue::from_wide_root(&root)?),
         facts: facts.clone(),
         obligations,
     })
@@ -59,11 +48,7 @@ mod tests {
     fn value(format: MachineIntegerType, constant: i128) -> ProgramValue {
         let term =
             crate::kernel::machine_integer::range::constant_word(format, &constant.into()).unwrap();
-        match format {
-            MachineIntegerType::Int128 => ProgramValue::Int128(term),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-            _ => unreachable!(),
-        }
+        format.value_from_term(term).expect("wide constant")
     }
 
     #[test]
@@ -115,13 +100,17 @@ mod tests {
                 )
                 .unwrap();
                 // The value is the opaque quotient, never a chosen constant.
-                let ExpressionOutcome::Value(
-                    ProgramValue::Int128(term) | ProgramValue::UInt128(term),
-                ) = &total.outcome
-                else {
+                let ExpressionOutcome::Value(value) = &total.outcome else {
                     panic!("a wide quotient has a wide value");
                 };
-                assert!(matches!(term, OldMachineTerm::IntegerToMachine { .. }));
+                assert!(
+                    value
+                        .written_integer_operand()
+                        .unwrap()
+                        .1
+                        .integer_conversion()
+                        .is_some()
+                );
                 assert!(total.obligations.is_empty());
                 let defined = apply(
                     op,

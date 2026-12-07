@@ -16,14 +16,7 @@ pub(super) fn apply(
     let right = right.observe(b)?;
     let (result, obligation) =
         wide_spec::result_and_domain(op, SpecDivision::of(budget), destination, left, right);
-    let value = if let Some(term) = result.as_const().and_then(|constant| {
-        crate::kernel::machine_integer::range::constant_word(destination, constant)
-    }) {
-        KernelTermImport::default().machine(destination, &term)
-    } else {
-        let integer = KernelTermImport::default().integer(&result.into());
-        KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
-    };
+    let value = wide_spec::result_root(destination, &result);
     Some(PreparedExpression {
         value,
         obligations: obligation.into_iter().collect(),

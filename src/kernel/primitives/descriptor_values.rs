@@ -105,6 +105,58 @@ impl<const SIGNED: bool> std::hash::Hash for RetainedWord128<SIGNED> {
     }
 }
 
+#[test]
+fn retained_128_bit_fields_keep_exact_written_order_without_export() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    fn check<const SIGNED: bool>() {
+        let format = RetainedWord128::<SIGNED>::FORMAT;
+        let literal = format
+            .constant_term(MachineIntegerConstant::from_term_bits(
+                format.format(),
+                1 << 127,
+            ))
+            .unwrap();
+        let variable = OldMachineTerm::var(Variable(801_128));
+        let integer = KernelTerm::variable(KernelType::Integer, Variable(801_129));
+        let conversion = OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(integer),
+            destination: format,
+        };
+        let cast = OldMachineTerm::Cast {
+            spelling: MachineCastSpelling::Generic,
+            value: Box::new(OldMachineTerm::var(Variable(801_130))),
+            from: MachineIntegerType::Int32,
+            to: format,
+        };
+        let written = [literal, variable, conversion, cast];
+        let exports = KernelTermExport::machine_export_count();
+        let retained = written
+            .each_ref()
+            .map(|word| RetainedWord128::<SIGNED>::from_exact_word(word.clone()).unwrap());
+        let hash = |value: &RetainedWord128<SIGNED>| {
+            let mut hasher = DefaultHasher::new();
+            value.hash(&mut hasher);
+            hasher.finish()
+        };
+        for (i, value) in retained.iter().enumerate() {
+            assert!(!value.operand_root().has_cached_native_argument());
+            let matching =
+                RetainedWord128::<SIGNED>::from_exact_root(value.operand_root()).unwrap();
+            assert_eq!(value, &matching);
+            assert_eq!(hash(value), hash(&matching));
+            for (j, other) in retained.iter().enumerate() {
+                assert_eq!(value.cmp(other), written[i].cmp(&written[j]));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    let _session = crate::kernel::VerificationSession::enter();
+    check::<true>();
+    check::<false>();
+}
+
 /// The admitted written UInt64 field owns its selected producer. Equality
 /// uses the written spelling, including the load identity and kind for reads.
 /// The producer's selected point is carried through independently.

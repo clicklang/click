@@ -327,10 +327,13 @@ mod tests {
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(payload))),
-                    AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(Variable(
-                        1_006_617,
-                    )))),
+                    AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::Int128.symbolic_value(payload),
+                    ),
+                    AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::UInt128
+                            .symbolic_value(Variable(1_006_617)),
+                    ),
                 ],
             };
             OldMachineTerm::AlgebraicMatch {
@@ -338,12 +341,14 @@ mod tests {
                 arms: vec![AlgebraicBitvectorMatchArm {
                     variant: "Arm".into(),
                     bindings: vec![
-                        AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(
-                            Variable(1_006_618),
-                        ))),
-                        AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(
-                            unsigned_binding,
-                        ))),
+                        AlgebraicValue::Program(
+                            crate::kernel::MachineIntegerType::Int128
+                                .symbolic_value(Variable(1_006_618)),
+                        ),
+                        AlgebraicValue::Program(
+                            crate::kernel::MachineIntegerType::UInt128
+                                .symbolic_value(unsigned_binding),
+                        ),
                     ],
                     binding_names: Default::default(),
                     body: OldMachineTerm::constant(5),

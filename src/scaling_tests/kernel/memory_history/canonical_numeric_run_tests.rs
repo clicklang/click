@@ -62,13 +62,12 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
                         | ProgramValue::UInt16(bits)
                         | ProgramValue::Int32(bits)
                         | ProgramValue::UInt32(bits)
-                        | ProgramValue::Int128(bits)
-                        | ProgramValue::UInt128(bits)
                         | ProgramValue::Float32(bits)
                         | ProgramValue::Float64(bits) => MachineOperandView::Old(bits),
-                        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                            value.written_integer_operand().unwrap().1
-                        }
+                        value @ (ProgramValue::Int64(_)
+                        | ProgramValue::UInt64(_)
+                        | ProgramValue::Int128(_)
+                        | ProgramValue::UInt128(_)) => value.written_integer_operand().unwrap().1,
                         _ => unreachable!("numeric cell"),
                     };
                     // Scalar run values retain the read even when checking

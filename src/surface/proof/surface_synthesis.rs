@@ -10082,7 +10082,7 @@ fn synthesize_legacy_call_argument(
         // A word argument's term carries its own width; the candidate's
         // round trip confirms the call lowers it at the parameter's type.
         crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(value) | ProgramValue::UInt32(value) | ProgramValue::UInt128(value),
+            ProgramValue::Int32(value) | ProgramValue::UInt32(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
         crate::kernel::PureFunctionArgument::Value(
             value @ (ProgramValue::Int64(_)

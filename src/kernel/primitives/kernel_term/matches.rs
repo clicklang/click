@@ -786,12 +786,13 @@ mod tests {
                         panic!("expected a program field declaration");
                     };
                     assert_eq!(value.program_type(), program_type);
-                    let (ProgramValue::Int128(OldMachineTerm::RetainedVariable(retained))
-                    | ProgramValue::UInt128(OldMachineTerm::RetainedVariable(retained))) = value
+                    let (_, MachineOperandView::Shared(retained)) = value
+                        .written_integer_operand()
+                        .expect("exact wide declaration")
                     else {
-                        panic!("expected an exact wide declaration");
+                        panic!("expected a retained wide declaration");
                     };
-                    assert_eq!(retained.root(), binding);
+                    assert_eq!(retained, binding);
                     assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
                     current = &matched.arguments[1];
                 }

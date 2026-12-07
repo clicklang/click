@@ -1531,22 +1531,9 @@ fn native_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ProgramValue, IntegerTerm) {
-    let term = if let Some(constant) = result.as_const() {
-        destination
-            .constant_term(
-                MachineIntegerConstant::from_integer(destination.format(), constant)
-                    .expect("guarded native wide result fits its format"),
-            )
-            .expect("exact wide format")
-    } else {
-        OldMachineTerm::IntegerToMachine {
-            value: result.clone().into(),
-            destination,
-        }
-    };
-    let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let value =
-        crate::kernel::wrap_exact_machine_value(destination, term).expect("typed wide result");
+    let (value, observed) = retained_checked_wide_result(destination, result);
+    let value = ProgramValue::from_wide_root(value.shared().expect("typed wide result"))
+        .expect("admitted wide result");
     (value, observed)
 }
 
@@ -1573,15 +1560,7 @@ fn retained_checked_wide_result(
     destination: MachineIntegerType,
     result: &IntegerTerm,
 ) -> (ExecutionValue, IntegerTerm) {
-    let root = if let Some(constant) = result.as_const() {
-        let bits = MachineIntegerConstant::from_integer(destination.format(), constant)
-            .expect("guarded retained wide result fits its format")
-            .bits();
-        KernelTerm::machine_word(destination, bits)
-    } else {
-        let integer = crate::kernel::KernelTermImport::default().integer(&result.clone().into());
-        KernelTerm::integer_to_machine(destination, integer).expect("Integer source")
-    };
+    let root = crate::kernel::machine_integer::wide_spec::result_root(destination, result);
     let observed = MachineOperandView::Shared(&root)
         .observe(destination)
         .expect("typed wide result");

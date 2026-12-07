@@ -200,7 +200,9 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
         crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(995456))),
     ));
     assert!(apply_values(Some(MachineBinaryOp::ShiftLeft), &left, &right, &budget).is_some());
-    let wide = SpecValue::Native(ProgramValue::Int128(OldMachineTerm::var(Variable(995457))));
+    let wide = SpecValue::Native(
+        crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(995457)),
+    );
     assert!(apply_values(Some(MachineBinaryOp::Add), &wide, &right, &budget).is_none());
 }
 
