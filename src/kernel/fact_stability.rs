@@ -327,13 +327,17 @@ pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
                 .take(4000)
                 .collect()
         };
-        let line = format!(
-            "differs\tprogram read: {}\t{}\t{}\t{}\n",
-            program_read_cause(with_facts, fact_free),
-            render(with_facts),
-            render(fact_free),
-            thread_name()
-        );
+        // A shared term prints its node, not only its allocation id, so the
+        // row shows, and the cause compares, what the two reads produced.
+        let line = crate::kernel::KernelTerm::with_content_debug(|| {
+            format!(
+                "differs\tprogram read: {}\t{}\t{}\t{}\n",
+                program_read_cause(with_facts, fact_free),
+                render(with_facts),
+                render(fact_free),
+                thread_name()
+            )
+        });
         record(line);
     });
 }
@@ -345,9 +349,10 @@ pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
 ///   among them;
 /// - `definedness`: one is a value where the other is undefined behavior or
 ///   an error, so facts decided that the read succeeds;
-/// - `id-only`: the two print alike but for shared-term allocation ids (a
-///   shared term prints its content fingerprint, so different content
-///   never reaches this case);
+/// - `id-only`: the two print alike but for shared-term allocation ids. The
+///   caller prints shared terms with their content
+///   ([`crate::kernel::KernelTerm::with_content_debug`]), so different
+///   content to the printed depth never reaches this case;
 /// - `version-alias`: both are reads, of different cells or versions, so
 ///   facts selected what the read names;
 /// - `value-fold`: facts replaced the read by another value.
@@ -570,6 +575,22 @@ int32 g(int32 x) {
             cause(&[value("Constant(1)")], &[value("MemoryLoad(q, a)")]),
             "value-fold"
         );
+    }
+
+    /// A shared term prints only its allocation id and type, so two terms
+    /// of different content read alike but for their ids. The audit prints
+    /// their nodes as well, and names the difference by its content.
+    #[test]
+    fn shared_terms_of_different_content_are_not_id_only() {
+        use crate::kernel::{ExpressionOutcome, KernelTerm};
+        let one = ExpressionOutcome::Value(KernelTerm::int32_literal(1));
+        let two = ExpressionOutcome::Value(KernelTerm::int32_literal(2));
+        let cause = || program_read_cause(&[&one], &[&two]);
+        assert_eq!(cause(), "id-only");
+        assert_eq!(KernelTerm::with_content_debug(cause), "value-fold");
+        let printed = KernelTerm::with_content_debug(|| format!("{one:?}"));
+        assert!(printed.contains("node"), "{printed}");
+        assert!(!format!("{one:?}").contains("node"));
     }
 
     #[test]

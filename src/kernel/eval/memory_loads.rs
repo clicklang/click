@@ -857,7 +857,6 @@ fn evaluate_indexed_read_with_output(
         let value = if format == MachineIntegerType::Int64
             && !matches!(output, IndexedReadOutput::PublicValue)
             && !WordRepresentationScope::keeps_representation()
-            && !crate::kernel::fact_stability::shadowing()
         {
             selected.is_registered_at_format(format).then(|| {
                 ExecutionValue::Shared(KernelTerm::from_owned_machine_read(format, selected))
@@ -874,9 +873,7 @@ fn evaluate_indexed_read_with_output(
                 stored: None,
             }),
         }
-    } else if matches!(output, IndexedReadOutput::PublicValue)
-        && value_type == ProgramType::UInt64
-        && !crate::kernel::fact_stability::shadowing()
+    } else if matches!(output, IndexedReadOutput::PublicValue) && value_type == ProgramType::UInt64
     {
         // The public output names this exact read after recording the
         // observation and store equation. Retained callers keep the descriptor.
@@ -898,7 +895,6 @@ fn evaluate_indexed_read_with_output(
             MachineIntegerType::UInt8 | MachineIntegerType::UInt32 | MachineIntegerType::UInt64
         )
         && cell.parts().0.read_version_id().is_some()
-        && !crate::kernel::fact_stability::shadowing()
     {
         ExpressionOutcome::Value(ExecutionValue::Shared(KernelTerm::from_owned_machine_read(
             format,

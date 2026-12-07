@@ -1367,7 +1367,7 @@ pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
     let Some((point, address, LoadKind::Int32)) = operand.written_read_descriptor() else {
         return root;
     };
-    if point.read_version_id().is_none() || crate::kernel::fact_stability::shadowing() {
+    if point.read_version_id().is_none() {
         return root;
     }
     let read =
