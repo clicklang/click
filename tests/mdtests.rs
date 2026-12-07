@@ -1914,6 +1914,7 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "c_named_contract_missing_fact_names_its_routes.md",
         "an_untyped_let_binds_a_fold_initial_value.md",
         "an_integer_let_of_a_literal_binds_its_c_value.md",
+        "a_native_literal_too_large_for_uint64_is_refused.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));

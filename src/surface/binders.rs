@@ -596,6 +596,30 @@ impl PartialEq<SurfaceBinder> for &str {
 }
 
 impl SyntaxTerm {
+    /// The field `field` read through `base`, a `R.parameter(s)` chain. The
+    /// parameter's layout is the one the call binds, so the field is resolved
+    /// by name when the read is lowered at the call's parameter point. Its
+    /// `lowered` form names no C object, so a lowering that bypasses that
+    /// resolution refuses it. The parser and the raiser both build the field
+    /// here, so a raised field is the written one.
+    pub(in crate::surface) fn region_parameter_field(base: Self, field: String) -> Self {
+        let lowered = ProgramExpression::Variable(
+            format!(
+                "<{} read at its call>",
+                crate::surface::diagnostics::describe_contract_expression(&base)
+            )
+            .into(),
+        );
+        Self::Field {
+            pointee_struct: None,
+            base: Box::new(base),
+            field,
+            field_type: None,
+            lowered,
+            offset_bytes: crate::kernel::LayoutOffset::Bytes(0),
+        }
+    }
+
     pub(in crate::surface) fn machine_word(
         &self,
         format: crate::kernel::MachineIntegerType,

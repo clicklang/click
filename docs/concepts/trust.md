@@ -27,7 +27,7 @@ are longer-term work, after those priorities (maintainer, 2026-10-14 and
 | Smart planning and proof search | No | Part of `src/surface` | `src/surface/planning`, `src/surface/proof/smart_*` |
 | C front end and target model | Yes | 29,000 lines of Rust | `src/languages/c` |
 | C++ and Rust import, with their pinned external front ends | Yes, for those languages | 11,000 and 8,000 lines of Rust, plus a 4,500-line C++ exporter | `src/languages/cpp`, `src/languages/rust`, `tools/cpp-exporter` |
-| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 229 theorems, 41 of them kernel standard, in 8,051 lines | `library/` |
+| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 234 theorems, 41 of them kernel standard, in 8,165 lines | `library/` |
 | Library interfaces: contracts for code Click does not verify | Yes: assumptions | Eight families, each reported by `click verify` ([Library interfaces](#library-interfaces)) | `library/c/`, `src/languages/c/`, `src/languages/cpp/standard_library.rs`, `src/languages/rust/standard_library.rs`, your sidecars |
 | CLI rendering and profiling | No: they do not decide validity | 9,500 lines of Rust | `src/bin` |
 
@@ -121,11 +121,11 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 ## The Click library
 
-The `library/` modules declare 229 theorems. `verify_standard_library`
+The `library/` modules declare 234 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
 (`standard_library_theorems_are_proved_by_their_own_entry_point`):
 
-- **188 are proved.** Their written or default proofs are checked like any
+- **193 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
   definedness lemmas, the in-range `+` and `-` observation laws at `int32`,
   `int64`, `uint32` and `uint64`, the `uint32` and `uint64` product laws,
@@ -160,7 +160,7 @@ theorem certification consumes checks that theorem once. A proved library
 theorem is trusted to the extent that the check of its proof is; a kernel
 standard theorem is trusted to the extent that its builder is.
 
-The library also declares 152 `axiom`s, which are trusted, not proved.
+The library also declares 153 `axiom`s, which are trusted, not proved.
 Seven are the laws of the primitive type `Vec<T>` in
 `library/rust/vec.click`, which relate its bodyless operations `vec::len`,
 `vec::get`, `vec::push` and `vec::set`
@@ -181,7 +181,7 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-The unsigned address-word library adds fourteen elementary word axioms and thirty
+The unsigned address-word library adds fifteen elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities and guarded low/high mask laws over
 wrapping `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
@@ -201,6 +201,13 @@ mask width: `uint64_and_low_mask` reads `x & m` as `x` mod `power_of_two(k)`
 when `m` is `power_of_two(k) - 1`, and `uint64_and_low_mask_keep` reads it as
 `x` when `x < power_of_two(k)`. The modular oracle checks the axiom with the
 other word laws.
+
+`integer::uint64_or_bits` defines `|` the same way: `to_integer(a | b)` is
+twice the `|` of the halved operands plus `p + q - p * q` for the operands'
+low bits `p` and `q`. `uint64_or_low_bits` is proved from it by induction on
+`k`: when `x` is `power_of_two(k) * q` and `y < power_of_two(k)`,
+`to_integer(x | y)` is `to_integer(x) + to_integer(y)`. The modular oracle
+checks this axiom too.
 
 Four elementary Integer multiplication axioms in `library/integer.click`,
 `multiply_commutative`, `multiply_negate`, `multiply_add`, and
