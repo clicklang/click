@@ -574,8 +574,8 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt128(term) => {
             ProgramValue::UInt128(canonicalize_retained_integer(term, true))
         }
-        ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
-        ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
+        ProgramValue::Float32(term) => crate::kernel::float32(scalar(term)),
+        ProgramValue::Float64(term) => crate::kernel::float64(scalar(term)),
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
         }
@@ -687,8 +687,8 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt128(term) => {
                 ProgramValue::UInt128(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
-            ProgramValue::Float64(term) => ProgramValue::Float64(canonicalize_atomic_loads(term)),
+            ProgramValue::Float32(term) => crate::kernel::float32(canonicalize_atomic_loads(term)),
+            ProgramValue::Float64(term) => crate::kernel::float64(canonicalize_atomic_loads(term)),
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
                 pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
             ),

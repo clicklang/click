@@ -4173,8 +4173,8 @@ fn fresh_loop_local_value(
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }

@@ -2392,8 +2392,8 @@ fn exhausted_program_value(value: &ProgramValue) -> ProgramValue {
                 .unwrap(),
             )
             .unwrap(),
-        ProgramValue::Float32(_) => ProgramValue::Float32(OldMachineTerm::constant(0)),
-        ProgramValue::Float64(_) => ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+        ProgramValue::Float32(_) => crate::kernel::float32(OldMachineTerm::constant(0)),
+        ProgramValue::Float64(_) => crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
         // An exhausted slice keeps its kind and type: a thin placeholder
         // with a count, as each scalar's placeholder is its type's zero.
         ProgramValue::Pointer(pointer) if pointer.is_wide() => ProgramValue::Pointer(
@@ -5477,8 +5477,8 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
             }
-            ProgramValue::Float32(v) => ProgramValue::Float32(self.bits(v)),
-            ProgramValue::Float64(v) => ProgramValue::Float64(self.bits(v)),
+            ProgramValue::Float32(v) => crate::kernel::float32(self.bits(v)),
+            ProgramValue::Float64(v) => crate::kernel::float64(self.bits(v)),
             ProgramValue::Pointer(v) => {
                 // A wide value equals only a wide one; an equality between a
                 // slice and a thin pointer is false and substitutes nothing.

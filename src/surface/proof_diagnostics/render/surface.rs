@@ -1614,9 +1614,9 @@ impl Printer<'_> {
             return elided;
         }
         let value = if single {
-            crate::kernel::ProgramValue::Float32(value.clone())
+            crate::kernel::float32(value.clone())
         } else {
-            crate::kernel::ProgramValue::Float64(value.clone())
+            crate::kernel::float64(value.clone())
         };
         crate::surface::diagnostics::exact_float_literal_spelling(&value).map(atom)
     }

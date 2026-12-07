@@ -304,7 +304,7 @@ pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
     KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode, KernelType,
-    KernelWrittenMachine, Pointer, SubobjectBounds,
+    KernelWrittenMachine, Pointer, RetainedFloat, SubobjectBounds,
 };
 #[allow(unused_imports)]
 pub(crate) use kernel_term::{
@@ -3553,9 +3553,9 @@ pub enum ProgramValue {
     Int128(RetainedInt128),
     UInt128(RetainedUInt128),
     /// IEEE-754 binary32 payload represented in the shared checked term arena.
-    Float32(OldMachineTerm),
+    Float32(RetainedFloat<false>),
     /// IEEE-754 binary64 payload represented in the shared checked term arena.
-    Float64(OldMachineTerm),
+    Float64(RetainedFloat<true>),
     Pointer(Pointer),
     /// A value of an abstract type parameter: the spec value of that rigid
     /// type it is.

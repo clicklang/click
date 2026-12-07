@@ -141,7 +141,8 @@ impl ProgramValue {
     /// its own producer, and a complete pointer record needs projection.
     pub(in crate::kernel) fn legacy_numeric_scalar_word(&self) -> Option<&OldMachineTerm> {
         match self {
-            Self::Float32(word) | Self::Float64(word) => Some(word),
+            Self::Float32(word) => Some(word.old_form()),
+            Self::Float64(word) => Some(word.old_form()),
             _ => match self.written_integer_operand()?.1 {
                 MachineOperandView::Old(word) => Some(word),
                 MachineOperandView::Shared(_) => None,
@@ -233,7 +234,11 @@ impl ExecutionValue {
                 if matches!(
                     root.ty(),
                     KernelType::Program(
-                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+                        ProgramType::Int32
+                            | ProgramType::UInt32
+                            | ProgramType::UInt64
+                            | ProgramType::Float32
+                            | ProgramType::Float64
                     )
                 ) || root.is_machine_variable()
                     || matches!(
@@ -2410,37 +2415,8 @@ impl StoredProgramPayload {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             native => native,
         };
-        if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
-        {
-            let root = match word {
-                OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
-                    operation.root()
-                }
-                OldMachineTerm::MemoryLoad(_, _, kind) if *kind == format.load_kind() => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
-                    KernelTermImport::default().float(format, word)
-                }
-                OldMachineTerm::ClickFunctionApplication { .. }
-                | OldMachineTerm::AlgebraicMatch { .. } => {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                OldMachineTerm::PureFunctionApplication { .. }
-                    if FloatOperandView::Native(format, word)
-                        .conversion()
-                        .is_some() =>
-                {
-                    KernelTermImport::for_exact_field_inputs().float(format, word)
-                }
-                _ => match native {
-                    ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-                        KernelTerm::owned_imported_scalar(format.program_type(), word)
-                    }
-                    _ => unreachable!("float program value"),
-                },
-            };
-            return Self::Value(root.into());
+        if let Some(float) = FloatOperandView::from_value(&native) {
+            return Self::Value(float.retained_operand().into());
         }
         match native {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {

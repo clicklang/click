@@ -318,14 +318,11 @@ impl PureApplicationArgumentKey {
                 ),
             );
         }
-        if let PureFunctionArgument::Value(
-            value @ (ProgramValue::Float32(word) | ProgramValue::Float64(word)),
-        ) = argument
+        if let PureFunctionArgument::Value(value) = argument
+            && let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                crate::kernel::FloatOperandView::from_value(value)
         {
-            return Self::Float(
-                value.program_type(),
-                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
-            );
+            return Self::Float(value.program_type(), root.scalar_storage_key());
         }
         if let PureFunctionArgument::Algebraic(value) = argument
             && let AlgebraicTermNode::Variable(variable) = &value.node

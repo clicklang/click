@@ -452,12 +452,12 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float32(
+                arguments.push(ProgramExpression::value(crate::kernel::float32(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float64(
+                arguments.push(ProgramExpression::value(crate::kernel::float64(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
