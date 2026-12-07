@@ -418,6 +418,10 @@ impl SharedAddress {
         }
     }
 
+    pub(in crate::kernel) fn integer_address_word(&self) -> Option<MachineOperandView<'_>> {
+        self.undisplaced_application()?.integer_address_word()
+    }
+
     pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
         self.undisplaced_application()?.integer_address_bits()
     }

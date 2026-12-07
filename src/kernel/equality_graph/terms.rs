@@ -1943,13 +1943,18 @@ impl TermClasses {
             }
             if let Some((value, application)) = self.pending_pointer_calls.pop() {
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some(bits) = application.integer_address_bits() {
+                if let Some(word) = application.integer_address_word() {
                     // Decode only numeric coordinates. In particular, do not
                     // merge the address node with a word or a pointer value.
                     // The existing dependency worklist also handles nested
                     // casts without recursively registering their states.
                     let numeric = self.read_address(value);
-                    let bits = self.intern_uint64(bits);
+                    let bits = match word {
+                        crate::kernel::MachineOperandView::Old(bits) => self.intern_uint64(bits),
+                        crate::kernel::MachineOperandView::Shared(root) => {
+                            self.intern_shared_machine(root, crate::kernel::CarrierWidth::Bits64)
+                        }
+                    };
                     self.close_with_affine_definition(vec![(numeric, bits)], true);
                     continue;
                 }
@@ -3337,6 +3342,37 @@ mod tests {
     fn add(left: AddressOffset, right: AddressOffset) -> AddressOffset {
         // Preserve nested applications rather than folding constants here.
         AddressOffset::raw_add(left, right)
+    }
+
+    #[test]
+    fn reconstructed_pointer_coordinates_keep_the_original_word_cold() {
+        for word_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let bits = OldMachineTerm::uint64_add(
+                OldMachineTerm::var(Variable(991_303)),
+                OldMachineTerm::uint64_constant(8),
+            );
+            let address = Address::from_integer_address(bits.clone()).unwrap();
+            let AddressBase::PureFunctionApplication(application) = &address.base else {
+                panic!("reconstructed address");
+            };
+            let slot = application.integer_address_operand().unwrap();
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let mut graph = TermClasses::default();
+            let expected = word_first.then(|| graph.intern_uint64(&bits));
+            let pointer = graph
+                .address(address.base.clone(), address.offset.clone())
+                .0;
+            let numeric = graph.read_address(pointer);
+            let expected = expected.unwrap_or_else(|| graph.intern_uint64(&bits));
+            assert_eq!(graph.root(numeric), graph.root(expected));
+            assert_ne!(graph.root(pointer), graph.root(expected));
+            assert!(!slot.has_written_machine_output());
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+        }
     }
 
     #[test]
