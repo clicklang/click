@@ -4692,3 +4692,40 @@ fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
         assert!(line.starts_with("same\t"), "the range round-trips: {line}");
     }
 }
+
+/// A byte read of a string literal raises as the read it is. Unfolding
+/// `format_output` over `printf("hello, world\n")` states that the first
+/// output byte is `*("hello.c"::main.string_literal(0))`; the kernel keeps
+/// that `char` as a retained `UInt8` read, and it raises as
+/// `load<uint8>(...)` at its version point and lowers back to itself. Since
+/// #6094 retained narrow payloads as written words, this fact had no
+/// spelling: the raiser spelled only 64-bit retained reads.
+#[test]
+#[ignore = "nightly: 2.7s in the parallel gate"]
+fn a_string_literal_byte_read_raises_as_a_load() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello-world");
+    let proof = std::fs::read_to_string(root.join("hello.click")).unwrap();
+    let c = std::fs::read_to_string(root.join("hello.c")).unwrap();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&proof, &[("hello.c", &c)]).unwrap();
+    });
+    let reads = lines
+        .iter()
+        .filter(|line| line.contains("load<uint8>(((\"hello.c\"::main.string_literal(0)"))
+        .collect::<Vec<_>>();
+    assert!(!reads.is_empty(), "the byte read is raised: {lines:#?}");
+    for line in &reads {
+        assert!(
+            line.starts_with("same\t"),
+            "the byte read round-trips: {line}"
+        );
+    }
+    let unraised = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        unraised.is_empty(),
+        "every hello.click fact round-trips: {unraised:#?}"
+    );
+}

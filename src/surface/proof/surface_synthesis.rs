@@ -6477,8 +6477,32 @@ fn raise_kernel_term_dispatch(
         }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {
-                let (destination, guard) = term.node().written_word_boolean_cast()?;
-                synthesize_observation_operand(recurse(guard.root()?)?, destination.program_type())?
+                if let Some((destination, guard)) = term.node().written_word_boolean_cast() {
+                    synthesize_observation_operand(
+                        recurse(guard.root()?)?,
+                        destination.program_type(),
+                    )?
+                } else {
+                    // A narrow retained read (a `char` of a string literal is a
+                    // `UInt8` read, #6094) raises as the read it is, at its
+                    // version point.
+                    let &KernelType::Program(value_type) = term.ty() else {
+                        return None;
+                    };
+                    let (point, cell, kind) =
+                        MachineOperandView::Shared(term).written_read_point()?;
+                    if crate::kernel::LoadKind::of_type(value_type) != Some(kind) {
+                        return None;
+                    }
+                    synthesize_typed_word_read(
+                        point,
+                        &cell,
+                        value_type,
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )?
+                }
             } else {
                 synthesize_surface_bitvector(
                     input.value(),
