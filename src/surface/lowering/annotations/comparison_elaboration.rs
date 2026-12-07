@@ -3583,6 +3583,18 @@ impl Elaborator<'_> {
                     message: integer_binding_as_c_value(&name),
                 },
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
+                // A name lowering binds to a value, such as the index of a
+                // range fold lowered from its Syntax form, has that value's
+                // type.
+                None if let Some(interface_type) = typing
+                    .program_binding_click_type(name.as_str())
+                    .and_then(|click_type| click_type.interface_type()) =>
+                {
+                    SurfaceTerm::Name {
+                        name,
+                        ty: LeafType::Program(interface_type.to_kernel_type()),
+                    }
+                }
                 // A global or static aggregate, such as an array of
                 // structs, is read as a `uint8` pointer to its storage.
                 None if self.declarations.is_global_aggregate(&name) => SurfaceTerm::Name {
@@ -5248,9 +5260,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        // A generated binder the clause declares at an algebraic type.
+        // A generated binder the clause declares, or the scope binds, at an
+        // algebraic type: lowering reads it among the algebraic bindings.
         if let Some(binder) = term.generated_binder()
-            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
             && let Some(ClickType::Algebraic(algebraic_type)) = typing.algebraic_binding_click_type(
                 &crate::surface::binders::SurfaceBinder::Generated(binder),
             )

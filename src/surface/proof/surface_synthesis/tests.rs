@@ -8648,23 +8648,27 @@ fn common_float_predicates_round_trip_existing_spelling() {
                 "function probe(x: {spelling}) -> Bool {{ {text} }}"
             ))
             .unwrap();
-            let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-                parsed.click_function_definitions()[0].body().unwrap(),
-                BTreeMap::new(),
-                &state,
-                None,
-                ProgramValueBindings::new(),
-                ProgramValueBindings::new(),
-                None,
-                &RecordedStates::new(),
-                SpecDefinitions::new(
-                    &PredicateEnvironment::new(&[]),
-                    &ClickFunctionEnvironment::new(&[]),
-                ),
-                BTreeSet::new(),
-                BTreeMap::new(),
-            )
-            .unwrap();
+            // The clause reads `x` in the state it is evaluated in.
+            let (spec, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+                crate::surface::lowering::elaborate_fixed_state_expression(
+                    parsed.click_function_definitions()[0].body().unwrap(),
+                    BTreeMap::new(),
+                    &state,
+                    Some(&state),
+                    ProgramValueBindings::new(),
+                    ProgramValueBindings::new(),
+                    None,
+                    &RecordedStates::new(),
+                    SpecDefinitions::new(
+                        &PredicateEnvironment::new(&[]),
+                        &ClickFunctionEnvironment::new(&[]),
+                    ),
+                    BTreeSet::new(),
+                    BTreeMap::new(),
+                )
+            });
+            let spec = spec.unwrap();
+            assert!(untyped.is_empty(), "{text}: {untyped:#?}");
             let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
                 &state,
                 &spec,
@@ -8790,28 +8794,32 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
     let surface = raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
     let text = diagnostics::describe_contract_expression(&surface);
     let parsed = parser::parse(&format!("function mixed_seed(x: float) -> float {{ x }} function mixed_sink(flag: Bool, x: float) -> double {{ x as double }} function probe(x: float) -> double {{ {text} }}")).unwrap();
-    let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-        parsed
-            .click_function_definitions()
-            .last()
-            .unwrap()
-            .body()
-            .unwrap(),
-        BTreeMap::new(),
-        &state,
-        None,
-        ProgramValueBindings::new(),
-        ProgramValueBindings::new(),
-        None,
-        &RecordedStates::new(),
-        SpecDefinitions::new(
-            &PredicateEnvironment::new(&[]),
-            &ClickFunctionEnvironment::new(parsed.click_function_definitions()),
-        ),
-        BTreeSet::new(),
-        BTreeMap::new(),
-    )
-    .unwrap();
+    // The clause reads `x` in the state it is evaluated in.
+    let (spec, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+        crate::surface::lowering::elaborate_fixed_state_expression(
+            parsed
+                .click_function_definitions()
+                .last()
+                .unwrap()
+                .body()
+                .unwrap(),
+            BTreeMap::new(),
+            &state,
+            Some(&state),
+            ProgramValueBindings::new(),
+            ProgramValueBindings::new(),
+            None,
+            &RecordedStates::new(),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(parsed.click_function_definitions()),
+            ),
+            BTreeSet::new(),
+            BTreeMap::new(),
+        )
+    });
+    let spec = spec.unwrap();
+    assert!(untyped.is_empty(), "{text}: {untyped:#?}");
     let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
         &state,
         &spec,

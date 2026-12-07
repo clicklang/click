@@ -12104,37 +12104,43 @@ mod integer_source_quantifier_tests {
                     *left =
                         SyntaxTerm::ProgramExpression(ProgramExpression::value(captured.clone()));
                 }
-                let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                    &proposition,
-                    BTreeMap::new(),
-                    BTreeMap::new(),
-                    &state,
-                    &state,
-                    ProgramValueBindings::new(),
-                    [("x".to_string(), captured.clone())].into_iter().collect(),
-                    Default::default(),
-                    &PersistentBinderMap::default(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                    // The theorem declares `x`, as its application does.
-                    FixedStateDeclarations {
-                        click_parameter_types: BTreeMap::from([(
-                            "x".to_string(),
-                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
-                                crate::languages::c::target::LongRank::Long,
-                            )),
-                        )]),
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
+                // The theorem's parameter `x` is typed where it is read.
+                let (lowered, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+                    elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
+                        &proposition,
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        &state,
+                        &state,
+                        ProgramValueBindings::new(),
+                        [("x".to_string(), captured.clone())].into_iter().collect(),
+                        Default::default(),
+                        &PersistentBinderMap::default(),
+                        None,
+                        &RecordedStates::new(),
+                        SpecDefinitions::new(
+                            &PredicateEnvironment::new(&[]),
+                            &ClickFunctionEnvironment::new(&[]),
+                        ),
+                        BTreeSet::new(),
+                        BTreeMap::new(),
+                        // The theorem declares `x`, as its application does.
+                        FixedStateDeclarations {
+                            click_parameter_types: BTreeMap::from([(
+                                "x".to_string(),
+                                ClickType::Program(
+                                    crate::languages::interface::InterfaceType::UInt64(
+                                        crate::languages::c::target::LongRank::Long,
+                                    ),
+                                ),
+                            )]),
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                });
+                let lowered = lowered.unwrap();
+                assert!(untyped.is_empty(), "{untyped:#?}");
                 let SpecProposition::ForAllMachineInteger { variable, body, .. } = lowered else {
                     panic!("expected machine forall")
                 };
