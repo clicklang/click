@@ -6080,10 +6080,16 @@ pub(crate) fn registered_load_origin_point_for_variable(
 pub(crate) fn registered_load_origin_term_for_variable(
     variable: &Variable,
 ) -> Option<OldMachineTerm> {
+    registered_load_origin_read_for_variable(variable).map(WrittenMachineRead::into_word)
+}
+
+pub(in crate::kernel) fn registered_load_origin_read_for_variable(
+    variable: &Variable,
+) -> Option<WrittenMachineRead> {
     let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
         &OldMachineTerm::var(*variable),
     ))?;
-    Some(crate::kernel::KernelMemoryRead::at(read.origin?, &read.pointer).written_scalar(read.kind))
+    Some(crate::kernel::KernelMemoryRead::at(read.origin?, &read.pointer).written_read(read.kind))
 }
 
 /// Whether the pointer a load variable names was obtained before `block`
@@ -8033,7 +8039,12 @@ pub(crate) fn latest_pointer_read_observation(value: &Address) -> Option<(Shared
         .with(|registry| registry.borrow().get(&(epoch, value.clone())).cloned())
 }
 
+#[cfg(test)]
 pub(crate) fn latest_wide_load_observation(variable: &Variable) -> Option<OldMachineTerm> {
+    latest_wide_load_read(variable).map(WrittenMachineRead::into_word)
+}
+
+pub(in crate::kernel) fn latest_wide_load_read(variable: &Variable) -> Option<WrittenMachineRead> {
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     crate::instrumentation::record_deterministic_work(1);
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
@@ -8042,7 +8053,7 @@ pub(crate) fn latest_wide_load_observation(variable: &Variable) -> Option<OldMac
             .get(&(epoch, *variable))
             .map(|(point, pointer)| {
                 crate::kernel::KernelMemoryRead::at(point.clone(), pointer)
-                    .written_scalar(LoadKind::Bits64)
+                    .written_read(LoadKind::Bits64)
             })
     })
 }
@@ -8139,7 +8150,9 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
     identity.cell_at(descriptor.address())
 }
 
-pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<OldMachineTerm> {
+pub(in crate::kernel) fn latest_scalar_read_observation(
+    read: &WrittenMachineRead,
+) -> Option<WrittenMachineRead> {
     read_observations::latest(read)
 }
 

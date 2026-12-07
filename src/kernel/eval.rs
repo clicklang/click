@@ -137,6 +137,7 @@ pub(crate) use memory_loads::is_load_variable;
 pub(crate) use memory_loads::is_load_variable_defining_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::is_store_fact;
+pub(crate) use memory_loads::latest_pointer_read_observation;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;
 pub(crate) use memory_loads::load_term_access_width_at;
@@ -186,8 +187,8 @@ pub(in crate::kernel) use memory_loads::{
     written_read_observation,
 };
 pub(crate) use memory_loads::{
-    ScalarReadObservation, is_selected_scalar_read, latest_scalar_read_observation,
-    registered_scalar_read_term, scalar_read_for_exact_cell_at, scalar_read_observation,
+    ScalarReadObservation, is_selected_scalar_read, registered_scalar_read_term,
+    scalar_read_for_exact_cell_at, scalar_read_observation,
 };
 pub(crate) use memory_loads::{
     arithmetic_comparison_form, comparison_form, comparison_identity_of_exact_read,
@@ -205,7 +206,9 @@ pub(super) use memory_loads::{
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
-pub(crate) use memory_loads::{latest_pointer_read_observation, latest_wide_load_observation};
+pub(in crate::kernel) use memory_loads::{
+    latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,
+};
 #[cfg(test)]
 pub(super) use memory_loads::{load_substitution_term_visits, reset_load_substitution_term_visits};
 #[cfg(test)]

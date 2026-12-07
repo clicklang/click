@@ -130,7 +130,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::Bits64,
         1,
     ),
-    ("src/kernel/memory_history.rs", Form::Bits64, 7),
+    ("src/kernel/memory_history.rs", Form::Bits64, 5),
     ("src/kernel/primitives/program_point.rs", Form::Bits64, 2),
     ("src/kernel/primitives/term_width.rs", Form::Bits64, 1),
     ("src/surface/diagnostics.rs", Form::Bits64, 1),
