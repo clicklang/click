@@ -9140,6 +9140,12 @@ pub struct ExecutionBudget {
     /// `None` until a statement installs it: an expression evaluated with no
     /// environment in hand has no byte view of integer cells at all.
     pub(super) program_byte_order: Option<ByteOrder>,
+    /// Facts a stated proposition's evaluation requirements are checked
+    /// against, when they differ from the facts it is lowered under: a
+    /// theorem's earlier premises while its next premise is lowered. A
+    /// quantifier settles its body's requirements against these before
+    /// wrapping the rest in its binder.
+    pub(crate) binder_obligation_facts: Option<PureFactContext>,
 }
 
 /// A constant element range a lowering refused as a byte span, for the
