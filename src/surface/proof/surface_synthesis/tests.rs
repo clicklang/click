@@ -8471,8 +8471,8 @@ fn common_float_conversions_round_trip_existing_casts() {
         ("double", ProgramType::Float64),
     ] {
         let source_value = match source_type {
-            ProgramType::Float32 => ProgramValue::Float32(variable.clone()),
-            ProgramType::Float64 => ProgramValue::Float64(variable.clone()),
+            ProgramType::Float32 => crate::kernel::float32(variable.clone()),
+            ProgramType::Float64 => crate::kernel::float64(variable.clone()),
             _ => MachineIntegerType::from_program_type(source_type)
                 .unwrap()
                 .value_from_term(variable.clone())
