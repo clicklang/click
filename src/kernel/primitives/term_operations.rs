@@ -3755,19 +3755,24 @@ impl ProgramType {
             }
             // Rule K5: the four bytes read in the other signedness are the
             // stored word under the sign cast σ.
-            (Self::UInt32, ProgramValue::Int32(term)) => {
-                Some(ProgramValue::UInt32(OldMachineTerm::sign_cast32(
-                    MachineIntegerType::Int32,
-                    MachineIntegerType::UInt32,
-                    term.clone(),
-                )))
-            }
-            (Self::Int32, ProgramValue::UInt32(term)) => {
-                Some(ProgramValue::Int32(OldMachineTerm::sign_cast32(
-                    MachineIntegerType::UInt32,
-                    MachineIntegerType::Int32,
-                    term.clone(),
-                )))
+            (Self::UInt32, ProgramValue::Int32(_)) | (Self::Int32, ProgramValue::UInt32(_)) => {
+                let (source, operand) = stored.written_integer_operand()?;
+                let destination = MachineIntegerType::from_program_type(self)?;
+                let value = crate::kernel::ExecutionValue::Native(stored.clone());
+                if let Some(root) = crate::kernel::spec::execution_machine_cast(
+                    &value,
+                    destination,
+                    crate::kernel::IntegerCastMode::Modulo,
+                ) {
+                    if let Some(value) = ProgramValue::from_word32_root(&root) {
+                        return Some(value);
+                    }
+                }
+                let word = operand.try_written_predicate_operand().ok()?.into_owned();
+                wrap_exact_machine_value(
+                    destination,
+                    OldMachineTerm::sign_cast32(source, destination, word),
+                )
             }
             (Self::UInt64, ProgramValue::Int64(_)) => {
                 crate::kernel::machine_integer::conversion::convert_value(

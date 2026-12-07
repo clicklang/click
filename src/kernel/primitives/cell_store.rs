@@ -939,14 +939,18 @@ pub(crate) fn checked_cell_run_value(
         ProgramType::Int16 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::Int16, load);
         }
-        ProgramType::Int32 => ProgramValue::Int32(load),
+        ProgramType::Int32 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::Int32, load);
+        }
         ProgramType::UInt8 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::UInt8, load);
         }
         ProgramType::UInt16 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::UInt16, load);
         }
-        ProgramType::UInt32 => ProgramValue::UInt32(load),
+        ProgramType::UInt32 => {
+            return super::wrap_exact_machine_value(super::MachineIntegerType::UInt32, load);
+        }
         ProgramType::Int64 => {
             return super::wrap_exact_machine_value(super::MachineIntegerType::Int64, load);
         }

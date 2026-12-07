@@ -4250,7 +4250,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(Address::new(block.clone(), AddressOffset::constant(0))),
-                ProgramValue::Int32(size.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(size))),
             ],
         );
         self.with_uninitialized_object(Address::new(block, AddressOffset::constant(0)), size)
@@ -4300,7 +4300,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(pointer.clone()),
-                ProgramValue::Int32(size.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(size))),
             ],
         );
         self
@@ -4395,7 +4395,7 @@ impl SymbolicMemory {
                     .into(),
                 match size {
                     crate::kernel::LayoutSize::Bytes(bytes) => {
-                        ProgramValue::Int32(bytes.into()).into()
+                        ProgramValue::Int32(RetainedInt32::literal(u128::from(bytes))).into()
                     }
                     crate::kernel::LayoutSize::Of(_) => {
                         let OldMachineTerm::PureFunctionApplication { name, .. } = size.term()
@@ -8052,7 +8052,7 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(written_pointer.clone()),
-                ProgramValue::Int32(written_bytes.into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(written_bytes))),
             ],
         );
         memory
@@ -8126,8 +8126,10 @@ impl SymbolicMemory {
             vec![diagnostic_base],
             vec![
                 ProgramValue::pointer(base.clone()),
-                ProgramValue::Int32(offset_bytes.into()),
-                ProgramValue::Int32(program_type.byte_width().into()),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(offset_bytes))),
+                ProgramValue::Int32(RetainedInt32::literal(u128::from(
+                    program_type.byte_width(),
+                ))),
             ],
         );
         memory
@@ -9222,7 +9224,8 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_int32_load(&self, pointer: &Address) -> ProgramValue {
-        int32(self.symbolic_scalar_read(pointer, LoadKind::Int32))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::Int32);
+        ProgramValue::Int32(RetainedInt32::from_read(read).expect("selected Int32 read"))
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
@@ -9257,7 +9260,8 @@ impl ProgramPoint {
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_uint32_load(&self, pointer: &Address) -> ProgramValue {
-        uint32(self.symbolic_scalar_read(pointer, LoadKind::UInt32))
+        let read = self.symbolic_scalar_read_descriptor(pointer, LoadKind::UInt32);
+        ProgramValue::UInt32(RetainedUInt32::from_read(read).expect("selected UInt32 read"))
     }
 
     #[cfg_attr(test, track_caller)]

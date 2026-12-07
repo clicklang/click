@@ -3408,7 +3408,9 @@ impl KernelTermExport {
         {
             return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
         }
-        if let Some(value) = ProgramValue::from_wide_root(term) {
+        if let Some(value) =
+            ProgramValue::from_word32_root(term).or_else(|| ProgramValue::from_wide_root(term))
+        {
             return Ok(PureFunctionArgument::Value(value));
         }
         if let KernelTermNode::WrittenMachine(input) = term.node() {
