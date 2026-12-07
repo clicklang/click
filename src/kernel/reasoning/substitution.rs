@@ -359,8 +359,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             self.operand(),
         );
         let result = rewrite.retained_integer_field(&root);
-        integer_substitution_refusal(rewrite.refusal())
-            .unwrap_or_else(|error| panic!("integer substitution refused: {error}"));
+        if let Err(error) = integer_substitution_refusal(rewrite.refusal()) {
+            return refused_substitution(error, root);
+        }
         if let Some(result) = result {
             return result;
         }
@@ -576,6 +577,48 @@ pub(crate) fn substitute_bitvector_variable_in_proposition<'a>(
         proposition,
         &BitvectorSubstitution::from_operand(from, to.into()),
     )
+}
+
+/// Substitution for proof search: `None` when the enclosing work budget runs
+/// out during the walk. The exhaustion is already recorded as the tactic's
+/// pending limit, so the search drops this instance and the tactic reports an
+/// unsuccessful search instead of a partial proposition.
+pub(crate) fn try_substitute_bitvector_variable_in_proposition<'a>(
+    proposition: &Proposition,
+    from: Variable,
+    to: impl Into<MachineOperandView<'a>>,
+) -> Option<Proposition> {
+    let previous = BUDGETED_WALK.with(|walk| walk.replace(Some(false)));
+    let result = walk_proposition(
+        proposition,
+        &BitvectorSubstitution::from_operand(from, to.into()),
+    );
+    let exhausted = BUDGETED_WALK.with(|walk| walk.replace(previous)) == Some(true);
+    (!exhausted).then_some(result)
+}
+
+thread_local! {
+    /// `Some(exhausted)` inside [`try_substitute_bitvector_variable_in_proposition`].
+    /// Every substitution the walk performs, including ones its helpers start
+    /// afresh, reports an exhausted work budget here instead of panicking.
+    static BUDGETED_WALK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// A budgeted walk records an exhausted work budget and continues with the
+/// unrewritten input, which its caller then discards. Any other refusal, and
+/// any refusal outside a budgeted walk, is an invariant failure.
+fn refused_substitution<T>(error: IntegerPureSubstitutionError, unchanged: T) -> T {
+    if error == IntegerPureSubstitutionError::WorkLimitExceeded
+        && BUDGETED_WALK.with(|walk| {
+            walk.get().is_some() && {
+                walk.set(Some(true));
+                true
+            }
+        })
+    {
+        return unchanged;
+    }
+    panic!("integer substitution refused: {error}")
 }
 
 /// Restate an exit fact using a scalar equality from that exit. An effect
@@ -4691,9 +4734,12 @@ fn substitute_bitvector_variable_in_integer<'r>(
     from: Variable,
     to: impl Into<MachineOperandView<'r>>,
 ) -> IntegerTerm {
+    if BUDGETED_WALK.with(|walk| walk.get() == Some(true)) {
+        return term.clone();
+    }
     match substitute_bitvector_variable_in_integer_checked(term, from, to) {
         Ok(result) => result,
-        Err(error) => panic!("integer substitution refused: {error}"),
+        Err(error) => refused_substitution(error, term.clone()),
     }
 }
 
@@ -11344,6 +11390,63 @@ mod checked_singleton_substitution_tests {
             );
             assert_eq!(result, Err(IntegerPureSubstitutionError::WorkLimitExceeded));
         }
+    }
+
+    /// Proof search instantiates quantified facts with this walk. When the
+    /// tactic's budget runs out inside it, the instance is dropped (`None`)
+    /// and the tactic reports an unsuccessful search; the walk must not
+    /// panic or return a partly rewritten proposition.
+    #[test]
+    fn budgeted_search_substitution_drops_an_instance_when_the_budget_runs_out() {
+        let variable = Variable(70_131);
+        let mut value = observed(variable);
+        for _ in 0..64 {
+            value = IntegerTerm::add(value.clone(), value.clone());
+        }
+        let source = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::LessEqual
+                .condition(value, IntegerTerm::constant_i64(7)),
+            true,
+        );
+        let witness = OldMachineTerm::var(Variable(70_132));
+        assert!(
+            try_substitute_bitvector_variable_in_proposition(&source, variable, &witness).is_some()
+        );
+        for limit in [0, 4, 64] {
+            let (result, _) = instrumentation::with_tactic_work_limits(
+                TacticWorkLimits {
+                    simple: limit,
+                    smart: limit,
+                    control: limit,
+                },
+                || {
+                    instrumentation::collect(|| {
+                        let tactic = TacticEvent {
+                            source_tactic_path: None,
+                            claim: "budgeted search substitution".into(),
+                            tactic_index: 0,
+                            tactic_name: "close".into(),
+                            class: "smart".into(),
+                            statement_index: 0,
+                            source_index: 0,
+                        };
+                        instrumentation::emit(VerificationEvent::TacticStarted(tactic.clone()));
+                        let result = try_substitute_bitvector_variable_in_proposition(
+                            &source, variable, &witness,
+                        );
+                        assert!(
+                            instrumentation::exceeded_verification_limit_context().is_some(),
+                            "limit {limit} must exhaust the walk"
+                        );
+                        instrumentation::emit(VerificationEvent::TacticFailed(tactic));
+                        result
+                    })
+                },
+            );
+            assert_eq!(result, None, "limit {limit}");
+        }
+        // The scope is restored: an unbudgeted walk afterwards is unaffected.
+        assert!(BUDGETED_WALK.with(|walk| walk.get().is_none()));
     }
 
     #[test]
