@@ -1080,14 +1080,13 @@ pub enum MachineIntegerType {
 impl MachineIntegerType {
     /// Make a symbolic value for a fresh declaration or proof binder.
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
-        let word = || OldMachineTerm::var(variable);
         match self {
             Self::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::variable(variable)),
             Self::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::variable(variable)),
-            Self::Int32 => ProgramValue::Int32(word()),
+            Self::Int32 => ProgramValue::Int32(crate::kernel::RetainedInt32::variable(variable)),
             Self::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::variable(variable)),
             Self::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(variable)),
-            Self::UInt32 => ProgramValue::UInt32(word()),
+            Self::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(variable)),
             Self::Int64 => ProgramValue::Int64(
                 RetainedInt64::from_declared_variable(variable)
                     .expect("a symbolic declaration has no load identity"),

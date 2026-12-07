@@ -28,7 +28,9 @@ pub type RetainedWord128<const SIGNED: bool> = RetainedWrittenInteger<SIGNED, 12
 pub type RetainedInt8 = RetainedWrittenInteger<true, 8>;
 pub type RetainedUInt8 = RetainedWrittenInteger<false, 8>;
 pub type RetainedInt16 = RetainedWrittenInteger<true, 16>;
+pub type RetainedInt32 = RetainedWrittenInteger<true, 32>;
 pub type RetainedUInt16 = RetainedWrittenInteger<false, 16>;
+pub type RetainedUInt32 = RetainedWrittenInteger<false, 32>;
 pub type RetainedInt128 = RetainedWord128<true>;
 pub type RetainedUInt128 = RetainedWord128<false>;
 
@@ -38,6 +40,8 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         (8, false) => MachineIntegerType::UInt8,
         (16, true) => MachineIntegerType::Int16,
         (16, false) => MachineIntegerType::UInt16,
+        (32, true) => MachineIntegerType::Int32,
+        (32, false) => MachineIntegerType::UInt32,
         (128, true) => MachineIntegerType::Int128,
         (128, false) => MachineIntegerType::UInt128,
         _ => panic!("unsupported retained integer format"),

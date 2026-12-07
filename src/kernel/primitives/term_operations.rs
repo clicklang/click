@@ -4014,62 +4014,20 @@ impl ProgramValue {
     pub(crate) fn written_integer_operand(
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        let word = match self {
-            Self::UInt64(word) => {
-                return Some((
-                    MachineIntegerType::UInt64,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int64(word) => {
-                return Some((
-                    MachineIntegerType::Int64,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int128(word) => {
-                return Some((
-                    MachineIntegerType::Int128,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::UInt128(word) => {
-                return Some((
-                    MachineIntegerType::UInt128,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int16(word) => {
-                return Some((
-                    MachineIntegerType::Int16,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::UInt16(word) => {
-                return Some((
-                    MachineIntegerType::UInt16,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int8(word) => {
-                return Some((
-                    MachineIntegerType::Int8,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::UInt8(word) => {
-                return Some((
-                    MachineIntegerType::UInt8,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int32(word) | Self::UInt32(word) => word,
+        let (format, root) = match self {
+            Self::UInt64(word) => (MachineIntegerType::UInt64, word.operand_root()),
+            Self::Int64(word) => (MachineIntegerType::Int64, word.operand_root()),
+            Self::Int128(word) => (MachineIntegerType::Int128, word.operand_root()),
+            Self::UInt128(word) => (MachineIntegerType::UInt128, word.operand_root()),
+            Self::Int16(word) => (MachineIntegerType::Int16, word.operand_root()),
+            Self::UInt16(word) => (MachineIntegerType::UInt16, word.operand_root()),
+            Self::Int8(word) => (MachineIntegerType::Int8, word.operand_root()),
+            Self::UInt8(word) => (MachineIntegerType::UInt8, word.operand_root()),
+            Self::Int32(word) => (MachineIntegerType::Int32, word.operand_root()),
+            Self::UInt32(word) => (MachineIntegerType::UInt32, word.operand_root()),
             _ => return None,
         };
-        Some((
-            MachineIntegerType::from_program_type(self.program_type())?,
-            MachineOperandView::Old(word),
-        ))
+        Some((format, MachineOperandView::Shared(root)))
     }
 
     /// Mathematical observation, deliberately without a representation record.

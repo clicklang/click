@@ -389,9 +389,10 @@ pub(in crate::kernel) use descriptor_values::{
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedInt8, RetainedInt16, RetainedInt64, RetainedInt128, RetainedUInt8, RetainedUInt16,
-    RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm,
-    StoredMachineTerm, StoredPointerOffset, StoredProgramValue,
+    RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt64, RetainedInt128, RetainedUInt8,
+    RetainedUInt16, RetainedUInt32, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
+    StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm, StoredPointerOffset,
+    StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3542,10 +3543,10 @@ pub enum ProgramValue {
     Bool(OldMachineTerm),
     Int8(RetainedInt8),
     Int16(RetainedInt16),
-    Int32(OldMachineTerm),
+    Int32(RetainedInt32),
     UInt8(RetainedUInt8),
     UInt16(RetainedUInt16),
-    UInt32(OldMachineTerm),
+    UInt32(RetainedUInt32),
     Int64(RetainedInt64),
     UInt64(RetainedUInt64),
     Int128(RetainedInt128),

@@ -134,33 +134,19 @@ impl ProgramValue {
     pub(in crate::kernel) fn into_written_integer(
         self,
     ) -> Result<(MachineIntegerType, OwnedIntegerOperand), Self> {
-        let ty = self.program_type();
-        let word = match self {
-            Self::UInt64(value) => {
-                return Ok((MachineIntegerType::UInt64, value.into_stored().into()));
-            }
-            Self::Int64(value) => {
-                return Ok((MachineIntegerType::Int64, value.into_stored().into()));
-            }
-            Self::Int128(word) => {
-                return Ok((MachineIntegerType::Int128, word.into_stored().into()));
-            }
-            Self::UInt128(word) => {
-                return Ok((MachineIntegerType::UInt128, word.into_stored().into()));
-            }
-            Self::Int16(word) => return Ok((MachineIntegerType::Int16, word.into_stored().into())),
-            Self::UInt16(word) => {
-                return Ok((MachineIntegerType::UInt16, word.into_stored().into()));
-            }
-            Self::Int8(word) => return Ok((MachineIntegerType::Int8, word.into_stored().into())),
-            Self::UInt8(word) => return Ok((MachineIntegerType::UInt8, word.into_stored().into())),
-            Self::Int32(word) | Self::UInt32(word) => word,
-            value => return Err(value),
-        };
-        Ok((
-            MachineIntegerType::from_program_type(ty).expect("integer carrier"),
-            word.into(),
-        ))
+        match self {
+            Self::UInt64(value) => Ok((MachineIntegerType::UInt64, value.into_stored().into())),
+            Self::Int64(value) => Ok((MachineIntegerType::Int64, value.into_stored().into())),
+            Self::Int128(word) => Ok((MachineIntegerType::Int128, word.into_stored().into())),
+            Self::UInt128(word) => Ok((MachineIntegerType::UInt128, word.into_stored().into())),
+            Self::Int16(word) => Ok((MachineIntegerType::Int16, word.into_stored().into())),
+            Self::UInt16(word) => Ok((MachineIntegerType::UInt16, word.into_stored().into())),
+            Self::Int8(word) => Ok((MachineIntegerType::Int8, word.into_stored().into())),
+            Self::UInt8(word) => Ok((MachineIntegerType::UInt8, word.into_stored().into())),
+            Self::Int32(word) => Ok((MachineIntegerType::Int32, word.into_stored().into())),
+            Self::UInt32(word) => Ok((MachineIntegerType::UInt32, word.into_stored().into())),
+            value => Err(value),
+        }
     }
 }
 

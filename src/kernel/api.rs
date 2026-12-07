@@ -129,7 +129,7 @@ use contract_certification::contract_resource_condition_cases;
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
 pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int32(bits.into())
+    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(bits.into()))
 }
 
 /// The C `bool` value of a `bool` cell whose byte is the `uint8` term
@@ -302,7 +302,9 @@ pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
             std::panic::Location::caller(),
         );
     }
-    ProgramValue::UInt32(bits.in_format32(crate::kernel::MachineIntegerType::UInt32))
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        bits.in_format32(crate::kernel::MachineIntegerType::UInt32),
+    ))
 }
 
 /// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
