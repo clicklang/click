@@ -5577,6 +5577,30 @@ id = "library.theorem.integer::uint64_and_low_mask_keep"
 path = "reference/library/index.md#integeruint64_and_low_mask_keep"
 
 [[item]]
+id = "library.theorem.integer::uint64_or_bits"
+path = "reference/library/index.md#integeruint64_or_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_bit"
+path = "reference/library/index.md#integeruint64_or_low_bits_bit"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_step"
+path = "reference/library/index.md#integeruint64_or_low_bits_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_base"
+path = "reference/library/index.md#integeruint64_or_low_bits_base"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits_split"
+path = "reference/library/index.md#integeruint64_or_low_bits_split"
+
+[[item]]
+id = "library.theorem.integer::uint64_or_low_bits"
+path = "reference/library/index.md#integeruint64_or_low_bits"
+
+[[item]]
 id = "library.type.VarArg"
 path = "reference/library/index.md#vararg"
 
