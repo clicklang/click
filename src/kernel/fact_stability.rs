@@ -310,14 +310,16 @@ pub(crate) fn compare_read_resolution(
 
 /// Records a C program read whose outcomes under facts differ from its
 /// fact-free outcomes, as a `differs` line at site `program read: <cause>`.
-/// The cause names the first difference ([`program_read_cause`]).
+/// The cause names the first difference ([`program_read_cause`]). Facts may
+/// refuse cases the read forms without them: outcomes under facts that are
+/// the fact-free outcomes less some cases, in order, are no difference.
 pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
     with_facts: &[&crate::kernel::ExpressionOutcome<V>],
     fact_free: &[&crate::kernel::ExpressionOutcome<V>],
 ) {
     crate::instrumentation::without_charging(|| {
         crate::instrumentation::FACT_STABILITY_RECORDS.count_checked();
-        if with_facts == fact_free {
+        if refuses_only(with_facts, fact_free) {
             return;
         }
         let render = |outcomes: &[&crate::kernel::ExpressionOutcome<V>]| -> String {
@@ -342,11 +344,21 @@ pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
     });
 }
 
+/// Whether `with_facts` is `fact_free` less some of its cases, in order:
+/// the facts refused those cases and formed none.
+fn refuses_only<T: PartialEq>(with_facts: &[T], fact_free: &[T]) -> bool {
+    let mut fact_free = fact_free.iter();
+    with_facts
+        .iter()
+        .all(|case| fact_free.any(|formed| formed == case))
+}
+
 /// Why a program read's outcomes under facts differ from its fact-free ones,
 /// by their first difference:
 ///
-/// - `prune`: the two produce different numbers of cases, so facts chose
-///   among them;
+/// - `prune`: the two produce different numbers of cases, and the cases
+///   under facts are not fact-free cases the facts refused: facts formed a
+///   case;
 /// - `definedness`: one is a value where the other is undefined behavior or
 ///   an error, so facts decided that the read succeeds;
 /// - `id-only`: the two print alike but for shared-term allocation ids. The
@@ -530,17 +542,19 @@ int32 g(int32 x) {
         assert_eq!(on_work, off_work);
     }
 
-    /// A read whose outcomes under facts are a strict prefix of its
-    /// fact-free outcomes is reported as a prune, and reporting it charges
-    /// nothing. The outcomes are given directly, so the test pins the
-    /// reporting path whichever reads currently prune.
+    /// A read under facts that forms a case its fact-free read does not is
+    /// reported as a prune, and reporting it charges nothing. Facts that
+    /// only refuse fact-free cases, in order, report nothing. The outcomes
+    /// are given directly, so the test pins the reporting path whichever
+    /// reads currently prune.
     #[test]
     fn a_program_read_prune_is_reported_without_charging() {
         use crate::kernel::ExpressionOutcome;
         let first = ExpressionOutcome::<&str>::Value("1");
         let second = ExpressionOutcome::<&str>::Value("2");
+        let third = ExpressionOutcome::<&str>::Value("3");
         let (lines, work) = crate::instrumentation::measure_deterministic_work(|| {
-            capture(|| compare_program_read(&[&first], &[&first, &second]))
+            capture(|| compare_program_read(&[&first, &third], &[&first]))
         });
         assert_eq!(lines.len(), 1, "{lines:#?}");
         assert!(
@@ -548,8 +562,17 @@ int32 g(int32 x) {
             "{lines:#?}"
         );
         assert_eq!(work, 0);
-        let unchanged = capture(|| compare_program_read(&[&first], &[&first]));
-        assert!(unchanged.is_empty(), "{unchanged:#?}");
+        for (with_facts, fact_free) in [
+            (vec![&first], vec![&first]),
+            (vec![&first], vec![&first, &second]),
+            (vec![&second], vec![&first, &second]),
+            (vec![], vec![&first, &second]),
+        ] {
+            let refused = capture(|| compare_program_read(&with_facts, &fact_free));
+            assert!(refused.is_empty(), "{refused:#?}");
+        }
+        let reordered = capture(|| compare_program_read(&[&second, &first], &[&first, &second]));
+        assert_eq!(reordered.len(), 1, "{reordered:#?}");
     }
 
     #[test]
