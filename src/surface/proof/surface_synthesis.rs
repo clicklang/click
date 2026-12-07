@@ -12838,7 +12838,9 @@ fn recorded_point_of_pointer_read(
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
-    let origin = model_field_origin_on_path(variable, state)?;
+    let origin = model_field_origin_on_path(variable, state).or_declined(|| {
+        "machine variable: no model-field mint on this path records it".to_string()
+    })?;
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
         let owner = holder.owner.as_ref()?;

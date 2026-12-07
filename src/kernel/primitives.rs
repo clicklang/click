@@ -12424,6 +12424,16 @@ impl ExecutionState {
         self.mint_log = path.mint_log.clone();
     }
 
+    /// Adopt the log of a step applied from this path whose result this
+    /// path now holds, such as a created worker's contract: what that step
+    /// minted is this path's. Only a log that continues this one is
+    /// adopted; the check is constant work.
+    pub(crate) fn carry_mint_log(&mut self, log: &MintLog) {
+        if log.continues(&self.mint_log) {
+            self.mint_log = log.clone();
+        }
+    }
+
     /// [`Self::carry_mints_of`] for several returned paths of one statement:
     /// only when every path made the same mints, so their facts are stated
     /// over one log. Work is one comparison per path's mints.
