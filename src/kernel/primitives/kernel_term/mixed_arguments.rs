@@ -530,6 +530,60 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
 }
 
 #[test]
+fn exact_call_float_slots_use_their_selected_producers() {
+    use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(1_008_581);
+    let format = KernelFloatType::Float64;
+    let literal = OldMachineTerm::uint64_constant(0x8000_0000_0000_0000);
+    let concrete = format.value(literal);
+    let symbolic = format.retain(KernelTerm::variable(
+        KernelType::Program(ProgramType::Float64),
+        variable,
+    ));
+    let integer = crate::kernel::int16(OldMachineTerm::literal_word(MachineIntegerType::Int16, 7));
+    let arguments = [concrete, symbolic, integer].map(PureFunctionArgument::Value);
+    let application = SharedPureApplication::intern("selected_scalar".into(), arguments.to_vec());
+    let exports = KernelTermExport::float_export_count();
+    let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+    let children = call.children();
+    assert!(
+        children
+            .iter()
+            .all(|root| matches!(root.node(), KernelTermNode::CallArgument(_)))
+    );
+    assert_eq!(
+        FloatOperandView::from_shared(&children[0])
+            .unwrap()
+            .literal_bits(),
+        Some(0x8000_0000_0000_0000)
+    );
+    assert_eq!(
+        FloatOperandView::from_shared(&children[1])
+            .unwrap()
+            .variable(),
+        Some(variable)
+    );
+    for (index, root) in children.iter().enumerate() {
+        let producer = application.written_scalar_argument(index).unwrap();
+        let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
+            panic!("scalar storage key");
+        };
+        assert_eq!(root.scalar_storage_key(), *key);
+        assert!(!application.has_written_scalar_argument_output(index));
+    }
+    assert!(!application.has_native_call_output());
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+    for (root, expected) in children.iter().zip(&arguments) {
+        assert_eq!(
+            &KernelTermExport::default().argument(root).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
     use crate::kernel::PointerIntegerValue;
 

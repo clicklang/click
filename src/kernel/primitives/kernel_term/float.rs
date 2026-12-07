@@ -156,6 +156,10 @@ impl<'a> FloatOperandView<'a> {
             }
         }
     }
+    fn selected_operand(root: &'a KernelTerm) -> Option<Self> {
+        root.written_scalar_slot()?.value().float()
+    }
+
     pub(crate) fn literal(self) -> Option<(MachineIntegerType, u128)> {
         match self {
             Self::Native(_, word) => word.written_literal_bits(),
@@ -165,6 +169,9 @@ impl<'a> FloatOperandView<'a> {
                     Self::Native(self.format(), input.value()).literal()
                 }
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                    if let Some(producer) = Self::selected_operand(root) {
+                        return producer.literal();
+                    }
                     Self::from_value(match root.written_argument()? {
                         PureFunctionArgument::Value(value) => value,
                         _ => return None,
@@ -181,23 +188,30 @@ impl<'a> FloatOperandView<'a> {
         self.format().carrier_bits(carrier, bits)
     }
     pub(crate) fn variable(self) -> Option<Variable> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::Variable(variable) = root.node()
-        {
-            return Some(*variable);
+        if let Self::Shared(root) = self {
+            if let KernelTermNode::Variable(variable) = root.node() {
+                return Some(*variable);
+            }
+            if let Some(producer) = Self::selected_operand(root) {
+                return producer.variable();
+            }
         }
         match self.written_input()? {
             OldMachineTerm::RetainedVariable(variable) => Some(*variable.variable()),
             _ => None,
         }
     }
-    /// Borrow an explicitly supplied word without constructing the float's native output.
+    /// Read a supplied word. Legacy consumers of an exact call slot may explicitly
+    /// request the selected float's compatibility word.
     pub(crate) fn written_input(self) -> Option<&'a OldMachineTerm> {
         match self {
             Self::Native(_, word) => Some(word),
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ImportedScalar(input) => Some(input.value()),
                 KernelTermNode::ObservedArgument(_) | KernelTermNode::CallArgument(_) => {
+                    if let Some(producer) = Self::selected_operand(root) {
+                        return producer.written_operand();
+                    }
                     let PureFunctionArgument::Value(value) = root.written_argument()? else {
                         return None;
                     };
@@ -426,6 +440,9 @@ impl KernelTerm {
     /// Explicit legacy spelling for consumers still operating on machine words.
     fn float_written_word(&self) -> Option<&OldMachineTerm> {
         FloatOperandView::from_shared(self)?;
+        if let Some(producer) = FloatOperandView::selected_operand(self) {
+            return producer.written_operand();
+        }
         if let Some(PureFunctionArgument::Value(value)) = self.written_argument() {
             return FloatOperandView::from_value(value)?.written_operand();
         }

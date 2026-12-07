@@ -345,7 +345,10 @@ impl KernelImportedScalar {
                 value.value()
             }
             ImportedScalarSource::Call { argument, .. } => {
-                Self::call_input(argument).expect("scalar call argument").1
+                let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument.value() else {
+                    unreachable!("raw Boolean call argument");
+                };
+                word.old_form()
             }
         }
     }
@@ -384,17 +387,6 @@ impl KernelImportedScalar {
                 ScalarStorageKey::for_written_call(name, slots)
             }
         })
-    }
-
-    fn call_input(argument: &KernelCallArgument) -> Option<(ProgramType, &OldMachineTerm)> {
-        let PureFunctionArgument::Value(value) = argument.value() else {
-            return None;
-        };
-        let word = match value {
-            ProgramValue::Bool(word) => word.old_form(),
-            _ => value.legacy_numeric_scalar_word()?,
-        };
-        Some((value.program_type(), word))
     }
 
     fn is_exact(&self) -> bool {
@@ -2266,17 +2258,10 @@ impl KernelTerm {
             index,
         };
         let carrier = match application.argument_slot(index).expect("written call slot") {
-            ApplicationArgumentView::Scalar(producer)
-                if producer.is_pointer_integer()
-                    || matches!(
-                        producer.program_type(),
-                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
-                    ) =>
-            {
+            ApplicationArgumentView::Scalar(producer) => {
                 let ty = KernelType::Program(producer.program_type());
                 return Self::intern(ty, KernelTermNode::CallArgument(slot));
             }
-            ApplicationArgumentView::Scalar(producer) => producer.program_type(),
             ApplicationArgumentView::Descriptor(PureFunctionArgument::Value(
                 ProgramValue::Bool(_),
             )) => ProgramType::Bool,
