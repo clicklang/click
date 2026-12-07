@@ -16138,7 +16138,7 @@ fn nested_composite_resource_scopes_stay_on_one_proof() {
                 if matches!(
                     outer.tactics.as_slice(),
                     [ProofTactic::Open(inner)]
-                        if matches!(inner.resource, ResourceClause::Declared { ref name, .. } if name == "cell")
+                        if matches!(inner.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "cell")
                 )
         ),
         "the retained proof lost the nested checked scope: {tactics:#?}"
@@ -16483,7 +16483,7 @@ fn scoped_execution_branch_arm_resource_scope_stays_on_one_proof() {
                                 if matches!(
                                     branch.then_tactics.first(),
                                     Some(ProofTactic::Open(marker))
-                                        if matches!(marker.resource, ResourceClause::Declared { ref name, .. } if name == "marker")
+                                        if matches!(marker.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "marker")
                                 )
                         )
                 )
