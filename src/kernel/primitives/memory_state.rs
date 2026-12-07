@@ -10495,7 +10495,8 @@ impl ExecutionState {
                 .collect::<Vec<_>>();
             let allocations = children
                 .iter()
-                .filter_map(ResourceFact::allocation)
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(base, _)| base.address())
                 .collect::<Vec<_>>();
             let owns_counter = memory_cells.iter().any(|range| {
                 range.base() == &anchor
@@ -10507,7 +10508,7 @@ impl ExecutionState {
             });
             if children.len() != descriptions.len() + memory_cells.len() + allocations.len()
                 || allocations.len() > 1
-                || allocations.iter().any(|(base, _)| *base != &anchor)
+                || allocations.iter().any(|base| *base != &anchor)
             {
                 return Err("control must own exact memory, allocation, and authority".into());
             }
@@ -10710,7 +10711,8 @@ impl ExecutionState {
                 .iter()
                 .find(|child| !self.resources.satisfies_fact(child, assumptions))
         {
-            let kind = if missing.allocation().is_some() {
+            let allocation = missing.allocation_size();
+            let kind = if allocation.is_some() {
                 "allocation"
             } else {
                 match missing.resource() {
@@ -10719,8 +10721,10 @@ impl ExecutionState {
                     _ => "resource",
                 }
             };
-            let detail = missing.allocation().map(|(pointer, bytes)| {
-                let detail = format!("anchor={pointer:?}, bytes={bytes:?}");
+            let detail = allocation.map(|(pointer, bytes)| {
+                let anchor = pointer.address();
+                let bytes = bytes.bytes();
+                let detail = format!("anchor={anchor:?}, bytes={bytes:?}");
                 detail.chars().take(256).collect::<String>()
             });
             return Err(match detail {

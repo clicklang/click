@@ -9927,14 +9927,18 @@ impl AllocationSize {
     pub(crate) fn from_value(value: crate::kernel::ExecutionValue) -> Option<Self> {
         use crate::kernel::execution_value::OwnedIntegerOperand;
         let (carrier, operand) = value.into_written_integer().ok()?;
-        let kind = match carrier {
-            MachineIntegerType::Int32 => AllocationSizeKind::Int32,
-            MachineIntegerType::UInt64 => AllocationSizeKind::UInt64,
-            _ => return None,
-        };
         let bytes = match operand {
             OwnedIntegerOperand::Written(word) => StoredMachineTerm::new(carrier, word),
             OwnedIntegerOperand::Retained(producer) => producer,
+        };
+        Self::from_stored(bytes)
+    }
+
+    fn from_stored(bytes: StoredMachineTerm) -> Option<Self> {
+        let kind = match bytes.format() {
+            MachineIntegerType::Int32 => AllocationSizeKind::Int32,
+            MachineIntegerType::UInt64 => AllocationSizeKind::UInt64,
+            _ => return None,
         };
         Some(Self { bytes, kind })
     }

@@ -717,12 +717,12 @@ pub(super) fn transfer_population_call_facts<'a>(
         assumptions,
     )?;
     for fact in &frontier {
-        if let Some((base, _)) = fact.allocation() {
+        if let Some((base, _)) = fact.allocation_size() {
             // A returned allocation can name the same storage through the
             // call's result. Read its unique concrete storage coordinate from
             // the checked equality index; this moves an existing anchor and
             // grants neither allocation nor creation authority.
-            let base = assumptions.equality_graph.storage_address(base);
+            let base = assumptions.equality_graph.storage_address(base.address());
             if events.tracks_storage_anchor(&base.base)
                 && transferred_anchors.insert(base.base.clone())
             {
@@ -772,7 +772,8 @@ pub(super) fn transfer_population_call_facts<'a>(
                 .collect::<Vec<_>>();
             let allocations = children
                 .iter()
-                .filter_map(ResourceFact::allocation)
+                .filter_map(ResourceFact::allocation_size)
+                .map(|(base, _)| base.address())
                 .collect::<Vec<_>>();
             if memory_count == 0
                 || authorities.is_empty()
@@ -793,7 +794,7 @@ pub(super) fn transfer_population_call_facts<'a>(
                     })?;
             }
             let description = authorities[0];
-            if let Some((base, _)) = allocations.first() {
+            if let Some(base) = allocations.first() {
                 let Some(
                     [crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))],
                 ) = (description.arguments()).fixed_values::<1>()
@@ -11149,17 +11150,15 @@ fn apply_verified_heap_allocation_delta(
         if let Some(coverage) = fact.allocation_bounds_fact(&allocation_assumptions) {
             effects.push(ExecutionPureFact::new(coverage));
         }
-        let Some((base, _)) = fact.allocation() else {
+        let Some((pointer, bytes)) = fact.allocation_size() else {
             continue;
         };
+        let base = pointer.address();
         if input.satisfies_fact(fact, &allocation_assumptions)
             || memory.live_heap_block_size(base).is_some()
         {
             continue;
         }
-        let (_, bytes) = fact
-            .allocation_size()
-            .expect("an allocation token states its size");
         memory = memory
             .with_heap_allocation_claim(base.clone(), bytes)
             .ok_or_else(|| {
@@ -12564,7 +12563,7 @@ fn prepare_contract_resource_transfer(
                     })
                     .unwrap_or(error)
             }
-            fact if fact.allocation().is_some() => {
+            fact if fact.allocation_size().is_some() => {
                 allocation_size_kind_refusal(&caller_state.resources, fact, assumptions)
                     .unwrap_or(error)
             }
