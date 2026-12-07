@@ -47,7 +47,7 @@ pub(in crate::kernel) fn known_integer_byte(
         }
     }
     let cell = containing_integer_cell(memory, pointer, byte_order)?;
-    integer_cell_byte(&cell.value, cell.byte).map(crate::kernel::RetainedUInt8::from_written_word)
+    retained_integer_cell_byte(&cell.value, cell.byte)
 }
 
 pub(in crate::kernel) fn mask_byte(
@@ -397,6 +397,38 @@ pub(in crate::kernel) fn integer_cell_byte(
     })
 }
 
+fn retained_integer_cell_byte(
+    value: &ProgramValue,
+    byte: u32,
+) -> Option<crate::kernel::RetainedUInt8> {
+    use crate::kernel::{KernelTerm, MachineBinaryOp, MachineIntegerType as Ty, RetainedUInt8};
+    if let ProgramValue::UInt64(word) = value.numeric_value()
+        && byte < 8
+    {
+        let shifted = if byte == 0 {
+            Some(word.clone())
+        } else {
+            word.clone()
+                .operator_binary(
+                    MachineBinaryOp::ShiftRight,
+                    KernelTerm::machine_word(Ty::UInt64, u128::from(8 * byte)),
+                )
+                .ok()
+        };
+        if let Some(shifted) = shifted
+            && shifted.operand_root().is_shared_machine_operand()
+            && let Some(byte) = RetainedUInt8::from_exact_root(
+                &shifted
+                    .operand_root()
+                    .checking_machine_cast(Ty::UInt64, Ty::UInt8),
+            )
+        {
+            return Some(byte);
+        }
+    }
+    integer_cell_byte(value, byte).map(RetainedUInt8::from_written_word)
+}
+
 /// The value a one-byte load of `value_type` reads from byte `byte` of an
 /// integer cell. An `unsigned char` reads the byte; a `signed char` reads its
 /// two's-complement reading, which is decided here only for a constant
@@ -406,16 +438,19 @@ pub(in crate::kernel) fn byte_view_load_value(
     value_type: ProgramType,
 ) -> Option<ProgramValue> {
     use crate::kernel::MachineIntegerType as Ty;
-    let byte = integer_cell_byte(&cell.value, cell.byte)?;
+    let byte = retained_integer_cell_byte(&cell.value, cell.byte)?;
     match value_type {
-        ProgramType::UInt8 => Some(ProgramValue::UInt8(
-            crate::kernel::RetainedUInt8::from_written_word(byte),
-        )),
-        ProgramType::Int8 => Ty::UInt8.constant_from_term(&byte).map(|_| {
-            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
-                OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::Int8, byte),
-            ))
-        }),
+        ProgramType::UInt8 => Some(ProgramValue::UInt8(byte)),
+        ProgramType::Int8 => {
+            let bits = byte
+                .operand_view()
+                .written_literal()?
+                .constant_at(Ty::UInt8)?
+                .bits();
+            Some(ProgramValue::Int8(crate::kernel::RetainedInt8::literal(
+                bits,
+            )))
+        }
         _ => None,
     }
 }
