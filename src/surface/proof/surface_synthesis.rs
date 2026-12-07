@@ -13071,6 +13071,7 @@ fn spell_model_field_at_mint(
                 point,
                 minted_by: minted_by.clone(),
                 mint_id: Some(mint_id),
+                binding: None,
             };
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();

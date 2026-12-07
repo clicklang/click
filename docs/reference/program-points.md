@@ -113,6 +113,13 @@ Unchained `assignment(local, N).entry` and `read(N).entry` are refused in
 `R.argument(j).binding` or `R.receiver.binding`, and its transfer back,
 `.binding.release`, are `step` targets
 ([calls with binder maps](tactics/index.md#calls-with-binder-maps)).
+Their `.entry` and `.exit` are points. At `.binding.release.exit`, a name
+that bound a held instance the binding consumed, such as the caller's
+`owns state: cell(boxed.slot)`, names the instance the release produced for
+it, so `at(call(put, 0).argument(0).binding.release.exit, state.value)` reads
+`state` after the call, not before it
+(`mdtests/cpp_a_release_exit_names_the_held_instance_the_release_restores.md`,
+`mdtests/cpp_a_release_exit_does_not_name_the_instance_the_binding_consumed.md`).
 
 A statement's `.entry` is before its first atomic region, its own or a
 child's. Its `.exit` is after its `if` or loop region when it is one, after its

@@ -6061,6 +6061,63 @@ impl RecordedStates {
             loop_point,
             region_index,
         );
+        if !loop_point {
+            self.name_released_instances(selector, region_index, &entry_log, state);
+        }
+    }
+
+    /// At a reference binding's release, `region`, puts each held instance
+    /// it produced in the proof scope under the name of the instance its
+    /// acquisition consumed under the same held binder, which the release
+    /// recorded as the instance it continues. The point `selector` names
+    /// the scope with them, so `at(release.exit, name.field)` reads the
+    /// released instance. An owner no name binds here gets no name. Costs
+    /// the mints the release made.
+    fn name_released_instances(
+        &mut self,
+        selector: &ProgramPointSelector,
+        region: usize,
+        entry_log: &crate::kernel::MintLog,
+        state: &ExecutionState,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| !layout.is_reference_release(region))
+        {
+            return;
+        }
+        let log = state.mint_log();
+        let start = entry_log.len();
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let mut renamed = false;
+        for &mint in log.made_in(start..log.len()) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            let Some(crate::kernel::BindingProvenance::Continues(owner)) = state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .and_then(|introduced| introduced.binding.as_ref())
+            else {
+                continue;
+            };
+            let Some(name) = self.scope_names.name_of(*owner).map(str::to_string) else {
+                continue;
+            };
+            let Some((_, resource)) = self.scope_names.get(&name).cloned() else {
+                continue;
+            };
+            self.bind_scope_name(&name, identity, &resource);
+            renamed = true;
+        }
+        if renamed {
+            self.scope_at
+                .insert(selector.clone(), self.scope_names.clone());
+        }
     }
 
     /// Names the points a statement's path passed on its way to the point
