@@ -137,7 +137,7 @@ pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 /// carried as its cast (rule C1).
 pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
     let byte = byte.into().in_narrow_format(MachineIntegerType::UInt8);
-    ProgramValue::Bool(OldMachineTerm::bool_word_as(
+    ProgramValue::from_written_bool(OldMachineTerm::bool_word_as(
         MachineIntegerType::UInt8,
         &byte,
     ))
@@ -182,7 +182,7 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
 pub(crate) fn program_bool_cast_range_facts(value: &ProgramValue) -> Option<Vec<Proposition>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(word) = numeric {
-        let (_, guard) = MachineOperandView::Old(word).boolean_conversion()?;
+        let (_, guard) = word.operand_view().boolean_conversion()?;
         return bool_cast_range_facts(&KernelTerm::boolean_cast(
             MachineIntegerType::Int32,
             guard.kernel_operand(),

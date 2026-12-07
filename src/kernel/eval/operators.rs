@@ -283,7 +283,7 @@ fn promote_program_bool_scalar_operands(
     let promote = |value| match value {
         ProgramValue::Bool(bits) => int32(OldMachineTerm::bool_word_as(
             MachineIntegerType::Int32,
-            &bits,
+            bits.old_form(),
         )),
         value => value,
     };
@@ -2048,7 +2048,7 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
         // Rule C1: C promotes a `Bool` to its cast at `int32` first.
         ProgramValue::Bool(value) => vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(
-                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, &value),
+                OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
             ))),
             facts,
             obligations,
@@ -4927,7 +4927,7 @@ fn promote_program_shift_count(value: ProgramValue) -> Option<(OldMachineTerm, b
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(value) => Some((
-            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, &value),
+            OldMachineTerm::bool_word_as(MachineIntegerType::Int32, value.old_form()),
             false,
             false,
         )),
@@ -5237,7 +5237,7 @@ fn shift_operands_with_signed_word(
     let bool_words = values.map(|value| match value {
         ProgramValue::Bool(word) => Some(OldMachineTerm::bool_word_as(
             MachineIntegerType::Int32,
-            word,
+            word.old_form(),
         )),
         _ => None,
     });
@@ -6177,13 +6177,13 @@ pub(super) fn apply_program_equality(
     // `Bool`s are, so `a == b` over `bool`s is their logical equality.
     if let (ProgramValue::Bool(left_word), ProgramValue::Bool(right_word)) =
         (left.numeric_value(), right.numeric_value())
-        && left_word.bool_cast_operand().is_some()
-        && right_word.bool_cast_operand().is_some()
+        && left_word.old_form().bool_cast_operand().is_some()
+        && right_word.old_form().bool_cast_operand().is_some()
     {
         let mut import = KernelTermImport::for_exact_field_inputs();
         let equality = KernelTerm::boolean_equal([
-            import.truth_of_bool_word(left_word),
-            import.truth_of_bool_word(right_word),
+            import.truth_of_bool_word(left_word.old_form()),
+            import.truth_of_bool_word(right_word.old_form()),
         ]);
         return stored_condition_as_program_int32_paths(
             StoredConditionTerm::from_root(equality).expect("Boolean equality"),

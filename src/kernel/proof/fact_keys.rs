@@ -2586,7 +2586,7 @@ fn alpha_program_value_key_with_bindings<const ALLOW_LOADS: bool>(
             let (ty, term) = match other {
                 ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
 
-                ProgramValue::Bool(term) => (ProgramType::Bool, term),
+                ProgramValue::Bool(term) => (ProgramType::Bool, term.old_form()),
                 ProgramValue::Int32(_)
                 | ProgramValue::UInt32(_)
                 | ProgramValue::Int8(_)

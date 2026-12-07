@@ -1,6 +1,148 @@
 //! Selected native storage identity for retained Boolean value carriers.
 use super::*;
 
+/// A C Boolean retains the written word and its carrier. A cast's logical
+/// condition is a child of the written word, and a raw byte keeps its bits.
+#[derive(Clone, Debug)]
+pub struct RetainedBool {
+    root: KernelTerm,
+    compatibility_word: OnceLock<Arc<OldMachineTerm>>,
+}
+
+impl RetainedBool {
+    fn from_root(root: KernelTerm) -> Self {
+        Self {
+            root,
+            compatibility_word: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn from_written_word(word: OldMachineTerm) -> Self {
+        let root = match word {
+            OldMachineTerm::BoolCast { to, value } => {
+                KernelTerm::bool_cast(to, value.kernel_operand()).expect("written Boolean cast")
+            }
+            word @ OldMachineTerm::MemoryLoad(..) => KernelTerm::from_owned_machine_read(
+                MachineIntegerType::UInt8,
+                WrittenMachineRead::from_word(word).expect("written Boolean read"),
+            ),
+            word => KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, word),
+        };
+        Self::from_root(root)
+    }
+
+    pub(in crate::kernel) fn literal(value: bool) -> Self {
+        Self::from_root(KernelTerm::written_machine_literal(
+            MachineIntegerType::UInt8,
+            u128::from(value),
+        ))
+    }
+
+    pub(in crate::kernel) fn from_truth(condition: &StoredConditionTerm) -> Self {
+        if let Some(value) = condition.operand_view().constant() {
+            return Self::literal(value);
+        }
+        Self::from_root(
+            KernelTerm::bool_cast(MachineIntegerType::UInt8, condition.kernel_operand())
+                .expect("Boolean condition"),
+        )
+    }
+
+    pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
+        MachineOperandView::Shared(&self.root)
+    }
+
+    pub(in crate::kernel) fn cast_operand(&self) -> Option<(MachineIntegerType, &KernelTerm)> {
+        let KernelTermNode::BoolCast {
+            destination,
+            operand,
+        } = self.root.node()
+        else {
+            return None;
+        };
+        Some((*destination, operand))
+    }
+
+    pub(crate) fn written_literal_bits(&self) -> Option<(MachineIntegerType, u128)> {
+        let WrittenMachineLeaf::Literal(format, bits) = self.operand_view().written_leaf()? else {
+            return None;
+        };
+        Some((format, bits))
+    }
+
+    pub(crate) fn bool_constant_value(&self) -> Option<bool> {
+        let (MachineIntegerType::UInt8, bits @ 0..=1) = self.written_literal_bits()? else {
+            return None;
+        };
+        Some(bits != 0)
+    }
+
+    pub(crate) fn written_variable(&self) -> Option<&Variable> {
+        self.operand_view().variable()
+    }
+
+    pub(in crate::kernel) fn truth(&self) -> KernelTerm {
+        if let Some((_, condition)) = self.cast_operand() {
+            return condition.clone();
+        }
+        let byte = MachineIntegerType::UInt8;
+        if let Some(value) = self
+            .operand_view()
+            .written_literal()
+            .and_then(|literal| literal.constant_at(byte))
+        {
+            return KernelTerm::boolean_literal(value.bits() != 0);
+        }
+        if let Some((point, address, kind)) = self.operand_view().written_read_parts()
+            && let Some(read) = KernelTerm::scalar_read_descriptor(byte, point, address, kind)
+        {
+            return KernelTerm::nonzero_byte(read);
+        }
+        KernelTermImport::default().truth_of_bool_word(self.old_form())
+    }
+
+    pub(crate) fn old_form(&self) -> &OldMachineTerm {
+        self.root.retained_machine_input().unwrap_or_else(|| {
+            self.compatibility_word
+                .get_or_init(|| {
+                    Arc::new(
+                        KernelTermExport::condition_machine_operand(&self.root)
+                            .expect("written Boolean word"),
+                    )
+                })
+                .as_ref()
+        })
+    }
+
+    pub(in crate::kernel) fn written_key(
+        &self,
+    ) -> crate::kernel::execution_value::storage_keys::BooleanStorageKey {
+        crate::kernel::execution_value::storage_keys::BooleanStorageKey::written(&self.root)
+    }
+}
+
+impl PartialEq for RetainedBool {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root || self.written_key() == other.written_key()
+    }
+}
+impl Eq for RetainedBool {}
+impl PartialOrd for RetainedBool {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for RetainedBool {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written_key().cmp(&other.written_key())
+    }
+}
+impl Hash for RetainedBool {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.written_key().hash(state);
+    }
+}
+
 impl AtomicConditionKey {
     pub(in crate::kernel) fn machine_predicate(view: BooleanOperandView<'_>) -> Option<Self> {
         let (operator, operands) = view.root().machine_predicate_roots()?;
@@ -183,10 +325,10 @@ impl KernelTerm {
         // This owned value may outlive its producer. Caching it on the node
         // itself would make the node own itself.
         if self.requires_stored_boolean() {
-            return Some(ProgramValue::Bool(OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: StoredConditionTerm::from_root(self.clone()).expect("logical Bool"),
-            }));
+            return Some(ProgramValue::Bool(RetainedBool::from_root(
+                KernelTerm::bool_cast(MachineIntegerType::UInt8, self.clone())
+                    .expect("logical Bool"),
+            )));
         }
         self.old_boolean_value().cloned()
     }
@@ -199,9 +341,9 @@ impl KernelTerm {
                 self.0
                     .argument_leaf
                     .get_or_init(|| {
-                        Box::new(PureFunctionArgument::Value(ProgramValue::Bool(
-                            OldMachineTerm::var(*variable),
-                        )))
+                        Box::new(PureFunctionArgument::Value(
+                            ProgramValue::from_written_bool(OldMachineTerm::var(*variable)),
+                        ))
                     })
                     .as_ref(),
             );

@@ -283,7 +283,7 @@ impl PureFactContext {
                 }
                 _ => return None,
             },
-            ProgramValue::Bool(value) => value,
+            ProgramValue::Bool(value) => value.old_form().clone(),
             value @ (ProgramValue::Int32(_)
             | ProgramValue::UInt32(_)
             | ProgramValue::Int8(_)

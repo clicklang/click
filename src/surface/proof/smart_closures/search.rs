@@ -9759,7 +9759,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         fn witness_scalar(value: &ProgramValue) -> Option<crate::kernel::MachineOperandView<'_>> {
             if let ProgramValue::Bool(word) = value {
-                return Some(crate::kernel::MachineOperandView::Old(word));
+                return Some(word.operand_view());
             }
             let (carrier, word) = value.written_integer_operand()?;
             (carrier.format().bits() <= 64).then_some(word)

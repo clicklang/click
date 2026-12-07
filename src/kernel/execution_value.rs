@@ -380,7 +380,9 @@ impl ExecutionValue {
     pub(crate) fn matches_written_integer(&self, term: &OldMachineTerm) -> bool {
         match self {
             Self::Native(value) => match value.numeric_value() {
-                ProgramValue::Bool(word) => word == term,
+                ProgramValue::Bool(word) => {
+                    word.written_key() == storage_keys::BooleanStorageKey::native(term)
+                }
                 value => match value.written_integer_operand() {
                     Some((_, MachineOperandView::Old(word))) => word == term,
                     Some((_, MachineOperandView::Shared(root))) => {
@@ -526,9 +528,7 @@ impl ExecutionValue {
         match self {
             Self::Shared(root) if root.ty() == &KernelType::Bool => Some(root.clone()),
             Self::Shared(root) => root.boolean_match_truth(),
-            Self::Native(ProgramValue::Bool(word)) => {
-                Some(KernelTermImport::default().truth_of_bool_word(word))
-            }
+            Self::Native(ProgramValue::Bool(word)) => Some(word.truth()),
             _ => None,
         }
     }

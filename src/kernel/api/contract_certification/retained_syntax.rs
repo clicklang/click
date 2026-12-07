@@ -166,7 +166,7 @@ impl<'a> CallArgument<'a> {
 
 fn scalar(value: &ProgramValue) -> Option<Operand<'_>> {
     match value {
-        ProgramValue::Bool(term) => Some(Operand::Old(term)),
+        ProgramValue::Bool(term) => Some(Operand::Old(term.old_form())),
         ProgramValue::Float32(term) => Some(Operand::Old(term.old_form())),
         ProgramValue::Float64(term) => Some(Operand::Old(term.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),

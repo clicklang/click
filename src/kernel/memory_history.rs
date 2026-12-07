@@ -553,7 +553,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
+        ProgramValue::Bool(term) => ProgramValue::from_written_bool(scalar(term.old_form())),
         ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
         ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
         ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_retained_integer(term, true)),
@@ -656,7 +656,9 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             }
             ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_atomic_loads(term)),
+            ProgramValue::Bool(term) => {
+                ProgramValue::from_written_bool(canonicalize_atomic_loads(term.old_form()))
+            }
             ProgramValue::Int8(term) => {
                 ProgramValue::Int8(canonicalize_retained_integer(term, false))
             }
@@ -4688,7 +4690,7 @@ pub(crate) fn narrow_read_has_recorded_value(
             return false;
         };
         let word = match &value {
-            ProgramValue::Bool(word) => word.clone(),
+            ProgramValue::Bool(word) => word.old_form().clone(),
             value => {
                 let Some((format, operand)) = value.written_integer_operand() else {
                     return false;
@@ -5302,7 +5304,7 @@ pub(super) fn store_value_equation_at(
         ));
     }
     let (format, stored_bits) = match value.numeric_value() {
-        ProgramValue::Bool(term) => (MachineIntegerType::UInt8, MachineOperandView::Old(term)),
+        ProgramValue::Bool(term) => (MachineIntegerType::UInt8, term.operand_view()),
         value => value.written_integer_operand()?,
     };
     // What the store wrote is the read of its own kind there,

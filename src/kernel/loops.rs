@@ -3290,7 +3290,7 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
-        ProgramValue::Bool(term) => Some(MachineOperandView::Old(term)),
+        ProgramValue::Bool(term) => Some(term.operand_view()),
         ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
         ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
@@ -4160,7 +4160,7 @@ fn fresh_loop_local_value(
     }
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
-        ProgramType::Bool => ProgramValue::Bool(OldMachineTerm::var(variable)),
+        ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
         ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
         ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
         ProgramType::Int32 => int32(OldMachineTerm::var(variable)),

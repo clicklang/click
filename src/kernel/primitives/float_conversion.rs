@@ -125,7 +125,7 @@ pub(in crate::kernel) fn float64_to_float32_bits(bits: u64) -> u32 {
 fn integer_constant_as_sign_magnitude(value: &ProgramValue) -> Option<(bool, u128)> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(bits) => Some((false, u128::from(bits.as_const()?))),
+        ProgramValue::Bool(bits) => Some((false, u128::from(bits.old_form().as_const()?))),
         narrow @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)

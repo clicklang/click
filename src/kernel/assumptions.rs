@@ -3848,7 +3848,7 @@ fn collect_cvalue_memory_loads(
         }
         ProgramValue::Void => Ok(()),
         ProgramValue::Bool(term) => collect_bitvector_memory_loads_with_width(
-            term,
+            term.old_form(),
             current_memory,
             loads,
             Some(1),

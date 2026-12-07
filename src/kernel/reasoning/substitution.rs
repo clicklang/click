@@ -3393,7 +3393,7 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
                 variables,
             );
         }
-        ProgramValue::Bool(bits) => collect_bitvector_bound_variables(bits, variables),
+        ProgramValue::Bool(bits) => collect_bitvector_bound_variables(bits.old_form(), variables),
         ProgramValue::Float32(bits) => {
             collect_bitvector_bound_variables(bits.old_form(), variables)
         }
@@ -7841,7 +7841,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
             substitute_bitvector_variable_in_algebraic_term(term, from, substitution.operand()),
         )),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(bits) => ProgramValue::Bool(substitution.bitvector(bits)),
+        ProgramValue::Bool(bits) => {
+            ProgramValue::from_written_bool(substitution.bitvector(bits.old_form()))
+        }
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)

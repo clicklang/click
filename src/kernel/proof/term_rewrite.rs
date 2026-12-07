@@ -352,7 +352,9 @@ fn typed_program_replacement(value: &ProgramValue) -> Option<TypedProgramValueRe
     }
     match value {
         ProgramValue::PointerInteger(record) => typed_program_replacement(&record.numeric),
-        ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Bitvector(term.clone())),
+        ProgramValue::Bool(term) => Some(TypedProgramValueReplacement::Bitvector(
+            term.old_form().clone(),
+        )),
         ProgramValue::Float32(term) => Some(TypedProgramValueReplacement::Bitvector(
             term.old_form().clone(),
         )),
@@ -452,12 +454,13 @@ fn bool_binder_variable(value: &ProgramValue) -> Option<Variable> {
         return None;
     };
     if let Some(variable) = term
+        .old_form()
         .bool_cast_operand()
         .and_then(|c| c.operand_view().variable())
     {
         return Some(*variable);
     }
-    bool_operand(term)?.variable().copied()
+    bool_operand(term.old_form())?.variable().copied()
 }
 
 /// What the variable of match binder `binding` is replaced by for constructor
@@ -477,20 +480,23 @@ fn typed_field_replacement(
         };
         if let ProgramValue::Bool(binder) = binding
             && binder
+                .old_form()
                 .bool_cast_operand()
                 .and_then(|c| c.operand_view().variable())
                 .is_some()
         {
-            return Some(TypedProgramValueReplacement::Bitvector(term.clone()));
+            return Some(TypedProgramValueReplacement::Bitvector(
+                term.old_form().clone(),
+            ));
         }
         let operand = match term {
             literal_word
                 if let Some((crate::kernel::MachineIntegerType::Int32, 0 | 1)) =
                     literal_word.written_literal_bits() =>
             {
-                term.clone()
+                term.old_form().clone()
             }
-            _ => match bool_operand(term)? {
+            _ => match bool_operand(term.old_form())? {
                 MachineOperandView::Old(atom) => atom.clone(),
                 MachineOperandView::Shared(root) => {
                     KernelTermExport::condition_machine_operand(root).ok()?
@@ -517,10 +523,10 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
     match value {
         ProgramValue::PointerInteger(record) => program_value_declaration_variable(&record.numeric),
         // A `Bool` binder (Stage 5), carried as its cast.
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
-            value.operand_view().variable().copied()
-        }
-        ProgramValue::Bool(word) => word.written_variable().copied(),
+        ProgramValue::Bool(word) => match word.cast_operand() {
+            Some((_, condition)) => BooleanOperandView::Shared(condition).variable().copied(),
+            None => word.written_variable().copied(),
+        },
         ProgramValue::Float32(word) => word.old_form().written_variable().copied(),
         ProgramValue::Float64(word) => word.old_form().written_variable().copied(),
         ProgramValue::Pointer(pointer)
@@ -560,26 +566,33 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
         ProgramValue::PointerInteger(record) => {
             replace_program_declaration_variable(&mut record.numeric, variable);
         }
-        ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. }) => {
-            if value.operand_view().variable().is_some() {
-                *value = StoredConditionTerm::variable(variable);
-            } else if let Some([guard, _, _]) = value.producer_view().conditional()
+        ProgramValue::Bool(word) if let Some((to, condition)) = word.cast_operand() => {
+            let view = BooleanOperandView::Shared(condition);
+            let replacement = if view.variable().is_some() {
+                StoredConditionTerm::variable(variable)
+            } else if let Some([guard, _, _]) = view.conditional()
                 && let Some((format, relation, [_, zero])) = guard.comparison()
                 && let Some(zero) = zero.literal()
             {
                 // A C bool declaration can spell its variable as w != 0.
                 // Keep the comparison format and the cast destination.
-                *value = StoredConditionTerm::machine_compare(
+                StoredConditionTerm::machine_compare(
                     format,
                     relation,
                     OldMachineTerm::var(variable),
                     zero,
                 )
-                .negated();
-            }
+                .negated()
+            } else {
+                return;
+            };
+            *word = crate::kernel::RetainedBool::from_written_word(OldMachineTerm::BoolCast {
+                to,
+                value: replacement,
+            });
         }
         ProgramValue::Bool(word) if word.written_variable().is_some() => {
-            *word = OldMachineTerm::var(variable);
+            *word = crate::kernel::RetainedBool::from_written_word(OldMachineTerm::var(variable));
         }
         ProgramValue::Float32(word) if word.old_form().written_variable().is_some() => {
             *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
@@ -1441,7 +1454,7 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
         }
         ProgramValue::Parameter(term) => collect_algebraic_carriers(term, variables),
         ProgramValue::Void => {}
-        ProgramValue::Bool(term) => collect_bitvector_carriers(term, variables),
+        ProgramValue::Bool(term) => collect_bitvector_carriers(term.old_form(), variables),
         ProgramValue::Float32(term) => collect_bitvector_carriers(term.old_form(), variables),
         ProgramValue::Float64(term) => collect_bitvector_carriers(term.old_form(), variables),
         value @ (ProgramValue::Int8(_)
@@ -5434,7 +5447,7 @@ impl<'a> TermRewrite<'a> {
                 ProgramValue::Parameter(Box::new(self.algebraic(term)))
             }
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(v) => ProgramValue::Bool(self.bits(v)),
+            ProgramValue::Bool(v) => ProgramValue::from_written_bool(self.bits(v.old_form())),
             value @ (ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)

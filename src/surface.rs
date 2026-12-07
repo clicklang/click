@@ -3928,7 +3928,7 @@ fn written_program_bool(
     use crate::kernel::{ExecutionValue, MachineOperandView};
 
     match value {
-        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(MachineOperandView::Old(word)),
+        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(word.operand_view()),
         ExecutionValue::Shared(root) => written_program_bool_root(root),
         _ => None,
     }
@@ -3945,9 +3945,7 @@ fn written_program_bool_root(
     let word = match root.node() {
         KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
         _ => match root.written_argument() {
-            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => {
-                MachineOperandView::Old(word)
-            }
+            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => word.operand_view(),
             _ => MachineOperandView::Shared(root),
         },
     };

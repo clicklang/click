@@ -8,6 +8,7 @@ mod composition;
 mod overflow;
 mod storage;
 pub use complete_pointer::KernelPointerEquality;
+pub use storage::RetainedBool;
 mod pointer_comparison;
 
 /// Borrow a Boolean root. Its typed readers keep the producer's operand order.

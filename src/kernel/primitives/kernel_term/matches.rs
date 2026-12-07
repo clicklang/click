@@ -65,11 +65,9 @@ impl KernelTermImport {
         let mut values = Vec::new();
         while let Some((word, finish)) = pending.pop() {
             let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
-                values.push(
-                    self.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
-                        word.clone(),
-                    ))),
-                );
+                values.push(self.argument(&PureFunctionArgument::Value(
+                    ProgramValue::from_written_bool(word.clone()),
+                )));
                 continue;
             };
             if !finish {
@@ -115,7 +113,7 @@ impl KernelTerm {
                             let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
                                 return Err("expected Boolean arm");
                             };
-                            return Ok(Self::retained_machine_operand(byte, (&word).into()));
+                            return Ok(Self::retained_machine_operand(byte, word.operand_view()));
                         }
                     };
                     Ok(Self::retained_machine_operand(byte, word.into()))
@@ -503,7 +501,9 @@ impl KernelMatch {
         let export_body = match ty {
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
                 |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
-                    PureFunctionArgument::Value(ProgramValue::Bool(word)) => Ok(word),
+                    PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
+                        Ok(word.old_form().clone())
+                    }
                     PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
                         Ok(word.old_form().clone())
                     }

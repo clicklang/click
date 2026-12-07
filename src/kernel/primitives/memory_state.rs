@@ -2222,7 +2222,7 @@ fn unindex_name<K: Ord + Clone>(
 fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'_>> {
     let numeric = value.numeric_value();
     if let ProgramValue::Bool(term) = numeric {
-        Some(MachineOperandView::Old(term))
+        Some(term.operand_view())
     } else {
         numeric
             .written_integer_operand()

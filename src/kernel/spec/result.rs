@@ -161,7 +161,8 @@ impl SpecValue {
             return Ok(if left == right {
                 Some(Self::Native(left))
             } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
-                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
+                native_boolean_conditional(proposition, yes.old_form(), no.old_form())
+                    .map(Self::Native)
             } else {
                 None
             });
@@ -193,7 +194,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word))
+                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word.old_form()))
             };
             let (Some(left), Some(right)) = (truth(then_value), truth(else_value)) else {
                 return Ok(None);
@@ -508,7 +509,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(StoredConditionTerm::nonzero_bool_word(word).kernel_operand())
+                Some(StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
             };
             let truth = KernelTerm::boolean_equal([
                 byte_truth(self).ok_or(ExecutionLimit::Paths)?,
@@ -529,6 +530,7 @@ impl SpecValue {
                 Some(root.clone())
             }
             Self::Native(ProgramValue::Bool(word)) => word
+                .old_form()
                 .bool_cast_operand()
                 .map(StoredConditionTerm::kernel_operand),
             _ => None,

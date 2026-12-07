@@ -6721,7 +6721,7 @@ pub(super) fn describe_program_value(
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u128")
         }
         ProgramValue::Bool(value) => {
-            describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
+            describe_program_bool_word(value.operand_view(), parameter_binding)
         }
         value @ ProgramValue::Int8(_) => {
             let (_, word) = value.written_integer_operand().expect("Int8 word");

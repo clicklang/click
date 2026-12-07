@@ -1708,7 +1708,9 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 rewrite_shared,
             ))),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_term(term)),
+            ProgramValue::Bool(term) => {
+                ProgramValue::from_written_bool(rewrite_term(term.old_form()))
+            }
             ProgramValue::Int8(term) => {
                 ProgramValue::Int8(rewrite_retained_integer(term, rewrite_shared))
             }

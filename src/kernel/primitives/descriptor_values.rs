@@ -1437,7 +1437,7 @@ impl StoredMachineTerm {
                 .expect("written retained machine descriptor");
         }
         match self.0.old_form() {
-            ProgramValue::Bool(v) => v,
+            ProgramValue::Bool(v) => v.old_form(),
             _ => unreachable!("machine descriptor operand"),
         }
     }

@@ -132,7 +132,7 @@ pub(in crate::surface) fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
-        ProgramValue::Bool(word) => Some(MachineOperandView::Old(word)),
+        ProgramValue::Bool(word) => Some(word.operand_view()),
         ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
         ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
@@ -239,7 +239,7 @@ impl MemoryStateLabels {
                         let ProgramValue::Bool(word) = value.native_payload()? else {
                             return None;
                         };
-                        MachineOperandView::Old(word)
+                        word.operand_view()
                     }
                 };
                 Some((crate::kernel::ProgramType::Bool, word))
@@ -341,7 +341,7 @@ impl MemoryStateLabels {
                 Some(_) => continue,
                 None if let Some(float) = float => float_label_operand(float),
                 None => match numeric.old_form() {
-                    crate::kernel::ProgramValue::Bool(term) => MachineOperandView::Old(term),
+                    crate::kernel::ProgramValue::Bool(term) => term.operand_view(),
                     _ => continue,
                 },
             };
@@ -3672,7 +3672,7 @@ impl Renderer<'_> {
             crate::kernel::ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             crate::kernel::ProgramValue::Parameter(term) => self.algebraic(term),
             crate::kernel::ProgramValue::Void => self.push("void"),
-            crate::kernel::ProgramValue::Bool(v) => self.bool_word(MachineOperandView::Old(v)),
+            crate::kernel::ProgramValue::Bool(v) => self.bool_word(v.operand_view()),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             crate::kernel::ProgramValue::Float32(v) => {
                 self.push("float32(");

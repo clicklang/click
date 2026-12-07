@@ -287,17 +287,18 @@ pub(crate) fn convert_value(
     if let ProgramValue::Bool(word) = &value {
         match destination {
             MachineIntegerType::Int64 => {
-                return crate::kernel::RetainedInt64::from_boolean_word(word)
+                return crate::kernel::RetainedInt64::from_boolean_word(word.old_form())
                     .map(ProgramValue::Int64);
             }
             MachineIntegerType::UInt64 => {
-                return RetainedUInt64::from_boolean_word(word).map(ProgramValue::UInt64);
+                return RetainedUInt64::from_boolean_word(word.old_form())
+                    .map(ProgramValue::UInt64);
             }
             _ => {}
         }
         return ProgramValue::from_bitvector_term(
             destination.program_type(),
-            crate::kernel::OldMachineTerm::bool_word_as(destination, word),
+            crate::kernel::OldMachineTerm::bool_word_as(destination, word.old_form()),
         );
     }
     let source = MachineIntegerType::from_program_type(value.program_type())?;

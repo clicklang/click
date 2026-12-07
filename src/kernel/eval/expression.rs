@@ -330,7 +330,7 @@ pub(in crate::kernel) fn promote_program_path_value(
     let to = destination.format();
     if let ProgramValue::Bool(word) = value {
         return matches!(to.bits(), 32 | 64)
-            .then(|| OldMachineTerm::bool_word_as(destination, word));
+            .then(|| OldMachineTerm::bool_word_as(destination, word.old_form()));
     }
     let (source, _) = value.written_integer_operand()?;
     let from = source.format();
@@ -488,7 +488,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             let destination = MachineIntegerType::from_program_type(target_type)?;
             return ProgramValue::from_bitvector_term(
                 target_type,
-                OldMachineTerm::bool_word_as(destination, word),
+                OldMachineTerm::bool_word_as(destination, word.old_form()),
             );
         }
         let source = MachineIntegerType::from_program_type(value.program_type())?;
@@ -569,11 +569,15 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             ProgramValue::Bool(word),
         ) => {
             if target == ProgramType::UInt64 {
-                return RetainedUInt64::from_boolean_word(&word).map(ProgramValue::UInt64);
+                return RetainedUInt64::from_boolean_word(word.old_form())
+                    .map(ProgramValue::UInt64);
             }
             ProgramValue::from_bitvector_term(
                 target,
-                OldMachineTerm::bool_word_as(MachineIntegerType::from_program_type(target)?, &word),
+                OldMachineTerm::bool_word_as(
+                    MachineIntegerType::from_program_type(target)?,
+                    word.old_form(),
+                ),
             )
         }
         // C's widening between narrow formats is a conversion node of the
@@ -4772,7 +4776,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
         // its negations, so `if (b)` for `b = x` splits on `x == 0`.
         ProgramValue::Bool(bits) => {
             let Proposition::ConditionIs(condition, holds) =
-                crate::kernel::StoredConditionTerm::bool_word_truth_claim(&bits, true)
+                crate::kernel::StoredConditionTerm::bool_word_truth_claim(bits.old_form(), true)
             else {
                 unreachable!("a truth claim is a condition claim");
             };
