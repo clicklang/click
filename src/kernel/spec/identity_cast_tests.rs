@@ -102,9 +102,8 @@ fn changed_type_cast_is_not_an_identity_cast() {
     assert_ne!(path.value, SpecValue::Shared(root));
     assert_eq!(
         path.value.into_native(),
-        ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt8,
-            0
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0)
         ))
     );
 }

@@ -193,11 +193,12 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
         pointer.clone(),
         ProgramValue::Int32(OldMachineTerm::constant(9)),
     ));
-    let byte_memory = intern_memory(
-        SymbolicMemory::new()
-            .with_block("resolved-int32", 1)
-            .store(pointer.clone(), ProgramValue::UInt8(byte(sum(a.clone())))),
-    );
+    let byte_memory = intern_memory(SymbolicMemory::new().with_block("resolved-int32", 1).store(
+        pointer.clone(),
+        ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte(sum(
+            a.clone(),
+        )))),
+    ));
     let load = |memory: &SharedMemory| {
         OldMachineTerm::var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
@@ -270,7 +271,9 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
             .with_block("two-resolved-int32", 8)
             .store(
                 right_pointer.clone(),
-                ProgramValue::UInt8(byte(sum(b.clone()))),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte(sum(
+                    b.clone(),
+                )))),
             ),
     );
     let load = |memory: &SharedMemory, pointer: &Address, width| {

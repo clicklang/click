@@ -27,11 +27,15 @@ fn switch_cases_use_the_promoted_value_of_signed_unsigned_and_boolean_selectors(
     use MachineIntegerType as T;
     for (value, label) in [
         (
-            ProgramValue::Int8(OldMachineTerm::narrow_constant(T::Int8, 0xff)),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+                OldMachineTerm::narrow_constant(T::Int8, 0xff),
+            )),
             u32::MAX,
         ),
         (
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 0xff)),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(T::UInt8, 0xff),
+            )),
             255,
         ),
         (ProgramValue::bool_constant(true), 1),

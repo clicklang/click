@@ -2981,8 +2981,9 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         }
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
-        ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -2995,7 +2996,6 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         }
         ProgramValue::Bool(term)
         | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
         | ProgramValue::UInt32(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => integer_carrier_in_bitvector(term, variable),

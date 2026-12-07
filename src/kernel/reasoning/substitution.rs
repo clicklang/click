@@ -69,6 +69,14 @@ trait VariableSubstitution {
                 && let Some(bits) = MachineOperandView::Shared(root).written_word32()
             {
                 match format {
+                    MachineIntegerType::Int8 if i8::try_from(bits as i32).is_ok() => {
+                        return KernelTerm::written_machine_literal(format, u128::from(bits as u8))
+                            .into();
+                    }
+                    MachineIntegerType::UInt8 if u8::try_from(bits).is_ok() => {
+                        return KernelTerm::written_machine_literal(format, u128::from(bits))
+                            .into();
+                    }
                     MachineIntegerType::Int16 if i16::try_from(bits as i32).is_ok() => {
                         return KernelTerm::written_machine_literal(
                             format,
@@ -3379,14 +3387,14 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
                 variables,
             );
         }
-        ProgramValue::Int8(bits) => collect_bitvector_bound_variables(bits, variables),
         ProgramValue::Bool(bits)
         | ProgramValue::Int32(bits)
-        | ProgramValue::UInt8(bits)
         | ProgramValue::UInt32(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_bound_variables(bits, variables),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -7824,11 +7832,11 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         )),
         ProgramValue::Void => ProgramValue::Void,
         ProgramValue::Bool(bits) => ProgramValue::Bool(substitution.bitvector(bits)),
-        ProgramValue::Int8(bits) => int8(substitution.bitvector(bits)),
         ProgramValue::Int32(bits) => int32(substitution.bitvector(bits)),
-        ProgramValue::UInt8(bits) => uint8(substitution.bitvector(bits)),
         ProgramValue::UInt32(bits) => uint32(substitution.bitvector(bits)),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
@@ -7852,9 +7860,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                     MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(rewritten)
                         .ok()
                         .map(ProgramValue::UInt64),
-                    MachineIntegerType::Int16 | MachineIntegerType::UInt16 => {
-                        ProgramValue::from_narrow16_root(&rewritten)
-                    }
+                    MachineIntegerType::Int8
+                    | MachineIntegerType::UInt8
+                    | MachineIntegerType::Int16
+                    | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&rewritten),
                     _ => ProgramValue::from_wide_root(&rewritten),
                 })
                 .unwrap_or_else(|| value.clone())
@@ -10140,12 +10149,16 @@ mod integer_match_substitution_scope_tests {
         let replacement = Variable(9041);
         let carriers = [
             ProgramValue::Bool(OldMachineTerm::var(replacement)),
-            ProgramValue::Int8(OldMachineTerm::var(replacement)),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+                OldMachineTerm::var(replacement),
+            )),
             ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
                 OldMachineTerm::var(replacement),
             )),
             ProgramValue::Int32(OldMachineTerm::var(replacement)),
-            ProgramValue::UInt8(OldMachineTerm::var(replacement)),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::var(replacement),
+            )),
             ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
                 OldMachineTerm::var(replacement),
             )),

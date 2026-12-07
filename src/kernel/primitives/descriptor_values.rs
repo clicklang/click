@@ -25,6 +25,8 @@ pub struct RetainedWrittenInteger<const SIGNED: bool, const BITS: u8> {
 }
 
 pub type RetainedWord128<const SIGNED: bool> = RetainedWrittenInteger<SIGNED, 128>;
+pub type RetainedInt8 = RetainedWrittenInteger<true, 8>;
+pub type RetainedUInt8 = RetainedWrittenInteger<false, 8>;
 pub type RetainedInt16 = RetainedWrittenInteger<true, 16>;
 pub type RetainedUInt16 = RetainedWrittenInteger<false, 16>;
 pub type RetainedInt128 = RetainedWord128<true>;
@@ -32,6 +34,8 @@ pub type RetainedUInt128 = RetainedWord128<false>;
 
 impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
     pub(in crate::kernel) const FORMAT: MachineIntegerType = match (BITS, SIGNED) {
+        (8, true) => MachineIntegerType::Int8,
+        (8, false) => MachineIntegerType::UInt8,
         (16, true) => MachineIntegerType::Int16,
         (16, false) => MachineIntegerType::UInt16,
         (128, true) => MachineIntegerType::Int128,
@@ -56,7 +60,7 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             word @ (OldMachineTerm::BoolCast { .. } | OldMachineTerm::IntegerToMachine { .. }) => {
                 KernelTermImport::for_exact_field_inputs().machine(Self::FORMAT, &word)
             }
-            word @ OldMachineTerm::PureFunctionApplication { .. } if BITS == 16 => {
+            word @ OldMachineTerm::PureFunctionApplication { .. } if BITS <= 16 => {
                 KernelTermImport::default()
                     .machine_arithmetic(Self::FORMAT, &word)
                     .unwrap_or_else(|| {
@@ -172,6 +176,45 @@ impl<const SIGNED: bool, const BITS: u8> Ord for RetainedWrittenInteger<SIGNED, 
 impl<const SIGNED: bool, const BITS: u8> std::hash::Hash for RetainedWrittenInteger<SIGNED, BITS> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.written_key().hash_word_operand(state);
+    }
+}
+
+#[test]
+fn retained_byte_read_keeps_kind_width_and_selection_without_export() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point()
+        .for_indexed_cell_read();
+    let address = Address::symbolic(Variable(801_008));
+    for kind in [LoadKind::Int8, LoadKind::UInt8] {
+        crate::kernel::eval::record_read_access_width(&point, &address, kind, 1);
+        let read = WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind);
+        let exports = KernelTermExport::machine_export_count();
+        let value = match kind {
+            LoadKind::Int8 => {
+                assert!(RetainedUInt8::from_read(read.clone()).is_none());
+                ProgramValue::Int8(RetainedInt8::from_read(read.clone()).unwrap())
+            }
+            LoadKind::UInt8 => {
+                assert!(RetainedInt8::from_read(read.clone()).is_none());
+                ProgramValue::UInt8(RetainedUInt8::from_read(read.clone()).unwrap())
+            }
+            _ => unreachable!(),
+        };
+        let stored = RetainedProgramValue::from(value.clone());
+        let output = stored.registered_read_value().expect("registered byte");
+        assert_eq!(output, value);
+        let (_, written) = output.written_integer_operand().unwrap();
+        let (selected, written_address, written_kind) = written.written_read_point().unwrap();
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!((written_address, written_kind), (address.clone(), kind));
+        assert_eq!(
+            crate::kernel::eval::read_access_width(selected, &address, kind),
+            Some(1)
+        );
+        assert!(!stored.has_written_machine_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
@@ -1191,10 +1234,9 @@ impl StoredMachineTerm {
                     ProgramValue::UInt128(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int16(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::UInt16(payload) => return Some(payload.clone().into_stored()),
-                    ProgramValue::Int8(word)
-                    | ProgramValue::UInt8(word)
-                    | ProgramValue::Int32(word)
-                    | ProgramValue::UInt32(word) => word,
+                    ProgramValue::Int8(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::UInt8(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::Int32(word) | ProgramValue::UInt32(word) => word,
                     _ => return None,
                 };
                 let format = MachineIntegerType::from_program_type(value.program_type())?;
@@ -1305,7 +1347,9 @@ impl StoredMachineTerm {
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         if matches!(
             self.format(),
-            MachineIntegerType::Int16
+            MachineIntegerType::Int8
+                | MachineIntegerType::UInt8
+                | MachineIntegerType::Int16
                 | MachineIntegerType::UInt16
                 | MachineIntegerType::Int64
                 | MachineIntegerType::UInt64
@@ -1318,11 +1362,7 @@ impl StoredMachineTerm {
                 .expect("written retained machine descriptor");
         }
         match self.0.old_form() {
-            ProgramValue::Bool(v)
-            | ProgramValue::Int8(v)
-            | ProgramValue::UInt8(v)
-            | ProgramValue::Int32(v)
-            | ProgramValue::UInt32(v) => v,
+            ProgramValue::Bool(v) | ProgramValue::Int32(v) | ProgramValue::UInt32(v) => v,
             _ => unreachable!("machine descriptor operand"),
         }
     }

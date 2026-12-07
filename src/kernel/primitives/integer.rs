@@ -1082,10 +1082,10 @@ impl MachineIntegerType {
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
         let word = || OldMachineTerm::var(variable);
         match self {
-            Self::Int8 => ProgramValue::Int8(word()),
+            Self::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::variable(variable)),
             Self::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::variable(variable)),
             Self::Int32 => ProgramValue::Int32(word()),
-            Self::UInt8 => ProgramValue::UInt8(word()),
+            Self::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::variable(variable)),
             Self::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(variable)),
             Self::UInt32 => ProgramValue::UInt32(word()),
             Self::Int64 => ProgramValue::Int64(
@@ -1542,7 +1542,7 @@ impl SharedMachineIntegerTerm {
     }
 
     fn narrow_call_with_unsized_read(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
-        if !matches!(ty, MachineIntegerType::Int16 | MachineIntegerType::UInt16) {
+        if !crate::kernel::eval::is_narrow_format(ty) {
             return None;
         }
         let (name, slots) = root.node().written_word_slots()?;

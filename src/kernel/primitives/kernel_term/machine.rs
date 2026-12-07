@@ -1142,8 +1142,12 @@ pub(in crate::kernel) fn wrap_exact(
     // value_from_term applies the word-format convention. This adapter must
     // preserve the payload exactly, including constants inside operations.
     Some(match format {
-        MachineIntegerType::Int8 => ProgramValue::Int8(term),
-        MachineIntegerType::UInt8 => ProgramValue::UInt8(term),
+        MachineIntegerType::Int8 => {
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(term))
+        }
+        MachineIntegerType::UInt8 => {
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(term))
+        }
         MachineIntegerType::Int16 => {
             ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(term))
         }

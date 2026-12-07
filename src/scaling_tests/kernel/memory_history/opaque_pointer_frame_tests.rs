@@ -351,7 +351,12 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
             );
         }
         let value = OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 129);
-        memory = memory.store(pointer.clone(), ProgramValue::UInt8(value.clone()));
+        memory = memory.store(
+            pointer.clone(),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                value.clone(),
+            )),
+        );
         let load = OldMachineTerm::read_named(
             crate::kernel::ExecutionState::new()
                 .with_memory(memory)

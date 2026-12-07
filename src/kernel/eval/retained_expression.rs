@@ -3705,7 +3705,9 @@ mod tests {
             variable(T::UInt64, 998351),
             ProgramValue::int64_literal(-1),
             ProgramValue::Int32(OldMachineTerm::constant(i32::MAX as u32)),
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 3)),
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(T::UInt8, 3),
+            )),
         ] {
             for right in [
                 variable(T::Int64, 998352),
@@ -3911,7 +3913,9 @@ mod tests {
         );
         let expression = ProgramExpression::RustShiftLeft(
             Box::new(ProgramExpression::value(ProgramValue::Int8(
-                OldMachineTerm::var(Variable(998303)),
+                crate::kernel::RetainedInt8::from_written_word(OldMachineTerm::var(Variable(
+                    998303,
+                ))),
             ))),
             Box::new(ProgramExpression::value(ProgramValue::UInt32(count))),
         );

@@ -190,7 +190,7 @@ fn byte_assembly_refuses_untyped_other_types_missing_bytes_and_other_orders() {
 /// Whether a load produced a constant byte, which only the byte view (or an
 /// exact one-byte cell) can do in these memories.
 fn is_constant_byte(outcome: &ExpressionOutcome) -> bool {
-    matches!(outcome, ExpressionOutcome::Value(ProgramValue::UInt8(literal_word)) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int8 | crate::kernel::MachineIntegerType::UInt8 | crate::kernel::MachineIntegerType::Int16 | crate::kernel::MachineIntegerType::UInt16 | crate::kernel::MachineIntegerType::Int128 | crate::kernel::MachineIntegerType::UInt128, _))))
+    matches!(outcome, ExpressionOutcome::Value(ProgramValue::UInt8(literal_word)) if matches!(crate::kernel::MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int8 | crate::kernel::MachineIntegerType::UInt8 | crate::kernel::MachineIntegerType::Int16 | crate::kernel::MachineIntegerType::UInt16 | crate::kernel::MachineIntegerType::Int128 | crate::kernel::MachineIntegerType::UInt128, _))))
 }
 
 fn is_load_type_mismatch(outcome: &ExpressionOutcome) -> bool {
@@ -237,16 +237,18 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     assert_eq!(
         load_byte(&memory, 2, ProgramType::UInt8, Some(ByteOrder::Little)),
         // A byte view is the byte's native `uint8` term.
-        ExpressionOutcome::Value(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::UInt32,
-            MachineIntegerType::UInt8,
-            binary_node!(
-                UInt32,
-                ShiftRight,
-                value.clone(),
-                OldMachineTerm::uint32_constant(16),
-            ),
-        )))
+        ExpressionOutcome::Value(ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+                MachineIntegerType::UInt32,
+                MachineIntegerType::UInt8,
+                binary_node!(
+                    UInt32,
+                    ShiftRight,
+                    value.clone(),
+                    OldMachineTerm::uint32_constant(16),
+                ),
+            ))
+        ))
     );
 
     let wide = OldMachineTerm::var(Variable(7302));
@@ -256,16 +258,18 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     );
     assert_eq!(
         load_byte(&memory, 5, ProgramType::UInt8, Some(ByteOrder::Little)),
-        ExpressionOutcome::Value(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::UInt64,
-            MachineIntegerType::UInt8,
-            OldMachineTerm::written_binary(
+        ExpressionOutcome::Value(ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
                 MachineIntegerType::UInt64,
-                MachineBinaryOp::ShiftRight,
-                wide,
-                OldMachineTerm::uint64_constant(40)
-            ),
-        )))
+                MachineIntegerType::UInt8,
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::ShiftRight,
+                    wide,
+                    OldMachineTerm::uint64_constant(40)
+                ),
+            ))
+        ))
     );
 
     // The same extraction folds to the byte once the value is known.
@@ -535,21 +539,27 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
     }
     let variable = OldMachineTerm::var(Variable(613_001));
     assert_eq!(
-        ProgramType::UInt8.read_cell(&ProgramValue::Int8(variable.clone())),
-        Some(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
-            MachineIntegerType::Int8,
-            MachineIntegerType::UInt8,
-            variable.clone(),
-        )))
+        ProgramType::UInt8.read_cell(&ProgramValue::Int8(
+            crate::kernel::RetainedInt8::from_written_word(variable.clone())
+        )),
+        Some(ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+                MachineIntegerType::Int8,
+                MachineIntegerType::UInt8,
+                variable.clone(),
+            ))
+        ))
     );
     // Reading back through the original signedness is the original term.
     let Some(ProgramValue::Int8(round_trip)) = ProgramType::UInt8
-        .read_cell(&ProgramValue::Int8(variable.clone()))
+        .read_cell(&ProgramValue::Int8(
+            crate::kernel::RetainedInt8::from_written_word(variable.clone()),
+        ))
         .and_then(|value| ProgramType::Int8.read_cell(&value))
     else {
         panic!("a character round trip reads a signed byte");
     };
-    assert_eq!(round_trip, variable);
+    assert_eq!(round_trip.export_written_word(), Some(variable));
     // No other cell gains a character view: wider integers go through the
     // byte view, and bool, pointer, and float cells stay refused. A wider
     // load reads only a cell of its own width.

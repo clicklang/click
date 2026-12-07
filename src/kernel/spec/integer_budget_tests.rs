@@ -883,9 +883,7 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
         } else {
             matches!(
                 &converted,
-                ProgramValue::Int8(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                | ProgramValue::Int32(OldMachineTerm::IntegerToMachine { destination: d, .. })
-                | ProgramValue::UInt8(OldMachineTerm::IntegerToMachine { destination: d, .. })
+                ProgramValue::Int32(OldMachineTerm::IntegerToMachine { destination: d, .. })
                 | ProgramValue::UInt32(OldMachineTerm::IntegerToMachine { destination: d, .. })
                     if *d == destination
             )

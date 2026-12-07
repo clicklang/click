@@ -2569,9 +2569,10 @@ fn allocation_size_value(
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(term, true, false)),
-        ProgramValue::Int8(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        ProgramValue::UInt8(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        value @ (ProgramValue::Int16(_) | ProgramValue::UInt16(_)) => {
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)) => {
             let (_, word) = value.written_integer_operand()?;
             Some(RequestedAllocationSize::int32(
                 word.written_predicate_operand().into_owned(),

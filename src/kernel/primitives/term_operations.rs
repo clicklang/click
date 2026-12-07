@@ -3741,23 +3741,12 @@ impl ProgramType {
             OldMachineTerm::machine_integer_cast(source, destination, term.clone())
         };
         match (self, stored) {
-            (Self::UInt8, ProgramValue::Int8(term)) => Some(ProgramValue::UInt8(reinterpret(
-                MachineIntegerType::Int8,
-                MachineIntegerType::UInt8,
-                term,
-            ))),
-            (Self::Int8, ProgramValue::UInt8(term)) => Some(ProgramValue::Int8(reinterpret(
-                MachineIntegerType::UInt8,
-                MachineIntegerType::Int8,
-                term,
-            ))),
-            (Self::UInt16, ProgramValue::Int16(_)) | (Self::Int16, ProgramValue::UInt16(_)) => {
+            (Self::UInt8, ProgramValue::Int8(_))
+            | (Self::Int8, ProgramValue::UInt8(_))
+            | (Self::UInt16, ProgramValue::Int16(_))
+            | (Self::Int16, ProgramValue::UInt16(_)) => {
                 let (source, operand) = stored.written_integer_operand()?;
-                let destination = if source == MachineIntegerType::Int16 {
-                    MachineIntegerType::UInt16
-                } else {
-                    MachineIntegerType::Int16
-                };
+                let destination = MachineIntegerType::from_program_type(self)?;
                 let word = operand.written_predicate_operand();
                 crate::kernel::wrap_exact_machine_value(
                     destination,
@@ -4062,7 +4051,19 @@ impl ProgramValue {
                     MachineOperandView::Shared(word.operand_root()),
                 ));
             }
-            Self::Int8(word) | Self::Int32(word) | Self::UInt8(word) | Self::UInt32(word) => word,
+            Self::Int8(word) => {
+                return Some((
+                    MachineIntegerType::Int8,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
+            Self::UInt8(word) => {
+                return Some((
+                    MachineIntegerType::UInt8,
+                    MachineOperandView::Shared(word.operand_root()),
+                ));
+            }
+            Self::Int32(word) | Self::UInt32(word) => word,
             _ => return None,
         };
         Some((

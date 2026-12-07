@@ -403,7 +403,7 @@ fn checked_c_integer_value(
                     .ok()
                     .map(ProgramValue::UInt64);
             }
-            if let Some(value) = ProgramValue::from_narrow16_root(&converted) {
+            if let Some(value) = ProgramValue::from_narrow_root(&converted) {
                 return Some(value);
             }
             destination.value_from_term(KernelTermExport::machine(&converted).ok()?)
@@ -582,21 +582,33 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             let destination = MachineIntegerType::Int16;
             crate::kernel::wrap_exact_machine_value(
                 destination,
-                OldMachineTerm::machine_integer_cast(MachineIntegerType::Int8, destination, value),
+                OldMachineTerm::machine_integer_cast(
+                    MachineIntegerType::Int8,
+                    destination,
+                    value.export_written_word()?,
+                ),
             )
         }
         (ProgramType::Int16, ProgramValue::UInt8(value)) => {
             let destination = MachineIntegerType::Int16;
             crate::kernel::wrap_exact_machine_value(
                 destination,
-                OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, destination, value),
+                OldMachineTerm::machine_integer_cast(
+                    MachineIntegerType::UInt8,
+                    destination,
+                    value.export_written_word()?,
+                ),
             )
         }
         (ProgramType::UInt16, ProgramValue::UInt8(value)) => {
             let destination = MachineIntegerType::UInt16;
             crate::kernel::wrap_exact_machine_value(
                 destination,
-                OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, destination, value),
+                OldMachineTerm::machine_integer_cast(
+                    MachineIntegerType::UInt8,
+                    destination,
+                    value.export_written_word()?,
+                ),
             )
         }
         (
@@ -786,10 +798,10 @@ fn narrow_integer(
         _ if !checked => finish(),
         _ => {
             // The range identity still builds the original written bounds.
-            // A retained halfword supplies its selected operand at that boundary.
+            // A retained narrow value supplies its selected operand at that boundary.
             let term = match operand {
                 MachineOperandView::Old(term) => std::borrow::Cow::Borrowed(term),
-                MachineOperandView::Shared(_) if source.format().bits() == 16 => {
+                MachineOperandView::Shared(_) if source.format().bits() < 32 => {
                     operand.try_written_predicate_operand().ok()?
                 }
                 MachineOperandView::Shared(_) => return None,
@@ -4782,7 +4794,11 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         ProgramValue::Int8(bits) => {
-            let is_zero = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(0));
+            let is_zero = StoredConditionTerm::int32_equal(
+                bits.export_written_word()
+                    .expect("an evaluated byte has written output"),
+                OldMachineTerm::constant(0),
+            );
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {
                 Some(true) => vec![TruthinessPath {
                     is_true: false,
@@ -5220,7 +5236,7 @@ mod pointer_integer_partial_write_tests {
         };
         let updated = crate::kernel::eval::byte_view::integer_cell_with_byte(
             &cell,
-            &ProgramValue::UInt8(byte),
+            &ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(byte)),
         )
         .unwrap();
         assert!(matches!(updated, ProgramValue::UInt64(_)));

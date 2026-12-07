@@ -953,7 +953,7 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     interface_type.to_kernel_type(),
                 ),
                 InterfaceType::Int8 => {
-                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Int16 => {
                     MachineIntegerType::Int16.symbolic_value(Variable(index as u64))
@@ -965,13 +965,13 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     ProgramValue::UInt32(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt8 => {
-                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt16 => {
                     MachineIntegerType::UInt16.symbolic_value(Variable(index as u64))

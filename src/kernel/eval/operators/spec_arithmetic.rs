@@ -408,7 +408,9 @@ mod tests {
 
     #[test]
     fn rust_shift_carrier_discharges_only_established_count_domains() {
-        let left = ProgramValue::Int8(OldMachineTerm::var(Variable(991_500)));
+        let left = ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+            OldMachineTerm::var(Variable(991_500)),
+        ));
         let count = OldMachineTerm::var(Variable(991_501));
         let right = uint32(count.clone());
         let bound =

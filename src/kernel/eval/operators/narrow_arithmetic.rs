@@ -61,30 +61,13 @@ pub(in crate::kernel) fn native_narrow_binary(
     if !is_narrow_format(format) || !crate::kernel::primitives::is_native_narrow_operator(op) {
         return None;
     }
-    if matches!(
+    let root = crate::kernel::spec::execution_narrow_binary(
         format,
-        MachineIntegerType::Int16 | MachineIntegerType::UInt16
-    ) {
-        let root = crate::kernel::spec::execution_narrow_binary(
-            format,
-            op,
-            &ExecutionValue::Native(left.clone()),
-            &ExecutionValue::Native(right.clone()),
-        )?;
-        return ProgramValue::from_narrow16_root(&root);
-    }
-    let left = narrow_operand(format, left)?;
-    let right = if op == MachineBinaryOp::ShiftLeft {
-        // A native narrow shift's count is a 32-bit word, as a 32-bit
-        // shift's is, so the shift meets its promoted spelling (rule N).
-        match right.numeric_value() {
-            ProgramValue::Int32(count) | ProgramValue::UInt32(count) => count.clone(),
-            _ => return None,
-        }
-    } else {
-        narrow_operand(format, right)?
-    };
-    format.value_from_term(OldMachineTerm::machine_binary(format, op, left, right))
+        op,
+        &ExecutionValue::Native(left.clone()),
+        &ExecutionValue::Native(right.clone()),
+    )?;
+    ProgramValue::from_narrow_root(&root)
 }
 
 /// `~value` at the narrow `format`, when `value` is a value of that format.
@@ -95,21 +78,9 @@ pub(in crate::kernel) fn native_narrow_not(
     if !is_narrow_format(format) {
         return None;
     }
-    if matches!(
-        format,
-        MachineIntegerType::Int16 | MachineIntegerType::UInt16
-    ) {
-        let root = crate::kernel::spec::execution_narrow_not(
-            format,
-            &ExecutionValue::Native(value.clone()),
-        )?;
-        return ProgramValue::from_narrow16_root(&root);
-    }
-    format.value_from_term(OldMachineTerm::machine_unary(
-        format,
-        MachineUnaryOp::BitwiseNot,
-        narrow_operand(format, value)?,
-    ))
+    let root =
+        crate::kernel::spec::execution_narrow_not(format, &ExecutionValue::Native(value.clone()))?;
+    ProgramValue::from_narrow_root(&root)
 }
 
 /// Rust retains the promoted operation's term. The narrow MIN/-1 exclusion

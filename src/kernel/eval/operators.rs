@@ -5387,7 +5387,9 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         for (left, result_format) in [
             (ProgramValue::int64_literal(-8), T::Int64),
             (
-                ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 8)),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::narrow_constant(T::UInt8, 8),
+                )),
                 T::Int32,
             ),
         ] {

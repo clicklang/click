@@ -3190,8 +3190,8 @@ fn canonicalized_pointer_value_from_int_cell(
 ) -> Option<ProgramValue> {
     value_type.pointee_type()?;
     let (fresh, defining_load) = match value {
-        ProgramValue::Int8(bits @ OldMachineTerm::MemoryLoad(..)) => {
-            return Some(ProgramValue::Int8(canonical_scalar_read(bits)));
+        ProgramValue::Int8(bits) if bits.written_read().is_some() => {
+            return Some(value.clone());
         }
         ProgramValue::Int16(bits) if bits.written_read().is_some() => {
             return Some(value.clone());
@@ -4163,9 +4163,8 @@ fn canonicalized_retained_symbolic_load_value_at(
     match &value {
         // A signed byte read is its own load (byte R-mem relates it to the
         // byte's unsigned read).
-        ProgramValue::Int8(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int8(read)).into());
+        ProgramValue::Int8(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
         ProgramValue::Int16(bits) if bits.written_read().is_some() => {
             return Some(value.into());
@@ -4174,9 +4173,8 @@ fn canonicalized_retained_symbolic_load_value_at(
             let read = canonical_scalar_read(bits);
             return Some((ProgramValue::Int32(read)).into());
         }
-        ProgramValue::UInt8(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt8(read)).into());
+        ProgramValue::UInt8(bits) if bits.written_read().is_some() => {
+            return Some(value.into());
         }
         ProgramValue::UInt16(bits) if bits.written_read().is_some() => {
             return Some(value.into());
@@ -8441,20 +8439,27 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     program_type: ProgramType,
 ) -> Option<ProgramValue> {
     let (kind, wrap): (LoadKind, fn(OldMachineTerm) -> ProgramValue) = match program_type {
-        // A signed byte read is its own load.
-        ProgramType::Int8 => (LoadKind::Int8, ProgramValue::Int8),
-        ProgramType::Int16 | ProgramType::UInt16 => {
+        ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16 => {
             let kind = LoadKind::of_type(program_type)?;
             let version = at.point_for_read(pointer, kind)?;
             let read = crate::kernel::KernelMemoryRead::at(version, pointer).written_read(kind);
-            return if program_type == ProgramType::Int16 {
-                crate::kernel::RetainedInt16::from_read(read).map(ProgramValue::Int16)
-            } else {
-                crate::kernel::RetainedUInt16::from_read(read).map(ProgramValue::UInt16)
+            return match program_type {
+                ProgramType::Int8 => {
+                    crate::kernel::RetainedInt8::from_read(read).map(ProgramValue::Int8)
+                }
+                ProgramType::UInt8 => {
+                    crate::kernel::RetainedUInt8::from_read(read).map(ProgramValue::UInt8)
+                }
+                ProgramType::Int16 => {
+                    crate::kernel::RetainedInt16::from_read(read).map(ProgramValue::Int16)
+                }
+                ProgramType::UInt16 => {
+                    crate::kernel::RetainedUInt16::from_read(read).map(ProgramValue::UInt16)
+                }
+                _ => unreachable!("narrow scalar read"),
             };
         }
         ProgramType::Int32 => (LoadKind::Int32, ProgramValue::Int32),
-        ProgramType::UInt8 => (LoadKind::UInt8, ProgramValue::UInt8),
         ProgramType::UInt32 => (LoadKind::UInt32, ProgramValue::UInt32),
         ProgramType::Int64 | ProgramType::UInt64 => {
             let kind = LoadKind::of_type(program_type)?;
@@ -8506,11 +8511,11 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
     }
     // Entry cells and contract reads select the same structural descriptor.
     symbolic_load_value(site, pointer, program_type).map(|value| match value {
-        ProgramValue::Int8(bits) => ProgramValue::Int8(canonical_scalar_read(&bits)),
         ProgramValue::Int32(bits) => ProgramValue::Int32(canonical_scalar_read(&bits)),
-        ProgramValue::UInt8(bits) => ProgramValue::UInt8(canonical_scalar_read(&bits)),
         ProgramValue::UInt32(bits) => ProgramValue::UInt32(canonical_scalar_read(&bits)),
-        value @ (ProgramValue::Int16(_)
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)) => value,
@@ -9628,9 +9633,8 @@ mod tests {
         }
         let byte_memory = entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                0,
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
             )),
         );
         let byte = entry

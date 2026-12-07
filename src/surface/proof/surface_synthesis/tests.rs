@@ -5615,11 +5615,11 @@ fn local_read_test_store(
     bits: u32,
 ) -> ExecutionState {
     let value = match value_type {
-        ProgramType::Int8 => ProgramValue::Int8(OldMachineTerm::narrow_constant(
+        ProgramType::Int8 => crate::kernel::int8(OldMachineTerm::narrow_constant(
             MachineIntegerType::Int8,
             u128::from(bits & 0xff),
         )),
-        ProgramType::UInt8 => ProgramValue::UInt8(OldMachineTerm::narrow_constant(
+        ProgramType::UInt8 => crate::kernel::uint8(OldMachineTerm::narrow_constant(
             MachineIntegerType::UInt8,
             u128::from(bits & 0xff),
         )),
@@ -9016,8 +9016,8 @@ fn shared_constructor_fields_preserve_native_spelling_and_refusals() {
         ProgramValue::UInt32(word.clone()),
         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word.clone())),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(word.clone())),
-        ProgramValue::Int8(word.clone()),
-        ProgramValue::UInt8(word.clone()),
+        crate::kernel::int8(word.clone()),
+        crate::kernel::uint8(word.clone()),
         MachineIntegerType::Int16.symbolic_value(variable),
         MachineIntegerType::UInt16.symbolic_value(variable),
         ProgramValue::Bool(word),

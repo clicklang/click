@@ -90,7 +90,9 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             if !finish {
                 let retained = term.written_machine_slot().and_then(|slot| {
                     match slot.program_type() {
-                        ProgramType::Int16 | ProgramType::UInt16 => slot.root().cloned(),
+                        ProgramType::Int8 | ProgramType::UInt8 | ProgramType::Int16 | ProgramType::UInt16 => {
+                            slot.root().cloned()
+                        }
                         _ => slot.retained_uint64_operand(),
                     }
                 });

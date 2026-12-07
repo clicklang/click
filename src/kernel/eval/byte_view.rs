@@ -30,41 +30,62 @@ pub(in crate::kernel) fn known_integer_byte(
     memory: &SymbolicMemory,
     pointer: &Address,
     byte_order: Option<ByteOrder>,
-) -> Option<OldMachineTerm> {
+) -> Option<crate::kernel::RetainedUInt8> {
     if let Some(value) = memory.cells.get(pointer) {
         match value {
             ProgramValue::UInt8(bits) => return Some(bits.clone()),
             ProgramValue::Int8(bits) => {
-                return Some(OldMachineTerm::machine_integer_cast(
-                    MachineIntegerType::Int8,
-                    MachineIntegerType::UInt8,
-                    bits.clone(),
+                return Some(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::machine_integer_cast(
+                        MachineIntegerType::Int8,
+                        MachineIntegerType::UInt8,
+                        bits.export_written_word()?,
+                    ),
                 ));
             }
             _ => {}
         }
     }
     let cell = containing_integer_cell(memory, pointer, byte_order)?;
-    integer_cell_byte(&cell.value, cell.byte)
+    integer_cell_byte(&cell.value, cell.byte).map(crate::kernel::RetainedUInt8::from_written_word)
 }
 
-pub(in crate::kernel) fn mask_byte(value: OldMachineTerm, mask: u8) -> OldMachineTerm {
+pub(in crate::kernel) fn mask_byte(
+    value: crate::kernel::RetainedUInt8,
+    mask: u8,
+) -> crate::kernel::RetainedUInt8 {
     use MachineIntegerType::{UInt8, UInt32};
     if mask == u8::MAX {
         return value;
     }
+    let value = value.export_written_word().expect("written byte");
     let word = OldMachineTerm::machine_integer_cast(UInt8, UInt32, value);
     let bits =
         OldMachineTerm::bitwise_and_at(UInt32, word, OldMachineTerm::constant(u32::from(mask)));
-    OldMachineTerm::machine_integer_cast(UInt32, UInt8, bits)
+    crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        UInt32, UInt8, bits,
+    ))
 }
 
-pub(super) fn merge_byte_bits(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
+pub(super) fn merge_byte_bits(
+    left: crate::kernel::RetainedUInt8,
+    right: crate::kernel::RetainedUInt8,
+) -> crate::kernel::RetainedUInt8 {
     use MachineIntegerType::{UInt8, UInt32};
-    let left = OldMachineTerm::machine_integer_cast(UInt8, UInt32, left);
-    let right = OldMachineTerm::machine_integer_cast(UInt8, UInt32, right);
+    let left = OldMachineTerm::machine_integer_cast(
+        UInt8,
+        UInt32,
+        left.export_written_word().expect("written byte"),
+    );
+    let right = OldMachineTerm::machine_integer_cast(
+        UInt8,
+        UInt32,
+        right.export_written_word().expect("written byte"),
+    );
     let word = OldMachineTerm::bitwise_or_at(UInt32, left, right);
-    OldMachineTerm::machine_integer_cast(UInt32, UInt8, word)
+    crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::machine_integer_cast(
+        UInt32, UInt8, word,
+    ))
 }
 
 /// A completed byte output for a declared uint32 relates its word and bytes.
@@ -97,7 +118,9 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
             &pointer.offset_by_bytes(byte),
             ProgramType::UInt8,
         );
-        let bits = byte_word(&ProgramValue::UInt8(read))?;
+        let bits = byte_word(&ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(read),
+        ))?;
         assembled = OldMachineTerm::bitwise_or(
             assembled,
             OldMachineTerm::unsigned_shift_left(bits, OldMachineTerm::constant(8 * byte)),
@@ -215,9 +238,9 @@ pub(in crate::kernel) fn assemble_declared_uint32_after_byte_store(
 fn byte_word(value: &ProgramValue) -> Option<OldMachineTerm> {
     use crate::kernel::MachineIntegerType as Ty;
     let byte = match value {
-        ProgramValue::UInt8(bits) => bits.clone(),
+        ProgramValue::UInt8(bits) => bits.export_written_word()?,
         ProgramValue::Int8(bits) => {
-            OldMachineTerm::machine_integer_cast(Ty::Int8, Ty::UInt8, bits.clone())
+            OldMachineTerm::machine_integer_cast(Ty::Int8, Ty::UInt8, bits.export_written_word()?)
         }
         _ => return None,
     };
@@ -376,12 +399,12 @@ pub(in crate::kernel) fn byte_view_load_value(
     use crate::kernel::MachineIntegerType as Ty;
     let byte = integer_cell_byte(&cell.value, cell.byte)?;
     match value_type {
-        ProgramType::UInt8 => Some(ProgramValue::UInt8(byte)),
+        ProgramType::UInt8 => Some(ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(byte),
+        )),
         ProgramType::Int8 => Ty::UInt8.constant_from_term(&byte).map(|_| {
-            ProgramValue::Int8(OldMachineTerm::machine_integer_cast(
-                Ty::UInt8,
-                Ty::Int8,
-                byte,
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+                OldMachineTerm::machine_integer_cast(Ty::UInt8, Ty::Int8, byte),
             ))
         }),
         _ => None,

@@ -269,7 +269,9 @@ fn stored_pointer_bounds_ignore_unrelated_numeric_classes() {
 
 #[test]
 fn narrow_value_range_construction_ignores_unrelated_order_facts() {
-    let value = ProgramValue::UInt8(OldMachineTerm::var(Variable(986_000)));
+    let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+        OldMachineTerm::var(Variable(986_000)),
+    ));
     let state = ExecutionState::new().with_local("byte", value);
     let expression = crate::kernel::program_expression::variable("byte");
     for size in [4u64, 16, 64, 256] {

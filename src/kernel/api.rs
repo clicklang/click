@@ -265,7 +265,9 @@ pub(crate) fn program_narrow_integer_range(
 /// An `int8` value. A 32-bit constant given for it is read as its value's
 /// word (`OldMachineTerm::in_narrow_format`).
 pub fn int8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int8(bits.into().in_narrow_format(MachineIntegerType::Int8))
+    ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::Int8),
+    ))
 }
 
 /// An `int16` value; see [`int8`].
@@ -277,7 +279,9 @@ pub fn int16(bits: impl Into<OldMachineTerm>) -> ProgramValue {
 
 /// A `uint8` value; see [`int8`].
 pub fn uint8(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::UInt8(bits.into().in_narrow_format(MachineIntegerType::UInt8))
+    ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+        bits.into().in_narrow_format(MachineIntegerType::UInt8),
+    ))
 }
 
 /// A `uint16` value; see [`int8`].

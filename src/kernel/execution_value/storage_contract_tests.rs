@@ -1607,7 +1607,9 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
                 arguments: vec![OldMachineTerm::var(variable), read],
             };
             (
-                StoredMemoryValue::from(ProgramValue::UInt8(call)),
+                StoredMemoryValue::from(ProgramValue::UInt8(
+                    crate::kernel::RetainedUInt8::from_written_word(call),
+                )),
                 selected,
                 load,
             )
@@ -2611,19 +2613,16 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
                 crate::kernel::RetainedUInt64::from_test_word(read),
             ))],
         };
-        let value = ProgramValue::UInt8(call);
+        let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(call));
         let key = ProgramStorageKey::native(&value);
         let stored = RetainedProgramValue::from(value);
         assert_eq!(stored.storage_key(), &key);
-        let StoredProgramPayload::Machine {
-            written: WrittenMachineProducer::MixedCall(_),
-            output,
-            ..
-        } = &stored.0.value
-        else {
-            panic!("selected mixed call")
+        let root = stored.root().expect("retained mixed call");
+        let Some(WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot() else {
+            panic!("selected mixed call");
         };
-        assert!(output.get().is_none());
+        assert!(!call.has_native_output());
+        assert!(!stored.has_written_machine_output());
         stored
     };
     for first in [false, true] {
@@ -2631,10 +2630,13 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
         let b = store(!first);
         assert_eq!(a.storage_key(), b.storage_key());
         for (stored, exact) in [(b, !first), (a, first)] {
-            let ProgramValue::UInt8(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
-                stored.old_form()
+            let ProgramValue::UInt8(word) = stored.old_form() else {
+                panic!("stored byte");
+            };
+            let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
+                word.export_written_word()
             else {
-                panic!("stored call")
+                panic!("stored call");
             };
             let [PureFunctionArgument::Value(ProgramValue::UInt64(word))] = arguments.as_slice()
             else {
@@ -2741,7 +2743,8 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
         (
             MachineIntegerType::Int8,
             LoadKind::UInt8,
-            ProgramValue::Int8 as fn(OldMachineTerm) -> ProgramValue,
+            (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
+                as fn(OldMachineTerm) -> ProgramValue,
         ),
         (
             MachineIntegerType::UInt32,
@@ -2853,7 +2856,8 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
         (
             MachineIntegerType::Int8,
             LoadKind::UInt8,
-            ProgramValue::Int8 as fn(OldMachineTerm) -> ProgramValue,
+            (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
+                as fn(OldMachineTerm) -> ProgramValue,
         ),
         (
             MachineIntegerType::UInt32,

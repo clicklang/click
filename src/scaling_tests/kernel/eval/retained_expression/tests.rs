@@ -80,7 +80,9 @@ fn rust_expression_handoffs_retain_growing_narrow_and_shift_results() {
         for size in [16, 64, 256] {
             let _session = crate::kernel::VerificationSession::enter();
             let mut expression = ProgramExpression::value(ProgramValue::UInt8(
-                OldMachineTerm::var(Variable(998304)),
+                crate::kernel::RetainedUInt8::from_written_word(OldMachineTerm::var(Variable(
+                    998304,
+                ))),
             ));
             for _ in 0..size {
                 expression = if narrow {
@@ -88,7 +90,9 @@ fn rust_expression_handoffs_retain_growing_narrow_and_shift_results() {
                         ProgramExpression::Multiply(
                             Box::new(expression),
                             Box::new(ProgramExpression::value(ProgramValue::UInt8(
-                                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 3),
+                                crate::kernel::RetainedUInt8::from_written_word(
+                                    OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 3),
+                                ),
                             ))),
                         ),
                         ProgramType::UInt8,

@@ -79,8 +79,14 @@ impl PartialEq for ExecutionValue {
 }
 
 impl ProgramValue {
-    pub(in crate::kernel) fn from_narrow16_root(root: &KernelTerm) -> Option<Self> {
+    pub(in crate::kernel) fn from_narrow_root(root: &KernelTerm) -> Option<Self> {
         match root.ty() {
+            KernelType::Program(ProgramType::Int8) => {
+                crate::kernel::RetainedInt8::from_exact_root(root).map(Self::Int8)
+            }
+            KernelType::Program(ProgramType::UInt8) => {
+                crate::kernel::RetainedUInt8::from_exact_root(root).map(Self::UInt8)
+            }
             KernelType::Program(ProgramType::Int16) => {
                 crate::kernel::RetainedInt16::from_exact_root(root).map(Self::Int16)
             }
@@ -146,7 +152,9 @@ impl ProgramValue {
             Self::UInt16(word) => {
                 return Ok((MachineIntegerType::UInt16, word.into_stored().into()));
             }
-            Self::Int8(word) | Self::Int32(word) | Self::UInt8(word) | Self::UInt32(word) => word,
+            Self::Int8(word) => return Ok((MachineIntegerType::Int8, word.into_stored().into())),
+            Self::UInt8(word) => return Ok((MachineIntegerType::UInt8, word.into_stored().into())),
+            Self::Int32(word) | Self::UInt32(word) => word,
             value => return Err(value),
         };
         Ok((
@@ -2188,6 +2196,14 @@ impl WrittenMachineProducer {
         read: &WrittenMachineRead,
     ) -> Option<ProgramValue> {
         match carrier {
+            MachineIntegerType::Int8 => {
+                return crate::kernel::RetainedInt8::from_read(read.clone())
+                    .map(ProgramValue::Int8);
+            }
+            MachineIntegerType::UInt8 => {
+                return crate::kernel::RetainedUInt8::from_read(read.clone())
+                    .map(ProgramValue::UInt8);
+            }
             MachineIntegerType::Int64 => {
                 return RetainedInt64::from_read(read.clone())
                     .ok()
@@ -2292,6 +2308,8 @@ impl StoredProgramPayload {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                 return Self::from_retained_word64(scalar);
             }
+            ProgramValue::Int8(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
             ProgramValue::Int16(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
             ProgramValue::Int128(word) => return Self::from_retained_integer(word),
@@ -2367,6 +2385,8 @@ impl StoredProgramPayload {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                 return Self::from_retained_word64(scalar);
             }
+            ProgramValue::Int8(word) => return Self::from_retained_integer(word),
+            ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
             ProgramValue::Int16(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
             ProgramValue::Int128(word) => {
@@ -2919,7 +2939,9 @@ impl RetainedProgramValue {
     pub(in crate::kernel) fn legacy_retained_word(&self) -> Option<&OldMachineTerm> {
         matches!(
             self.program_type(),
-            ProgramType::Int16
+            ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
                 | ProgramType::UInt16
                 | ProgramType::Int64
                 | ProgramType::UInt64
@@ -2932,6 +2954,12 @@ impl RetainedProgramValue {
             .get_or_init(|| {
                 let word = match &self.0.value {
                     StoredProgramPayload::Machine { written, .. } => Some(written.legacy_word()),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int8(
+                        word,
+                    ))) => word.export_written_word(),
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::UInt8(
+                        word,
+                    ))) => word.export_written_word(),
                     StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int16(
                         word,
                     ))) => word.export_written_word(),
@@ -3155,7 +3183,12 @@ mod owned_integer_tests {
             assert_eq!(carrier, format);
             match (format, owned) {
                 (
-                    Format::Int16 | Format::UInt16 | Format::Int64 | Format::UInt64,
+                    Format::Int8
+                    | Format::UInt8
+                    | Format::Int16
+                    | Format::UInt16
+                    | Format::Int64
+                    | Format::UInt64,
                     OwnedIntegerOperand::Retained(producer),
                 ) => {
                     assert!(!producer.has_written_output());
