@@ -45,7 +45,9 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
                 )
             });
         assert!(accepted);
-        assert_eq!(validation_work, 2);
+        // The cast already owns a checked typed operand. Reading its format
+        // and shape does not visit the operand or open its native output.
+        assert_eq!(validation_work, 0, "size {size}");
     }
 }
 
