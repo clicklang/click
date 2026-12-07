@@ -2720,7 +2720,9 @@ mod tests {
     fn retained_execution_unsigned_operators_match_native_roots() {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let wrap = |term| match format {
-                MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
+                MachineIntegerType::UInt32 => {
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
+                }
                 MachineIntegerType::UInt64 => {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(term))
                 }
@@ -3291,7 +3293,7 @@ mod tests {
                 OldMachineTerm::constant(1),
             ),
         ] {
-            let expr = |word| Box::new(ProgramExpression::value(ProgramValue::Int32(word)));
+            let expr = |word| Box::new(ProgramExpression::value(crate::kernel::int32(word)));
             let paths = evaluate(&ProgramExpression::Subtract(
                 expr(left.clone()),
                 expr(right.clone()),

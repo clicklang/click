@@ -15892,7 +15892,7 @@ mod shared_load_atom_comparison_tests {
             let ProgramValue::Int32(word) = observation.numeric_value() else {
                 unreachable!()
             };
-            if let Some(v) = word.written_variable() {
+            if let Some(v) = word.operand_view().variable() {
                 *v
             } else {
                 crate::kernel::eval::load_variable_for_term(word)

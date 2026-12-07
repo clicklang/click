@@ -1720,7 +1720,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     let _session = crate::kernel::VerificationSession::enter();
     let payload = OldMachineTerm::var(Variable(986_001));
     let binding = OldMachineTerm::var(Variable(986_002));
-    let field = |term| AlgebraicValue::Program(ProgramValue::Int32(term));
+    let field = |term| AlgebraicValue::Program(crate::kernel::int32(term));
     let mut scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     scrutinee.node = AlgebraicTermNode::Constructor {

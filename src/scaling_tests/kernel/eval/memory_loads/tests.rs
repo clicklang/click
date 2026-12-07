@@ -238,13 +238,13 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         panic!("scalar read expected");
     };
     assert!(
-        facts.equality_graph.are_int32_equal(left, right),
+        facts.equality_graph.are_int32_equal(left.operand_view(), right.operand_view()),
         "the shared graph must retain the producer's projection equation"
     );
     assert!(
         !PureFactContext::new()
             .equality_graph
-            .are_int32_equal(left, right),
+            .are_int32_equal(left.operand_view(), right.operand_view()),
         "projection identity does not supply an address alias"
     );
     let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
@@ -300,13 +300,13 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
             panic!("scalar after overwrite");
         };
         assert!(
-            !retained.equality_graph.are_int32_equal(right, after),
+            !retained.equality_graph.are_int32_equal(right.operand_view(), after.operand_view()),
             "a whole or partial overwrite cannot share the old observation"
         );
         assert!(
             retained
                 .equality_graph
-                .are_int32_equal(right, &42u32.into())
+                .are_int32_equal(right.operand_view(), &42u32.into())
         );
     }
     let unrelated = read(alias, &PureFactContext::new());
@@ -445,7 +445,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
                     assert!(
                         retained
                             .equality_graph
-                            .are_int32_equal(read, &OldMachineTerm::constant(7))
+                            .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7))
                     );
                     assert!(paths[0].obligations.is_empty());
                     outcomes.push(paths[0].outcome.clone());
@@ -471,7 +471,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 !before
                     .equality_graph
-                    .are_int32_equal(&read, &OldMachineTerm::constant(7)),
+                    .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7)),
                 "without the alias fact the read has no stored value"
             );
         }
@@ -498,8 +498,8 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
         let ExpressionOutcome::Value(ProgramValue::Int32(read)) = &changed_paths[0].outcome else {
             panic!("int32 read");
         };
-        assert!(retained.equality_graph.are_int32_equal(read, &9u32.into()));
-        assert!(!retained.equality_graph.are_int32_equal(read, &7u32.into()));
+        assert!(retained.equality_graph.are_int32_equal(read.operand_view(), &9u32.into()));
+        assert!(!retained.equality_graph.are_int32_equal(read.operand_view(), &7u32.into()));
         samples.push((work, map_work));
         assert_eq!(
             logical_memory_load_address(&memory, alias.clone(), ProgramType::Int32, &before),
@@ -1670,8 +1670,8 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         let mut graph = facts.equality_graph.clone();
         crate::instrumentation::measure_deterministic_work(|| {
             for (left, right) in reads {
-                graph.add_int32_equality(&right, &42u32.into());
-                assert!(graph.are_int32_equal(&left, &42u32.into()));
+                graph.add_int32_equality(right.operand_view(), &42u32.into());
+                assert!(graph.are_int32_equal(left.operand_view(), &42u32.into()));
             }
         })
         .1

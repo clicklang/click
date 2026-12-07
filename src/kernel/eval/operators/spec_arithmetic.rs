@@ -570,8 +570,10 @@ mod tests {
                 MachineBinaryOp::ShiftRight,
             ] {
                 let wrap = |term| match format {
-                    MachineIntegerType::Int32 => ProgramValue::Int32(term),
-                    MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
+                    MachineIntegerType::Int32 => crate::kernel::int32(term),
+                    MachineIntegerType::UInt32 => {
+                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
+                    }
                     MachineIntegerType::Int64 => {
                         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
                     }
@@ -705,8 +707,10 @@ mod tests {
                 crate::kernel::machine_integer::range::constant_word(format, &value.into()).unwrap()
             };
             let wrap = |term| match format {
-                MachineIntegerType::Int32 => ProgramValue::Int32(term),
-                MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
+                MachineIntegerType::Int32 => crate::kernel::int32(term),
+                MachineIntegerType::UInt32 => {
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
+                }
                 MachineIntegerType::Int64 => {
                     ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
                 }

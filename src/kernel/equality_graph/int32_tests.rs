@@ -338,7 +338,7 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     ));
     let resource = |value| Resource::Composite {
         name: "indexed-value".into(),
-        arguments: vec![ProgramValue::Int32(value).into()].into(),
+        arguments: vec![crate::kernel::int32(value).into()].into(),
     };
     let left = resource(load(&before, a.clone()));
     let right = resource(load(&before, b.clone()));
@@ -396,7 +396,7 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
                 "instance-value".into(),
                 vec![crate::kernel::int32(OldMachineTerm::constant(3)).into()].into(),
                 schema.clone(),
-                vec![ProgramValue::Int32(value).into()].into(),
+                vec![crate::kernel::int32(value).into()].into(),
             )
             .unwrap(),
         )

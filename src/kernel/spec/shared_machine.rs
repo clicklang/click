@@ -714,7 +714,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::Int32 {
-                    ProgramValue::Int32(bits)
+                    crate::kernel::int32(bits)
                 } else {
                     ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
                 }
@@ -938,7 +938,7 @@ mod tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::UInt32 {
-                    ProgramValue::UInt32(bits)
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits))
                 } else {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
                 }

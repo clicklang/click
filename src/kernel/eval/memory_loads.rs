@@ -8844,7 +8844,11 @@ mod tests {
         };
         assert_ne!(value, &at_owner, "the two spellings are distinct reads");
         let retained = assumptions_with_path_context(&context, &with.facts, &[]);
-        assert!(retained.equality_graph.are_int32_equal(value, &at_owner));
+        assert!(
+            retained
+                .equality_graph
+                .are_int32_equal(value.operand_view(), at_owner.operand_view())
+        );
     }
 
     #[test]
@@ -10591,20 +10595,17 @@ mod tests {
         let [distinct_path] = distinct_paths.as_slice() else {
             panic!("the decided distinct load should have one path");
         };
-        let ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
-            named_memory,
-            named_pointer,
-            LoadKind::Int32,
-        ))) = &distinct_path.outcome
-        else {
+        let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &distinct_path.outcome else {
             panic!("the unresolved distinct load should have a symbolic identity");
         };
+        let (named_memory, named_pointer, kind) = word.operand_view().written_read_parts().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
         assert_eq!(
-            *named_memory.point(),
+            *named_memory,
             site.point_for_read(&read, LoadKind::Int32)
                 .unwrap_or_else(|| site.clone().for_exact_read())
         );
-        assert_eq!(*named_pointer.address(), read);
+        assert_eq!(*named_pointer, read);
 
         // Reuse the same per-load cache deliberately. Its assumption-context
         // key keeps the distinct answer out of the sibling context where the write aliases.
@@ -11812,7 +11813,8 @@ mod tests {
         let memory = memory.store(right.clone(), prefix);
         let cached = memory.known_value(&right).expect("copied prefix");
         assert!(
-            matches!(&cached, ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, address, _)) if address.as_ref() == &left),
+            matches!(&cached, ProgramValue::Int32(word)
+                if word.operand_view().written_read_parts().is_some_and(|(_, address, _)| address == &left)),
             "the cached prefix names the other cell: {cached:?}"
         );
         let site = crate::kernel::ProgramPoint::starting_at(&memory);

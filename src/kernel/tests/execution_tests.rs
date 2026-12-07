@@ -134,7 +134,7 @@ fn whole_function_execution_resumes_a_direct_forward_goto_target() {
                     ..
                 },
                 ..
-            } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 1)))
+            } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 1)))
         ),
         "{:?}",
         theorem.proposition()
@@ -1097,7 +1097,7 @@ fn int32_handler_does_not_run_on_normal_or_return_paths() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 9)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 9)))
     ));
     let returning = program_try_catch_int32(
         program_return(crate::kernel::program_expression::int32_literal(3)),
@@ -1114,7 +1114,7 @@ fn int32_handler_does_not_run_on_normal_or_return_paths() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 3)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 3)))
     ));
 }
 
@@ -1136,7 +1136,7 @@ fn throw_from_int32_handler_escapes_instead_of_being_recaught() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
@@ -1189,7 +1189,7 @@ fn caught_throw_satisfies_a_nonthrowing_function_signature() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
@@ -1261,7 +1261,7 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
                         panic!("constant return");
                     };
                     let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
-                        &word.written_literal_bits()
+                        &word.operand_view().written_literal_bits()
                     else {
                         panic!("expected int32 literal")
                     };
@@ -2648,7 +2648,10 @@ fn a_post_join_allocation_never_reuses_a_join_abstracted_variable() {
     let Some(ProgramValue::Int32(word)) = local_native_output_2533.as_deref() else {
         panic!("a local the arms disagree on abstracts to one symbolic int32");
     };
-    let abstracted = word.written_variable().expect("written machine variable");
+    let abstracted = word
+        .operand_view()
+        .variable()
+        .expect("written machine variable");
 
     // Keeping the arms' counter is exactly the bug: the first identity a
     // budget built from it hands out is the one the join just issued.
@@ -2805,7 +2808,10 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
         let Some(ResourceFieldValue::Program(ProgramValue::Int32(word))) = fields.get(0) else {
             panic!("an int32 model field is one symbolic int32: {fields:?}");
         };
-        let field = word.written_variable().expect("written machine variable");
+        let field = word
+            .operand_view()
+            .variable()
+            .expect("written machine variable");
         assert_ne!(
             local, *field,
             "a re-bound binder's model field took the same kernel variable as a havocked local"

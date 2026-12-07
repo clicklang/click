@@ -3601,7 +3601,7 @@ fn arithmetic_definedness_requirements_round_trip_at_both_machine_widths() {
             let left = OldMachineTerm::var(Variable(1));
             let right = OldMachineTerm::var(Variable(2));
             let value = |term| match format {
-                MachineIntegerType::Int32 => ProgramValue::Int32(term),
+                MachineIntegerType::Int32 => crate::kernel::int32(term),
                 MachineIntegerType::Int64 => {
                     ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term))
                 }

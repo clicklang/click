@@ -4218,7 +4218,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         let word = match &input {
             ProgramValue::Int32(literal_word)
                 if let Some((crate::kernel::MachineIntegerType::Int32, word)) =
-                    &literal_word.written_literal_bits() =>
+                    &literal_word.operand_view().written_literal_bits() =>
             {
                 constant_u32(*word)
             }

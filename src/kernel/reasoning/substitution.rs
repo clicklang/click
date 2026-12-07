@@ -7546,7 +7546,7 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
 fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
-    let argument = |term| PureFunctionArgument::Value(ProgramValue::Int32(term));
+    let argument = |term| PureFunctionArgument::Value(crate::kernel::int32(term));
     let call =
         SharedPureApplication::intern("bytes_of".into(), vec![argument(OldMachineTerm::var(from))]);
     let size = AllocationSize::new(
@@ -9887,7 +9887,7 @@ mod integer_match_substitution_scope_tests {
         let mixed = |word| OldMachineTerm::ClickFunctionApplication {
             name: "inner".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(word)),
+                PureFunctionArgument::Value(crate::kernel::int32(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
             ],
         };
@@ -10008,7 +10008,7 @@ mod integer_match_substitution_scope_tests {
         let [AlgebraicValue::Program(ProgramValue::Int32(word))] = arm.bindings.as_slice() else {
             panic!("machine declaration");
         };
-        let fresh = word.written_variable().expect("machine binder");
+        let fresh = word.operand_view().variable().expect("machine binder");
         assert!(![x, y, free].contains(fresh));
         assert_eq!(
             arm.body,
@@ -10045,7 +10045,7 @@ mod integer_match_substitution_scope_tests {
         let AlgebraicValue::Program(ProgramValue::Int32(word)) = &arms[0].bindings[0] else {
             panic!("expected C binder")
         };
-        let fresh = *word.written_variable().expect("machine binder");
+        let fresh = *word.operand_view().variable().expect("machine binder");
         assert_ne!(fresh, y);
         let IntegerTerm::PureFunctionApplication(application) = arms[0].body.as_ref() else {
             panic!("expected application body")
@@ -10058,9 +10058,9 @@ mod integer_match_substitution_scope_tests {
         else {
             panic!("expected two C arguments")
         };
-        assert_eq!(first.written_variable(), Some(&fresh));
-        assert_eq!(second.written_variable(), Some(&y));
-        assert_eq!(free.written_variable(), Some(&Variable(9003)));
+        assert_eq!(first.operand_view().variable(), Some(&fresh));
+        assert_eq!(second.operand_view().variable(), Some(&y));
+        assert_eq!(free.operand_view().variable(), Some(&Variable(9003)));
         assert_ne!(fresh, Variable(9003));
     }
 

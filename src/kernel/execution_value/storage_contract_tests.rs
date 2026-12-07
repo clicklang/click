@@ -2758,11 +2758,9 @@ fn narrow_union_memo_hit_keeps_the_checked_read_cold() {
             (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
                 as fn(OldMachineTerm) -> ProgramValue,
         ),
-        (
-            MachineIntegerType::UInt32,
-            LoadKind::Int32,
-            ProgramValue::UInt32,
-        ),
+        (MachineIntegerType::UInt32, LoadKind::Int32, |word| {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word))
+        }),
     ] {
         let _session = VerificationSession::enter();
         let unregistered = capture_load_variable_registry();
@@ -2871,11 +2869,9 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
             (|word| ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(word)))
                 as fn(OldMachineTerm) -> ProgramValue,
         ),
-        (
-            MachineIntegerType::UInt32,
-            LoadKind::Int32,
-            ProgramValue::UInt32,
-        ),
+        (MachineIntegerType::UInt32, LoadKind::Int32, |word| {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word))
+        }),
     ] {
         let _session = VerificationSession::enter();
         let before_reads = capture_load_variable_registry();

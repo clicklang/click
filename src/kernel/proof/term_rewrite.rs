@@ -12834,7 +12834,7 @@ mod tests {
         assert!(matches!(
             &arm.bindings[1],
             AlgebraicValue::Program(ProgramValue::Int32(word))
-                if word.written_variable().is_some_and(|v| *v != collision_c)
+                if word.operand_view().variable().is_some_and(|v| *v != collision_c)
         ));
         let mut free_integer = BTreeSet::new();
         crate::kernel::prelude::collect_integer_free_variables(
@@ -12920,7 +12920,7 @@ mod tests {
         assert!(matches!(
             &arm.bindings[1],
             AlgebraicValue::Program(ProgramValue::Int32(word))
-                if word.written_variable().is_some_and(|v| *v != collision_c)
+                if word.operand_view().variable().is_some_and(|v| *v != collision_c)
         ));
         let IntegerTerm::RangeFold {
             accumulator, item, ..
@@ -13116,7 +13116,7 @@ mod tests {
         assert!(matches!(
             &arm.bindings[1],
             AlgebraicValue::Program(ProgramValue::Int32(word))
-                if word.written_variable().is_some_and(|v| *v != c_x)
+                if word.operand_view().variable().is_some_and(|v| *v != c_x)
         ));
         let IntegerTerm::PureFunctionApplication(application) = arm.body.as_ref() else {
             panic!("typed match body changed shape")
@@ -13134,12 +13134,12 @@ mod tests {
         assert!(matches!(
             &application.arguments()[2],
             PureFunctionArgument::Value(ProgramValue::Int32(value))
-                if matches!(value, word if word.written_variable().is_some_and(|v| *v != c_x))
+                if matches!(value, word if word.operand_view().variable().is_some_and(|v| *v != c_x))
         ));
         assert!(matches!(
             &application.arguments()[3],
             PureFunctionArgument::Value(ProgramValue::Int32(value))
-                if matches!(value, word if word.written_variable() == Some(&c_x))
+                if matches!(value, word if word.operand_view().variable() == Some(&c_x))
         ));
     }
 
