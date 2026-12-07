@@ -169,7 +169,13 @@ pub(crate) fn resources_directly_match(
                 "kernel",
                 "resource context equality",
                 "resource direct match: bitvector value",
-                || int32_values_proven_equal_for_memory_resolution(left, right, assumptions),
+                || {
+                    int32_operand_values_equal_for_memory_resolution(
+                        MachineOperandView::Shared(left.operand_root()),
+                        MachineOperandView::Shared(right.operand_root()),
+                        assumptions,
+                    )
+                },
             )
         }
         (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
@@ -550,12 +556,14 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
         ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
         ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
-        ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
+        ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_retained_integer(term, true)),
         ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_retained_integer(term, true)),
         ProgramValue::UInt16(term) => {
             ProgramValue::UInt16(canonicalize_retained_integer(term, true))
         }
-        ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
+        ProgramValue::UInt32(term) => {
+            ProgramValue::UInt32(canonicalize_retained_integer(term, true))
+        }
         ProgramValue::Int64(word) => ProgramValue::Int64(canonicalize_retained_word64(word, true)),
         ProgramValue::UInt64(word) => {
             ProgramValue::UInt64(canonicalize_retained_word64(word, true))
@@ -655,14 +663,18 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::Int16(term) => {
                 ProgramValue::Int16(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_atomic_loads(term)),
+            ProgramValue::Int32(term) => {
+                ProgramValue::Int32(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::UInt8(term) => {
                 ProgramValue::UInt8(canonicalize_retained_integer(term, false))
             }
             ProgramValue::UInt16(term) => {
                 ProgramValue::UInt16(canonicalize_retained_integer(term, false))
             }
-            ProgramValue::UInt32(term) => ProgramValue::UInt32(canonicalize_atomic_loads(term)),
+            ProgramValue::UInt32(term) => {
+                ProgramValue::UInt32(canonicalize_retained_integer(term, false))
+            }
             ProgramValue::Int64(word) => {
                 ProgramValue::Int64(canonicalize_retained_word64(word, false))
             }
@@ -6485,19 +6497,22 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         };
                         // The state's own cell answers only a read of its
                         // kind: an `int32` cell is not a byte read's value.
-                        let resolved = match memory
+                        let resolved = memory
                             .seen_memory()
                             .known_value(pointer)
                             .filter(|_| kind.is_word32())
                             .and_then(|value| kind.read_cell(&value))
-                        {
-                            Some(ProgramValue::Int32(value) | ProgramValue::UInt32(value))
-                                if value != load =>
-                            {
-                                Some(value)
-                            }
-                            _ => assumptions.resolve_memory_load_term(&load),
-                        };
+                            .and_then(|value| {
+                                let (_, operand) = value.written_integer_operand()?;
+                                if operand.same_predicate_operand(MachineOperandView::Old(&load)) {
+                                    return None;
+                                }
+                                operand
+                                    .try_written_predicate_operand()
+                                    .ok()
+                                    .map(|word| word.into_owned())
+                            })
+                            .or_else(|| assumptions.resolve_memory_load_term(&load));
                         let Some(resolved) = resolved else {
                             active_loads.remove(&load);
                             results.push(load);

@@ -4940,12 +4940,8 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
         Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
             u8::try_from(value).ok()?,
         ))),
-        Some(ConstantType::Int32) => {
-            crate::kernel::int32(i32::try_from(value).ok()? as u32)
-        }
-        Some(ConstantType::UInt32) => {
-            crate::kernel::uint32(u32::try_from(value).ok()?)
-        }
+        Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
         Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),
         Some(ConstantType::UInt64) => {
             return Some(SyntaxTerm::ProgramExpression(

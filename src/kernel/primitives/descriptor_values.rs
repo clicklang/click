@@ -193,6 +193,8 @@ fn word32_cell_read_keeps_selected_operand_through_inverse_sign_casts() {
     let address = Address::symbolic(Variable(801_032));
     let exports = KernelTermExport::machine_export_count();
     let signed = point.symbolic_int32_load(&address);
+    let (_, original) = signed.written_integer_operand().unwrap();
+    let (selected_point, _, _) = original.written_read_parts().unwrap();
     let stored = RetainedProgramValue::from(signed.clone());
     let read = stored.registered_read_value().unwrap();
     assert_eq!(read, signed);
@@ -212,7 +214,7 @@ fn word32_cell_read_keeps_selected_operand_through_inverse_sign_casts() {
         (MachineIntegerType::Int32, MachineIntegerType::UInt32)
     );
     let (selected, cell, kind) = word.written_read_parts().unwrap();
-    assert!(selected.written_read_key() == point.written_read_key());
+    assert!(selected.written_read_key() == selected_point.written_read_key());
     assert_eq!((cell, kind), (&address, LoadKind::Int32));
     assert_eq!(
         crate::kernel::eval::read_access_width(selected, cell, kind),
