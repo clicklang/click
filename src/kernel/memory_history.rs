@@ -739,9 +739,48 @@ pub(crate) enum AtomicMemoryLoadEqualityEvidence {
 /// alongside its evidence so a later checker cannot retarget the witness.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct CheckedLoadEquality {
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    left: CheckedLoadOperand,
+    right: CheckedLoadOperand,
     evidence: CheckedLoadEqualityEvidence,
+}
+
+/// These witnesses can name either the selected read or its registered
+/// variable. The variable's observation is resolved in the active epoch.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum CheckedLoadOperand {
+    Read(WrittenMachineRead),
+    Variable(RetainedMachineVariable),
+}
+
+impl CheckedLoadOperand {
+    fn from_word(word: &OldMachineTerm) -> Option<Self> {
+        Some(match word {
+            OldMachineTerm::MemoryLoad(..) => {
+                Self::Read(WrittenMachineRead::from_word(word.clone()).ok()?)
+            }
+            OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable.clone()),
+            _ => return None,
+        })
+    }
+
+    fn observation(&self) -> Option<crate::kernel::eval::ScalarReadObservation> {
+        match self {
+            Self::Read(read) => Some(crate::kernel::eval::written_read_observation(read)),
+            Self::Variable(variable) => crate::kernel::eval::scalar_read_observation(
+                crate::kernel::MachineOperandView::Shared(variable.root()),
+            ),
+        }
+    }
+
+    fn key(&self) -> ScalarAtom {
+        match self {
+            Self::Read(read) => {
+                let (load, kind) = read.identity();
+                ScalarAtom::Read(load, kind)
+            }
+            Self::Variable(variable) => ScalarAtom::Variable(*variable.variable()),
+        }
+    }
 }
 
 /// A bounded candidate path through aliases indexed under the endpoints.
@@ -827,20 +866,13 @@ struct OriginLoadEndpoint {
     kind: LoadKind,
 }
 
-fn origin_load_width(term: &OldMachineTerm) -> Option<u32> {
-    crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(term))
-        .map(|read| read.bytes)
-}
-
 impl OriginLoadEndpoint {
     fn memory(&self) -> SharedMemory {
         self.point.seen_memory()
     }
 
-    fn for_observed_term(term: &OldMachineTerm) -> Option<Self> {
-        let read = crate::kernel::eval::scalar_read_observation(
-            crate::kernel::MachineOperandView::Old(term),
-        )?;
+    fn for_observed_term(term: &CheckedLoadOperand) -> Option<Self> {
+        let read = term.observation()?;
         Some(Self {
             point: read.origin?,
             pointer: read.pointer,
@@ -849,10 +881,8 @@ impl OriginLoadEndpoint {
     }
 
     /// The exact selected state, independently of the observed origin.
-    fn for_named_term(term: &OldMachineTerm) -> Option<Self> {
-        let read = crate::kernel::eval::scalar_read_observation(
-            crate::kernel::MachineOperandView::Old(term),
-        )?;
+    fn for_named_term(term: &CheckedLoadOperand) -> Option<Self> {
+        let read = term.observation()?;
         Some(Self {
             point: read.point,
             pointer: read.pointer,
@@ -861,16 +891,13 @@ impl OriginLoadEndpoint {
     }
 
     #[cfg(test)]
-    fn matches_observed_term(&self, term: &OldMachineTerm) -> bool {
+    fn matches_observed_term(&self, term: &CheckedLoadOperand) -> bool {
         Self::for_observed_term(term).as_ref() == Some(self)
     }
 
-    fn read_at(&self, pointer: &Address) -> OldMachineTerm {
-        self.point.symbolic_scalar_read(pointer, self.kind)
-    }
-
-    fn as_term(&self) -> OldMachineTerm {
-        self.read_at(&self.pointer)
+    fn read_at(&self, pointer: &Address) -> WrittenMachineRead {
+        self.point
+            .symbolic_scalar_read_descriptor(pointer, self.kind)
     }
 }
 
@@ -912,9 +939,9 @@ struct CheckedOriginLoadEqualityGuard {
 }
 
 impl CheckedOriginLoadEqualityGuard {
-    fn enter(left: &OldMachineTerm, right: &OldMachineTerm) -> Option<Self> {
-        let left = ScalarAtom::read_operand(left)?;
-        let right = ScalarAtom::read_operand(right)?;
+    fn enter(left: &CheckedLoadOperand, right: &CheckedLoadOperand) -> Option<Self> {
+        let left = left.key();
+        let right = right.key();
         let query = if left <= right {
             (left, right)
         } else {
@@ -1077,21 +1104,16 @@ fn call_havoc_version(
 }
 
 fn checked_call_load_equality_evidence(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &WrittenMachineRead,
+    right: &WrittenMachineRead,
 ) -> Option<CheckedCallLoadEqualityEvidence> {
-    let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (left, right)
-    else {
-        return None;
-    };
-    if left_pointer.address() != right_pointer.address() || left_kind != right_kind {
+    let (left_point, left_pointer, left_kind) = left.written_read_parts();
+    let (right_point, right_pointer, right_kind) = right.written_read_parts();
+    if left_pointer != right_pointer || left_kind != right_kind {
         return None;
     }
-    let left = call_havoc_version(left_memory, left_pointer, *left_kind)?;
-    let right = call_havoc_version(right_memory, right_pointer, *right_kind)?;
+    let left = call_havoc_version(left_point, left_pointer, left_kind)?;
+    let right = call_havoc_version(right_point, right_pointer, right_kind)?;
     let events = active_checked_call_events();
     if active_scope_allows_call_view_registration() {
         let left_derivation = left.derivation();
@@ -1130,7 +1152,7 @@ fn checked_call_load_equality_evidence(
         .find(|event| events.contains_view(event, &right))
         .map(|event| CheckedCallLoadEqualityEvidence {
             event,
-            pointer: left_pointer.as_ref().clone(),
+            pointer: left_pointer.clone(),
             left,
             right,
         })
@@ -1141,36 +1163,33 @@ pub(super) fn checked_call_event_load_equality_for_test(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
-    with_extended_dag_bridging(|| checked_call_load_equality_evidence(left, right).is_some())
+    let (Ok(left), Ok(right)) = (
+        WrittenMachineRead::from_word(left.clone()),
+        WrittenMachineRead::from_word(right.clone()),
+    ) else {
+        return false;
+    };
+    with_extended_dag_bridging(|| checked_call_load_equality_evidence(&left, &right).is_some())
 }
 
 impl CheckedLoadEquality {
-    fn new(left: &OldMachineTerm, right: &OldMachineTerm) -> Option<Self> {
-        Self::new_with_canonical_fallback(left, right, true)
-    }
-
-    fn new_with_canonical_fallback(
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+    fn new(
+        left: WrittenMachineRead,
+        right: WrittenMachineRead,
         allow_canonical_fallback: bool,
     ) -> Option<Self> {
-        if !matches!(left, OldMachineTerm::MemoryLoad(_, _, _))
-            || !matches!(right, OldMachineTerm::MemoryLoad(_, _, _))
-        {
-            return None;
-        }
         // Prefer the named-memory DAG: its work is proportional to the two
         // selected derivation paths. Deep canonicalization is a complete
         // structural fallback, but can walk unrelated state cells.
         let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
         let dag_evidence = with_extended_dag_bridging(|| {
-            atomic_memory_load_equality_evidence(left, right)
+            atomic_memory_load_equality_parts(left.written_read_parts(), right.written_read_parts())
                 .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
         });
         let call_evidence = dag_evidence
             .is_none()
             .then(|| {
-                with_extended_dag_bridging(|| checked_call_load_equality_evidence(left, right))
+                with_extended_dag_bridging(|| checked_call_load_equality_evidence(&left, &right))
             })
             .flatten();
         EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
@@ -1178,18 +1197,22 @@ impl CheckedLoadEquality {
             CheckedLoadEqualityEvidence::MemoryDag(evidence)
         } else if let Some(evidence) = call_evidence {
             CheckedLoadEqualityEvidence::SameCheckedCallEvent(evidence)
-        } else if allow_canonical_fallback
-            && crate::kernel::eval::canonical_term(left)
-                == crate::kernel::eval::canonical_term(right)
-            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
-        {
+        } else if allow_canonical_fallback {
+            let left = left.clone().into_word();
+            let right = right.clone().into_word();
+            if crate::kernel::eval::canonical_term(&left)
+                != crate::kernel::eval::canonical_term(&right)
+                || crate::kernel::reasoning::load_equality_lacks_recorded_evidence(&left, &right)
+            {
+                return None;
+            }
             CheckedLoadEqualityEvidence::Canonical
         } else {
             return None;
         };
         Some(Self {
-            left: left.clone(),
-            right: right.clone(),
+            left: CheckedLoadOperand::Read(left),
+            right: CheckedLoadOperand::Read(right),
             evidence,
         })
     }
@@ -1209,15 +1232,21 @@ impl CheckedLoadEquality {
         call_events: &crate::kernel::proof::CheckedCallEvents,
     ) -> bool {
         match &self.evidence {
-            CheckedLoadEqualityEvidence::Canonical => {
-                crate::kernel::eval::canonical_term(&self.left)
-                    == crate::kernel::eval::canonical_term(&self.right)
-            }
-            CheckedLoadEqualityEvidence::MemoryDag(evidence) => {
-                evidence.checks(&Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(self.left.clone(), self.right.clone()),
-                    true,
-                ))
+            CheckedLoadEqualityEvidence::Canonical | CheckedLoadEqualityEvidence::MemoryDag(_) => {
+                let (CheckedLoadOperand::Read(left), CheckedLoadOperand::Read(right)) =
+                    (&self.left, &self.right)
+                else {
+                    return false;
+                };
+                match &self.evidence {
+                    CheckedLoadEqualityEvidence::Canonical => {
+                        crate::kernel::eval::canonical_term(&left.clone().into_word())
+                            == crate::kernel::eval::canonical_term(&right.clone().into_word())
+                    }
+                    CheckedLoadEqualityEvidence::MemoryDag(evidence) => evidence
+                        .checks_read_parts(left.written_read_parts(), right.written_read_parts()),
+                    _ => unreachable!("checked read equality"),
+                }
             }
             CheckedLoadEqualityEvidence::OriginDirectState {
                 left,
@@ -1242,10 +1271,10 @@ impl CheckedLoadEquality {
             } => {
                 left.matches_observed_term(&self.left)
                     && right.matches_observed_term(&self.right)
-                    && equality.checks(&Proposition::condition_is(
-                        StoredConditionTerm::int32_equal(left.as_term(), right.as_term()),
-                        true,
-                    ))
+                    && equality.checks_read_parts(
+                        left.read_at(&left.pointer).written_read_parts(),
+                        right.read_at(&right.pointer).written_read_parts(),
+                    )
             }
             CheckedLoadEqualityEvidence::OriginAliasedState {
                 left,
@@ -1268,25 +1297,24 @@ impl CheckedLoadEquality {
                     && match retained_states {
                         None => left.memory() == right.memory(),
                         Some(equality) => {
-                            let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &equality.left
-                            else {
+                            let CheckedLoadOperand::Read(read) = &equality.left else {
                                 return false;
                             };
+                            let (memory, pointer, kind) = read.written_read_parts();
                             memory.seen_memory() == left.memory()
-                                && *kind == left.kind
-                                && (pointer.as_ref() == &left.pointer
-                                    || pointer.as_ref() == &right.pointer)
+                                && kind == left.kind
+                                && (pointer == &left.pointer || pointer == &right.pointer)
                                 && equality.right
-                                    == OldMachineTerm::read_named(
+                                    == CheckedLoadOperand::Read(WrittenMachineRead::named(
                                         ProgramPoint::unplaced(&right.memory()),
-                                        pointer.clone(),
+                                        Box::new(pointer.clone()),
                                         right.kind,
-                                    )
+                                    ))
                                 && equality.checks_with_call_events(assumptions, call_events)
                         }
                     }
-                    && origin_load_width(&self.left) == Some(4)
-                    && origin_load_width(&self.right) == Some(4)
+                    && self.left.observation().is_some_and(|read| read.bytes == 4)
+                    && self.right.observation().is_some_and(|read| read.bytes == 4)
                     && (alias.as_ref()
                         == &Proposition::condition_is(
                             StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
@@ -1316,20 +1344,20 @@ impl CheckedLoadEquality {
                     }
             }
             CheckedLoadEqualityEvidence::SameCheckedCallEvent(evidence) => {
-                let (
-                    OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-                    OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-                ) = (&self.left, &self.right)
+                let (CheckedLoadOperand::Read(left), CheckedLoadOperand::Read(right)) =
+                    (&self.left, &self.right)
                 else {
                     return false;
                 };
-                left_pointer.address() == right_pointer.address()
+                let (left_point, left_pointer, left_kind) = left.written_read_parts();
+                let (right_point, right_pointer, right_kind) = right.written_read_parts();
+                left_pointer == right_pointer
                     && left_kind == right_kind
-                    && left_pointer.address() == &evidence.pointer
+                    && left_pointer == &evidence.pointer
                     && call_events.contains(&evidence.event)
-                    && call_havoc_version(left_memory, left_pointer, *left_kind).as_ref()
+                    && call_havoc_version(left_point, left_pointer, left_kind).as_ref()
                         == Some(&evidence.left)
-                    && call_havoc_version(right_memory, right_pointer, *right_kind).as_ref()
+                    && call_havoc_version(right_point, right_pointer, right_kind).as_ref()
                         == Some(&evidence.right)
                     && call_events.contains_view(&evidence.event, &evidence.left)
                     && call_events.contains_view(&evidence.event, &evidence.right)
@@ -1354,6 +1382,12 @@ impl CheckedLoadEquality {
         call_events: &crate::kernel::proof::CheckedCallEvents,
     ) -> bool {
         let mut retargeted = self.clone();
+        let (Some(left), Some(right)) = (
+            CheckedLoadOperand::from_word(&left),
+            CheckedLoadOperand::from_word(&right),
+        ) else {
+            return false;
+        };
         retargeted.left = left;
         retargeted.right = right;
         retargeted.checks_with_call_events(assumptions, call_events)
@@ -1362,24 +1396,33 @@ impl CheckedLoadEquality {
 
 /// Check one selected atomic load equality and retain its typed witness in
 /// the active checked consumer, when there is one.
-pub(crate) fn checked_atomic_load_equality(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    let Some(equality) = CheckedLoadEquality::new(left, right) else {
+fn checked_selected_load_equality(left: WrittenMachineRead, right: WrittenMachineRead) -> bool {
+    let Some(equality) = CheckedLoadEquality::new(left, right, true) else {
         return false;
     };
     retain_checked_load_equality(equality);
     true
 }
 
+#[cfg(test)]
+pub(crate) fn checked_atomic_load_equality(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
+    let (Ok(left), Ok(right)) = (
+        WrittenMachineRead::from_word(left.clone()),
+        WrittenMachineRead::from_word(right.clone()),
+    ) else {
+        return false;
+    };
+    checked_selected_load_equality(left, right)
+}
+
 /// The recorded-edge subset used by broad fact matching. Canonicalizing an
 /// arbitrary failed term pair here would turn a local lookup back into
-/// speculative whole-term work; origin matching below owns its direct
-/// structural state rule separately.
+/// speculative whole-term work; origin matching owns that rule separately.
 pub(crate) fn checked_recorded_atomic_load_equality(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: WrittenMachineRead,
+    right: WrittenMachineRead,
 ) -> bool {
-    let Some(equality) = CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
-    else {
+    let Some(equality) = CheckedLoadEquality::new(left, right, false) else {
         return false;
     };
     retain_checked_load_equality(equality);
@@ -1392,6 +1435,20 @@ pub(crate) fn checked_recorded_atomic_load_equality(
 pub(crate) fn checked_origin_load_equality(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (Some(left), Some(right)) = (
+        CheckedLoadOperand::from_word(left),
+        CheckedLoadOperand::from_word(right),
+    ) else {
+        return false;
+    };
+    checked_origin_load_operands_equal(&left, &right, assumptions)
+}
+
+fn checked_origin_load_operands_equal(
+    left: &CheckedLoadOperand,
+    right: &CheckedLoadOperand,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(_query) = CheckedOriginLoadEqualityGuard::enter(left, right) else {
@@ -1416,7 +1473,9 @@ pub(crate) fn checked_origin_load_equality(
         return false;
     }
     if left_endpoint.pointer.base != right_endpoint.pointer.base {
-        if origin_load_width(left) == Some(4) && origin_load_width(right) == Some(4) {
+        if left.observation().is_some_and(|read| read.bytes == 4)
+            && right.observation().is_some_and(|read| read.bytes == 4)
+        {
             for (first, second) in [
                 (&left_endpoint.pointer, &right_endpoint.pointer),
                 (&right_endpoint.pointer, &left_endpoint.pointer),
@@ -1442,12 +1501,13 @@ pub(crate) fn checked_origin_load_equality(
                     } else {
                         let mut selected = None;
                         for pointer in [&left_endpoint.pointer, &right_endpoint.pointer] {
-                            let first = left_endpoint.read_at(pointer);
-                            let second = right_endpoint.read_at(pointer);
+                            let first = CheckedLoadOperand::Read(left_endpoint.read_at(pointer));
+                            let second = CheckedLoadOperand::Read(right_endpoint.read_at(pointer));
                             let capture = CheckedLoadEqualityCapture::start_with_call_events(
                                 &active_checked_call_events(),
                             );
-                            let equal = checked_origin_load_equality(&first, &second, assumptions);
+                            let equal =
+                                checked_origin_load_operands_equal(&first, &second, assumptions);
                             let mut evidence = capture.finish();
                             if equal && evidence.len() == 1 {
                                 selected = evidence.pop().map(Box::new);
@@ -1515,11 +1575,10 @@ pub(crate) fn checked_origin_load_equality(
         }
         let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
         let evidence = with_extended_dag_bridging(|| {
-            atomic_memory_load_equality_evidence(
-                &left_endpoint.as_term(),
-                &right_endpoint.as_term(),
-            )
-            .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
+            let left = left_endpoint.read_at(&left_endpoint.pointer);
+            let right = right_endpoint.read_at(&right_endpoint.pointer);
+            atomic_memory_load_equality_parts(left.written_read_parts(), right.written_read_parts())
+                .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
         });
         EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
         evidence.map(|equality| CheckedLoadEqualityEvidence::OriginMemoryDag {
@@ -1552,6 +1611,28 @@ pub(crate) enum AddressOffsetEqualityEvidence {
         byte_width: i64,
         values: AtomicMemoryLoadEqualityEvidence,
     },
+}
+
+/// Borrow already-selected read coordinates. An unselected shared
+/// descriptor still uses the compatibility selection at this boundary.
+fn with_atomic_read_parts<T>(
+    operand: crate::kernel::MachineOperandView<'_>,
+    inspect: impl FnOnce((&ProgramPoint, &Address, LoadKind)) -> T,
+) -> Option<T> {
+    use crate::kernel::{KernelTermNode, MachineOperandView};
+    match operand {
+        MachineOperandView::Old(_) => return operand.read_point().map(inspect),
+        MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                && let Some(parts) = root.borrowed_read_descriptor()
+                && parts.0.read_version_id().is_some() =>
+        {
+            return Some(inspect(parts));
+        }
+        _ => {}
+    }
+    let source = operand.read_source()?;
+    MachineOperandView::Old(&source).read_point().map(inspect)
 }
 
 pub(super) fn address_offset_equality_evidence(
@@ -1590,9 +1671,13 @@ pub(super) fn address_offset_equality_evidence(
                 byte_width: right_width,
             },
         ) if left_width == right_width => {
-            let left = left.operand_view().read_source()?;
-            let right = right.operand_view().read_source()?;
-            let values = atomic_memory_load_equality_evidence(&left, &right)?;
+            let values = with_atomic_read_parts(left.operand_view(), |left| {
+                with_atomic_read_parts(right.operand_view(), |right| {
+                    atomic_memory_load_equality_parts(left, right)
+                })
+                .flatten()
+            })
+            .flatten()?;
             values
                 .is_fully_typed()
                 .then_some(AddressOffsetEqualityEvidence::Int32Scaled {
@@ -1642,16 +1727,13 @@ impl AddressOffsetEqualityEvidence {
                 if left_width != *byte_width || right_width != *byte_width {
                     return false;
                 }
-                let (Some(left), Some(right)) = (
-                    left.operand_view().read_source(),
-                    right.operand_view().read_source(),
-                ) else {
-                    return false;
-                };
-                values.checks(&Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(left.into_owned(), right.into_owned()),
-                    true,
-                ))
+                with_atomic_read_parts(left.operand_view(), |left| {
+                    with_atomic_read_parts(right.operand_view(), |right| {
+                        values.checks_read_parts(left, right)
+                    })
+                    .unwrap_or(false)
+                })
+                .unwrap_or(false)
             }
         }
     }
@@ -1684,26 +1766,32 @@ impl AtomicMemoryLoadEqualityEvidence {
         };
         let [left, right] =
             operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
-        let (
-            OldMachineTerm::MemoryLoad(left_point, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(right_point, right_pointer, right_kind),
-        ) = (left.as_ref(), right.as_ref())
+        let [Some(left), Some(right)] = [left.as_ref(), right.as_ref()]
+            .map(|word| crate::kernel::MachineOperandView::Old(word).read_point())
         else {
             return false;
         };
-        left_pointer.address() == right_pointer.address()
+        self.checks_read_parts(left, right)
+    }
+
+    fn checks_read_parts(
+        &self,
+        (left_point, left_pointer, left_kind): (&ProgramPoint, &Address, LoadKind),
+        (right_point, right_pointer, right_kind): (&ProgramPoint, &Address, LoadKind),
+    ) -> bool {
+        left_pointer == right_pointer
             && left_kind == right_kind
             && match self {
                 Self::SameState => left_point.seen_memory() == right_point.seen_memory(),
                 Self::SameVersion(id) => {
-                    read_cell_version(left_point, left_pointer, *left_kind) == Some(*id)
-                        && read_cell_version(right_point, right_pointer, *right_kind) == Some(*id)
+                    read_cell_version(left_point, left_pointer, left_kind) == Some(*id)
+                        && read_cell_version(right_point, right_pointer, right_kind) == Some(*id)
                 }
                 Self::VersionIsState { swapped: false } => {
-                    version_is_state(left_point, right_point, left_pointer, *left_kind)
+                    version_is_state(left_point, right_point, left_pointer, left_kind)
                 }
                 Self::VersionIsState { swapped: true } => {
-                    version_is_state(right_point, left_point, right_pointer, *right_kind)
+                    version_is_state(right_point, left_point, right_pointer, right_kind)
                 }
                 Self::ShownValue => false,
             }
@@ -2967,17 +3055,20 @@ pub(super) fn atomic_memory_load_equality_evidence(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> Option<AtomicMemoryLoadEqualityEvidence> {
-    let (
-        OldMachineTerm::MemoryLoad(left_point, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_point, right_pointer, right_kind),
-    ) = (left, right)
-    else {
-        return None;
-    };
-    if left_pointer.address() != right_pointer.address() || left_kind != right_kind {
+    atomic_memory_load_equality_parts(
+        crate::kernel::MachineOperandView::Old(left).read_point()?,
+        crate::kernel::MachineOperandView::Old(right).read_point()?,
+    )
+}
+
+fn atomic_memory_load_equality_parts(
+    (left_point, left_pointer, left_kind): (&ProgramPoint, &Address, LoadKind),
+    (right_point, right_pointer, right_kind): (&ProgramPoint, &Address, LoadKind),
+) -> Option<AtomicMemoryLoadEqualityEvidence> {
+    if left_pointer != right_pointer || left_kind != right_kind {
         return None;
     }
-    touch_load_equality(left_point, right_point, left_pointer, *left_kind)
+    touch_load_equality(left_point, right_point, left_pointer, left_kind)
 }
 
 /// Whether two reads of one cell at one address are one value by the touch
@@ -3080,10 +3171,14 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
     let _assumptions_id_scope = assumptions.enter_id_scope();
     let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
     let result = with_extended_dag_bridging(|| {
-        if left
-            .read_source()
-            .zip(right.read_source())
-            .is_some_and(|(left, right)| atomic_loads_equal_along_memory_derivations(&left, &right))
+        if with_atomic_read_parts(left, |left| {
+            with_atomic_read_parts(right, |right| {
+                atomic_memory_load_equality_parts(left, right)
+            })
+            .flatten()
+        })
+        .flatten()
+        .is_some()
         {
             return true;
         }
@@ -6038,10 +6133,7 @@ fn transport_framed_atomic_pointer(
         let (point, source, kind) = read.written_read_parts();
         let (target, unchanged) =
             framed_atomic_read_target(point, source, kind, after, assumptions, |target| {
-                checked_atomic_load_equality(
-                    &read.clone().into_word(),
-                    &target.written_scalar(kind),
-                )
+                checked_selected_load_equality(read.clone(), target.written_read(kind))
             })?;
         let read = if unchanged {
             target.written_read(kind)
@@ -6170,14 +6262,14 @@ fn transport_framed_atomic_bitvector(
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
-    if let Some((memory, pointer, kind)) = crate::kernel::MachineOperandView::Old(term).read_point()
-    {
+    if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
         let (cell, unchanged) =
-            framed_atomic_read_target(memory, pointer, kind, after, assumptions, |target| {
-                checked_atomic_load_equality(term, &target.written_scalar(kind))
+            framed_atomic_read_target(memory, pointer, *kind, after, assumptions, |target| {
+                let read = WrittenMachineRead::from_word(term.clone()).expect("written load");
+                checked_selected_load_equality(read, target.written_read(*kind))
             })?;
         return Some(if unchanged {
-            cell.written_scalar(kind)
+            cell.written_scalar(*kind)
         } else {
             term.clone()
         });
@@ -8271,6 +8363,30 @@ mod retained_offset_evidence_tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
+    }
+
+    #[test]
+    fn checked_atomic_comparison_keeps_selected_read_leaves_cold() {
+        let _session = VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let other = point.clone().for_indexed_cell_read();
+        let cell = Address::symbolic(Variable(1_018_816));
+        let make_read = |point| {
+            crate::kernel::KernelMemoryRead::at(point, &cell)
+                .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32)
+        };
+        let left = make_read(point);
+        let right = make_read(other);
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!right.has_cached_machine_leaf());
+        assert!(explicit_atomic_equality_from_memory_derivations_views(
+            MachineOperandView::Shared(&left),
+            MachineOperandView::Shared(&right),
+            &PureFactContext::new(),
+        ));
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!right.has_cached_machine_leaf());
     }
 
     #[test]

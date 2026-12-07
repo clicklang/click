@@ -5703,11 +5703,15 @@ pub(crate) fn registered_load_point_for_variable(
 /// The load term a load variable names, kind included: the right-hand side
 /// of its defining equation.
 pub(crate) fn registered_load_term_for_variable(variable: &Variable) -> Option<OldMachineTerm> {
+    registered_load_read_for_variable(variable).map(WrittenMachineRead::into_word)
+}
+
+fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
     if let Some((read, _)) = registered_written_load_for_variable(variable) {
-        return Some(read.into_word());
+        return Some(read);
     }
     let (cell, kind) = registered_load_cell_for_variable(variable)?;
-    Some(cell.written_scalar(kind))
+    Some(cell.written_read(kind))
 }
 
 /// The name's selected producer and access width, only when registration
@@ -6163,10 +6167,17 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
 /// through, and registered load variables resolve to the loads they
 /// represent. Other terms are not loads.
 pub(crate) fn viewed_as_memory_load(term: &OldMachineTerm) -> Option<OldMachineTerm> {
+    viewed_as_written_read(term).map(WrittenMachineRead::into_word)
+}
+
+/// Select a written load for a consumer that owns read descriptors.
+pub(in crate::kernel) fn viewed_as_written_read(
+    term: &OldMachineTerm,
+) -> Option<WrittenMachineRead> {
     match term {
-        OldMachineTerm::MemoryLoad(_, _, _) => Some(term.clone()),
+        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
         OldMachineTerm::RetainedVariable(variable) => {
-            registered_load_term_for_variable(variable.variable())
+            registered_load_read_for_variable(variable.variable())
         }
         _ => None,
     }
