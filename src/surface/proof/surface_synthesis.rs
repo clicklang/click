@@ -1829,6 +1829,51 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
     raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
 }
 
+/// A pointer into a storage object (a static, a string literal, a
+/// contract result) at an element index, such as `&rounding[j]` for a
+/// static array: the object's storage stepped at the element's stride by
+/// the raised index, `((storage as (uint8 *)) as (uint32 *)) + j`, which
+/// lowers back to the same base and the same scaled offset. The index is a
+/// kernel value, so it is raised as the source names it; an index with no
+/// spelling at `state` has none here either, never an embedded value.
+fn synthesize_storage_element_pointer(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ProgramExpression> {
+    let stride = match address.offset.view() {
+        OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
+            byte_width
+        }
+        _ => return None,
+    };
+    let stride_type = match stride {
+        1 => ProgramType::UInt8Pointer,
+        2 => ProgramType::UInt16Pointer,
+        4 => ProgramType::UInt32Pointer,
+        8 => ProgramType::UInt64Pointer,
+        16 => ProgramType::UInt128Pointer,
+        _ => return None,
+    };
+    let origin = address.with_offset(AddressOffset::constant(0));
+    let index = synthesis_element_index(address, &origin, u32::try_from(stride).ok()?)?;
+    let index = contract_expression_to_program_expression(&pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)?;
+    let storage = crate::kernel::program_expression::cast(
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            origin,
+            ProgramType::UInt8Pointer,
+        )),
+        stride_type,
+    );
+    Some(ProgramExpression::Add(Box::new(storage), Box::new(index)))
+}
+
 pub(in crate::surface) fn synthesize_surface_value(
     value: &ProgramValue,
     parameter_binding: ParameterBinding<'_>,
@@ -1839,11 +1884,35 @@ pub(in crate::surface) fn synthesize_surface_value(
     {
         return synthesize_materialized_result(pointer.address());
     }
-    if matches!(value, ProgramValue::Pointer(pointer) if matches!(pointer.address().base, AddressBase::ContractResult | AddressBase::ContractException | AddressBase::AggregateReturn { .. } | AddressBase::StringLiteral { .. } | AddressBase::AutomaticLocal { .. } | AddressBase::ReferenceCarrier { .. } | AddressBase::StaticObject { .. }))
+    if let ProgramValue::Pointer(pointer) = value
+        && matches!(
+            pointer.address().base,
+            AddressBase::ContractResult
+                | AddressBase::ContractException
+                | AddressBase::AggregateReturn { .. }
+                | AddressBase::StringLiteral { .. }
+                | AddressBase::AutomaticLocal { .. }
+                | AddressBase::ReferenceCarrier { .. }
+                | AddressBase::StaticObject { .. }
+        )
     {
-        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            value.clone(),
-        )));
+        // A storage base prints as itself, and a constant byte offset as
+        // `byte_offset`. An element index is a kernel value: it is raised,
+        // never embedded, so the spelling names it as the source does.
+        if matches!(pointer.address().offset.view(), OffsetView::Constant(_)) {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                value.clone(),
+            )));
+        }
+        let element = synthesize_storage_element_pointer(
+            pointer.address(),
+            parameter_binding,
+            state,
+            &BTreeMap::new(),
+        )?;
+        return Some(SyntaxTerm::ProgramExpression(
+            crate::kernel::program_expression::cast(element, pointer.program_type()),
+        ));
     }
     if let Some(name) = pointer_names::native_name(value) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -11516,6 +11585,20 @@ fn synthesize_surface_pointer_in_frame(
             | AddressBase::ReferenceCarrier { .. }
             | AddressBase::StaticObject { .. }
     ) {
+        // A constant byte offset prints as `byte_offset` of the storage; an
+        // element index is raised (`synthesize_storage_element_pointer`).
+        if !matches!(pointer.offset.view(), OffsetView::Constant(_)) {
+            let element = synthesize_storage_element_pointer(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
+            return Some(crate::kernel::program_expression::cast(
+                element,
+                ProgramType::UInt8Pointer,
+            ));
+        }
         return Some(ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::UInt8Pointer,

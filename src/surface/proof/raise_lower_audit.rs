@@ -1929,6 +1929,36 @@ int32 keep(int32* p) {
         );
     }
 
+    /// An element of a static array at an index the kernel introduced (`j`
+    /// after a loop) raises as the array's storage stepped by the index the
+    /// source names, and lowers back to the same base and scaled offset. It
+    /// used to embed the raw address, whose index printed as `…`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 6s in the parallel gate"]
+    fn a_static_array_element_at_a_loop_index_raises_its_index() {
+        let lines = raised_round_trips(
+            "a_static_array_read_at_a_loop_index_expands.md",
+            include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md"),
+        );
+        let element = |raised: &str| raised.contains(".storage()") && raised.contains("+ j");
+        assert!(
+            lines.iter().any(|(_, raised)| element(raised)),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .filter(|(_, raised)| element(raised))
+                .all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(_, raised)| !raised.contains('…')),
+            "{lines:#?}"
+        );
+    }
+
     /// A struct element's member is the element's pointer displaced by the
     /// member's offset, `byte_offset((p + i), 8)`, the form a member address
     /// raises to elsewhere.
