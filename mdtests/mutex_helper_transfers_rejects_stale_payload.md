@@ -69,7 +69,6 @@ int32 compare(struct counter *p) {
     let restored_second = fold(counter_state(p), { value: p->value });
     step(reset_release, { access: access, guard: second_guard, state: restored_second });
     step();
-    close();
 }
 ```
 

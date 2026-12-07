@@ -39,10 +39,13 @@ theorem lift(callback: int32 (*)(int32*, int32))
         if result != 0 {
             have cell[0] == item by { apply(result != 0 implies cell[0] == item); }
             if item == 0 ensuring { fact cell[0] == item; } then {
-                if item != 0 {
-                    have cell[0] == 123;
-                } else {
-                    have cell[0] == 0;
+                have cell[0] == 0 by {
+                    if item != 0 {
+                        have cell[0] == 123;
+                        close();
+                    } else {
+                        close();
+                    }
                 }
             } else {
                 have cell[0] != 0;

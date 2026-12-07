@@ -22,16 +22,23 @@ verifying "arithmetic.c";
 int32 shift32(int32 n, uint32 d) {
     ensures true;
 } by {
-    step() by {
-        if d < 31u32 {
-            have (d & 31u32) == d by close();
-            have to_integer(2147483647u32 >> (d & 31u32)) == to_integer(2147483647 >> d) by close();
-            close();
+    if d < 31u32 {
+        if n >= 0 {
+            if to_integer(n as int32) <= to_integer((2147483647 >> d) as int32) {
+                step() by {
+                    have (d & 31u32) == d by close();
+                    have to_integer(2147483647u32 >> (d & 31u32)) == to_integer(2147483647 >> d) by close();
+                    close();
+                }
+            } else {
+                step();
+            }
         } else {
-            close();
+            step();
         }
+    } else {
+        step();
     }
-    step_until(function.exit);
 }
 int64 shift64(int64 n, uint64 d) {
     ensures true;
@@ -45,7 +52,6 @@ int64 shift64(int64 n, uint64 d) {
             close();
         }
     }
-    step_until(function.exit);
 }
 ```
 
