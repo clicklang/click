@@ -7443,6 +7443,16 @@ pub fn prove_integer_range_fold_append(
 /// `hi - 1` denotes it is the surface's separate definedness question, and
 /// the append law's own `start <= end - 1` guard is what makes the range
 /// nonempty.
+fn integer_fold_predecessor(endpoint: &IntegerTerm) -> IntegerTerm {
+    let one = IntegerTerm::constant_i64(1);
+    if let IntegerTerm::Add(prefix, increment) = endpoint
+        && increment.as_ref() == &one
+    {
+        return prefix.as_ref().clone();
+    }
+    IntegerTerm::subtract(endpoint.clone(), one)
+}
+
 fn integer_range_fold_predecessor_index(
     index: &IntegerRangeFoldIndex,
 ) -> Option<(IntegerRangeFoldIndex, IntegerTerm)> {
@@ -7478,8 +7488,7 @@ fn integer_range_fold_predecessor_index(
             ))
         }
         IntegerRangeFoldIndex::Integer { start, end } => {
-            let predecessor =
-                IntegerTerm::subtract(end.as_ref().clone(), IntegerTerm::constant_i64(1));
+            let predecessor = integer_fold_predecessor(end.as_ref());
             Some((
                 IntegerRangeFoldIndex::Integer {
                     start: start.clone(),
@@ -7697,6 +7706,9 @@ pub fn integer_range_fold_predecessor_application(
                 .operator_binary(MachineBinaryOp::Subtract, one)
                 .ok()?;
             PureFunctionArgument::Value(ProgramValue::UInt64(previous))
+        }
+        PureFunctionArgument::Integer(endpoint) => {
+            PureFunctionArgument::Integer(integer_fold_predecessor(endpoint.as_ref()).into())
         }
         _ => return None,
     };

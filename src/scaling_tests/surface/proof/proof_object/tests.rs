@@ -3155,14 +3155,14 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn local_predicate_unfold_ignores_unrelated_and_same_predicate_facts() {
+fn local_predicate_reveal_ignores_unrelated_and_same_predicate_facts() {
     check_local_predicate_unfold_scaling(false, true);
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn local_predicate_unfold_miss_ignores_unrelated_and_same_predicate_facts() {
+fn local_predicate_reveal_miss_ignores_unrelated_and_same_predicate_facts() {
     check_local_predicate_unfold_scaling(false, false);
 }
 
@@ -3258,9 +3258,12 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
                 &[],
             );
             let (successor, work) = crate::instrumentation::measure_deterministic_work(|| {
-                root.driver()
-                    .apply_step(ProofStep::UnfoldProposition(selected_surface.clone()))
-                    .unwrap()
+                let step = if quantified {
+                    ProofStep::UnfoldProposition(selected_surface.clone())
+                } else {
+                    ProofStep::Reveal(selected_surface.clone())
+                };
+                root.driver().apply_step(step).unwrap()
             });
             assert_eq!(successor.added_facts().len(), if present { 2 } else { 1 });
             assert_eq!(root.facts().contains(&selected_fact), present);

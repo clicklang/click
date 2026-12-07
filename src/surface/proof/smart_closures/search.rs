@@ -2919,7 +2919,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             };
             let Some(proof) = attempt::candidate_outcome(search_input.driver().apply_step(
-                ProofStep::UnfoldProposition(SyntaxProposition::At {
+                ProofStep::Reveal(SyntaxProposition::At {
                     selector: ProgramPointSelector::ProgramPoint(ProgramPointRef {
                         region: CodeRegionRef::Function,
                         kind: ProgramPointKind::Entry,
@@ -9981,9 +9981,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .expect("predicate goal has a Surface form")
             .clone();
         let Some(unfolded) = attempt::candidate_outcome(
-            search_input
-                .driver()
-                .apply_step(ProofStep::UnfoldProposition(target)),
+            search_input.driver().apply_step(ProofStep::Reveal(target)),
         )?
         else {
             return Ok(None);
@@ -10047,9 +10045,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .step_error("selected predicate premise has no structural Surface spelling")
                 })?;
             let Some(opened) = attempt::candidate_outcome(
-                unfolded
-                    .driver()
-                    .apply_step(ProofStep::UnfoldProposition(surface)),
+                unfolded.driver().apply_step(ProofStep::Reveal(surface)),
             )?
             else {
                 continue;

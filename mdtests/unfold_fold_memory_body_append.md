@@ -1,4 +1,4 @@
-# Ordinary unfolding retains the named fold equation
+# Applying the append law to a named fold that reads memory
 
 ```c filename=unfold_fold_function_appends_last_cell.c
 int32 prefix_sum_equation(int32 a[], int32 n) {
@@ -18,7 +18,7 @@ int32 prefix_sum_equation(int32 a[], int32 n) {
     views a[0..n];
     ensures icount(a, 0, n) == icount(a, 0, n - 1) + to_integer(a[n - 1]) by {
         step_until(function.exit);
-        unfold(icount(a, 0, n));
+        apply(integer_range_fold_append(icount(a, 0, n - 1)));
         close();
     }
 }

@@ -1,7 +1,7 @@
 # A range fold over uint64
 
 A range with `uint64` endpoints ranges over `uint64` values, and its item has
-that type. Ordinary `unfold` opens its empty and append laws. The append law
+that type. Use `apply` to choose the empty or append law. The append law
 needs an endpoint below the largest `uint64`, where its successor does not
 wrap; normal obligations check this condition.
 
@@ -17,7 +17,7 @@ function upto(hi: uint64) -> Integer {
 theorem empty(n: uint64) {
     ensures total(n, n) == 0 by {
         have n <= n;
-        unfold(total(n, n));
+        apply(integer_range_fold_empty(total(n, n)));
         close();
     }
 }
@@ -26,7 +26,7 @@ theorem step(lo: uint64, hi: uint64) {
     requires lo <= hi;
     requires hi < 18446744073709551615u64;
     ensures total(lo, hi + 1u64) == total(lo, hi) + to_integer(hi) by {
-        unfold(total(lo, hi + 1u64));
+        apply(integer_range_fold_append(total(lo, hi)));
         close();
     }
 }
@@ -34,7 +34,7 @@ theorem step(lo: uint64, hi: uint64) {
 theorem step_from_zero(hi: uint64) {
     requires hi < 18446744073709551615u64;
     ensures upto(hi + 1u64) == upto(hi) + to_integer(hi) by {
-        unfold(upto(hi + 1u64));
+        apply(integer_range_fold_append(upto(hi)));
         close();
     }
 }

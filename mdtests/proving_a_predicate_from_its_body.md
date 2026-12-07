@@ -1,6 +1,6 @@
-# Proving a predicate from its unfolded body
+# Proving a predicate from its revealed body
 
-Unfolding adds the equivalence for the selected application. Prove its
+Revealing adds the equivalence for the selected application. Prove its
 universal body explicitly and apply the implication back to the predicate.
 
 ```click
@@ -10,7 +10,7 @@ predicate reflexive_below(n: int32) {
 
 theorem prove_reflexive_below(n: int32) {
     ensures reflexive_below(n) by {
-        unfold(reflexive_below(n));
+        reveal(((reflexive_below(n))));
         have forall (i: int32) { i < n implies i == i } by {
             intro() {
                 intro() {

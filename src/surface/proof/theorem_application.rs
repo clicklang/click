@@ -594,8 +594,8 @@ pub(super) fn is_integer_range_fold_theorem_name(name: &str) -> bool {
 /// Apply one of the kernel-issued symbolic Integer fold laws through the same
 /// checked source theorem boundary as ordinary theorem applications.  These
 /// laws are shape-directed: their sole argument must capture one Integer
-/// `RangeFold`, and every guard emitted by the kernel law must be present in
-/// the explicit `using` evidence set.
+/// `RangeFold`, and every guard emitted by the kernel law becomes an
+/// ordinary application premise.
 #[allow(clippy::too_many_arguments)]
 fn instantiate_integer_range_fold_theorem_application(
     application: &TheoremApplication,

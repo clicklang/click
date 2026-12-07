@@ -1219,7 +1219,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `instantiate(F, value, ...)` | simple | Specialized | Instantiate an available universal fact. | [Reference](#universal-instantiation) |
 | `apply(fact)` | simple | Core | Apply an established implication, proving its antecedents. | [Reference](#fact-application) |
 | `apply(theorem(args))` | simple | Core | Apply a theorem and prove any open prerequisites. | [Reference](#theorem-application) |
-| `unfold(function(args))` | simple | Core | Open one layer of a pure function. | [Reference](#unfolding-pure-functions) |
+| `reveal(f(args))` | simple | Core | Add one defining equality. | [Reference](#revealing-definitions) |
 | `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }` | control | Core | Prove each constructor case of an algebraic value. | [Reference](#constructor-matches) |
 | `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Reference](#proposition-reasoning) |
 | `apply(ih(m))` | simple | Core | Apply an induction hypothesis, looking up its premises. | [Reference](#induction-hypothesis-application) |
@@ -2715,7 +2715,32 @@ availability and evaluation rules.
 
 **Checked examples:** [`pure_theorem_apply.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_theorem_apply.md), [`pure_apply_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_apply_obligations.md), [`apply_cites_a_premise_stated_first.md`](https://github.com/clicklang/click/blob/master/mdtests/apply_cites_a_premise_stated_first.md)
 
-### Unfolding pure functions
+### Revealing definitions
+
+**Forms:** `reveal(f(args))`, `reveal(P(args))`, and
+`reveal(at(point, f(args)))` or `reveal(at(point, P(args)))`.
+
+A function reveal publishes the defining equality for the selected call. A
+predicate reveal publishes the defining equivalence and also exposes the
+body if the selected application is already known. The goal, program point,
+and owned resources stay the same. A saved program point selects the state
+in which the arguments and body are read. Calls inside the revealed body stay
+opaque. Use `rewrite` for an explicit equality substitution in the goal.
+
+For a named Integer range fold, use
+`apply(integer_range_fold_empty(f(args)))` for the initial-value law or
+`apply(integer_range_fold_append(f(args)))` for the one-element extension
+of that prefix. Both also accept raw range-fold expressions. The append
+form over a named function requires the endpoint to be a parameter used only
+as the fold end. Argument evaluation and range guards are ordinary proof
+obligations.
+
+**Checked examples:** [Predicate reveal](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md),
+[reveal at function entry](https://github.com/clicklang/click/blob/master/mdtests/unfold_at_a_point_opens_a_pure_function_there.md),
+[empty fold](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_function_empty_range.md),
+[append over memory](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_memory_body_append.md).
+
+### Legacy unfolding of pure functions
 
 **Form:** `unfold(function(args))`, or `unfold(at(point, function(args)))`
 
@@ -3366,7 +3391,7 @@ mathematical product.
 
 | Form | Class | Audience | Purpose | Details |
 | --- | --- | --- | --- | --- |
-| `unfold(predicate(args))` | simple | Core | Open one selected predicate application. | [Reference](#unfolding-predicates) |
+| `reveal(P(args))` | simple | Core | Add one defining equivalence. | [Reference](#revealing-definitions) |
 | `unfold(resource(args))` | simple | Core | Open an owned resource instance. | [Reference](#unfolding-resources) |
 | `fold(resource)` | simple | Core | Assemble a composite or create an ordinary token at return. | [Reference](#folding-resources) |
 | `release_view(range)` | simple | Specialized | Give up one directly held produced view. | [Reference](#releasing-a-view) |

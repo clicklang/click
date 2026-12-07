@@ -85,6 +85,7 @@ fn bridges_without_executing(tactic: &ProofTactic) -> bool {
         ProofTactic::Have(_)
             | ProofTactic::UnfoldResource(_)
             | ProofTactic::UnfoldWitnesses { .. }
+            | ProofTactic::Reveal(_)
             | ProofTactic::UnfoldProposition(_)
             | ProofTactic::UnfoldFunction(_)
             | ProofTactic::ObserveResource(_)

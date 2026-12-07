@@ -4403,6 +4403,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::Witness(_) => "witness",
         ProofStep::LetSatisfy(_) => "obtain",
         ProofStep::Choose(_) => "choose",
+        ProofStep::Reveal(_) => "reveal",
         ProofStep::UnfoldProposition(_)
         | ProofStep::UnfoldFunction(_)
         | ProofStep::UnfoldResource(_)

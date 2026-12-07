@@ -1231,6 +1231,7 @@ fn instantiate_proof_tactic(
                 })
                 .collect::<Result<_, String>>()?,
         })),
+        ProofTactic::Reveal(target) => ProofTactic::Reveal(proposition(target)?),
         ProofTactic::UnfoldFunction(application) => ProofTactic::UnfoldFunction(
             instantiate_function_application(application, substitution, algebraic_parameters)?,
         ),

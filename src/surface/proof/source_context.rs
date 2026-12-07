@@ -42,6 +42,7 @@ impl SourceContext {
                     | ProofTactic::ApplyTheoremUsing { .. }
                     | ProofTactic::ApplyInduction { .. }
                     | ProofTactic::Induct { .. }
+                    | ProofTactic::Reveal(_)
                     | ProofTactic::UnfoldProposition(_)
                     | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::Witness(_)
@@ -67,6 +68,7 @@ impl SourceContext {
                     | ProofTactic::StepBind(_)
                     | ProofTactic::StepCall(_)
                     | ProofTactic::UserTactic(_)
+                    | ProofTactic::Reveal(_)
                     | ProofTactic::UnfoldProposition(_)
                     | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::UnfoldResource(_)
@@ -89,6 +91,7 @@ impl SourceContext {
                         resource: ResourceClause::Named { .. },
                         ..
                     }
+                    | ProofTactic::Reveal(_)
                     | ProofTactic::UnfoldProposition(_)
                     | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::ApplyFactUsing { .. }

@@ -15,81 +15,76 @@ impl Proof<'_> {
     /// One selected definition application. The resulting equivalence is an
     /// ordinary fact about these arguments at this state, never a policy for
     /// interpreting later propositions.
-    pub(super) fn apply_local_predicate_unfold(
+    pub(super) fn apply_definition(
         &self,
         target: &SyntaxProposition,
+        legacy_unfold: bool,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        let action = if legacy_unfold {
+            super::resource_steps::DefinitionAction::LegacyUnfold
+        } else {
+            super::resource_steps::DefinitionAction::Reveal
+        };
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,
             ProofContext::Execution(context) => context.spec_definitions,
         };
-        if let SyntaxProposition::PredicateCall { name, arguments } = target
+        let (selector, operand) = match target {
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => (Some(selector), proposition.as_ref()),
+            _ => (None, target),
+        };
+        let term = match operand {
+            SyntaxProposition::Value(SyntaxTerm::At {
+                selector,
+                expression,
+            }) => Some((Some(selector), expression.as_ref())),
+            SyntaxProposition::Value(expression) if selector.is_some() => {
+                Some((selector, expression))
+            }
+            // Legacy proposition parsing represented a numeric call under
+            // `at` as a comparison with zero.
+            SyntaxProposition::Comparison { left, .. } if legacy_unfold && selector.is_some() => {
+                Some((selector, left))
+            }
+            _ => None,
+        };
+        let call = match operand {
+            SyntaxProposition::PredicateCall { name, arguments } => {
+                Some((selector, name, arguments))
+            }
+            _ => match term {
+                Some((selector, SyntaxTerm::Call { name, arguments })) => {
+                    Some((selector, name, arguments))
+                }
+                _ => None,
+            },
+        };
+        if let Some((selector, name, arguments)) = call
             && definitions.predicates.get(name).is_none()
             && definitions.functions.get(name).is_some()
         {
-            return self.apply_function_unfold(&ClickFunctionApplication {
-                name: name.clone(),
-                arguments: arguments.clone(),
-            });
-        }
-        // `unfold(at(p, f(args)))` of a pure function: its defining
-        // equation at that program point.
-        if let SyntaxProposition::Value(SyntaxTerm::At {
-            selector,
-            expression,
-        }) = target
-            && let SyntaxTerm::Call { name, arguments } = expression.as_ref()
-            && definitions.predicates.get(name).is_none()
-            && definitions.functions.get(name).is_some()
-        {
-            return self.apply_function_unfold_at(
+            return self.apply_function_definition_at(
                 &ClickFunctionApplication {
                     name: name.clone(),
                     arguments: arguments.clone(),
                 },
-                Some(selector),
+                selector,
+                action,
             );
         }
-        // A non-`Bool` application in proposition position is read as its
-        // truth, `at(p, f(args) != 0)`; the unfolded application is the call.
-        if let SyntaxProposition::At {
-            selector,
-            proposition,
-        } = target
-            && let SyntaxProposition::Comparison { left, .. } = proposition.as_ref()
-            && let SyntaxTerm::Call { name, arguments } = left
-            && definitions.predicates.get(name).is_none()
-            && definitions.functions.get(name).is_some()
-        {
-            return self.apply_function_unfold_at(
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                },
-                Some(selector),
-            );
-        }
-        if let SyntaxProposition::At {
-            selector,
-            proposition,
-        } = target
-            && let SyntaxProposition::PredicateCall { name, arguments } = proposition.as_ref()
-            && definitions.predicates.get(name).is_none()
-            && definitions.functions.get(name).is_some()
-        {
-            return self.apply_function_unfold_at(
-                &ClickFunctionApplication {
-                    name: name.clone(),
-                    arguments: arguments.clone(),
-                },
-                Some(selector),
+        if !legacy_unfold && !matches!(operand, SyntaxProposition::PredicateCall { .. }) {
+            return Err(
+                self.step_error("reveal requires one defined function or predicate application")
             );
         }
         let mut names = BTreeSet::new();
         crate::surface::validation::collect_called_predicates(target, &mut names);
         if names.is_empty() {
-            return Err(self.step_error("unfold requires a defined predicate application"));
+            return Err(self.step_error("expected a defined predicate application"));
         }
         let names = names.into_iter().collect::<Vec<_>>();
         let selected = if matches!(target, SyntaxProposition::At { .. })

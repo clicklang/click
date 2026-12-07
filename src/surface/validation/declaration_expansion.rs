@@ -1653,6 +1653,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::ApplyInduction { .. }
         | ProofTactic::ApplyTheoremUsing { .. }
         | ProofTactic::UnfoldFunction(_)
+        | ProofTactic::Reveal(_)
         | ProofTactic::Instantiate { .. }) => {
             expand_declared_resource_tactic_with_expressions(tactic, resource_definitions)
         }
@@ -1930,6 +1931,9 @@ fn expand_declared_resource_tactic_with_expressions(
                 )?,
             ))
         }
+        ProofTactic::Reveal(target) => Ok(ProofTactic::Reveal(
+            expand_declared_resource_proposition(target, resource_definitions)?,
+        )),
         ProofTactic::UnfoldFunction(mut application) => {
             application.arguments = application
                 .arguments

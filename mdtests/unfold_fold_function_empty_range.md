@@ -1,6 +1,6 @@
-# Unfolding a fold-bodied function over an empty range
+# Applying the empty law to a named range fold
 
-`unfold(f(args))` opens the empty-range equation when the context establishes
+`apply(integer_range_fold_empty(f(args)))` proves the empty-range equation when the context establishes
 `hi <= lo`. The result is `f(args) == <initial>`; ordinary obligations handle
 any remaining guards without a tactic-specific premise list.
 
@@ -15,7 +15,7 @@ theorem icount_of_an_empty_range(p: int32[], lo: int32, hi: int32, x: int32) {
     requires hi <= lo;
     requires hi >= 0 and viewable(p[lo..hi]);
     ensures icount(p, lo, hi, x) == 0 by {
-        unfold(icount(p, lo, hi, x));
+        apply(integer_range_fold_empty(icount(p, lo, hi, x)));
         close();
     }
 }

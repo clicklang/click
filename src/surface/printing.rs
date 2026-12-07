@@ -1059,6 +1059,11 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             &prefix,
             &format!("release_view({});", format_resource_target(resource)),
         ),
+        ProofTactic::Reveal(target) => line(
+            output,
+            &prefix,
+            &format!("reveal({});", source_click_proposition(target)),
+        ),
         ProofTactic::UnfoldProposition(target) => line(
             output,
             &prefix,

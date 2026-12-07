@@ -13083,7 +13083,7 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
     let expanded =
         expand_c_tactic_source_at(click_source, &[("compare_swap2.c", c_source)], line, column);
     let expanded = expanded.expect("post-execution predicate goal should expand");
-    assert!(expanded.contains("unfold(sorted_pair("), "{expanded}");
+    assert!(expanded.contains("reveal(sorted_pair("), "{expanded}");
     assert!(expanded.contains("have p[0] <= p[1] by {"), "{expanded}");
     assert!(expanded.contains("implies sorted_pair("), "{expanded}");
     assert!(
@@ -13095,7 +13095,7 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
     let reverified = { verify_c_sources(&expanded, &[("compare_swap2.c", c_source)]) };
     reverified.expect("expanded predicate-goal proof should independently reverify");
 
-    let corrupted = expanded.replacen("unfold(sorted_pair(", "unfold(missing(", 1);
+    let corrupted = expanded.replacen("reveal(sorted_pair(", "reveal(missing(", 1);
     assert_ne!(
         corrupted, expanded,
         "the expansion should expose its checked predicate unfold"
@@ -18652,7 +18652,7 @@ fn outcome_predicate_unfold_relowers_resource_counts_on_the_checked_proof() {
         expanded.contains("have valid_pool(pool) by {"),
         "{expanded}"
     );
-    assert!(expanded.contains("unfold(valid_pool("), "{expanded}");
+    assert!(expanded.contains("reveal(valid_pool("), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .expect("the retained predicate closure should check independently without search");
 }
