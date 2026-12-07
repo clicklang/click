@@ -316,11 +316,17 @@ fn narrow_value_range_construction_ignores_unrelated_order_facts() {
     }
 }
 
-/// Stage 5, decision D5: a Rust `bool` value of a comparison is the
-/// condition, with no path split, so `n` such assignments are one path whose
-/// work grows linearly, where C's 0/1 comparison splits into `2^n`.
 #[test]
 fn rust_bool_values_do_not_split_paths() {
+    check_local_comparison_scaling(ProgramType::Bool);
+}
+
+#[test]
+fn c_int_comparison_values_do_not_split_paths() {
+    check_local_comparison_scaling(ProgramType::Int32);
+}
+
+fn check_local_comparison_scaling(local_type: ProgramType) {
     let mut previous = None;
     for size in [4usize, 8, 16, 32] {
         let mut state =
@@ -332,19 +338,24 @@ fn rust_bool_values_do_not_split_paths() {
                     format!("a_{index}"),
                     int32(OldMachineTerm::var(Variable(100 + index as u64))),
                 )
-                .with_local(format!("c_{index}"), ProgramValue::bool_constant(false));
-            statement = program_seq(
-                statement,
-                program_assign(
+                .with_local(
                     format!("c_{index}"),
-                    crate::kernel::program_expression::bool_value(
-                        crate::kernel::program_expression::less_than(
-                            crate::kernel::program_expression::variable(format!("a_{index}")),
-                            crate::kernel::program_expression::variable("limit"),
-                        ),
-                    ),
-                ),
+                    if local_type == ProgramType::Bool {
+                        ProgramValue::bool_constant(false)
+                    } else {
+                        int32(0)
+                    },
+                );
+            let comparison = crate::kernel::program_expression::less_than(
+                crate::kernel::program_expression::variable(format!("a_{index}")),
+                crate::kernel::program_expression::variable("limit"),
             );
+            let expression = if local_type == ProgramType::Bool {
+                crate::kernel::program_expression::bool_value(comparison)
+            } else {
+                comparison
+            };
+            statement = program_seq(statement, program_assign(format!("c_{index}"), expression));
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             execute_execution_statement_paths(
@@ -360,11 +371,21 @@ fn rust_bool_values_do_not_split_paths() {
         let StatementOutcome::Normal(state) = &paths[0].outcome else {
             panic!("{size}: {:?}", paths[0].outcome);
         };
-        let local_native_output_324 = state.locals.get_native("c_0");
-        let Some(ProgramValue::Bool(word)) = local_native_output_324.as_deref() else {
-            panic!("{size}: `c_0` is a `Bool`");
+        let local = state
+            .locals
+            .get_native("c_0")
+            .expect("assigned comparison value");
+        assert_eq!(local.program_type(), local_type);
+        let carries_comparison = match local.as_ref() {
+            ProgramValue::Bool(word) => word.cast_operand().is_some(),
+            ProgramValue::Int32(word) => {
+                crate::kernel::MachineOperandView::Shared(word.operand_root())
+                    .boolean_conversion()
+                    .is_some()
+            }
+            _ => unreachable!("checked local type"),
         };
-        assert!(word.cast_operand().is_some(), "{size}: {word:?}");
+        assert!(carries_comparison, "{size}: {local:?}");
         if let Some((previous_size, previous_work)) = previous {
             assert!(
                 work <= previous_work * 2 * size / previous_size + 64,

@@ -2,10 +2,9 @@
 
 The C `if` has no `else`, and its then arm calls a function that may throw.
 The proof `if` at that C `if` is checked as one `branch`, so each arm stops at
-the shared continuation after the C `if`. Here a `step()` follows `outcomes`
-inside the then arm, past where the returned outcome ends. The refusal must
-say that the shared continuation goes after the proof `if`, not report an
-internal error that no driver accepts the shape.
+the shared continuation after the C `if`. The first `step()` after
+`outcomes` completes the assignment on the returned path. The second
+reaches past the branch boundary and gets the ordinary branch-step refusal.
 
 ```c filename=forks.c
 int32 helper(int32 x) { return x; }
@@ -44,9 +43,8 @@ int32 inside(int32 x) throws int32 {
                 }
             }
             step();
+            step();
         } else {
-            step();
-            step();
             step();
         }
     }
@@ -54,5 +52,5 @@ int32 inside(int32 x) throws int32 {
 ```
 
 ```expect
-fail: this tactic after `outcomes` runs past the end of its `branch` arm
+fail: `step()` ran past the end of its branch body
 ```

@@ -774,9 +774,6 @@ fn checked_driver_refusal(
     if matches!(decline, Decline::TerminalMatchContinuation(_)) {
         return super::checked_drivers::terminal_match_continuation_error();
     }
-    if matches!(decline, Decline::OutcomesContinuationInBranchArm(_)) {
-        return super::checked_drivers::outcomes_branch_arm_continuation_error();
-    }
     if decline == Decline::OutcomesAfterExit {
         return ClickError::new(format!(
             "`{proof_label}`: `outcomes` requires a maybe-throwing call at the execution frontier"
