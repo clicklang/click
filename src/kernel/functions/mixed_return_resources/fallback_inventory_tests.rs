@@ -289,7 +289,9 @@ fn return_coordinates_include_emitted_fields_but_defer_live_counts() {
     let comparison = |left| SpecProposition::Comparison {
         left,
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(ProgramValue::Int32(0u32.into())),
+        right: SpecExpression::value(ProgramValue::Int32(
+            crate::kernel::RetainedInt32::from_written_word(0u32.into()),
+        )),
     };
     assert!(return_coordinate_ensure(&comparison(
         SpecExpression::ResourceField {

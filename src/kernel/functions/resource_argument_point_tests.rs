@@ -91,13 +91,18 @@ fn selected_resource_load_raises_the_value_from_its_own_branch() {
                 panic!("token resource");
             };
             assert_eq!(arguments.len(), 1);
-            let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, cell, LoadKind::Int32))) =
+            let Some(ProgramValue::Int32(word)) =
                 arguments.program_value(0).map(ExecutionValue::into_native)
             else {
                 panic!("selected field read");
             };
+            let (point, address, kind) = word
+                .operand_view()
+                .written_read_parts()
+                .expect("selected field read");
+            assert_eq!(kind, LoadKind::Int32);
             assert_eq!(point.is_exact_read(), exact);
-            assert_eq!(cell.address(), &source);
+            assert_eq!(address, &source);
         }
     }
 }

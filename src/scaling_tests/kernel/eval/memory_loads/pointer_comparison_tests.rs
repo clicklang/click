@@ -18,10 +18,12 @@ fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
                 .store(slot.clone(), ProgramValue::Pointer(target.clone())),
         );
         for index in 0..count {
-            let memory = state
-                .memory()
-                .clone()
-                .store(unrelated.clone(), ProgramValue::Int32(index.into()));
+            let memory = state.memory().clone().store(
+                unrelated.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    index.into(),
+                )),
+            );
             state = state.with_memory(memory);
         }
         let read = |state: &ExecutionState| {
@@ -32,10 +34,10 @@ fn exact_pointer_read_reuses_the_indexed_store_across_local_history() {
             pointer_read_over_write_program_value(exact.address())
         });
         assert_eq!(stored, Some(target));
-        let memory = state
-            .memory()
-            .clone()
-            .store(slot.clone(), ProgramValue::Int32(0u32.into()));
+        let memory = state.memory().clone().store(
+            slot.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+        );
         assert_eq!(
             pointer_read_over_write_program_value(read(&state.with_memory(memory)).address()),
             None
@@ -52,7 +54,12 @@ fn structural_read_comparison_forms_scale_with_selected_observations() {
         let address = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
         let mut memory = SymbolicMemory::new();
         for index in 0..selected + unrelated {
-            memory = memory.store(address(index), ProgramValue::Int32(37u32.into()));
+            memory = memory.store(
+                address(index),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    37u32.into(),
+                )),
+            );
         }
         let memory = intern_memory(memory);
         let goals: Vec<_> = (0..selected)

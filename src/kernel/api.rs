@@ -129,7 +129,7 @@ use contract_certification::contract_resource_condition_cases;
 use contract_certification::prove_symbolic_program_function_verification_paths;
 
 pub fn int32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
-    ProgramValue::Int32(bits.into())
+    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(bits.into()))
 }
 
 /// The C `bool` value of a `bool` cell whose byte is the `uint8` term
@@ -302,7 +302,9 @@ pub fn uint32(bits: impl Into<OldMachineTerm>) -> ProgramValue {
             std::panic::Location::caller(),
         );
     }
-    ProgramValue::UInt32(bits.in_format32(crate::kernel::MachineIntegerType::UInt32))
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        bits.in_format32(crate::kernel::MachineIntegerType::UInt32),
+    ))
 }
 
 /// A written signed 64-bit value. A plain 32-bit literal is sign-extended,
@@ -7660,8 +7662,10 @@ pub fn integer_range_fold_predecessor_application(
             )?)
         }
         PureFunctionArgument::Value(ProgramValue::Int32(endpoint)) => {
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::subtract(
-                endpoint.clone(),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::subtract(
+                MachineOperandView::Shared(endpoint.operand_root())
+                    .written_predicate_operand()
+                    .into_owned(),
                 OldMachineTerm::constant(1),
             )))
         }
@@ -9285,10 +9289,10 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(999992)),
                 ))),
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(1),
                 ))),
             ),

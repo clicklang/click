@@ -11,14 +11,14 @@ fn common_loop_exit_facts_have_input_sized_work() {
         // Every size starts with the same empty decision cache. The larger
         // fixtures reuse the smaller ones' loop variables and literal values.
         let _session = crate::kernel::VerificationSession::enter();
-        let fresh = ProgramValue::Int32(OldMachineTerm::var(Variable(100)));
+        let fresh = crate::kernel::int32(OldMachineTerm::var(Variable(100)));
         let (facts, measured) = crate::instrumentation::measure_deterministic_work(|| {
             let exits = (0..count)
                 .map(|value| {
                     let mut restatement = LoopExitRestatement::default();
                     restatement.pin(
                         &fresh,
-                        &ProgramValue::Int32(OldMachineTerm::constant(value as u32)),
+                        &crate::kernel::int32(OldMachineTerm::constant(value as u32)),
                     );
                     restatement.restate(
                         vec![

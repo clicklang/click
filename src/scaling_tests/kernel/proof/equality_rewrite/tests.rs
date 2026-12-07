@@ -136,7 +136,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(220_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             );
             facts = facts.with_fact(equality(
                 OldMachineTerm::var(Variable(230_000 + i)),
@@ -470,7 +470,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         &after,
         after.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(43)),
+            crate::kernel::int32(OldMachineTerm::constant(43)),
         ),
     );
     let load = |state: &crate::kernel::ExecutionState| {
@@ -773,7 +773,7 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(100_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::var(Variable(200_000 + i))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(200_000 + i))),
             );
         }
         let equality = Proposition::condition_is(
@@ -802,19 +802,20 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
 
 #[test]
 fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_contents() {
-    let index = OldMachineTerm::var(Variable(47));
-    let replacement = OldMachineTerm::constant(9);
-    let equality = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
-        true,
-    );
     let mut costs = Vec::new();
     for size in [16u64, 64, 256, 1024] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let index = OldMachineTerm::var(Variable(47));
+        let replacement = OldMachineTerm::constant(9);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::int32_equal(index.clone(), replacement.clone()),
+            true,
+        );
         let mut memory = SymbolicMemory::new();
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(300000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
             );
         }
         let array = PureFunctionArgument::ArrayRef {
@@ -830,7 +831,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
                 "prefix".into(),
                 vec![
                     array.clone(),
-                    PureFunctionArgument::Value(ProgramValue::Int32(endpoint)),
+                    PureFunctionArgument::Value(crate::kernel::int32(endpoint)),
                 ],
             ))
         };
@@ -1020,7 +1021,7 @@ fn pointer_read_chain_rewrite_work(
                 AddressBase::Temporary(999_000 + index),
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
     }
     let site = crate::kernel::ExecutionState::new()

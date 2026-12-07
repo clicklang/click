@@ -54,7 +54,7 @@ fn condition(a: &AlgebraicTerm, b: &AlgebraicTerm, truth: bool) -> Proposition {
     )
 }
 fn scalar(id: u64) -> AlgebraicValue {
-    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(id))))
+    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(id))))
 }
 
 #[test]
@@ -315,11 +315,11 @@ fn scalar_read_conflicts_require_the_same_state() {
     let p = Address::new("cell".into(), AddressOffset::constant(0));
     let before = SymbolicMemory::new().with_block("cell", 4).store(
         p.clone(),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(500))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(500))),
     );
     let after = before.clone().store(
         p.clone(),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(501))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(501))),
     );
     let memory = crate::kernel::intern_memory(before);
     let changed = crate::kernel::intern_memory(after);

@@ -411,7 +411,7 @@ fn one_load_per_integer_cell_across_selections_and_widths() {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8));
         let written = start.clone().with_memory(start.memory().clone().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ));
         let point = written.program_point();
         let indexed = point

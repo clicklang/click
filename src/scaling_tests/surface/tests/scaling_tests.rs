@@ -2749,7 +2749,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         *memory = memory.clone().store(
             Address::symbolic(Variable(900_000 + index as u64)),
-            ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(index as u32)),
         );
         states.insert(
             point(index, ProgramPointKind::Exit),
@@ -2768,7 +2768,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         let memory = memory.store(
             Address::symbolic(Variable(900_000 + size as u64)),
-            ProgramValue::Int32(OldMachineTerm::constant(size as u32)),
+            crate::kernel::int32(OldMachineTerm::constant(size as u32)),
         );
         let state = ExecutionState::new().with_memory(memory.clone());
         let exit = crate::kernel::intern_memory_ref(&memory);
@@ -6912,7 +6912,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
             syntax::parse_function(&format!("void f({parameters}) {{ }}")).unwrap();
         let arguments = (0..count as u64)
             .map(|index| {
-                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
                     9_100_000 + index,
                 ))))
             })
@@ -7779,7 +7779,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
     let mut samples = Vec::new();
     for size in [8usize, 16, 32, 64] {
         let mut memory =
-            SymbolicMemory::new().store(index_cell.clone(), ProgramValue::Int32(index.clone()));
+            SymbolicMemory::new().store(index_cell.clone(), crate::kernel::int32(index.clone()));
         let mut context = PureFactContext::new();
         for i in 0..size {
             let value = OldMachineTerm::var(Variable(491_000 + i as u64));
@@ -7788,7 +7788,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
                     format!("other-cell-{i}").as_str().into(),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::Int32(value.clone()),
+                crate::kernel::int32(value.clone()),
             );
             context = context.assume_proposition(Proposition::condition_is(
                 raw_machine_comparison(
@@ -8680,10 +8680,10 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
             // locals, one new instance and one stored cell per point.
             state = state.with_local(
                 format!("x{}", index + 1),
-                ProgramValue::Int32(value(2 * index)),
+                crate::kernel::int32(value(2 * index)),
             );
             if index > 0 {
-                state = state.with_local("x0", ProgramValue::Int32(value(2 * index + 1)));
+                state = state.with_local("x0", crate::kernel::int32(value(2 * index + 1)));
             }
             // And local `p` a pointer into a block of its own, and a new
             // resource instance with one field.
@@ -8702,9 +8702,9 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                                 "object".into(),
                                 vec![].into(),
                                 schema.clone(),
-                                vec![crate::kernel::AlgebraicValue::Program(ProgramValue::Int32(
-                                    value(4 * size + index),
-                                ))]
+                                vec![crate::kernel::AlgebraicValue::Program(
+                                    crate::kernel::int32(value(4 * size + index)),
+                                )]
                                 .into(),
                             )
                             .unwrap(),
@@ -8717,7 +8717,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
                     crate::kernel::AddressBase::Concrete("cells".into()),
                     AddressOffset::constant(4 * index as i64),
                 ),
-                ProgramValue::Int32(value(6 * size + index)),
+                crate::kernel::int32(value(6 * size + index)),
             );
             state = state.with_memory(memory);
             let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
@@ -11884,13 +11884,13 @@ fn volatile_read_results_use_selected_event_indexes() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 let value =
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(800000 + index as u64)));
+                    crate::kernel::int32(OldMachineTerm::var(Variable(800000 + index as u64)));
                 points.record_read_event_values(index, std::iter::once(&value));
                 assert!(points.read_event_naming_value(&value).is_some());
             }
         });
         samples.push(work);
-        let first = ProgramValue::Int32(OldMachineTerm::var(Variable(800000)));
+        let first = crate::kernel::int32(OldMachineTerm::var(Variable(800000)));
         let branch = points.clone();
         points.record_read_event_values(0, std::iter::empty());
         assert!(points.read_event_naming_value(&first).is_none());
@@ -13099,4 +13099,21 @@ fn a_region_names_its_inner_points_in_work_linear_in_its_own_length() {
         recorded_states.point_name(create_entry),
         Some(&at(0, ProgramPointKind::Entry))
     );
+
+    // A later pass that records the region again names its own points; the
+    // earlier pass's points are no longer named by it.
+    let mut recorded_states = RecordedStates::new();
+    let mut state = ExecutionState::new();
+    write(&mut state, 0);
+    let (first, _) = record_region(&mut recorded_states, &mut state, 0, 4);
+    let (second, _) = record_region(&mut recorded_states, &mut state, 0, 4);
+    for id in first {
+        assert_eq!(recorded_states.point_name(id), None);
+    }
+    for id in second {
+        assert_eq!(
+            recorded_states.point_name(id),
+            Some(&at(0, ProgramPointKind::Exit))
+        );
+    }
 }

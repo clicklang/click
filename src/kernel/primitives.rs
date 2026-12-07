@@ -361,6 +361,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
+pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
 pub(crate) use memory_state::{held_read_fingerprint, held_term_fingerprint};
 mod statement_sequence;
@@ -389,9 +390,10 @@ pub(in crate::kernel) use descriptor_values::{
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedInt8, RetainedInt16, RetainedInt64, RetainedInt128, RetainedUInt8, RetainedUInt16,
-    RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm,
-    StoredMachineTerm, StoredPointerOffset, StoredProgramValue,
+    RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt64, RetainedInt128, RetainedUInt8,
+    RetainedUInt16, RetainedUInt32, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
+    StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm, StoredPointerOffset,
+    StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3542,10 +3544,10 @@ pub enum ProgramValue {
     Bool(OldMachineTerm),
     Int8(RetainedInt8),
     Int16(RetainedInt16),
-    Int32(OldMachineTerm),
+    Int32(RetainedInt32),
     UInt8(RetainedUInt8),
     UInt16(RetainedUInt16),
-    UInt32(OldMachineTerm),
+    UInt32(RetainedUInt32),
     Int64(RetainedInt64),
     UInt64(RetainedUInt64),
     Int128(RetainedInt128),
@@ -5345,14 +5347,15 @@ impl AlgebraicTerm {
                     ProgramValue::Void => {}
                     ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Int32(v)
-                    | ProgramValue::UInt32(v)
-                    | ProgramValue::Float32(v)
-                    | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
+                    ProgramValue::Float32(v) | ProgramValue::Float64(v) => {
+                        visit(MachineOperandView::Old(v))
+                    }
                     value @ (ProgramValue::Int8(_)
                     | ProgramValue::UInt8(_)
                     | ProgramValue::Int16(_)
                     | ProgramValue::UInt16(_)
+                    | ProgramValue::Int32(_)
+                    | ProgramValue::UInt32(_)
                     | ProgramValue::Int64(_)
                     | ProgramValue::UInt64(_)
                     | ProgramValue::Int128(_)
@@ -9980,7 +9983,12 @@ impl AllocationSize {
     /// The `allocation` token's byte-count argument: an `int32` or a `uint64`.
     pub(crate) fn token_value(&self) -> Option<ProgramValue> {
         match self.kind {
-            AllocationSizeKind::Int32 => Some(ProgramValue::Int32(self.bytes.old_form().clone())),
+            AllocationSizeKind::Int32 => self
+                .bytes
+                .producer_root()
+                .as_ref()
+                .and_then(ProgramValue::from_word32_root)
+                .or_else(|| Some(crate::kernel::int32(self.bytes.old_form().clone()))),
             AllocationSizeKind::UInt64 => {
                 RetainedUInt64::from_stored(&self.bytes).map(ProgramValue::UInt64)
             }

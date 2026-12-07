@@ -136,9 +136,10 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     };
     assert!(equal(&left, &right, &facts));
     assert!(!equal(&left, &right, &empty));
-    let partial = base
-        .clone()
-        .store(address.offset_by_bytes(4), ProgramValue::Int32(0u32.into()));
+    let partial = base.clone().store(
+        address.offset_by_bytes(4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+    );
     let changed = read(&partial, &address, LoadPurpose::Logical);
     assert!(!equal(&left, &changed, &facts));
     let replaced = base.clone().store(
@@ -206,7 +207,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         .with_block(field.base.clone(), 16)
         .store(
             field.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
     let range = MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 4u32.into(), 1);
     let memory =
@@ -238,17 +239,21 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         panic!("scalar read expected");
     };
     assert!(
-        facts.equality_graph.are_int32_equal(left, right),
+        facts
+            .equality_graph
+            .are_int32_equal(left.operand_view(), right.operand_view()),
         "the shared graph must retain the producer's projection equation"
     );
     assert!(
         !PureFactContext::new()
             .equality_graph
-            .are_int32_equal(left, right),
+            .are_int32_equal(left.operand_view(), right.operand_view()),
         "projection identity does not supply an address alias"
     );
+    let left_native = left.export_written_word().unwrap();
+    let right_native = right.export_written_word().unwrap();
     let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-    assert!(facts.memory_loads_proven_equal(left, right));
+    assert!(facts.memory_loads_proven_equal(&left_native, &right_native));
     let evidence = capture.finish();
     assert!(!evidence.is_empty());
     assert!(evidence.iter().all(|proof| proof.checks(&facts)));
@@ -271,7 +276,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         }
         let (valid, units) = crate::instrumentation::measure_deterministic_work(|| {
             let capture = crate::kernel::memory_history::CheckedLoadEqualityCapture::start();
-            let equal = context.memory_loads_proven_equal(left, right);
+            let equal = context.memory_loads_proven_equal(&left_native, &right_native);
             let evidence = capture.finish();
             equal && !evidence.is_empty() && evidence.iter().all(|proof| proof.checks(&context))
         });
@@ -283,10 +288,13 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         "ambient alias-equality scan: {work:?}"
     );
     let retained = facts.clone().assume_condition_field(
-        StoredConditionTerm::int32_equal(right.clone(), 42u32.into()),
+        StoredConditionTerm::int32_equal(right_native, 42u32.into()),
         true,
     );
-    for value in [ProgramValue::Int32(7u32.into()), crate::kernel::uint8(7u32)] {
+    for value in [
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        crate::kernel::uint8(7u32),
+    ] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
             &changed,
@@ -300,13 +308,15 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
             panic!("scalar after overwrite");
         };
         assert!(
-            !retained.equality_graph.are_int32_equal(right, after),
+            !retained
+                .equality_graph
+                .are_int32_equal(right.operand_view(), after.operand_view()),
             "a whole or partial overwrite cannot share the old observation"
         );
         assert!(
             retained
                 .equality_graph
-                .are_int32_equal(right, &42u32.into())
+                .are_int32_equal(right.operand_view(), &42u32.into())
         );
     }
     let unrelated = read(alias, &PureFactContext::new());
@@ -445,7 +455,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
                     assert!(
                         retained
                             .equality_graph
-                            .are_int32_equal(read, &OldMachineTerm::constant(7))
+                            .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7))
                     );
                     assert!(paths[0].obligations.is_empty());
                     outcomes.push(paths[0].outcome.clone());
@@ -462,7 +472,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
                 context
                     .condition_facts
                     .stored_value(&StoredConditionTerm::int32_equal(
-                        read.clone(),
+                        read.export_written_word().unwrap(),
                         OldMachineTerm::constant(7)
                     ))
                     .is_none(),
@@ -471,7 +481,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             assert!(
                 !before
                     .equality_graph
-                    .are_int32_equal(&read, &OldMachineTerm::constant(7)),
+                    .are_int32_equal(read.operand_view(), &OldMachineTerm::constant(7)),
                 "without the alias fact the read has no stored value"
             );
         }
@@ -498,8 +508,16 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
         let ExpressionOutcome::Value(ProgramValue::Int32(read)) = &changed_paths[0].outcome else {
             panic!("int32 read");
         };
-        assert!(retained.equality_graph.are_int32_equal(read, &9u32.into()));
-        assert!(!retained.equality_graph.are_int32_equal(read, &7u32.into()));
+        assert!(
+            retained
+                .equality_graph
+                .are_int32_equal(read.operand_view(), &9u32.into())
+        );
+        assert!(
+            !retained
+                .equality_graph
+                .are_int32_equal(read.operand_view(), &7u32.into())
+        );
         samples.push((work, map_work));
         assert_eq!(
             logical_memory_load_address(&memory, alias.clone(), ProgramType::Int32, &before),
@@ -826,7 +844,7 @@ fn cached_pointer_value_is_its_own_cells_read_and_scales() {
         &address,
     )
     .written_scalar(LoadKind::Int32);
-    let cached = ProgramValue::Int32(bits);
+    let cached = crate::kernel::int32(bits);
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {
         let mut context = PureFactContext::new().assume_condition_field(
@@ -991,7 +1009,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         let name = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
         let projected = memory
             .clone()
-            .materialize_named_cell(address.clone(), ProgramValue::Int32(name));
+            .materialize_named_cell(address.clone(), crate::kernel::int32(name));
         let paths = evaluate_memory_load_paths(
             &projected,
             address.clone(),
@@ -1155,7 +1173,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &context)
             .store(
                 address.offset_by_bytes(4),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
         context.register_pointer_read_at(&changed_read, &at(changed), &address);
@@ -1670,8 +1688,8 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         let mut graph = facts.equality_graph.clone();
         crate::instrumentation::measure_deterministic_work(|| {
             for (left, right) in reads {
-                graph.add_int32_equality(&right, &42u32.into());
-                assert!(graph.are_int32_equal(&left, &42u32.into()));
+                graph.add_int32_equality(right.operand_view(), &42u32.into());
+                assert!(graph.are_int32_equal(left.operand_view(), &42u32.into()));
             }
         })
         .1
@@ -1786,7 +1804,7 @@ fn structural_index_read_chains_have_near_linear_producer_work() {
                         AddressBase::Concrete(format!("unrelated{index}")),
                         AddressOffset::constant(0),
                     ),
-                    ProgramValue::Int32(OldMachineTerm::constant(0)),
+                    crate::kernel::int32(OldMachineTerm::constant(0)),
                 );
             }
             let memory = intern_memory(memory);
@@ -2041,7 +2059,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 sibling.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(value)),
+                crate::kernel::int32(OldMachineTerm::constant(value)),
             ));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2075,7 +2093,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
     );
     let partial = written.clone().with_memory(written.memory().clone().store(
         object.offset_by_bytes(4),
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
     ));
     assert!(
         partial
@@ -2259,9 +2277,12 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
 fn comparison_form_lookups_do_not_depend_on_memo_contents() {
     fn fact(index: u64) -> Proposition {
         let address = Address::symbolic(Variable(989_500 + index));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             address,

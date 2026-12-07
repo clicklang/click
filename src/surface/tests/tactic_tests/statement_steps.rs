@@ -1263,7 +1263,7 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
             "arg-memory".into(),
             data_offset,
         ))),
-        ProgramExpression::value(ProgramValue::Int32(index)),
+        ProgramExpression::value(crate::kernel::int32(index)),
     ];
 
     let surface = super::proof::synthesize_surface_proposition(

@@ -82,13 +82,15 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
+        ProgramExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7)),
+        )),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(1),
             ))),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(0),
             ))),
         ),
@@ -1028,7 +1030,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = ProgramValue::Int32(OldMachineTerm::var(variable));
+    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",

@@ -594,7 +594,7 @@ fn signed_shift_requirement_checks_one_bound_as_facts_grow() {
     use crate::kernel::program_expression as expr;
 
     let operand = OldMachineTerm::var(Variable(994_500));
-    let state = ExecutionState::new().with_local("n", ProgramValue::Int32(operand.clone()));
+    let state = ExecutionState::new().with_local("n", crate::kernel::int32(operand.clone()));
     let expression = expr::shift_left(expr::variable("n"), expr::int32_literal(1));
     let fits = StoredConditionTerm::signed_shift_result_fits(
         MachineIntegerType::Int32,
@@ -668,8 +668,8 @@ fn checked_difference_guard_uses_one_sign_and_one_comparison_as_facts_grow() {
         OldMachineTerm::var(Variable(994_801)),
     );
     let state = ExecutionState::new()
-        .with_local("x", ProgramValue::Int32(x.clone()))
-        .with_local("y", ProgramValue::Int32(y.clone()));
+        .with_local("x", crate::kernel::int32(x.clone()))
+        .with_local("y", crate::kernel::int32(y.clone()));
     let expression = expr::conditional(
         expr::less_equal(
             expr::variable("x"),

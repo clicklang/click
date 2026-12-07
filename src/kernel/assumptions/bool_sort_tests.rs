@@ -23,7 +23,7 @@ pub(super) fn positive(id: u64) -> StoredConditionTerm {
 pub(super) fn applied(name: &str, id: u64) -> StoredConditionTerm {
     let call = crate::kernel::SharedPureApplication::intern(
         name.into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Int32(word(id)))],
+        vec![PureFunctionArgument::Value(crate::kernel::int32(word(id)))],
     );
     StoredConditionTerm::from_written_call(&call)
 }

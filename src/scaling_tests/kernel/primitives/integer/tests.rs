@@ -12,7 +12,7 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let arguments = (0..size)
             .map(|i| {
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(Variable(
                     998900 + i,
                 ))))
             })
@@ -356,8 +356,9 @@ fn repeated_call_payloads_share_identity_without_accumulating_versions() {
             next_id: 0,
         };
         let variable = Variable(998_730);
-        let native =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable)));
+        let native = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+        ));
         let shared = PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::from_shared(
                 MachineIntegerType::UInt32,

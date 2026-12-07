@@ -16,7 +16,7 @@ pub(super) fn application(name: &str, id: u64) -> crate::kernel::SharedPureAppli
     crate::kernel::SharedPureApplication::intern(
         name.into(),
         vec![crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(argument(id)),
+            crate::kernel::int32(argument(id)),
         )],
     )
 }

@@ -270,7 +270,7 @@ mod tests {
         let before = SymbolicMemory::new().with_block("shared-check-index", 16);
         let after = before.clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         );
         for format in [
             MachineIntegerType::Int32,

@@ -161,7 +161,7 @@ fn checked_algebraic_constructor_rules_are_sound() {
             maybe_constructor(
                 &algebraic_type,
                 "Some",
-                vec![ProgramValue::Int32(left.clone())],
+                vec![crate::kernel::int32(left.clone())],
             )
             .into(),
         ),
@@ -169,7 +169,7 @@ fn checked_algebraic_constructor_rules_are_sound() {
             maybe_constructor(
                 &algebraic_type,
                 "Some",
-                vec![ProgramValue::Int32(right.clone())],
+                vec![crate::kernel::int32(right.clone())],
             )
             .into(),
         ),
@@ -194,10 +194,24 @@ fn checked_algebraic_constructor_rules_are_sound() {
 
     let malformed = Proposition::Equal(
         Term::Algebraic(
-            maybe_constructor(&algebraic_type, "Some", vec![ProgramValue::UInt32(left)]).into(),
+            maybe_constructor(
+                &algebraic_type,
+                "Some",
+                vec![ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(left),
+                )],
+            )
+            .into(),
         ),
         Term::Algebraic(
-            maybe_constructor(&algebraic_type, "Some", vec![ProgramValue::UInt32(right)]).into(),
+            maybe_constructor(
+                &algebraic_type,
+                "Some",
+                vec![ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(right),
+                )],
+            )
+            .into(),
         ),
     );
     assert!(
@@ -363,7 +377,7 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
                 AlgebraicResultMatchArm {
                     binding_names: Default::default(),
                     variant: "Some".to_string(),
-                    bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(Variable(89_011)),
                     ))],
                     body: call.clone(),
@@ -404,7 +418,9 @@ fn algebraic_symbolic_reflexivity_checks_well_formed_terms() {
         *arguments = vec![PureFunctionArgument::algebraic(maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::UInt32(OldMachineTerm::constant(0))],
+            vec![ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(0)),
+            )],
         ))];
     }
     let mut malformed_match = matched;
@@ -480,7 +496,7 @@ fn algebraic_conditions_decide_from_condition_facts_and_keep_checked_polarity() 
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
+            vec![crate::kernel::int32(OldMachineTerm::constant(0))],
         ),
     );
     // Constructors of different variants differ: `decide` reads the
@@ -500,12 +516,12 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::var(variable))],
+            vec![crate::kernel::int32(OldMachineTerm::var(variable))],
         ),
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
+            vec![crate::kernel::int32(OldMachineTerm::constant(0))],
         ),
     );
     let mut variables = BTreeSet::new();
@@ -528,12 +544,12 @@ fn algebraic_condition_substitution_visits_scalar_fields() {
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
+            vec![crate::kernel::int32(OldMachineTerm::constant(0))],
         ),
         &maybe_constructor(
             &ty,
             "Some",
-            vec![ProgramValue::Int32(OldMachineTerm::constant(0))],
+            vec![crate::kernel::int32(OldMachineTerm::constant(0))],
         ),
     );
     assert_eq!(rewritten, substituted);
@@ -2742,7 +2758,7 @@ fn adjacent_loadable_regions_certify_their_concatenation() {
 
     let stored_memory = SymbolicMemory::new().store(
         data.offset_by_int32_elements(OldMachineTerm::constant(2)),
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
+        crate::kernel::int32(OldMachineTerm::constant(9)),
     );
     let stored_goal = Proposition::MemoryLoadable {
         point: Default::default(),
@@ -4058,7 +4074,7 @@ fn forall_int32_instantiation_concludes_the_exact_substituted_body() {
         StoredConditionTerm::int32_equal(value.clone(), value.clone()),
         true,
     );
-    let argument = InstanceArgument::Machine(ProgramValue::Int32(value).into());
+    let argument = InstanceArgument::Machine(crate::kernel::int32(value).into());
 
     assert_eq!(
         instantiate_universal(&quantified, &argument).ok(),
@@ -4113,7 +4129,7 @@ fn forall_int32_instantiation_rejects_a_premise_that_does_not_give_its_guard() {
         check_forall_instantiation(
             &quantified,
             &InstanceArgument::Machine(
-                ProgramValue::Int32(OldMachineTerm::var(Variable(511))).into()
+                crate::kernel::int32(OldMachineTerm::var(Variable(511))).into()
             ),
             &[wrong],
         ),
@@ -4146,7 +4162,7 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
         var: renamed, body, ..
     }) = instantiate_universal(
         &quantified,
-        &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::var(inner)).into()),
+        &InstanceArgument::Machine(crate::kernel::int32(OldMachineTerm::var(inner)).into()),
     )
     else {
         panic!("nested quantifier should remain in the instance");
@@ -4255,7 +4271,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
     assert!(matches!(
         instantiate_universal(
             &quantified,
-            &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::constant(4)).into())
+            &InstanceArgument::Machine(crate::kernel::int32(OldMachineTerm::constant(4)).into())
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -4440,7 +4456,7 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
     assert!(matches!(
         instantiate_universal(
             &quantified,
-            &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::constant(0)).into())
+            &InstanceArgument::Machine(crate::kernel::int32(OldMachineTerm::constant(0)).into())
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -7287,7 +7303,7 @@ fn native_loadability_transport_pins_span_domain_and_lifetime() {
     let context = PureFactContext::new().assume_proposition(source.clone());
     let written = live.clone().store(
         base.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     );
     let goal = fact(written, OldMachineTerm::uint64_constant(8), true);
     let proof = crate::kernel::search::ProofSearch::derive_atomic_proposition(&(context), &goal)
@@ -7444,7 +7460,7 @@ fn native_loadability_prefix_coverage_preserves_lifetime_and_base() {
     let context = PureFactContext::new().assume_proposition(range(live.clone(), base.clone(), 8));
     let written = live.clone().store(
         base.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     );
     assert!(
         crate::kernel::search::ProofSearch::derive_atomic_proposition(
@@ -8606,7 +8622,7 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         before
             .memory()
             .clone()
-            .store(unrelated, ProgramValue::Int32(OldMachineTerm::constant(1))),
+            .store(unrelated, crate::kernel::int32(OldMachineTerm::constant(1))),
     );
     let old_value = Pointer::from_read(address.clone(), ProgramType::Int32Pointer, &before, &cell);
     let value = Pointer::from_read(address, ProgramType::Int32Pointer, &after, &cell);

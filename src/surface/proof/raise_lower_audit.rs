@@ -70,6 +70,23 @@ pub(crate) fn lowering_reason(message: &str) -> String {
     format!("lowering: {}", lines.join(" / "))
 }
 
+/// Notes why a raise route declined, only when nothing under it explained
+/// the failure: no reason noted and no innermost unspelled term kept. A
+/// route's own reason then names the route without hiding a more specific
+/// cause found beneath it.
+pub(crate) fn note_decline(reason: impl FnOnce() -> String) {
+    if UNSPELLED.with(|slot| slot.borrow().is_some()) {
+        return;
+    }
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(reason());
+        }
+    });
+}
+
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
@@ -329,6 +346,31 @@ mod tests {
         let other = compare(CompareRelation::LessEqual, true);
         assert_eq!(classify(&below, &other), RoundTrip::Differs);
         assert!(!denotes_same_fact(&below, &other));
+    }
+
+    /// A declining route's reason is the record's reason only when nothing
+    /// beneath it explained the failure: an earlier reason or an innermost
+    /// unspelled term takes precedence, and outside collection nothing is
+    /// built.
+    #[test]
+    fn a_route_decline_yields_to_a_more_specific_cause() {
+        note_decline(|| unreachable!("no fact is being raised"));
+        let ((), reasons) = collecting_reasons(|| {
+            note_decline(|| "route: declined".to_string());
+            note_decline(|| "outer route: declined".to_string());
+        });
+        assert_eq!(reasons, "route: declined");
+        let ((), reasons) = collecting_reasons(|| {
+            note_reason(|| "point read: its version point has no name".to_string());
+            note_decline(|| unreachable!("a reason was already noted"));
+        });
+        assert_eq!(reasons, "point read: its version point has no name");
+        let ((), reasons) = collecting_reasons(|| {
+            spelling(|| "term ArrayReference".to_string(), || None::<()>);
+            note_decline(|| unreachable!("an unspelled term was kept"));
+            note_unspelled_reason();
+        });
+        assert_eq!(reasons, "unspelled: term ArrayReference");
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and
@@ -1982,6 +2024,53 @@ int32 keep(int32* p) {
         assert!(
             constructors.iter().all(|(outcome, _)| outcome == "same"),
             "{constructors:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.77s in the parallel gate"]
+    fn a_narrow_call_with_a_compound_argument_round_trips() {
+        // A `uint8` library result whose argument is an arithmetic word is
+        // retained as a mixed call, not a captured application; it was
+        // refused as a narrow observation and raised to nothing.
+        let name = "retained_call_arguments_preserve_mathematical_conditional_guards.md";
+        let lines = round_trips(
+            name,
+            include_str!(
+                "../../../mdtests/retained_call_arguments_preserve_mathematical_conditional_guards.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| original.contains("decimal_digit(v, k - "))
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 8, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.6s in the parallel gate"]
+    fn a_match_over_an_observed_pointer_binder_round_trips() {
+        // A goal matching on a model whose arm binds a pointer field raised
+        // to nothing: the binder's declaration is an observed pointer, whose
+        // binder variable was not read through it.
+        let lines = round_trips(
+            "a_match_over_an_observed_pointer_binder_raises.md",
+            include_str!("../../../mdtests/a_match_over_an_observed_pointer_binder_raises.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.contains("match old(s.model)"))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
         );
     }
 

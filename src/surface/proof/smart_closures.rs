@@ -2897,9 +2897,11 @@ impl<'a> Proof<'a> {
                 );
             let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
             let value = if unsigned {
-                ProgramValue::UInt32(machine.value().clone())
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    machine.value().clone(),
+                ))
             } else {
-                ProgramValue::Int32(machine.value().clone())
+                crate::kernel::int32(machine.value().clone())
             };
             if let Some(value) = crate::surface::proof::surface_synthesis::synthesize_surface_value(
                 &value,
@@ -5599,7 +5601,7 @@ mod synthesized_literal_tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(before.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let read =
             |memory, pointer, kind| OldMachineTerm::read_named(memory, Box::new(pointer), kind);
@@ -5651,7 +5653,7 @@ mod synthesized_literal_tests {
             before
                 .memory()
                 .clone()
-                .store(pointer.clone(), ProgramValue::Int32(sum.clone())),
+                .store(pointer.clone(), crate::kernel::int32(sum.clone())),
         );
         let read =
             |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);

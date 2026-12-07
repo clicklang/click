@@ -170,11 +170,11 @@ fn exact_propagation_does_not_match_different_memory_states_or_types() {
         .with_block("propagation-cell", 4)
         .store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(781_000))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(781_000))),
         );
     let after = before.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(781_001))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(781_001))),
     );
     let read = |memory| {
         Proposition::condition_is(
@@ -291,7 +291,7 @@ fn exact_propagation_does_not_match_distinct_numeric_carriers() {
     let narrow = Proposition::Predicate {
         name: "typed".into(),
         arguments: vec![Term::ProgramValue(
-            (ProgramValue::Int32(OldMachineTerm::constant(0))).into(),
+            (crate::kernel::int32(OldMachineTerm::constant(0))).into(),
         )],
     };
     let wide = Proposition::Predicate {

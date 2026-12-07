@@ -62,7 +62,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
                     AddressBase::ExternalArgument,
                     AddressOffset::constant(index * 4),
                 ),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             );
         }
         // SymbolicMemory state construction/interning belongs to the producer. Measure
@@ -73,7 +73,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
         });
         assert!(absent.is_none());
         samples.push(work);
-        let value = ProgramValue::Int32(OldMachineTerm::constant(17));
+        let value = crate::kernel::int32(OldMachineTerm::constant(17));
         memory = memory.store(alias.clone(), value.clone());
         assert_eq!(
             stored_value_at_equal_pointer(&memory, &target, &assumptions),
@@ -220,7 +220,11 @@ fn unresolved_load_projection_ignores_earlier_objects_and_hidden_slots() {
             )
         };
         let object = |index: usize| Address::symbolic(Variable(98_700 + index as u64));
-        let value = |index: usize| ProgramValue::Int32((index as u32).into());
+        let value = |index: usize| {
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                (index as u32).into(),
+            ))
+        };
         let mut memory = SymbolicMemory::new();
         let mut last = 0;
         for index in 0..=size {

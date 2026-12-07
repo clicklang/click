@@ -276,7 +276,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(SymbolicMemory::new().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let read = |state: &SharedMemory, address: &Address, kind| {
             KernelTerm::scalar_read_descriptor(format, &ProgramPoint::at(state), address, kind)
@@ -488,7 +488,7 @@ mod tests {
         let name = "checked_machine_source";
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(var),
             ))],
         };
@@ -619,7 +619,9 @@ mod tests {
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                )),
                 PureFunctionArgument::Integer(integer(9)),
             ],
         };
@@ -650,7 +652,7 @@ mod tests {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
             value.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::AlgebraicMatch {
                         scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
                         arms: vec![AlgebraicBitvectorMatchArm {

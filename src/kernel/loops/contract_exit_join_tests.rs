@@ -290,13 +290,16 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
     let source = StoredConditionTerm::written_machine_comparison_with_raw_reads(
         MachineIntegerType::Int32,
         CompareRelation::Equal,
-        [&OldMachineTerm::constant(7), read].map(MachineOperandView::Old),
+        [
+            MachineOperandView::Old(&OldMachineTerm::constant(7)),
+            read.operand_view(),
+        ],
     );
     // Install only the exact-source index entry to exercise the constant
     // fallback without a corresponding whole-condition fact or graph edge.
     context.equality_graph.admitted.exact_constant_equalities = PersistentMap::default()
         .with_inserted(
-            ScalarOperandKey::new(MachineOperandView::Old(read)),
+            ScalarOperandKey::new(read.operand_view()),
             PersistentMap::default().with_inserted(source.clone(), 7),
         );
     assert_eq!(

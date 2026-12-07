@@ -212,8 +212,12 @@ impl super::StoredConditionTerm {
                     [operand, crate::kernel::MachineOperandView::Old(&zero)],
                 )
             }
-            ProgramValue::Int32(word) | ProgramValue::UInt32(word) => {
-                StoredConditionTerm::int32_equal(word.clone(), OldMachineTerm::constant(0))
+            ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+                let (_, word) = value.written_integer_operand()?;
+                StoredConditionTerm::int32_equal(
+                    word.try_written_predicate_operand().ok()?.into_owned(),
+                    OldMachineTerm::constant(0),
+                )
             }
             ProgramValue::Int64(word) => {
                 let format = MachineIntegerType::Int64;
@@ -276,7 +280,7 @@ impl crate::kernel::ProgramValue {
             ProgramType::Bool => Self::Bool(term),
             ProgramType::Int8 => crate::kernel::int8(term),
             ProgramType::Int16 => crate::kernel::int16(term),
-            ProgramType::Int32 => Self::Int32(term),
+            ProgramType::Int32 => crate::kernel::int32(term),
             ProgramType::UInt8 => crate::kernel::uint8(term),
             ProgramType::UInt16 => crate::kernel::uint16(term),
             ProgramType::UInt32 => crate::kernel::uint32(term),

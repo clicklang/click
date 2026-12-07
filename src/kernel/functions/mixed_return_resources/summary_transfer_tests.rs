@@ -41,7 +41,7 @@ pub(super) fn symbolic_state() -> (ExecutionState, PureFactContext, ResourceFact
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 1024))
         .with_local("p", ProgramValue::pointer(pointer.clone()))
         .with_local("q", ProgramValue::pointer(pointer))
-        .with_local("n", ProgramValue::Int32(end))
+        .with_local("n", crate::kernel::int32(end))
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone()),
         );

@@ -5,7 +5,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
     let mut samples = Vec::new();
     for size in [32u64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::var(Variable(699_000));
+        let x = crate::kernel::RetainedInt8::variable(Variable(699_000));
         let n = OldMachineTerm::var(Variable(699_001));
         let mut base = PureFactContext::new();
         for index in 0..size {
@@ -25,7 +25,7 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
         let written = SpecProposition::Comparison {
             left: SpecExpression::RustShiftLeft(
                 Box::new(SpecExpression::value(ProgramValue::Int8(x))),
-                Box::new(SpecExpression::value(ProgramValue::UInt32(n))),
+                Box::new(SpecExpression::value(crate::kernel::uint32(n))),
             ),
             operator: ComparisonOperator::Equal,
             right: SpecExpression::value(crate::kernel::int8(0u32)),

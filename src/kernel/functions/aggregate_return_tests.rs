@@ -649,7 +649,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
         .store(source.clone(), self_pointer.clone())
         .store(
             source.offset_by_bytes(8),
-            ProgramValue::Int32(OldMachineTerm::constant(37)),
+            crate::kernel::int32(OldMachineTerm::constant(37)),
         );
     let mut state = ExecutionState::new()
         .with_population_creation_tracking()
@@ -674,7 +674,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
         assert_ne!(pointer(&self_pointer), result.offset_by_bytes(8));
         assert_eq!(
             state.memory().known_value(&result.offset_by_bytes(8)),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(37))),
+            Some(crate::kernel::int32(OldMachineTerm::constant(37))),
         );
     }
 }
@@ -692,7 +692,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
             .with_block(backing.base.clone(), 4)
             .store(
                 backing.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(23)),
+                crate::kernel::int32(OldMachineTerm::constant(23)),
             );
         let referent = if points_to_self {
             source.offset_by_bytes(8)
@@ -706,7 +706,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
             .store(source.clone(), field.clone())
             .store(
                 source.offset_by_bytes(8),
-                ProgramValue::Int32(OldMachineTerm::constant(23)),
+                crate::kernel::int32(OldMachineTerm::constant(23)),
             );
         let mut state = ExecutionState::new()
             .with_population_creation_tracking()
@@ -735,7 +735,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
         assert_eq!(memory.has_block(&referent.base), !points_to_self);
         assert_eq!(
             memory.known_value(&backing),
-            Some(ProgramValue::Int32(OldMachineTerm::constant(23))),
+            Some(crate::kernel::int32(OldMachineTerm::constant(23))),
         );
     }
 }
@@ -780,7 +780,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("live", ProgramValue::Int32(OldMachineTerm::var(reserved)));
+        .with_local("live", crate::kernel::int32(OldMachineTerm::var(reserved)));
     let mut budget = ExecutionBudget::for_new_execution();
     let paths = execute_verified_function_applications_with_suspension(
         &caller,
@@ -802,7 +802,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     assert_eq!(
         value.native().as_ref(),
-        &ProgramValue::Int32(OldMachineTerm::var(Variable(base + 2))),
+        &crate::kernel::int32(OldMachineTerm::var(Variable(base + 2))),
     );
     assert_eq!(budget.next_kernel_variable(), 3);
 }
@@ -914,7 +914,7 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
     );
     state.set_memory(state.memory().clone().store(
         source.offset_by_bytes(8),
-        ProgramValue::Int32(OldMachineTerm::constant(37)),
+        crate::kernel::int32(OldMachineTerm::constant(37)),
     ));
     assert!(complete_aggregate_return(&mut state, &copy_function(), value).is_ok());
 }
@@ -939,7 +939,7 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
             let memory = if written {
                 raw.clone().store(
                     source.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(37)),
+                    crate::kernel::int32(OldMachineTerm::constant(37)),
                 )
             } else {
                 raw.clone()
@@ -999,7 +999,12 @@ fn symbolic_construction_storage_respects_known_aliases() {
                 let mut memory =
                     SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
                 if written {
-                    memory = memory.store(alias.clone(), ProgramValue::Int32(37u32.into()));
+                    memory = memory.store(
+                        alias.clone(),
+                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                            37u32.into(),
+                        )),
+                    );
                 }
                 if forgotten {
                     memory = memory.with_loop_memory_havoc_preserving_borrows(
@@ -1062,9 +1067,12 @@ fn naming_symbolic_construction_storage_does_not_initialize_it() {
     let source = Address::symbolic(Variable(870_007));
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 4);
     for address in [source.clone(), Address::symbolic(Variable(870_008))] {
-        let named = raw
-            .clone()
-            .materialize_named_cell(address.clone(), ProgramValue::Int32(37u32.into()));
+        let named = raw.clone().materialize_named_cell(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        );
         assert_eq!(named, raw);
         assert!(!named.has_initialized_bytes_at(&address, 4));
     }
@@ -1077,12 +1085,18 @@ fn symbolic_construction_initialization_survives_havoc_and_intersects_at_join() 
     let _session = crate::kernel::VerificationSession::enter();
     let source = Address::symbolic(Variable(870_009));
     let raw = SymbolicMemory::new().with_uninitialized_block(source.base.clone(), 8);
-    let partial = raw
-        .clone()
-        .store(source.clone(), ProgramValue::Int32(37u32.into()));
-    let full = partial
-        .clone()
-        .store(source.offset_by_bytes(4), ProgramValue::Int32(42u32.into()));
+    let partial = raw.clone().store(
+        source.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            37u32.into(),
+        )),
+    );
+    let full = partial.clone().store(
+        source.offset_by_bytes(4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            42u32.into(),
+        )),
+    );
     let forgotten = full.with_loop_memory_havoc_preserving_borrows(
         Variable(870_010),
         &BTreeSet::new(),
@@ -1152,7 +1166,9 @@ fn construction_object_offsets_participate_in_fresh_variable_collection() {
     assert_eq!(cached, whole);
     let after = crate::kernel::intern_memory(mapped.store(
         SymbolicMemory::frame_local_pointer(22, "unrelated"),
-        ProgramValue::Int32(37u32.into()),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            37u32.into(),
+        )),
     ));
     let mut updated = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&after, &mut updated);
@@ -1185,7 +1201,12 @@ fn forgotten_construction_writes_keep_their_address_variables_reserved() {
     let alias = Address::symbolic(alias_variable);
     let written = SymbolicMemory::new()
         .with_uninitialized_block(source.base.clone(), 4)
-        .store(alias.clone(), ProgramValue::Int32(37u32.into()));
+        .store(
+            alias.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        );
     let before = crate::kernel::intern_memory(written.clone());
     let mut variables = BTreeSet::new();
     crate::kernel::reasoning::collect_shared_memory_bitvector_variables(&before, &mut variables);

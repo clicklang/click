@@ -26,7 +26,7 @@ fn clause(value: ProgramValue) -> SpecProposition {
             }],
         },
         operator: ComparisonOperator::Equal,
-        right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+        right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
     }
 }
 fn lower(

@@ -20,15 +20,15 @@ fn reads() -> [OldMachineTerm; 3] {
         .with_block(pointer.base.clone(), 64)
         .store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
         );
     let other = pointer.with_offset(AddressOffset::constant(32));
     let separate = memory
         .clone()
-        .store(other, ProgramValue::Int32(OldMachineTerm::constant(3)));
+        .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
     let overlap = memory.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(3)),
+        crate::kernel::int32(OldMachineTerm::constant(3)),
     );
     [memory, separate, overlap].map(|memory| {
         OldMachineTerm::read_named(

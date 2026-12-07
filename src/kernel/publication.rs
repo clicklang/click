@@ -54,7 +54,10 @@ fn required_order(
             "{operation} requires a constant memory order"
         )));
     };
-    let Some(order) = super::assumptions::exact_signed_constant(term, assumptions) else {
+    let Some(order) = super::assumptions::exact_signed_constant_view(
+        crate::kernel::MachineOperandView::Shared(term.operand_root()),
+        assumptions,
+    ) else {
         return Err(refusal(format!(
             "{operation} requires a constant memory order"
         )));
@@ -225,7 +228,7 @@ fn initialize(
     payload: &crate::kernel::ResourceDescription,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, StatementOutcome> {
-    if !matches!(value, ProgramValue::Int32(term) if super::assumptions::exact_signed_constant(term, assumptions) == Some(0))
+    if !matches!(value, ProgramValue::Int32(term) if super::assumptions::exact_signed_constant_view(crate::kernel::MachineOperandView::Shared(term.operand_root()), assumptions) == Some(0))
     {
         return Err(refusal(
             "atomic_init of a publication flag stores 0: a nonzero flag means published",
@@ -310,9 +313,11 @@ fn release_store(
     let ProgramValue::Int32(desired) = desired else {
         return Ok(Err(refusal("atomic_store_explicit stores an int")));
     };
-    if assumptions.decide_boolean_operand(
-        StoredConditionTerm::written_int32_zero_test(desired).producer_view(),
-    ) != Some(false)
+    if desired.export_written_word().and_then(|word| {
+        assumptions.decide_boolean_operand(
+            StoredConditionTerm::written_int32_zero_test(&word).producer_view(),
+        )
+    }) != Some(false)
     {
         return Ok(Err(refusal(
             "a publishing store must store a value proven nonzero",
@@ -463,7 +468,10 @@ pub(crate) fn resolve_observed_publications(
         let Some(ProgramValue::Int32(term)) = right.observed() else {
             continue;
         };
-        let zero = StoredConditionTerm::written_int32_zero_test(term);
+        let Some(word) = term.export_written_word() else {
+            continue;
+        };
+        let zero = StoredConditionTerm::written_int32_zero_test(&word);
         let Some(unpublished) = assumptions.decide_boolean_operand(zero.producer_view()) else {
             continue;
         };
@@ -602,7 +610,9 @@ mod tests {
                     unreachable!()
                 };
                 facts.assume_proposition(Proposition::condition_is(
-                    StoredConditionTerm::written_int32_zero_test(&term),
+                    StoredConditionTerm::written_int32_zero_test(
+                        &term.export_written_word().unwrap(),
+                    ),
                     false,
                 ))
             });

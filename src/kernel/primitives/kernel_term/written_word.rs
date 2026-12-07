@@ -562,7 +562,9 @@ mod tests {
                         name: "inner".into(),
                         arguments: vec![
                             PureFunctionArgument::Value(ProgramValue::UInt32(
-                                OldMachineTerm::uint32_constant(7),
+                                crate::kernel::RetainedUInt32::from_written_word(
+                                    OldMachineTerm::uint32_constant(7),
+                                ),
                             )),
                             PureFunctionArgument::ArrayRef {
                                 point: Some(point),

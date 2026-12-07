@@ -11,12 +11,12 @@ fn resource_count_arithmetic_keeps_both_read_versions_without_exporting_words() 
             let memory = entry
                 .memory()
                 .clone()
-                .store(other, ProgramValue::Int32(OldMachineTerm::constant(index)));
+                .store(other, crate::kernel::int32(OldMachineTerm::constant(index)));
             entry = entry.with_memory(memory);
         }
         let memory = entry.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let after = entry.clone().with_memory(memory);
         let entry = StoredMachineTerm::read_at(&entry, &cell, MachineIntegerType::Int32);

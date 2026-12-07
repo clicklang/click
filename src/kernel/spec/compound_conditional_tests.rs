@@ -45,7 +45,10 @@ fn compound_guards_select_exact_values_and_keep_unknowns_undecided() {
         let ProgramValue::Int32(bits) = value else {
             panic!("int32 conditional");
         };
-        let is_seven = StoredConditionTerm::int32_equal(bits, OldMachineTerm::constant(7));
+        let is_seven = StoredConditionTerm::int32_equal(
+            bits.export_written_word().unwrap(),
+            OldMachineTerm::constant(7),
+        );
         assert_eq!(
             PureFactContext::new().decide_boolean_operand(is_seven.producer_view()),
             None

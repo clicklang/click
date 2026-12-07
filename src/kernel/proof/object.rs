@@ -3323,7 +3323,7 @@ mod tests {
                     }),
                     arms: vec![AlgebraicBitvectorMatchArm {
                         variant: "Item".into(),
-                        bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                        bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                             OldMachineTerm::var(Variable(binder)),
                         ))],
                         body: OldMachineTerm::var(Variable(body)),
@@ -3913,7 +3913,7 @@ mod tests {
 
         let changed = before.clone().store(
             Address::new("alpha".into(), AddressOffset::constant(0)),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         assert!(
             root(

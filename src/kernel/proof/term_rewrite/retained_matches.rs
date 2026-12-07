@@ -932,7 +932,7 @@ mod tests {
         let mut to = from.clone();
         to.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))],
         };
@@ -1490,7 +1490,7 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
                 binding_names: Default::default(),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::var(Variable(2)),
                 ))],
                 body: source.clone(),

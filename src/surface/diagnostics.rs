@@ -6731,18 +6731,20 @@ pub(super) fn describe_program_value(
             let (_, word) = value.written_integer_operand().expect("Int16 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i16")
         }
-        ProgramValue::Int32(value) => describe_bitvector_with_context(value, parameter_binding),
+        ProgramValue::Int32(word) => {
+            describe_machine_operand(word.operand_view(), parameter_binding)
+        }
         value @ ProgramValue::UInt8(_) => {
             let (_, word) = value.written_integer_operand().expect("UInt8 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u8")
         }
         ProgramValue::UInt32(literal_word)
-            if let Some(value) = &literal_word.written_word32_bits() =>
+            if let Some(value) = &literal_word.operand_view().written_word32_bits() =>
         {
             format!("{value}u32", value = constant_u32(*value))
         }
         ProgramValue::UInt32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
+            describe_machine_operand(value.operand_view(), parameter_binding),
             "u32",
         ),
         value @ ProgramValue::UInt16(_) => {
@@ -10051,11 +10053,12 @@ mod boolean_value_diagnostic_tests {
         ]
         .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
         let arguments = [
-            ProgramValue::UInt32(OldMachineTerm::var(variable)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(variable),
+            )),
             crate::kernel::uint8(OldMachineTerm::var(variable)),
-            ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt32,
-                held.clone(),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt32, held.clone()),
             )),
             crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
@@ -10183,10 +10186,10 @@ mod float_diagnostic_tests {
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "scale".into(),
             arguments: vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(3),
                 )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(4),
                 )),
             ],
@@ -10783,7 +10786,7 @@ mod wide_pointer_description_tests {
                 .unwrap();
                 let arguments = cells.each_ref().map(|address| {
                     ProgramExpression::value(if ty == ProgramType::Int32 {
-                        ProgramValue::Int32(OldMachineTerm::read_named(
+                        crate::kernel::int32(OldMachineTerm::read_named(
                             point.clone(),
                             address.clone(),
                             LoadKind::Int32,

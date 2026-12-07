@@ -14390,7 +14390,10 @@ impl ResourceFact {
         use std::borrow::Cow;
         let (base, arguments) = self.allocation_fields()?;
         if let Some(slot) = arguments.retained_program_slot(1)
-            && slot.program_type() == ProgramType::UInt64
+            && matches!(
+                slot.program_type(),
+                ProgramType::Int32 | ProgramType::UInt64
+            )
         {
             return Some((base, Cow::Borrowed(slot.legacy_retained_word()?)));
         }
@@ -14398,7 +14401,7 @@ impl ResourceFact {
             return None;
         };
         let word = match bytes {
-            ProgramValue::Int32(word) => Cow::Borrowed(word),
+            ProgramValue::Int32(word) => Cow::Owned(word.export_written_word()?),
             ProgramValue::UInt64(word) => Cow::Owned(word.export_written_word()?),
             _ => return None,
         };
@@ -14951,7 +14954,7 @@ mod support_removal_tests {
                 ResourceFieldType::Program(ProgramType::Int32),
             )])
             .unwrap(),
-            vec![ProgramValue::Int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
         )
         .unwrap();
         let parent = ResourceFact::own(Resource::Instance(instance.clone()));

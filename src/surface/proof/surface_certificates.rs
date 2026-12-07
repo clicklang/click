@@ -254,7 +254,7 @@ fn contract_expression_for_instantiation_value(value: &OldMachineTerm) -> Option
         return None;
     };
     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-        ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*bits))),
+        crate::kernel::int32(OldMachineTerm::constant(constant_u32(*bits))),
     )))
 }
 

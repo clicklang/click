@@ -628,7 +628,7 @@ mod tests {
         );
         let live = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
-            ProgramValue::Int32(1u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         record(&memory, &pointer, LoadKind::Int32, &live, 4);
         let observed = for_operand(MachineOperandView::Old(&read)).unwrap();
@@ -715,7 +715,7 @@ mod tests {
         assert!(observe(&other_format).origin.is_none());
         let later = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
-            ProgramValue::Int32(1u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         record(&memory, &pointer, LoadKind::Int32, &later, 8);
         assert_eq!(observe(&read).bytes, 8);
@@ -763,9 +763,10 @@ mod tests {
         let _session = VerificationSession::enter();
         let pointer = Address::symbolic(Variable(998_702));
         let before = intern_memory(SymbolicMemory::new());
-        let after = intern_memory(
-            SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(1u32.into())),
-        );
+        let after = intern_memory(SymbolicMemory::new().store(
+            pointer.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
+        ));
         let first = record(&before, &pointer, LoadKind::Int32, &before, 4);
         let other_kind = record(&before, &pointer, LoadKind::Int16, &before, 2);
         let other_time = record(&after, &pointer, LoadKind::Int32, &after, 8);
@@ -840,7 +841,7 @@ mod tests {
             memory
                 .memory()
                 .clone()
-                .store(destination.clone(), ProgramValue::Int32(held.clone())),
+                .store(destination.clone(), crate::kernel::int32(held.clone())),
         );
         let read = canonical_form_of_load(after, destination.clone(), LoadKind::Int32);
         assert!(

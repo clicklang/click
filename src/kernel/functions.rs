@@ -3358,7 +3358,9 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
             let (_, word) = bytes.written_integer_operand()?;
             i64::try_from(word.uint64_constant()?).ok()
         }
-        ProgramValue::Int32(bytes) => Some(i64::from(bytes.as_const()? as i32)),
+        ProgramValue::Int32(bytes) => Some(i64::from(
+            MachineOperandView::Shared(bytes.operand_root()).word32_constant()? as i32,
+        )),
         _ => None,
     }
 }
@@ -12103,8 +12105,8 @@ fn string_literal_instance_constant(
             MachineIntegerType::Int64,
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value)),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(value)),
+        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(value)),
         _ => return None,
     })
 }
@@ -16444,7 +16446,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             let ProgramValue::Int32(quantity) = value else {
                 return Err("instance body quantity must have type int32".into());
             };
-            let fact = resource_quantity_nonnegativity(MachineOperandView::Old(&quantity));
+            let fact = resource_quantity_nonnegativity(MachineOperandView::Shared(
+                quantity.operand_root(),
+            ));
             opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
             opening_facts.push(fact);
         }
@@ -21647,6 +21651,11 @@ fn evaluate_function_declared_resource_spec(
                         "resource `{name}` has an invalid allocation element count"
                     ))));
                 }
+            };
+            let Some(count) = count.export_written_word() else {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` has an invalid allocation element count"
+                ))));
             };
             int32(OldMachineTerm::multiply(
                 count,

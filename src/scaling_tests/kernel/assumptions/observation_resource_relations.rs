@@ -9,7 +9,7 @@ fn resource_relation_comparison_keys_visit_only_selected_arguments() {
             name: "selected".into(),
             arguments: (0..size)
                 .map(|i| {
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(
                         3_219_400 + i as u64,
                     ))))
                 })

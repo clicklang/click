@@ -216,11 +216,17 @@ fn caller_pending_malloc_resolved_in_helper_keeps_caller_origin() {
         );
         if pointer.address() == &Address::null() {
             saw_failure = true;
-            assert_eq!(*value.native(), ProgramValue::Int32(0.into()));
+            assert_eq!(
+                *value.native(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0.into()))
+            );
             assert!(!resumed.population_storage_created_here(pointer));
         } else {
             saw_success = true;
-            assert_eq!(*value.native(), ProgramValue::Int32(1.into()));
+            assert_eq!(
+                *value.native(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into()))
+            );
             assert!(matches!(pointer.base, AddressBase::Heap(_)));
             assert!(resumed.population_storage_created_here(pointer));
         }
@@ -1707,7 +1713,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
             .value
             .clone()
             .into_native(),
-        ProgramValue::Int32(OldMachineTerm::constant(0))
+        crate::kernel::int32(OldMachineTerm::constant(0))
     );
     let mut nested_control = folded.clone();
     Arc::make_mut(&mut nested_control.population_effects).creation = Some(imported.enter_call());
@@ -1737,7 +1743,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
     ));
     assert!(matches!(
         paths[0].value.clone().into_native(),
-        ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, _, _))
+        ProgramValue::Int32(word) if word.operand_view().written_read_parts().is_some()
     ));
     // A population entry in the ledger is insufficient without current
     // ownership. Preserve the same ledger while changing only custody.
@@ -1769,7 +1775,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
             .value
             .clone()
             .into_native(),
-        ProgramValue::Int32(OldMachineTerm::constant(0))
+        crate::kernel::int32(OldMachineTerm::constant(0))
     );
     assert!(
         evaluate_count(&state).is_err(),
@@ -2662,11 +2668,11 @@ fn opaque_numeric_count_observation_uses_exact_magnitude_and_overflow_guard() {
     }
     assert_eq!(
         evaluate(born)[0].value.clone().into_native(),
-        ProgramValue::Int32(OldMachineTerm::constant(9))
+        crate::kernel::int32(OldMachineTerm::constant(9))
     );
     assert_eq!(
         evaluate(spent)[0].value.clone().into_native(),
-        ProgramValue::Int32(OldMachineTerm::constant(5))
+        crate::kernel::int32(OldMachineTerm::constant(5))
     );
     let mut overflow = import((i32::MAX - 1) as u32);
     for _ in 0..2 {
@@ -2740,7 +2746,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
             .value
             .clone()
             .into_native(),
-        ProgramValue::Int32(OldMachineTerm::constant(7))
+        crate::kernel::int32(OldMachineTerm::constant(7))
     );
     assert!(
         evaluate(&state, &alias_count, &equal).is_err(),
@@ -3051,7 +3057,7 @@ mod wildcard_scope_tests {
             .unwrap();
         let key = OldMachineTerm::var(Variable(9_870_001));
         let mut arguments = member.arguments().to_vec();
-        arguments[1] = AlgebraicValue::Program(ProgramValue::Int32(key));
+        arguments[1] = AlgebraicValue::Program(crate::kernel::int32(key));
         let aliased = ResourceDescription::new(
             member.family().into(),
             arguments.into(),
@@ -3418,7 +3424,7 @@ mod wildcard_scope_tests {
             .unwrap();
         let known = description(&pool, &[7]);
         let mut arguments = known.arguments().to_vec();
-        arguments[1] = AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(
+        arguments[1] = AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(
             Variable::allocate_fresh().unwrap(),
         )));
         let unknown =
@@ -4340,7 +4346,7 @@ fn imported_named_exact_counts_refuse_unresolved_neighbor_effects() {
             "ticket".into(),
             vec![
                 anchor.clone().into(),
-                ProgramValue::Int32(OldMachineTerm::var(Variable(tag))).into(),
+                crate::kernel::int32(OldMachineTerm::var(Variable(tag))).into(),
             ]
             .into(),
             schema.clone(),

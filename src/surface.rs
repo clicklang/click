@@ -4058,6 +4058,14 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// The points each region exit or effect named on its way back to the
+    /// last named point ([`Self::name_region_points`]), so that recording
+    /// the selector again, or removing it, stops naming them: each point is
+    /// forgotten once, as it was named once.
+    region_points: imbl::HashMap<
+        ProgramPointSelector,
+        std::sync::Arc<[crate::kernel::program_point::ProgramPointId]>,
+    >,
     /// The name each mint is spelled at: the narrowest recorded transition
     /// that made it. A region's exit or a loop's head or exit is recorded
     /// with the state its entry was, and the mints the path logged between
@@ -4270,6 +4278,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
@@ -5810,9 +5819,28 @@ impl RecordedStates {
         let points = state
             .path_link()
             .points_back_to_named(|id| self.point_names.contains_key(&id));
-        for id in points {
+        if points.is_empty() {
+            return;
+        }
+        for &id in &points {
             crate::instrumentation::record_deterministic_work(1);
             self.point_names.insert(id, selector.clone());
+        }
+        self.region_points.insert(selector.clone(), points.into());
+    }
+
+    /// Stops naming the points an earlier recording of `selector` named on
+    /// its way back ([`Self::name_region_points`]), where no other recording
+    /// has named them since. Costs the points it named.
+    fn forget_region_points(&mut self, selector: &ProgramPointSelector) {
+        let Some(points) = self.region_points.remove(selector) else {
+            return;
+        };
+        for id in points.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.point_names.get(id) == Some(selector) {
+                self.point_names.remove(id);
+            }
         }
     }
 
@@ -6265,6 +6293,15 @@ impl RecordedStates {
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
+        // A later pass that records this selector again replaces the state
+        // the selector names; the earlier pass's point is no longer named
+        // by it ([`Self::remove`] drops it the same way).
+        if let Some(id) = prior.as_ref().and_then(|state| state.program_point_id())
+            && self.point_names.get(&id) == Some(&selector)
+        {
+            self.point_names.remove(&id);
+        }
+        self.forget_region_points(&selector);
         self.name_region_points(&selector, &state);
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
@@ -6374,6 +6411,7 @@ impl RecordedStates {
         {
             self.point_names.remove(&id);
         }
+        self.forget_region_points(&selector);
         if let Some(memory) = prior
             .as_ref()
             .and_then(|state| crate::kernel::interned_storage_of(state.memory()))
