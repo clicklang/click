@@ -84,3 +84,102 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
         assert!(f.native.get().is_some());
     }
 }
+
+/// A written leaf around a selected read is that read: every construction
+/// of the same read, point and kind is one term, at constant work, however
+/// many reads of the same cell or of other cells are alive. A different
+/// kind or cell is another term.
+#[test]
+fn written_read_leaves_of_one_read_are_one_term_at_constant_work() {
+    use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory, WrittenMachineRead};
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+    let point = ProgramPoint::at(&memory);
+    let cell = Address::symbolic(Variable(997_700));
+    let leaf = |address: &Address, kind, format| {
+        KernelTerm::from_owned_machine_read(
+            format,
+            WrittenMachineRead::named(point.clone(), Box::new(address.clone()), kind),
+        )
+    };
+    let mut works = Vec::new();
+    for count in [1u64, 64, 1024] {
+        let unrelated = (0..count)
+            .map(|i| {
+                leaf(
+                    &Address::symbolic(Variable(998_000 + i)),
+                    LoadKind::UInt32,
+                    MachineIntegerType::UInt32,
+                )
+            })
+            .collect::<Vec<_>>();
+        let same = (0..count)
+            .map(|_| leaf(&cell, LoadKind::UInt32, MachineIntegerType::UInt32))
+            .collect::<Vec<_>>();
+        assert!(same.iter().all(|term| term.id() == same[0].id()));
+        assert!(unrelated.iter().all(|term| term.id() != same[0].id()));
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            leaf(&cell, LoadKind::UInt32, MachineIntegerType::UInt32)
+        });
+        assert_eq!(again.id(), same[0].id());
+        assert_ne!(
+            leaf(&cell, LoadKind::UInt8, MachineIntegerType::UInt8).id(),
+            same[0].id()
+        );
+        assert_ne!(
+            leaf(
+                &Address::symbolic(Variable(997_701)),
+                LoadKind::UInt32,
+                MachineIntegerType::UInt32
+            )
+            .id(),
+            same[0].id()
+        );
+        works.push(work);
+    }
+    assert!(works.windows(2).all(|pair| pair[0] == pair[1]), "{works:?}");
+}
+
+/// An address leaf is keyed by its address and by the object class an
+/// integer-to-pointer cast reads, which address equality ignores: the same
+/// address with another class is another term, at constant work however
+/// many address leaves are alive.
+#[test]
+fn written_address_leaves_keep_their_object_class() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::{Address, AddressObjectClass};
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let leaf = |address: &Address, class: Option<CScalarClass>| {
+        KernelTerm::from_written_word_input(
+            format,
+            WrittenWordInput::Word(WrittenWordSlot::Address(
+                Box::new(address.clone()),
+                AddressObjectClass::new(class.map(CAccessClass::Scalar)),
+                OnceLock::new(),
+            )),
+        )
+    };
+    let cell = Address::symbolic(Variable(997_800));
+    let mut works = Vec::new();
+    for count in [1u64, 64, 1024] {
+        let unrelated = (0..count)
+            .map(|i| {
+                leaf(
+                    &Address::symbolic(Variable(999_000 + i)),
+                    Some(CScalarClass::Int),
+                )
+            })
+            .collect::<Vec<_>>();
+        let int = leaf(&cell, Some(CScalarClass::Int));
+        let (again, work) = crate::instrumentation::measure_deterministic_work(|| {
+            leaf(&cell, Some(CScalarClass::Int))
+        });
+        assert_eq!(again.id(), int.id());
+        assert_ne!(leaf(&cell, Some(CScalarClass::Long)).id(), int.id());
+        assert_ne!(leaf(&cell, None).id(), int.id());
+        assert!(unrelated.iter().all(|term| term.id() != int.id()));
+        works.push(work);
+    }
+    assert!(works.windows(2).all(|pair| pair[0] == pair[1]), "{works:?}");
+}
