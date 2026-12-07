@@ -78,8 +78,11 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
             )
             .into_term()
             .with_machine_observation_type(Self::FORMAT),
-            word @ OldMachineTerm::Cast { spelling, .. }
-                if BITS == 32 && spelling != MachineCastSpelling::Generic =>
+            word @ OldMachineTerm::Cast { .. }
+                if BITS == 32
+                    && matches!(&word, OldMachineTerm::Cast { spelling, value, .. }
+                    if *spelling != MachineCastSpelling::Generic
+                        || matches!(value.as_ref(), OldMachineTerm::MemoryLoad(..))) =>
             {
                 KernelTermImport::for_exact_field_inputs()
                     .machine_arithmetic(Self::FORMAT, &word)

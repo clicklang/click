@@ -2098,6 +2098,18 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
         return false;
     }
     if left_var == right_var {
+        // The binder already has the same identity. Exact state keys can
+        // compare a selected read in this scope without renaming memory.
+        if matches!(left_sort, Sort::Algebraic(_))
+            && let (Some(left_key), Some(right_key)) = (
+                super::fact_keys::proposition_identity_key(left),
+                super::fact_keys::proposition_identity_key(right),
+            )
+            && left_key == right_key
+            && super::fact_keys::predicate_states_share_storage(left, right)
+        {
+            return true;
+        }
         return substituted_body_retained_order_equivalent(left_body, right_body);
     }
     // Neither binder name is necessarily fresh in the other body: it can
