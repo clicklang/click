@@ -3914,3 +3914,64 @@ theorem uint64_or_low_bits(x: uint64, y: uint64, k: int32, q: Integer) {
         close();
     }
 }
+
+// A uint32 `|` is the uint64 `|` of the zero-extended words, so the uint64
+// bit laws above apply to it.
+axiom uint32_or_widen(a: uint32, b: uint32) {
+    ensures ((a | b) as uint64) == ((a as uint64) | (b as uint64));
+}
+
+theorem uint32_or_low_bits(x: uint32, y: uint32, k: int32, q: Integer) {
+    requires k >= 0;
+    requires to_integer(y) < integer::power_of_two(k);
+    requires to_integer(x) == integer::power_of_two(k) * q;
+    ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
+        apply(integer::uint32_or_widen(x, y));
+        apply(integer::uint64_or_low_bits(x as uint64, y as uint64, k, q));
+        close();
+    }
+}
+
+// Shifts, as C defines them for unsigned words: `x << k` is x * 2^k reduced
+// modulo 2^width, and `x >> k` is the quotient x / 2^k, for counts in
+// [0, width). A C count is an `int`; at 64 bits the C front end widens it.
+axiom uint32_shift_left_bits(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    ensures to_integer(x << k) == truncating_remainder(to_integer(x) * integer::power_of_two(k), 4294967296);
+}
+axiom uint32_shift_right_bits(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x >> k) == truncating_quotient(to_integer(x), integer::power_of_two(k));
+}
+axiom uint64_shift_left_bits(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    ensures to_integer(x << k) == truncating_remainder(to_integer(x) * integer::power_of_two(k), 18446744073709551616);
+}
+axiom uint64_shift_right_bits(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x >> k) == truncating_quotient(to_integer(x), integer::power_of_two(k));
+}
+
+theorem uint32_shift_left_exact(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    requires to_integer(x) * integer::power_of_two(k) < 4294967296;
+    ensures to_integer(x << k) == to_integer(x) * integer::power_of_two(k) by {
+        apply(integer::uint32_shift_left_bits(x, k));
+        apply(integer::power_of_two_positive(k));
+        apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 4294967296, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}
+
+theorem uint64_shift_left_exact(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    requires to_integer(x) * integer::power_of_two(k) < 18446744073709551616;
+    ensures to_integer(x << k) == to_integer(x) * integer::power_of_two(k) by {
+        apply(integer::uint64_shift_left_bits(x, k));
+        apply(integer::power_of_two_positive(k));
+        apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 18446744073709551616, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}

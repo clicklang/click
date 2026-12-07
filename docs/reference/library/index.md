@@ -11416,6 +11416,125 @@ theorem uint64_or_low_bits(x: uint64, y: uint64, k: int32, q: Integer) {
 
 **Verified use:** [`an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md`](https://github.com/clicklang/click/blob/master/mdtests/an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md).
 
+These declarations give `uint32` operands the `uint64` `|` laws and state C's unsigned shifts as multiplication and division by powers of two.
+
+### `integer::uint32_or_widen`
+
+```click
+axiom uint32_or_widen(a: uint32, b: uint32) {
+    ensures ((a | b) as uint64) == ((a as uint64) | (b as uint64));
+}
+```
+
+**Axiom:** trusted, not proved. A `uint32` `|` is the `uint64` `|` of the zero-extended words, so the `uint64` bit laws apply to `uint32` operands.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_or_low_bits`
+
+```click
+theorem uint32_or_low_bits(x: uint32, y: uint32, k: int32, q: Integer) {
+    requires k >= 0;
+    requires to_integer(y) < integer::power_of_two(k);
+    requires to_integer(x) == integer::power_of_two(k) * q;
+    ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
+        apply(integer::uint32_or_widen(x, y));
+        apply(integer::uint64_or_low_bits(x as uint64, y as uint64, k, q));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint32_or_widen` and `integer::uint64_or_low_bits`. `x | y` is `x + y` when `x` is a multiple of 2^k and `y` is below 2^k.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_shift_left_bits`
+
+```click
+axiom uint32_shift_left_bits(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    ensures to_integer(x << k) == truncating_remainder(to_integer(x) * integer::power_of_two(k), 4294967296);
+}
+```
+
+**Axiom:** trusted, not proved. It restates C: `x << k` is x * 2^k reduced modulo 2^32. The shift oracle in [`address_words.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/address_words.rs) checks it against native shifts for every admitted count.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_shift_right_bits`
+
+```click
+axiom uint32_shift_right_bits(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x >> k) == truncating_quotient(to_integer(x), integer::power_of_two(k));
+}
+```
+
+**Axiom:** trusted, not proved. It restates C: `x >> k` is the quotient x / 2^k. The shift oracle in [`address_words.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/address_words.rs) checks it against native shifts for every admitted count.
+
+### `integer::uint64_shift_left_bits`
+
+```click
+axiom uint64_shift_left_bits(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    ensures to_integer(x << k) == truncating_remainder(to_integer(x) * integer::power_of_two(k), 18446744073709551616);
+}
+```
+
+**Axiom:** trusted, not proved. It restates C: `x << k` is x * 2^k reduced modulo 2^64. The shift oracle in [`address_words.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/address_words.rs) checks it against native shifts for every admitted count.
+
+### `integer::uint64_shift_right_bits`
+
+```click
+axiom uint64_shift_right_bits(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x >> k) == truncating_quotient(to_integer(x), integer::power_of_two(k));
+}
+```
+
+**Axiom:** trusted, not proved. It restates C: `x >> k` is the quotient x / 2^k. The shift oracle in [`address_words.rs`](https://github.com/clicklang/click/blob/master/src/surface/proof/smart_closures/address_words.rs) checks it against native shifts for every admitted count.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_shift_left_exact`
+
+```click
+theorem uint32_shift_left_exact(x: uint32, k: int32) {
+    requires 0 <= k and k < 32;
+    requires to_integer(x) * integer::power_of_two(k) < 4294967296;
+    ensures to_integer(x << k) == to_integer(x) * integer::power_of_two(k) by {
+        apply(integer::uint32_shift_left_bits(x, k));
+        apply(integer::power_of_two_positive(k));
+        apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 4294967296, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint32_shift_left_bits`. When x * 2^k fits in 32 bits, `x << k` is exactly x * 2^k.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint64_shift_left_exact`
+
+```click
+theorem uint64_shift_left_exact(x: uint64, k: int32) {
+    requires 0 <= k and k < 64;
+    requires to_integer(x) * integer::power_of_two(k) < 18446744073709551616;
+    ensures to_integer(x << k) == to_integer(x) * integer::power_of_two(k) by {
+        apply(integer::uint64_shift_left_bits(x, k));
+        apply(integer::power_of_two_positive(k));
+        apply(integer::multiply_order_nonnegative(0, to_integer(x), integer::power_of_two(k)));
+        apply(integer::nonnegative_remainder_from_reconstruction(to_integer(x) * integer::power_of_two(k), 18446744073709551616, 0, to_integer(x) * integer::power_of_two(k)));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint64_shift_left_bits`. When x * 2^k fits in 64 bits, `x << k` is exactly x * 2^k.
+
 ## Floating-point order
 
 [`library/float_order.click`](https://github.com/clicklang/click/blob/master/library/float_order.click) provides

@@ -5601,6 +5601,38 @@ id = "library.theorem.integer::uint64_or_low_bits"
 path = "reference/library/index.md#integeruint64_or_low_bits"
 
 [[item]]
+id = "library.theorem.integer::uint32_or_widen"
+path = "reference/library/index.md#integeruint32_or_widen"
+
+[[item]]
+id = "library.theorem.integer::uint32_or_low_bits"
+path = "reference/library/index.md#integeruint32_or_low_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_left_bits"
+path = "reference/library/index.md#integeruint32_shift_left_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_right_bits"
+path = "reference/library/index.md#integeruint32_shift_right_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_left_bits"
+path = "reference/library/index.md#integeruint64_shift_left_bits"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_right_bits"
+path = "reference/library/index.md#integeruint64_shift_right_bits"
+
+[[item]]
+id = "library.theorem.integer::uint32_shift_left_exact"
+path = "reference/library/index.md#integeruint32_shift_left_exact"
+
+[[item]]
+id = "library.theorem.integer::uint64_shift_left_exact"
+path = "reference/library/index.md#integeruint64_shift_left_exact"
+
+[[item]]
 id = "library.type.VarArg"
 path = "reference/library/index.md#vararg"
 
