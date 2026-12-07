@@ -1125,6 +1125,12 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
 fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = OldMachineTerm::var(Variable(992185));
+    let uint8 = |bits| {
+        OldMachineTerm::machine_constant(crate::kernel::MachineIntegerConstant::from_term_bits(
+            MachineIntegerType::UInt8.format(),
+            bits,
+        ))
+    };
     for (format, left, right, logical, checked) in [
         (
             MachineIntegerType::Int32,
@@ -1147,10 +1153,26 @@ fn spec_if_retention_keeps_raw_machine_guards_cold_at_each_width() {
             (true, false),
             (true, false),
         ),
+        // Closed literals are retained below a word too: checking, not
+        // lowering, decides them. Other narrow guards are not retained.
         (
             MachineIntegerType::Int16,
             variable.clone(),
+            variable.clone(),
+            (false, false),
+            (false, false),
+        ),
+        (
+            MachineIntegerType::UInt8,
+            uint8(0),
+            uint8(0),
+            (true, false),
+            (true, false),
+        ),
+        (
+            MachineIntegerType::UInt8,
             variable,
+            uint8(0),
             (false, false),
             (false, false),
         ),
