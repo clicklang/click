@@ -882,6 +882,18 @@ Those facts accompany evaluation instead of replacing its result. Explicit
 ordinary arithmetic proofs must conclude the full written goal (after explicit
 rewrites), rather than depend on tag removal during lowering.
 
+Lowering may simplify a term only when the simplification is all three of:
+cheap (linear in the term, no search); fact-free (it reads constants and
+literal text only, never facts or memory); and motivated by a real case (a
+`printf` with a literal format string settles `s[k] == 48u8`). It goes
+through one shared constructor that every producer (lowering, rewriting,
+unfolding) calls, so each builds the same term and a raised fact lowers back
+unchanged. `KernelTerm::literal_machine_binary` is that constructor for
+machine operations over two written literals. A simplification no shared
+constructor covers is not made: the term keeps its written form, as a
+spec-if guard over closed literals below a word does. Reasoning from order
+cycles, bounds or allocation facts belongs in checking, not lowering.
+
 `CLICK_FACT_STABILITY=<path>` lowers each checked proof proposition, and
 each assumed interface proposition, again under the same policy with no
 facts (`kernel::fact_stability`). It records a `differs`, `refused` or
