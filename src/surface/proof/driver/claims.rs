@@ -1842,6 +1842,7 @@ fn closing_goal_error(claim: &str, reason: crate::kernel::EnsureGoalRefusal) -> 
             | ExecutionLimit::UnsupportedMatchArmResult { .. }
             | ExecutionLimit::PointerWordCallArgument
             | ExecutionLimit::WidenedMatchOperand
+            | ExecutionLimit::MemoryReadInSignedWideReading
             | ExecutionLimit::UnsupportedPureFunctionResult(_),
         ) => diagnostic.with_kind(ClickErrorKind::Unsupported),
         EnsureGoalRefusal::Stopped(

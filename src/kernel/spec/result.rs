@@ -603,8 +603,9 @@ impl SpecValue {
 
 /// Borrow a machine read's written atom for the native comparison rules.
 ///
-/// A `uint64` call whose argument is a complete pointer word, and a 64-bit
-/// operation over a widened `match`, have no native carrier yet; each is
+/// A `uint64` call whose argument is a complete pointer word, a 64-bit
+/// operation over a widened `match`, and an `int64` reading of an unsigned
+/// word over an unregistered memory read have no native carrier yet; each is
 /// refused by name rather than exported.
 fn native_comparison_operand(
     value: &SpecValue,
@@ -626,6 +627,9 @@ fn native_comparison_operand(
         Ok(native) => Ok(Some(std::borrow::Cow::Owned(native))),
         Err(_) if calls_with_a_pointer_word(root) => Err(ExecutionLimit::PointerWordCallArgument),
         Err(_) if widens_a_match_operand(root) => Err(ExecutionLimit::WidenedMatchOperand),
+        Err(_) if reads_memory_in_a_signed_wide_reading(root) => {
+            Err(ExecutionLimit::MemoryReadInSignedWideReading)
+        }
         Err(error) => panic!("machine expression result: {error:?}"),
     }
 }
@@ -649,6 +653,52 @@ fn widens_a_match_operand(root: &KernelTerm) -> bool {
                 if matches!(operand.node(), KernelTermNode::Match(_))
         )
     })
+}
+
+/// An `int64` reading of an unsigned 64-bit word, `(w + x) as int64`, whose
+/// operands contain a memory read with no registered load. The same-width
+/// reading retypes the word's nodes (`with_machine_observation_type`): an
+/// operator keeps its `uint64` format, and a conditional's arms take the
+/// reading. This walks only the refused term, after its export has failed.
+fn reads_memory_in_a_signed_wide_reading(root: &KernelTerm) -> bool {
+    let int64 = KernelType::Program(ProgramType::Int64);
+    let unsigned_operator = |term: &KernelTerm| {
+        matches!(
+            term.node(),
+            KernelTermNode::MachineBinary { format, .. }
+            | KernelTermNode::MachineUnary { format, .. }
+                if *format == MachineIntegerType::UInt64
+        )
+    };
+    if root.ty() != &int64 {
+        return false;
+    }
+    // The reading's own nodes: the root, and the arms of its conditionals.
+    let mut readings = vec![root];
+    let mut operators = Vec::new();
+    while let Some(term) = readings.pop() {
+        match term.node() {
+            KernelTermNode::MachineIf { arguments } => {
+                readings.extend(arguments[1..].iter().filter(|arm| arm.ty() == &int64));
+            }
+            _ if unsigned_operator(term) => operators.push(term),
+            _ => {}
+        }
+    }
+    let mut pending = operators;
+    let mut seen = std::collections::HashSet::new();
+    while let Some(term) = pending.pop() {
+        if !seen.insert(term.id()) {
+            continue;
+        }
+        if matches!(term.node(), KernelTermNode::MemoryLoad { .. })
+            && term.node().written_word_slot().is_none()
+        {
+            return true;
+        }
+        pending.extend(term.children());
+    }
+    false
 }
 
 /// A `uint64` call with an argument that is a complete pointer word.

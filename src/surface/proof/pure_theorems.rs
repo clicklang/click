@@ -861,6 +861,7 @@ fn theorem_statement_error(
             | ExecutionLimit::UnsupportedMatchArmResult { .. }
             | ExecutionLimit::PointerWordCallArgument
             | ExecutionLimit::WidenedMatchOperand
+            | ExecutionLimit::MemoryReadInSignedWideReading
             | ExecutionLimit::UnsupportedPureFunctionResult(_),
             _,
         ) => diagnostic.with_kind(ClickErrorKind::Unsupported),
@@ -1632,7 +1633,8 @@ fn refinement_preparation_error(
                 | ExecutionLimit::SymbolicPointerConditional
                 | ExecutionLimit::UnsupportedMatchArmResult { .. }
                 | ExecutionLimit::PointerWordCallArgument
-                | ExecutionLimit::WidenedMatchOperand => {
+                | ExecutionLimit::WidenedMatchOperand
+                | ExecutionLimit::MemoryReadInSignedWideReading => {
                     error.with_kind(ClickErrorKind::Unsupported)
                 }
                 ExecutionLimit::UnsupportedPureFunctionResult(_) => {
