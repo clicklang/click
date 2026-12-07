@@ -53,6 +53,9 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
     crate::instrumentation::record_deterministic_work(1);
     let term = match term.node() {
         N::ProgramParameter { operand } => operand,
+        // An observed pointer binder keeps the pointer it observes: the
+        // binder variable is read from that retained producer.
+        N::ObservedPointer(observed) => return shared_declaration_variable(observed.source()),
         _ => term,
     };
     if let N::Variable(variable) = term.node() {
