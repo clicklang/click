@@ -514,32 +514,19 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
         );
         let original = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word));
         let stored = RetainedProgramValue::from(original.clone());
-        let StoredProgramPayload::Machine {
-            carrier: MachineIntegerType::UInt32,
-            written:
-                WrittenMachineProducer::Binary(WrittenLeafBinary {
-                    format: MachineIntegerType::Int32,
-                    ..
-                }),
-            output,
-        } = &stored.0.value
-        else {
-            panic!("stored binary");
-        };
+        let root = stored.root().expect("stored binary root");
+        let (format, operator, _) = MachineOperandView::Shared(root)
+            .binary()
+            .expect("stored binary");
+        assert_eq!(format, MachineIntegerType::Int32);
+        assert_eq!(operator, crate::kernel::MachineBinaryOp::Subtract);
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         let cell = StoredMemoryValue::from(original.clone());
         assert_eq!(hash(&cell), hash(&original));
-        let StoredProgramPayload::Machine {
-            output: cell_output,
-            ..
-        } = &cell.0.value
-        else {
-            panic!("stored binary cell");
-        };
-        assert!(cell_output.get().is_none());
-        assert!(output.get().is_none());
+        assert!(cell.0.word_output.get().is_none());
+        assert!(stored.0.word_output.get().is_none());
         assert_eq!(stored.old_form(), &original);
     }
 }

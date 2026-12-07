@@ -1297,12 +1297,10 @@ fn known_quantified_identity_uses_selected_keys() {
                 name: "quantified_identity".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder))))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::constant(index)))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::constant(index))).into(),
                     ),
                 ],
             },
@@ -1377,12 +1375,10 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                 name: "selected_body".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder))))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::constant(value)))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::constant(value))).into(),
                     ),
                 ],
             },

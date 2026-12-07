@@ -26,11 +26,13 @@ fn retained_run_reads_keep_their_source_point_without_scanning_the_run() {
             IndexIntervals::default(),
         );
         let first = run.value(0);
-        let ProgramValue::Int32(word) = &first
-        else {
+        let ProgramValue::Int32(word) = &first else {
             panic!("a seeded scalar names its source load");
         };
-        let (point, address, _) = word.operand_view().written_read_parts().expect("source load");
+        let (point, address, _) = word
+            .operand_view()
+            .written_read_parts()
+            .expect("source load");
         assert_eq!(point.read_version_id(), Some(source_id));
         assert_eq!(address, &base);
         crate::kernel::eval::begin_load_origin_epoch();

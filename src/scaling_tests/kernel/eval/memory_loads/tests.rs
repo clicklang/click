@@ -136,9 +136,10 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     };
     assert!(equal(&left, &right, &facts));
     assert!(!equal(&left, &right, &empty));
-    let partial = base
-        .clone()
-        .store(address.offset_by_bytes(4), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())));
+    let partial = base.clone().store(
+        address.offset_by_bytes(4),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+    );
     let changed = read(&partial, &address, LoadPurpose::Logical);
     assert!(!equal(&left, &changed, &facts));
     let replaced = base.clone().store(
@@ -238,7 +239,9 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         panic!("scalar read expected");
     };
     assert!(
-        facts.equality_graph.are_int32_equal(left.operand_view(), right.operand_view()),
+        facts
+            .equality_graph
+            .are_int32_equal(left.operand_view(), right.operand_view()),
         "the shared graph must retain the producer's projection equation"
     );
     assert!(
@@ -288,7 +291,10 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         StoredConditionTerm::int32_equal(right_native, 42u32.into()),
         true,
     );
-    for value in [ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())), crate::kernel::uint8(7u32)] {
+    for value in [
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        crate::kernel::uint8(7u32),
+    ] {
         let changed = memory.clone().store(field.clone(), value);
         let paths = evaluate_logical_memory_load_paths(
             &changed,
@@ -302,7 +308,9 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
             panic!("scalar after overwrite");
         };
         assert!(
-            !retained.equality_graph.are_int32_equal(right.operand_view(), after.operand_view()),
+            !retained
+                .equality_graph
+                .are_int32_equal(right.operand_view(), after.operand_view()),
             "a whole or partial overwrite cannot share the old observation"
         );
         assert!(
@@ -500,8 +508,16 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
         let ExpressionOutcome::Value(ProgramValue::Int32(read)) = &changed_paths[0].outcome else {
             panic!("int32 read");
         };
-        assert!(retained.equality_graph.are_int32_equal(read.operand_view(), &9u32.into()));
-        assert!(!retained.equality_graph.are_int32_equal(read.operand_view(), &7u32.into()));
+        assert!(
+            retained
+                .equality_graph
+                .are_int32_equal(read.operand_view(), &9u32.into())
+        );
+        assert!(
+            !retained
+                .equality_graph
+                .are_int32_equal(read.operand_view(), &7u32.into())
+        );
         samples.push((work, map_work));
         assert_eq!(
             logical_memory_load_address(&memory, alias.clone(), ProgramType::Int32, &before),
@@ -2261,9 +2277,12 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
 fn comparison_form_lookups_do_not_depend_on_memo_contents() {
     fn fact(index: u64) -> Proposition {
         let address = Address::symbolic(Variable(989_500 + index));
-        let memory = intern_memory(
-            SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(37u32.into()))),
-        );
+        let memory = intern_memory(SymbolicMemory::new().store(
+            address.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                37u32.into(),
+            )),
+        ));
         let read = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             address,

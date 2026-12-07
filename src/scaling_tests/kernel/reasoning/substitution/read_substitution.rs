@@ -85,7 +85,10 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
     let memory = unrelated_cells
         .iter()
         .fold(SymbolicMemory::new(), |memory, at| {
-            memory.store(at.clone(), crate::kernel::int32(OldMachineTerm::var(binder)))
+            memory.store(
+                at.clone(),
+                crate::kernel::int32(OldMachineTerm::var(binder)),
+            )
         });
     let point = ProgramPoint::starting_at(&memory).for_exact_read();
     let read = crate::kernel::eval::select_exact_scalar_cell(&point, &source, LoadKind::Int32, 8)

@@ -2521,7 +2521,7 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
 /// The existing local-name index key, read from common roots and their two
 /// immediate binary children. Hash their written shapes directly without
 /// constructing operands to obtain a native variant tag.
-fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
+pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if matches!(term.ty(), KernelType::Algebraic(_)) {
         let KernelTermNode::Variable(variable) = term.node() else {

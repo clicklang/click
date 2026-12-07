@@ -2448,10 +2448,12 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
                 name: "many".into(),
                 arguments: vec![
                     PureFunctionArgument::Value(ProgramValue::UInt32(
-                        crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::legacy_cast(
-                            MachineCastSpelling::UInt32From64,
-                            Box::new(value.clone())
-                        ))
+                        crate::kernel::RetainedUInt32::from_written_word(
+                            OldMachineTerm::legacy_cast(
+                                MachineCastSpelling::UInt32From64,
+                                Box::new(value.clone())
+                            )
+                        )
                     ));
                     size
                 ],

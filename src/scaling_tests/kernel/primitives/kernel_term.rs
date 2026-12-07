@@ -148,7 +148,9 @@ fn specialized_cast_bridge_is_linear_beside_unrelated_terms() {
                     )),
                 );
             }
-            let source = PureFunctionArgument::Value(ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits)));
+            let source = PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(bits),
+            ));
             let (restored, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let term = KernelTermImport::default().argument(&source);
                 KernelTermExport::default().argument(&term).unwrap()

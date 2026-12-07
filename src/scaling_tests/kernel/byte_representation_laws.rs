@@ -25,7 +25,9 @@ fn target_fact_lowering_ignores_unrelated_state_and_store_history() {
         for index in 0..size {
             memory = memory.store(
                 base.offset_by_bytes(index * 4),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(index.into())),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    index.into(),
+                )),
             );
         }
         let state = ExecutionState::new().with_memory(memory);

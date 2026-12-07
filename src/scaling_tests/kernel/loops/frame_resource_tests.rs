@@ -79,8 +79,12 @@ fn loop_binding_carryover_ignores_ambient_observations() {
             ));
             let spec = ResourceSpec::viewed_memory(MemorySegment::new(
                 ProgramExpression::value(ProgramValue::Pointer(pointer)),
-                ProgramExpression::value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into()))),
-                ProgramExpression::value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(8u32.into()))),
+                ProgramExpression::value(ProgramValue::Int32(
+                    crate::kernel::RetainedInt32::from_written_word(0u32.into()),
+                )),
+                ProgramExpression::value(ProgramValue::Int32(
+                    crate::kernel::RetainedInt32::from_written_word(8u32.into()),
+                )),
             ));
             let observations = if case == "retained_metadata" {
                 1
@@ -284,8 +288,12 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         ));
         let spec = ResourceSpec::viewed_memory(MemorySegment::new(
             ProgramExpression::value(ProgramValue::Pointer(viewed)),
-            ProgramExpression::value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into()))),
-            ProgramExpression::value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into()))),
+            ProgramExpression::value(ProgramValue::Int32(
+                crate::kernel::RetainedInt32::from_written_word(0u32.into()),
+            )),
+            ProgramExpression::value(ProgramValue::Int32(
+                crate::kernel::RetainedInt32::from_written_word(1u32.into()),
+            )),
         ));
         let mut withheld =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(scalar_owner.clone());

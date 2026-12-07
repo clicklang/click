@@ -32,7 +32,13 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
                 }
                 let cases = vec![returning_case(Some(0), 1), returning_case(None, 2)];
                 let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    dispatch(ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(selector)), cases, &facts)
+                    dispatch(
+                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                            selector,
+                        )),
+                        cases,
+                        &facts,
+                    )
                 });
                 assert!(matches!(outcome,
                     StatementOutcome::Return { value, .. }
@@ -59,7 +65,9 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
         let facts = PureFactContext::new();
         let (outcome, work) = crate::instrumentation::measure_deterministic_work(|| {
             dispatch(
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(u32::MAX))),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    OldMachineTerm::uint32_constant(u32::MAX),
+                )),
                 cases,
                 &facts,
             )

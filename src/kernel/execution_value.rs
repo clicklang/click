@@ -230,8 +230,12 @@ impl ExecutionValue {
         match self {
             Self::Native(value) => value,
             Self::Shared(root)
-                if root.ty() == &KernelType::Program(ProgramType::UInt64)
-                    || root.is_machine_variable()
+                if matches!(
+                    root.ty(),
+                    KernelType::Program(
+                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+                    )
+                ) || root.is_machine_variable()
                     || matches!(
                         root.node(),
                         KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
@@ -589,6 +593,9 @@ impl ExecutionValue {
                 }
                 if let Some(value) = term.old_pointer_value() {
                     return Ok(value.clone());
+                }
+                if let Some(value) = ProgramValue::from_word32_root(&term) {
+                    return Ok(value);
                 }
                 if term.ty() != &KernelType::Program(ProgramType::UInt64)
                     && matches!(term.node(), KernelTermNode::Call { .. })
@@ -1396,6 +1403,12 @@ impl From<ExecutionValue> for StoredExecutionValue {
                     leaf.hash(&mut state);
                     state.finish()
                 }),
+                ProgramValue::Int32(word) => {
+                    crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
+                }
+                ProgramValue::UInt32(word) => {
+                    crate::kernel::primitives::held_kernel_term_fingerprint(word.operand_root())
+                }
                 numeric => match numeric.written_integer_operand() {
                     Some((_, MachineOperandView::Old(word))) => {
                         Some(crate::kernel::held_term_fingerprint(word))
@@ -1570,8 +1583,12 @@ mod tests {
                     assert!(first.0.word_output.get().is_none());
                     assert!(!word.operand_root().has_cached_native_argument());
                 }
-                (StoredProgramPayload::Machine { output, .. }, MachineIntegerType::Int32) => {
-                    assert!(output.get().is_none());
+                (
+                    StoredProgramPayload::Value(ExecutionValue::Native(ProgramValue::Int32(word))),
+                    MachineIntegerType::Int32,
+                ) => {
+                    assert!(first.0.word_output.get().is_none());
+                    assert!(!word.operand_root().has_cached_native_argument());
                 }
                 _ => panic!("stored machine local"),
             }
@@ -2328,15 +2345,16 @@ impl StoredProgramPayload {
             value => value,
         };
         let value = match value {
-            scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                return Self::from_retained_word64(scalar);
+            scalar @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)) => {
+                return Self::from_retained_word(scalar);
             }
             ProgramValue::Int8(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt8(word) => return Self::from_retained_integer(word),
             ProgramValue::Int16(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt16(word) => return Self::from_retained_integer(word),
-            ProgramValue::Int32(word) => return Self::from_retained_integer(word),
-            ProgramValue::UInt32(word) => return Self::from_retained_integer(word),
             ProgramValue::Int128(word) => return Self::from_retained_integer(word),
             ProgramValue::UInt128(word) => return Self::from_retained_integer(word),
             value => value,
@@ -2408,7 +2426,7 @@ impl StoredProgramPayload {
         }
         match native {
             scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
-                Self::from_retained_word64(scalar)
+                Self::from_retained_word(scalar)
             }
             ProgramValue::Int8(word) => Self::from_retained_integer(word),
             ProgramValue::UInt8(word) => Self::from_retained_integer(word),
@@ -2434,11 +2452,13 @@ impl StoredProgramPayload {
         }
     }
 
-    fn from_retained_word64(value: ProgramValue) -> Self {
+    fn from_retained_word(value: ProgramValue) -> Self {
         let (carrier, read) = match &value {
+            ProgramValue::Int32(word) => (MachineIntegerType::Int32, word.written_read()),
+            ProgramValue::UInt32(word) => (MachineIntegerType::UInt32, word.written_read()),
             ProgramValue::Int64(word) => (MachineIntegerType::Int64, word.written_read()),
             ProgramValue::UInt64(word) => (MachineIntegerType::UInt64, word.written_read()),
-            _ => unreachable!("retained 64-bit integer"),
+            _ => unreachable!("retained 32- or 64-bit integer"),
         };
         match read {
             Some(read) => Self::from_written_read(carrier, read.clone()),
@@ -3211,6 +3231,8 @@ mod owned_integer_tests {
                     | Format::UInt8
                     | Format::Int16
                     | Format::UInt16
+                    | Format::Int32
+                    | Format::UInt32
                     | Format::Int64
                     | Format::UInt64,
                     OwnedIntegerOperand::Retained(producer),

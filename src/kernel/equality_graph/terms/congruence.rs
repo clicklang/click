@@ -7,7 +7,7 @@ use crate::kernel::WrittenPointerEquality;
 use crate::kernel::binary_term;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
-use crate::kernel::primitives::{ApplicationSlot, WrittenWordSlot};
+use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
     PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
@@ -38,11 +38,18 @@ impl<'a> CallInput<'a> {
         }
     }
 
-    fn argument(&self, index: usize) -> &'a A {
+    fn argument(&self, index: usize) -> ApplicationArgumentView<'a> {
         match self {
-            Self::Captured(application) => application.argument(index),
-            Self::TypedMachine(_, arguments) => &arguments[index],
-            Self::WrittenMachine(_, slots) => slots[index].written(),
+            Self::Captured(application) => application.argument_slot(index).expect("call slot"),
+            Self::TypedMachine(_, arguments) => {
+                ApplicationArgumentView::Descriptor(&arguments[index])
+            }
+            Self::WrittenMachine(_, slots) => match &slots[index] {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    ApplicationArgumentView::Scalar(producer)
+                }
+                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+            },
         }
     }
 }
@@ -662,6 +669,7 @@ impl TermClasses {
             RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             OpaqueCount(&'a T),
             Argument(&'a A),
+            CallArgument(ApplicationArgumentView<'a>),
             Value(&'a ProgramValue),
             Wrap(ArgumentTag),
             Call(u64, usize),
@@ -722,7 +730,7 @@ impl TermClasses {
                         pending.extend(
                             (0..arity)
                                 .rev()
-                                .map(|index| Work::Argument(application.argument(index))),
+                                .map(|index| Work::CallArgument(application.argument(index))),
                         );
                         continue;
                     }
@@ -1433,6 +1441,27 @@ impl TermClasses {
                         let value = term.clone();
                         Node::Int32(MachineAtom::int32(value))
                     }
+                }
+                Work::CallArgument(argument) => {
+                    match argument {
+                        ApplicationArgumentView::Scalar(producer)
+                            if !producer.is_pointer_integer()
+                                && let Some(format) = MachineIntegerType::from_program_type(
+                                    producer.program_type(),
+                                )
+                                && let Some(root) = producer.written_operand_root() =>
+                        {
+                            pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                            pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
+                        }
+                        ApplicationArgumentView::Scalar(producer) => {
+                            pending.push(Work::Value(producer.old_form()));
+                        }
+                        ApplicationArgumentView::Descriptor(argument) => {
+                            pending.push(Work::Argument(argument));
+                        }
+                    }
+                    continue;
                 }
                 Work::Argument(argument) => {
                     match argument {

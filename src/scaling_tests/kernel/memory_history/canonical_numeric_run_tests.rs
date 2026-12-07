@@ -56,8 +56,9 @@ fn deep_canonicalization_preserves_numeric_load_and_copy_runs() {
                 for index in [0, 1, size - 1] {
                     let value = run.value(index);
                     let bits = match &value {
-                        ProgramValue::Float32(bits)
-                        | ProgramValue::Float64(bits) => MachineOperandView::Old(bits),
+                        ProgramValue::Float32(bits) | ProgramValue::Float64(bits) => {
+                            MachineOperandView::Old(bits)
+                        }
                         value @ (ProgramValue::Int32(_)
                         | ProgramValue::UInt32(_)
                         | ProgramValue::Int8(_)

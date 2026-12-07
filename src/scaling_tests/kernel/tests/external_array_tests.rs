@@ -36,7 +36,12 @@ fn external_array_unknown_states_and_noop_maps_scale_with_representation() {
             );
         }
         let saved = typed_load(&memory, &target);
-        let changed = memory.store(source.clone(), ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(99u32.into())));
+        let changed = memory.store(
+            source.clone(),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                99u32.into(),
+            )),
+        );
         assert_eq!(typed_load(&changed, &target), saved);
         samples.push((count, work));
     }
@@ -143,11 +148,15 @@ fn external_array_copy_statement_retains_the_uncached_source_point() {
         assert!(runs.next().is_none());
         assert_eq!(run.reading_source().id(), point.id());
         assert_eq!(run.count(), count);
-        let ExpressionOutcome::Value(ProgramValue::UInt32(word)) = copied.memory().load(&target.offset_by_bytes(4))
+        let ExpressionOutcome::Value(ProgramValue::UInt32(word)) =
+            copied.memory().load(&target.offset_by_bytes(4))
         else {
             panic!("expected a typed copied read");
         };
-        let (version, address, kind) = word.operand_view().written_read_parts().expect("typed copied read");
+        let (version, address, kind) = word
+            .operand_view()
+            .written_read_parts()
+            .expect("typed copied read");
         assert_eq!(kind, LoadKind::UInt32);
         assert_eq!(version.read_version_id(), point.id());
         assert_eq!(*address, source.offset_by_bytes(4));
@@ -168,11 +177,18 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
         let target = Address::new("local:indexed-copy".into(), AddressOffset::constant(0));
         let mut memory = SymbolicMemory::new()
             .with_block(target.base.clone(), 16)
-            .store(source.clone(), ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(9u32.into())));
+            .store(
+                source.clone(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    9u32.into(),
+                )),
+            );
         for index in 0..siblings {
             memory = memory.store(
                 external(936_000 + index),
-                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(11u32.into())),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    11u32.into(),
+                )),
             );
         }
         // The copy reads its source where it runs, a point held before it.
@@ -193,7 +209,9 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
         });
         assert_eq!(
             typed_load(&copied, &target),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(9u32.into()))
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                9u32.into()
+            ))
         );
         samples.push((siblings, work));
     }

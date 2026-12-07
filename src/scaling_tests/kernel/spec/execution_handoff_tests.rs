@@ -10,7 +10,9 @@ fn specification_execution_adapter_retains_growing_machine_results() {
             expression = SpecExpression::Add(
                 Box::new(expression),
                 Box::new(SpecExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(998253))),
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
+                        Variable(998253),
+                    )),
                 ))),
             );
         }
@@ -72,13 +74,16 @@ fn specification_machine_expression_handoff_does_not_export_growing_results() {
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source =
-            ProgramExpression::value(ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(999998)))));
+        let mut source = ProgramExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(999998))),
+        ));
         for _ in 0..size {
             source = ProgramExpression::Add(
                 Box::new(source),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(1)),
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(1),
+                    ),
                 ))),
             );
         }

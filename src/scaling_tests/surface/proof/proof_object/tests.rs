@@ -1771,19 +1771,23 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(8_179_510)))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(8_179_510)),
+            )),
         );
     let state = entry
         .clone()
-        .with_memory(
-            entry
-                .memory()
-                .clone()
-                .store(pointer, ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(5)))),
-        )
+        .with_memory(entry.memory().clone().store(
+            pointer,
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(5),
+            )),
+        ))
         .with_local(
             "now",
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(8_179_511)))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(8_179_511)),
+            )),
         );
     let fixture = crate::surface::parse("theorem mixed(p: uint32*, now: uint32) { requires now == old(p[0]) % 7u32; ensures true; }").unwrap();
     let surface = fixture.theorem_definitions()[0].requires[0]
@@ -2197,7 +2201,14 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             values: words
                 .iter()
                 .enumerate()
-                .map(|(index, word)| (format!("offset{index}"), ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(word.clone()))))
+                .map(|(index, word)| {
+                    (
+                        format!("offset{index}"),
+                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                            word.clone(),
+                        )),
+                    )
+                })
                 .collect(),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -2957,9 +2968,18 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
         .written(observe(result.clone()), observe(conditional));
     let fact = Proposition::condition_is(condition.clone(), true);
     let state = ExecutionState::new()
-        .with_local("a", ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(a)))
-        .with_local("b", ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(b)))
-        .with_local("chosen", ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(result)));
+        .with_local(
+            "a",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(a)),
+        )
+        .with_local(
+            "b",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(b)),
+        )
+        .with_local(
+            "chosen",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(result)),
+        );
     let entry = state.clone();
     let surfaces = SurfacePropositionMap::default();
     let facts = [fact.clone()];

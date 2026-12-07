@@ -43,7 +43,9 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         .clone()
         .with_memory(declared.memory().clone().store(
             cell.clone().offset_by_bytes(4),
-            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(0u32.into())),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
         ))
         .program_point();
     let wrong_state = fact(pointer(&overwritten));

@@ -338,10 +338,12 @@ impl KernelTerm {
             MachineIntegerType::from_program_type(input.carrier())?;
             return Some(input.value());
         }
-        if self
-            .written_machine_slot()
-            .is_some_and(|value| value.program_type() == ProgramType::UInt64)
-        {
+        if self.written_machine_slot().is_some_and(|value| {
+            matches!(
+                value.program_type(),
+                ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+            )
+        }) {
             return None;
         }
         let PureFunctionArgument::Value(value) = self.written_argument()? else {

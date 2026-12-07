@@ -442,12 +442,12 @@ fn complete_word_frame_refusal_ignores_the_number_of_observations() {
             left: Box::new(range(write)),
             right: Box::new(range(field.clone())),
         });
-        let overwritten = intern_memory(
-            before
-                .memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(0u32.into()))),
-        );
+        let overwritten = intern_memory(before.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         let changed = Address::loaded_value(&overwritten, &field);
         let (refused, work) = crate::instrumentation::measure_deterministic_work(|| {
             !complete_pointer_reads_equal_across_frame(value.provenance(), &changed, &context)

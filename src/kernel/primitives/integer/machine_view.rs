@@ -772,6 +772,11 @@ impl<'a> MachineMatchView<'a> {
 impl<'a> MachineOperandView<'a> {
     pub(crate) fn written_leaf(self) -> Option<WrittenMachineLeaf> {
         use WrittenMachineLeaf as Leaf;
+        if let Self::Shared(root) = self
+            && let Some(slot) = root.written_machine_slot()
+        {
+            return slot.written_machine_leaf();
+        }
         let written = match self {
             Self::Shared(root) => match root.node() {
                 KernelTermNode::ThreadHandle(id) => return Some(Leaf::ThreadHandle(*id)),
@@ -1215,6 +1220,11 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn written_read_point(self) -> Option<(&'a ProgramPoint, Address, LoadKind)> {
         match self {
             Self::Shared(root) => {
+                if let Some(slot) = root.written_machine_slot() {
+                    let (_, read) = slot.written_machine_read()?;
+                    let (point, address, kind) = read.written_read_parts();
+                    return Some((point, address.clone(), kind));
+                }
                 if let Some(slot) = root.node().written_word_slot() {
                     return slot.written_read_point();
                 }
@@ -1247,6 +1257,11 @@ impl<'a> MachineOperandView<'a> {
 
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         if let Self::Shared(root) = self {
+            if let Some(slot) = root.written_machine_slot() {
+                return slot
+                    .written_machine_read()
+                    .map(|(_, read)| read.written_read_parts());
+            }
             if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
                 return Some(read.written_read_parts());
             }
@@ -1260,6 +1275,11 @@ impl<'a> MachineOperandView<'a> {
     pub(in crate::kernel) fn read_point(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         match self {
             Self::Shared(root) => {
+                if let Some(slot) = root.written_machine_slot() {
+                    return slot
+                        .written_machine_read()
+                        .map(|(_, read)| read.written_read_parts());
+                }
                 if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
                     return Some(read.written_read_parts());
                 }

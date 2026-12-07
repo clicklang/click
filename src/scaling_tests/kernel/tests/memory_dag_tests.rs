@@ -70,12 +70,10 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
     // width: each stands in eight bytes, so the other stores are eight bytes
     // apart to stay disjoint from it.
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
-        state.clone().with_memory(
-            state
-                .memory()
-                .clone()
-                .store(address, crate::kernel::int32(OldMachineTerm::constant(bits))),
-        )
+        state.clone().with_memory(state.memory().clone().store(
+            address,
+            crate::kernel::int32(OldMachineTerm::constant(bits)),
+        ))
     };
     let mut samples = Vec::new();
     for count in [4u32, 64, 1024] {
@@ -914,7 +912,9 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         for index in 0..size {
             memory = memory.store(
                 SymbolicMemory::local_pointer("empty-frame-counter").offset_by_bytes(index * 4),
-                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(index.into())),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    index.into(),
+                )),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);

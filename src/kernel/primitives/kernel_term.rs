@@ -1562,6 +1562,12 @@ impl KernelTerm {
             .0
             .machine_constant
             .get_or_init(|| {
+                if let Some(producer) = self.written_machine_slot() {
+                    return producer
+                        .written_operand_root()?
+                        .machine_constant_reading()
+                        .cloned();
+                }
                 let word = self
                     .retained_machine_input()
                     .or_else(|| self.written_machine_input())?;
@@ -3413,6 +3419,13 @@ impl KernelTermExport {
             && let Some(value) = Self::retained_wide_output::<true>(term)?
         {
             return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
+        }
+        if matches!(
+            term.ty(),
+            KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
+        ) && let Some(argument) = term.written_argument()
+        {
+            return Ok(argument.clone());
         }
         if let Some(value) =
             ProgramValue::from_word32_root(term).or_else(|| ProgramValue::from_wide_root(term))

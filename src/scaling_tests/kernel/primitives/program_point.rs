@@ -700,12 +700,10 @@ fn a_static_scalar_entry_version_ignores_disjoint_writes_in_its_block() {
         .clone()
         .with_function_entry_memory(entry.memory().clone().with_block(cell.base.clone(), 4100));
     let store = |state: &ExecutionState, address, bits| {
-        state.clone().with_memory(
-            state
-                .memory()
-                .clone()
-                .store(address, crate::kernel::int32(OldMachineTerm::constant(bits))),
-        )
+        state.clone().with_memory(state.memory().clone().store(
+            address,
+            crate::kernel::int32(OldMachineTerm::constant(bits)),
+        ))
     };
     let mut samples = Vec::new();
     for count in [4, 64, 1024] {
@@ -800,12 +798,13 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
             panic!("expected a symbolic int32 value");
         };
         let value = value.native();
-        let ProgramValue::Int32(word) =
-            value.as_ref()
-        else {
+        let ProgramValue::Int32(word) = value.as_ref() else {
             panic!("expected a typed int32 load");
         };
-        let (point, address, kind) = word.operand_view().written_read_parts().expect("typed int32 load");
+        let (point, address, kind) = word
+            .operand_view()
+            .written_read_parts()
+            .expect("typed int32 load");
         assert_eq!(kind, LoadKind::Int32);
         assert_eq!(*address, cell);
         assert_eq!(point.read_version_id(), entry.program_point_id());
@@ -825,12 +824,10 @@ fn an_unwritten_parameter_cell_keeps_its_entry_version_across_sibling_writes() {
     let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let entry = ExecutionState::new().begin_function_entry_memory();
     let store = |state: &ExecutionState, address: Address, bits| {
-        state.clone().with_memory(
-            state
-                .memory()
-                .clone()
-                .store(address, crate::kernel::int32(OldMachineTerm::constant(bits))),
-        )
+        state.clone().with_memory(state.memory().clone().store(
+            address,
+            crate::kernel::int32(OldMachineTerm::constant(bits)),
+        ))
     };
     let read = |state: &ExecutionState, address: &Address| {
         state

@@ -801,7 +801,7 @@ fn narrow_integer(
             // A retained narrow value supplies its selected operand at that boundary.
             let term = match operand {
                 MachineOperandView::Old(term) => std::borrow::Cow::Borrowed(term),
-                MachineOperandView::Shared(_) if source.format().bits() < 32 => {
+                MachineOperandView::Shared(_) if source.format().bits() <= 32 => {
                     operand.try_written_predicate_operand().ok()?
                 }
                 MachineOperandView::Shared(_) => return None,

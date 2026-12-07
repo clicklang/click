@@ -7832,18 +7832,12 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
         )),
         ProgramValue::Void => ProgramValue::Void,
         ProgramValue::Bool(bits) => ProgramValue::Bool(substitution.bitvector(bits)),
-        ProgramValue::Int32(word) => word.export_written_word().map_or_else(
-            || value.clone(),
-            |bits| int32(substitution.bitvector(&bits)),
-        ),
-        ProgramValue::UInt32(word) => word.export_written_word().map_or_else(
-            || value.clone(),
-            |bits| uint32(substitution.bitvector(&bits)),
-        ),
         value @ (ProgramValue::Int8(_)
         | ProgramValue::UInt8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
         | ProgramValue::Int64(_)
         | ProgramValue::UInt64(_)
         | ProgramValue::Int128(_)
@@ -7870,6 +7864,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_value<'r>(
                     | MachineIntegerType::UInt8
                     | MachineIntegerType::Int16
                     | MachineIntegerType::UInt16 => ProgramValue::from_narrow_root(&rewritten),
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32 => {
+                        ProgramValue::from_word32_root(&rewritten)
+                    }
                     _ => ProgramValue::from_wide_root(&rewritten),
                 })
                 .unwrap_or_else(|| value.clone())
