@@ -70,6 +70,23 @@ pub(crate) fn lowering_reason(message: &str) -> String {
     format!("lowering: {}", lines.join(" / "))
 }
 
+/// Notes why a raise route declined, only when nothing under it explained
+/// the failure: no reason noted and no innermost unspelled term kept. A
+/// route's own reason then names the route without hiding a more specific
+/// cause found beneath it.
+pub(crate) fn note_decline(reason: impl FnOnce() -> String) {
+    if UNSPELLED.with(|slot| slot.borrow().is_some()) {
+        return;
+    }
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(reason());
+        }
+    });
+}
+
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
@@ -329,6 +346,31 @@ mod tests {
         let other = compare(CompareRelation::LessEqual, true);
         assert_eq!(classify(&below, &other), RoundTrip::Differs);
         assert!(!denotes_same_fact(&below, &other));
+    }
+
+    /// A declining route's reason is the record's reason only when nothing
+    /// beneath it explained the failure: an earlier reason or an innermost
+    /// unspelled term takes precedence, and outside collection nothing is
+    /// built.
+    #[test]
+    fn a_route_decline_yields_to_a_more_specific_cause() {
+        note_decline(|| unreachable!("no fact is being raised"));
+        let ((), reasons) = collecting_reasons(|| {
+            note_decline(|| "route: declined".to_string());
+            note_decline(|| "outer route: declined".to_string());
+        });
+        assert_eq!(reasons, "route: declined");
+        let ((), reasons) = collecting_reasons(|| {
+            note_reason(|| "point read: its version point has no name".to_string());
+            note_decline(|| unreachable!("a reason was already noted"));
+        });
+        assert_eq!(reasons, "point read: its version point has no name");
+        let ((), reasons) = collecting_reasons(|| {
+            spelling(|| "term ArrayReference".to_string(), || None::<()>);
+            note_decline(|| unreachable!("an unspelled term was kept"));
+            note_unspelled_reason();
+        });
+        assert_eq!(reasons, "unspelled: term ArrayReference");
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and
