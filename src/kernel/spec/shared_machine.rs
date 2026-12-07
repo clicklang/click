@@ -458,35 +458,8 @@ fn logical_binary_with_right_format(
     right: KernelTerm,
     right_format: MachineIntegerType,
 ) -> KernelTerm {
-    if let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
-        (left.node(), right.node())
-    {
-        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
-        if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
-            if let Some(bits) = a.logical_result(format, op, b) {
-                return KernelTerm::machine_word(format, bits);
-            }
-        } else if [a, b]
-            .iter()
-            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
-        {
-            if format.format().bits() == 64 {
-                return KernelTerm::checked_wide_literal_binary(
-                    format,
-                    op,
-                    (&left, a),
-                    (&right, b),
-                );
-            }
-            if format.format().bits() == 32 {
-                return KernelTerm::checked_word32_literal_binary(
-                    format,
-                    op,
-                    (&left, a),
-                    (&right, b),
-                );
-            }
-        }
+    if let Some(folded) = KernelTerm::literal_machine_binary(format, op, &left, &right) {
+        return folded;
     }
     let operand = |carrier: MachineIntegerType, root: KernelTerm| {
         if carrier.format().bits() == 32
