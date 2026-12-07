@@ -491,10 +491,11 @@ fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
         | ProgramValue::Int16(t)
         | ProgramValue::UInt16(t)
         | ProgramValue::Int32(t)
-        | ProgramValue::UInt32(t)
-        | ProgramValue::Int128(t)
-        | ProgramValue::UInt128(t) => Some(t),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => Some(
+        | ProgramValue::UInt32(t) => Some(t),
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => Some(
             value
                 .written_integer_operand()?
                 .1

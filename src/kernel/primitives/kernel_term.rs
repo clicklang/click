@@ -2475,6 +2475,8 @@ impl KernelTermImport {
                 .unwrap_or_else(|| self.machine(value.ty(), value.value())),
             PureFunctionArgument::Value(ProgramValue::Int64(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt64(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::Int128(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::UInt128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
                 integer_c_value!(_) => self.machine(
                     MachineIntegerType::from_program_type(value.program_type())?,
@@ -3401,6 +3403,9 @@ impl KernelTermExport {
             && let Some(value) = Self::retained_wide_output::<true>(term)?
         {
             return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
+        }
+        if let Some(value) = ProgramValue::from_wide_root(term) {
+            return Ok(PureFunctionArgument::Value(value));
         }
         if let KernelTermNode::WrittenMachine(input) = term.node() {
             return machine::wrap_exact(input.format(), input.value().clone())

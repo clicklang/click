@@ -43,11 +43,10 @@ pub(super) fn apply(
             destination,
         });
     Some(ExpressionPath {
-        outcome: ExpressionOutcome::Value(match destination {
-            MachineIntegerType::Int128 => ProgramValue::Int128(term),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-            _ => unreachable!(),
-        }),
+        outcome: ExpressionOutcome::Value(crate::kernel::wrap_exact_machine_value(
+            destination,
+            term,
+        )?),
         facts: facts.clone(),
         obligations,
     })

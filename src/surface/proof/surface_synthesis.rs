@@ -9315,9 +9315,9 @@ fn synthesize_surface_bitvector_unaudited(
             use MachineIntegerType as M;
             let (format, _) = term.written_literal_bits()?;
             let value = match format {
-                M::Int64 | M::UInt64 => format.value_from_term(term.clone())?,
-                M::Int128 => ProgramValue::Int128(term.clone()),
-                M::UInt128 => ProgramValue::UInt128(term.clone()),
+                M::Int64 | M::UInt64 | M::Int128 | M::UInt128 => {
+                    format.value_from_term(term.clone())?
+                }
                 M::Int32 | M::UInt32 => unreachable!("constants returned above"),
                 M::Int8 | M::UInt8 | M::Int16 | M::UInt16 => return None,
             };
@@ -10082,13 +10082,13 @@ fn synthesize_legacy_call_argument(
         // A word argument's term carries its own width; the candidate's
         // round trip confirms the call lowers it at the parameter's type.
         crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(value)
-            | ProgramValue::UInt32(value)
-            | ProgramValue::Int128(value)
-            | ProgramValue::UInt128(value),
+            ProgramValue::Int32(value) | ProgramValue::UInt32(value) | ProgramValue::UInt128(value),
         ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
         crate::kernel::PureFunctionArgument::Value(
-            value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)),
+            value @ (ProgramValue::Int64(_)
+            | ProgramValue::UInt64(_)
+            | ProgramValue::Int128(_)
+            | ProgramValue::UInt128(_)),
         ) => {
             let (_, word) = value.written_integer_operand()?;
             raise_written_word(word, parameter_binding, state, bound_variables)?

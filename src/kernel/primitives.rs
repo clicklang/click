@@ -385,12 +385,13 @@ mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
 pub(in crate::kernel) use descriptor_values::{
-    ConditionFacts, RetainedWord64, WrittenConditionKey,
+    ConditionFacts, RetainedWord64, RetainedWord128, WrittenConditionKey,
 };
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedInt64, RetainedUInt64, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm,
-    StoredMachineTerm, StoredPointerOffset, StoredProgramValue,
+    RetainedInt64, RetainedInt128, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
+    StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm, StoredPointerOffset,
+    StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3547,8 +3548,8 @@ pub enum ProgramValue {
     UInt32(OldMachineTerm),
     Int64(RetainedInt64),
     UInt64(RetainedUInt64),
-    Int128(OldMachineTerm),
-    UInt128(OldMachineTerm),
+    Int128(RetainedInt128),
+    UInt128(RetainedUInt128),
     /// IEEE-754 binary32 payload represented in the shared checked term arena.
     Float32(OldMachineTerm),
     /// IEEE-754 binary64 payload represented in the shared checked term arena.
@@ -5350,11 +5351,12 @@ impl AlgebraicTerm {
                     | ProgramValue::UInt8(v)
                     | ProgramValue::Int32(v)
                     | ProgramValue::UInt32(v)
-                    | ProgramValue::Int128(v)
-                    | ProgramValue::UInt128(v)
                     | ProgramValue::Float32(v)
                     | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
-                    value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+                    value @ (ProgramValue::Int64(_)
+                    | ProgramValue::UInt64(_)
+                    | ProgramValue::Int128(_)
+                    | ProgramValue::UInt128(_)) => {
                         let (_, word) = value.written_integer_operand().expect("wide integer word");
                         visit(word);
                     }

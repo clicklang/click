@@ -17,6 +17,94 @@ pub(in crate::kernel::primitives) use retained_match_word::RetainedMatchWord;
 #[derive(Clone)]
 pub struct StoredMachineTerm(RetainedProgramValue);
 
+/// A typed 128-bit producer with its exact written storage identity.
+#[derive(Clone, Debug)]
+pub struct RetainedWord128<const SIGNED: bool> {
+    root: KernelTerm,
+    written: crate::kernel::execution_value::storage_keys::ScalarStorageKey,
+}
+
+pub type RetainedInt128 = RetainedWord128<true>;
+pub type RetainedUInt128 = RetainedWord128<false>;
+
+impl<const SIGNED: bool> RetainedWord128<SIGNED> {
+    pub(in crate::kernel) const FORMAT: MachineIntegerType = if SIGNED {
+        MachineIntegerType::Int128
+    } else {
+        MachineIntegerType::UInt128
+    };
+
+    fn from_admitted_root(root: KernelTerm) -> Self {
+        let written = root.scalar_storage_key();
+        Self { root, written }
+    }
+
+    pub(in crate::kernel) fn from_exact_word(word: OldMachineTerm) -> Option<Self> {
+        if !Self::FORMAT.accepts_wide_term(&word) {
+            return None;
+        }
+        let root = KernelTerm::owned_written_machine_operand(Self::FORMAT, word);
+        Some(Self::from_admitted_root(root))
+    }
+
+    pub(in crate::kernel) fn from_exact_root(root: &KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+            && (!matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                || root.selected_read_load().is_some())
+            && Self::FORMAT.accepts_wide_operand(MachineOperandView::Shared(root)))
+        .then(|| Self::from_admitted_root(root.clone()))
+    }
+
+    pub(in crate::kernel) fn variable(variable: Variable) -> Self {
+        Self::from_admitted_root(KernelTerm::variable(
+            KernelType::Program(Self::FORMAT.program_type()),
+            variable,
+        ))
+    }
+
+    pub(in crate::kernel) fn literal(bits: u128) -> Self {
+        Self::from_admitted_root(KernelTerm::written_machine_literal(Self::FORMAT, bits))
+    }
+
+    pub(in crate::kernel) fn operand_root(&self) -> &KernelTerm {
+        &self.root
+    }
+
+    pub(in crate::kernel) fn export_written_word(&self) -> Option<OldMachineTerm> {
+        KernelTermExport::condition_machine_operand(&self.root).ok()
+    }
+
+    pub(in crate::kernel) fn into_stored(self) -> StoredMachineTerm {
+        StoredMachineTerm::from_root(self.root).expect("wide machine producer")
+    }
+}
+
+impl<const SIGNED: bool> PartialEq for RetainedWord128<SIGNED> {
+    fn eq(&self, other: &Self) -> bool {
+        self.written == other.written
+    }
+}
+
+impl<const SIGNED: bool> Eq for RetainedWord128<SIGNED> {}
+
+impl<const SIGNED: bool> PartialOrd for RetainedWord128<SIGNED> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<const SIGNED: bool> Ord for RetainedWord128<SIGNED> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.written.cmp(&other.written)
+    }
+}
+
+impl<const SIGNED: bool> std::hash::Hash for RetainedWord128<SIGNED> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.written.hash_word_operand(state);
+    }
+}
+
 /// The admitted written UInt64 field owns its selected producer. Equality
 /// uses the written spelling, including the load identity and kind for reads.
 /// The producer's selected point is carried through independently.
@@ -977,14 +1065,14 @@ impl StoredMachineTerm {
                 let word = match &value {
                     ProgramValue::Int64(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::UInt64(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::Int128(payload) => return Some(payload.clone().into_stored()),
+                    ProgramValue::UInt128(payload) => return Some(payload.clone().into_stored()),
                     ProgramValue::Int8(word)
                     | ProgramValue::UInt8(word)
                     | ProgramValue::Int16(word)
                     | ProgramValue::UInt16(word)
                     | ProgramValue::Int32(word)
-                    | ProgramValue::UInt32(word)
-                    | ProgramValue::Int128(word)
-                    | ProgramValue::UInt128(word) => word,
+                    | ProgramValue::UInt32(word) => word,
                     _ => return None,
                 };
                 let format = MachineIntegerType::from_program_type(value.program_type())?;
@@ -1095,12 +1183,15 @@ impl StoredMachineTerm {
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         if matches!(
             self.format(),
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+            MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+                | MachineIntegerType::Int128
+                | MachineIntegerType::UInt128
         ) {
             return self
                 .0
-                .legacy_word64()
-                .expect("written 64-bit machine descriptor");
+                .legacy_retained_word()
+                .expect("written retained machine descriptor");
         }
         match self.0.old_form() {
             ProgramValue::Bool(v)
@@ -1109,9 +1200,7 @@ impl StoredMachineTerm {
             | ProgramValue::Int16(v)
             | ProgramValue::UInt16(v)
             | ProgramValue::Int32(v)
-            | ProgramValue::UInt32(v)
-            | ProgramValue::Int128(v)
-            | ProgramValue::UInt128(v) => v,
+            | ProgramValue::UInt32(v) => v,
             _ => unreachable!("machine descriptor operand"),
         }
     }

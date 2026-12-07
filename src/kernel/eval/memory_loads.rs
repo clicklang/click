@@ -815,22 +815,15 @@ fn evaluate_indexed_read_with_output(
             }
             match value_type {
                 ProgramType::Int128 | ProgramType::UInt128 => {
-                    let word = match operand {
-                        MachineOperandView::Old(word) => word.clone(),
-                        MachineOperandView::Shared(root) => {
-                            KernelTermExport::condition_machine_operand(root).ok()?
-                        }
-                    };
-                    let wrap = if value_type == ProgramType::Int128 {
-                        ProgramValue::Int128
-                    } else {
-                        ProgramValue::UInt128
-                    };
-                    wide_integer_comparison_condition(
-                        ComparisonOperator::Equal,
-                        &wrap(cell.written_scalar(kind)),
-                        &wrap(word),
-                    )
+                    if carrier != format {
+                        return None;
+                    }
+                    let root = cell.scalar_operand(format, kind);
+                    let (_, [read, selected]) = super::operators::matching_wide_integer_operands(
+                        (format, MachineOperandView::Shared(&root)),
+                        (carrier, operand),
+                    )?;
+                    Some(crate::kernel::IntegerComparisonOperator::Equal.condition(read, selected))
                 }
                 _ => Some(
                     crate::kernel::machine_integer::comparison::condition_for_operand_views(
@@ -4130,13 +4123,8 @@ fn canonicalized_retained_symbolic_load_value_at(
                 .ok()
                 .map(Into::into);
         }
-        ProgramValue::Int128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::Int128(read)).into());
-        }
-        ProgramValue::UInt128(bits @ OldMachineTerm::MemoryLoad(_, _, _)) => {
-            let read = canonical_scalar_read(bits);
-            return Some((ProgramValue::UInt128(read)).into());
+        ProgramValue::Int128(_) | ProgramValue::UInt128(_) => {
+            return Some(canonical_wide_read(value).into());
         }
         _ => {}
     }
@@ -7980,6 +7968,19 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
     canonical_scalar_cell(descriptor).written_scalar(kind)
 }
 
+fn canonical_wide_read(value: ProgramValue) -> ProgramValue {
+    let (format, view) = value.written_integer_operand().expect("wide read carrier");
+    let Some((point, _, _)) = view.written_read_point() else {
+        return value;
+    };
+    if point.read_version_id().is_some() {
+        return value;
+    }
+    let written = view.written_predicate_operand();
+    crate::kernel::wrap_exact_machine_value(format, canonical_scalar_read(&written))
+        .unwrap_or(value)
+}
+
 fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel::KernelMemoryRead {
     // A read is named at the point the read site selects for its cell, as
     // every read is, before any memory-history identity is consulted.
@@ -8427,8 +8428,7 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
         ProgramValue::UInt16(bits) => ProgramValue::UInt16(canonical_scalar_read(&bits)),
         ProgramValue::UInt32(bits) => ProgramValue::UInt32(canonical_scalar_read(&bits)),
         value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => value,
-        ProgramValue::Int128(bits) => ProgramValue::Int128(canonical_scalar_read(&bits)),
-        ProgramValue::UInt128(bits) => ProgramValue::UInt128(canonical_scalar_read(&bits)),
+        value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => canonical_wide_read(value),
         other => other,
     })
 }

@@ -3811,9 +3811,14 @@ fn collect_cvalue_memory_loads(
 ) -> Result<(), String> {
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Int128(term) | ProgramValue::UInt128(term) => {
-            collect_bitvector_memory_loads_with_width(
-                term,
+        value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
+            let (_, MachineOperandView::Shared(root)) =
+                value.written_integer_operand().expect("wide integer")
+            else {
+                unreachable!("retained wide integer");
+            };
+            collect_shared_machine_root_memory_loads(
+                root,
                 current_memory,
                 loads,
                 Some(16),

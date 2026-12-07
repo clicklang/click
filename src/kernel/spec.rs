@@ -2982,7 +2982,10 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         ProgramValue::Parameter(term) => integer_carrier_in_algebraic(term, variable),
         ProgramValue::Void => false,
         ProgramValue::Int8(term) => integer_carrier_in_bitvector(term, variable),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, word) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -2994,8 +2997,6 @@ fn integer_carrier_in_program_value(value: &ProgramValue, variable: Variable) ->
         | ProgramValue::UInt8(term)
         | ProgramValue::UInt16(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => integer_carrier_in_bitvector(term, variable),
     }
@@ -11540,12 +11541,14 @@ pub(super) fn program_value_comparison_proposition(
                 )
             };
             match other {
-                ProgramValue::Int128(_) => {
-                    Some(ProgramValue::Int128(convert(MachineIntegerType::Int128)))
-                }
-                ProgramValue::UInt128(_) => {
-                    Some(ProgramValue::UInt128(convert(MachineIntegerType::UInt128)))
-                }
+                ProgramValue::Int128(_) => crate::kernel::wrap_exact_machine_value(
+                    MachineIntegerType::Int128,
+                    convert(MachineIntegerType::Int128),
+                ),
+                ProgramValue::UInt128(_) => crate::kernel::wrap_exact_machine_value(
+                    MachineIntegerType::UInt128,
+                    convert(MachineIntegerType::UInt128),
+                ),
                 _ => None,
             }
         };

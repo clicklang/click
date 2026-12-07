@@ -1791,7 +1791,10 @@ fn collect_program_value_bound_identities(
         ProgramValue::Int8(bits) => {
             collect_bitvector_integer_variables(bits, variables);
         }
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -1803,8 +1806,6 @@ fn collect_program_value_bound_identities(
         | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => {
             collect_bitvector_integer_variables(bits, variables);
@@ -3465,7 +3466,10 @@ fn collect_program_value_integer_variables(
         ProgramValue::Int8(value) => {
             collect_bitvector_integer_variables_seen(value, variables, seen)
         }
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -3483,8 +3487,6 @@ fn collect_program_value_integer_variables(
         | ProgramValue::UInt16(value)
         | ProgramValue::Int32(value)
         | ProgramValue::UInt32(value)
-        | ProgramValue::Int128(value)
-        | ProgramValue::UInt128(value)
         | ProgramValue::Float32(value)
         | ProgramValue::Float64(value) => {
             collect_bitvector_integer_variables_seen(value, variables, seen)
@@ -4473,7 +4475,10 @@ fn collect_capture_variables_in_program_value(
         ProgramValue::Int8(bits) => {
             collect_bitvector_capture_variables_seen(bits, variables, integer_seen)
         }
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -4485,8 +4490,6 @@ fn collect_capture_variables_in_program_value(
         | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => {
             collect_bitvector_capture_variables_seen(bits, variables, integer_seen)
@@ -5540,7 +5543,10 @@ fn collect_program_value_scope_summary(
         ProgramValue::Parameter(term) => collect_algebraic_scope_summary(term, summaries),
         ProgramValue::Void => IntegerScopeSummary::default(),
         ProgramValue::Int8(term) => collect_bitvector_scope_summary(term, summaries),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -5552,8 +5558,6 @@ fn collect_program_value_scope_summary(
         | ProgramValue::UInt16(term)
         | ProgramValue::Int32(term)
         | ProgramValue::UInt32(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
         | ProgramValue::Float32(term)
         | ProgramValue::Float64(term) => collect_bitvector_scope_summary(term, summaries),
         ProgramValue::Pointer(pointer) => {
@@ -6319,7 +6323,10 @@ fn collect_binder_variables_in_program_value(
             bitvector_variables,
             integer_seen,
         ),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -6336,8 +6343,6 @@ fn collect_binder_variables_in_program_value(
         | ProgramValue::UInt16(bits)
         | ProgramValue::Int32(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_binder_variables_seen(
             bits,
@@ -7817,7 +7822,10 @@ pub(crate) fn collect_program_value_bitvector_variables(
         }
         ProgramValue::Void => {}
         ProgramValue::Int8(bits) => collect_bitvector_variables(bits, variables),
-        value @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
+        value @ (ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => {
             let (_, operand) = value
                 .written_integer_operand()
                 .expect("wide integer operand");
@@ -7829,8 +7837,6 @@ pub(crate) fn collect_program_value_bitvector_variables(
         | ProgramValue::UInt8(bits)
         | ProgramValue::UInt16(bits)
         | ProgramValue::UInt32(bits)
-        | ProgramValue::Int128(bits)
-        | ProgramValue::UInt128(bits)
         | ProgramValue::Float32(bits)
         | ProgramValue::Float64(bits) => collect_bitvector_variables(bits, variables),
         ProgramValue::Pointer(pointer) => {

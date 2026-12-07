@@ -1095,8 +1095,10 @@ impl MachineIntegerType {
                 RetainedUInt64::from_declared_variable(variable)
                     .expect("a symbolic declaration has no load identity"),
             ),
-            Self::Int128 => ProgramValue::Int128(word()),
-            Self::UInt128 => ProgramValue::UInt128(word()),
+            Self::Int128 => ProgramValue::Int128(crate::kernel::RetainedInt128::variable(variable)),
+            Self::UInt128 => {
+                ProgramValue::UInt128(crate::kernel::RetainedUInt128::variable(variable))
+            }
         }
     }
 

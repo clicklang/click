@@ -6712,14 +6712,14 @@ pub(super) fn describe_program_value(
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Parameter(term) => format!("{term:?}"),
         ProgramValue::Void => "void".to_string(),
-        ProgramValue::Int128(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i128",
-        ),
-        ProgramValue::UInt128(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u128",
-        ),
+        value @ ProgramValue::Int128(_) => {
+            let (_, word) = value.written_integer_operand().expect("wide integer word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i128")
+        }
+        value @ ProgramValue::UInt128(_) => {
+            let (_, word) = value.written_integer_operand().expect("wide integer word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u128")
+        }
         ProgramValue::Bool(value) => {
             describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
         }

@@ -4921,13 +4921,8 @@ pub(in crate::kernel) fn program_truthiness_paths(
             }
         }
         value @ (ProgramValue::Int128(_) | ProgramValue::UInt128(_)) => {
-            let ty =
-                MachineIntegerType::from_program_type(value.program_type()).expect("wide integer");
-            let bits = match value {
-                ProgramValue::Int128(bits) | ProgramValue::UInt128(bits) => bits,
-                _ => unreachable!(),
-            };
-            let integer = IntegerTerm::from_machine(ty, bits).expect("typed wide integer");
+            let (ty, operand) = value.written_integer_operand().expect("wide integer");
+            let integer = operand.observe(ty).expect("typed wide integer");
             let is_zero = crate::kernel::IntegerComparisonOperator::Equal
                 .condition(integer, IntegerTerm::constant(0.into()));
             match decide_stored_with_facts(assumptions, &facts, &is_zero) {

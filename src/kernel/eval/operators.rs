@@ -1509,20 +1509,16 @@ fn apply_program_int128_division_like(
     assumptions: &PureFactContext,
     remainder: bool,
 ) -> Vec<ExpressionPath> {
-    let (destination, left, right) = match (left, right) {
-        (ProgramValue::Int128(a), ProgramValue::Int128(b)) => (MachineIntegerType::Int128, a, b),
-        (ProgramValue::UInt128(a), ProgramValue::UInt128(b)) => (MachineIntegerType::UInt128, a, b),
-        _ => return vec![program_type_mismatch_expression_path(facts, obligations)],
-    };
-    let (Some(left), Some(right)) = (
-        IntegerTerm::from_machine(destination, left),
-        IntegerTerm::from_machine(destination, right),
-    ) else {
+    let Some((destination, operands)) = left
+        .written_integer_operand()
+        .zip(right.written_integer_operand())
+        .and_then(|(left, right)| matching_wide_integer_operands(left, right))
+    else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
     wide_division_paths(
         destination,
-        [left, right],
+        operands,
         facts,
         obligations,
         assumptions,
@@ -1549,11 +1545,8 @@ fn native_checked_wide_result(
         }
     };
     let observed = IntegerTerm::from_machine(destination, term.clone()).expect("typed wide result");
-    let value = match destination {
-        MachineIntegerType::Int128 => ProgramValue::Int128(term),
-        MachineIntegerType::UInt128 => ProgramValue::UInt128(term),
-        _ => unreachable!(),
-    };
+    let value =
+        crate::kernel::wrap_exact_machine_value(destination, term).expect("typed wide result");
     (value, observed)
 }
 

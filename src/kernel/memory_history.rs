@@ -508,6 +508,20 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
     RetainedWord64::from_exact_word(canonical).unwrap_or_else(|| word.clone())
 }
 
+fn canonicalize_retained_word128<const SIGNED: bool>(
+    word: &crate::kernel::primitives::RetainedWord128<SIGNED>,
+    preserve_root_read: bool,
+) -> crate::kernel::primitives::RetainedWord128<SIGNED> {
+    use crate::kernel::primitives::RetainedWord128;
+    let view = MachineOperandView::Shared(word.operand_root());
+    if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
+        return word.clone();
+    }
+    let written = view.written_predicate_operand();
+    let canonical = canonicalize_atomic_loads(&written);
+    RetainedWord128::from_exact_word(canonical).unwrap_or_else(|| word.clone())
+}
+
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
     let mut canonical = memory.clone();
     // A stored read is an immutable value, just as its former reserved name
@@ -550,8 +564,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::UInt64(word) => {
             ProgramValue::UInt64(canonicalize_retained_word64(word, true))
         }
-        ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
-        ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
+        ProgramValue::Int128(term) => {
+            ProgramValue::Int128(canonicalize_retained_word128(term, true))
+        }
+        ProgramValue::UInt128(term) => {
+            ProgramValue::UInt128(canonicalize_retained_word128(term, true))
+        }
         ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
         ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
         ProgramValue::Pointer(pointer) => {
@@ -647,8 +665,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             ProgramValue::UInt64(word) => {
                 ProgramValue::UInt64(canonicalize_retained_word64(word, false))
             }
-            ProgramValue::Int128(term) => ProgramValue::Int128(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt128(term) => ProgramValue::UInt128(canonicalize_atomic_loads(term)),
+            ProgramValue::Int128(term) => {
+                ProgramValue::Int128(canonicalize_retained_word128(term, false))
+            }
+            ProgramValue::UInt128(term) => {
+                ProgramValue::UInt128(canonicalize_retained_word128(term, false))
+            }
             ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
             ProgramValue::Float64(term) => ProgramValue::Float64(canonicalize_atomic_loads(term)),
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(

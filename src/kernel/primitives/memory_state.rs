@@ -9300,11 +9300,7 @@ impl ProgramPoint {
             return None;
         }
         let load = self.symbolic_scalar_read(pointer, LoadKind::of_type(ty.program_type())?);
-        Some(match ty {
-            MachineIntegerType::Int128 => ProgramValue::Int128(load),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(load),
-            _ => return None,
-        })
+        crate::kernel::wrap_exact_machine_value(ty, load)
     }
 
     pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {

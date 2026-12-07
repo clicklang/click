@@ -546,6 +546,21 @@ impl MachineIntegerType {
         if self == Self::UInt64 && self.format() == value.format() {
             return Some(ProgramValue::uint64_literal(value.bits() as u64));
         }
+        if self.format() == value.format() {
+            match self {
+                Self::Int128 => {
+                    return Some(ProgramValue::Int128(
+                        crate::kernel::RetainedInt128::literal(value.bits()),
+                    ));
+                }
+                Self::UInt128 => {
+                    return Some(ProgramValue::UInt128(
+                        crate::kernel::RetainedUInt128::literal(value.bits()),
+                    ));
+                }
+                _ => {}
+            }
+        }
         self.value_from_term(self.constant_term(value)?)
     }
 

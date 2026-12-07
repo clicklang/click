@@ -1454,6 +1454,14 @@ impl TermClasses {
                         pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
                         continue;
                     }
+                    if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
+                        .written_integer_operand()
+                        .filter(|(format, _)| format.format().bits() == 128)
+                    {
+                        pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                        pending.push(Work::CommonMachine(root, W::Bits128));
+                        continue;
+                    }
                     let scalar = match value {
                         // A `Bool` travels as its 8-bit carrier (rule C1),
                         // and an 8- or 16-bit value is a value of its width.
@@ -1464,8 +1472,6 @@ impl TermClasses {
                         ProgramValue::UInt16(t) => Some((ProgramType::UInt16, t, W::Bits16)),
                         ProgramValue::Int32(t) => Some((ProgramType::Int32, t, W::Bits32)),
                         ProgramValue::UInt32(t) => Some((ProgramType::UInt32, t, W::Bits32)),
-                        ProgramValue::Int128(t) => Some((ProgramType::Int128, t, W::Bits128)),
-                        ProgramValue::UInt128(t) => Some((ProgramType::UInt128, t, W::Bits128)),
                         _ => None,
                     };
                     if let Some((ty, term, width)) = scalar {
