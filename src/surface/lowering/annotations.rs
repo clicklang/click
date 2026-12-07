@@ -10490,18 +10490,22 @@ impl AnnotationLowerer<'_> {
                     ProgramType::UInt8Pointer,
                 )))
             }
-            None if self.entry_state.global_object_type(&name).is_some() => {
+            None if let Some(value_type) = self.entry_state.global_object_type(&name) => {
+                // A `bool` object has no C pointer type, so its cell is read
+                // through its storage's byte address, as a static's is; the
+                // load names its `Bool` type. Others read through `&g`.
+                let pointer = match self.entry_state.locals().global_object_pointer(&name) {
+                    Some(slot) if value_type.pointer_to().is_none() => SpecExpression::value(
+                        ProgramValue::typed_pointer(slot.clone(), ProgramType::UInt8Pointer),
+                    ),
+                    _ => SpecExpression::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+                        ProgramExpression::Variable(name.clone()),
+                    ))),
+                };
                 Ok(SpecExpression::MemoryLoad {
                     point: environment.current_point.clone(),
-                    pointer: Box::new(SpecExpression::ProgramExpression(
-                        ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
-                            name.clone(),
-                        ))),
-                    )),
-                    value_type: self
-                        .entry_state
-                        .global_object_type(&name)
-                        .expect("checked global object type"),
+                    pointer: Box::new(pointer),
+                    value_type,
                     exact: false,
                 })
             }
