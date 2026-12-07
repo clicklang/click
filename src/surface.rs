@@ -4609,7 +4609,7 @@ impl RecordedStates {
         // A state comparison cannot establish that an unrecorded region had
         // no effects: a write may restore the same value. Only the matching
         // producer's atomic region is currently a complete footprint.
-        let mut complete = match (&before, &after, members.front()) {
+        let complete = match (&before, &after, members.front()) {
             (
                 ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Region(a),
@@ -4625,12 +4625,18 @@ impl RecordedStates {
         };
         // A recorded atomic effect that writes nothing and leaves memory and
         // resources as they were adds nothing to a statement's footprint, so
-        // a statement whose other effects are all such steps has exactly the
-        // members of its one complete effect (a store into owned global
-        // storage records an empty step before its write).
+        // a statement whose other effects are all such steps is its one
+        // complete effect (a store into owned global storage records an
+        // empty step before its write). It names that effect's own
+        // descriptor, as the effect's region does, so both spellings lower to
+        // one footprint and the footprint raises back to that region.
         if !complete && let Some(effect) = Self::single_effect_among_no_ops(&members) {
-            members = effect.members.clone();
-            complete = true;
+            let value = crate::kernel::Resource::Footprint(effect.clone());
+            self.footprint_values
+                .lock()
+                .unwrap()
+                .insert(key, value.clone());
+            return Ok(value);
         }
         let value = crate::kernel::Resource::Footprint(crate::kernel::RegionFootprint::sequence(
             format!(
