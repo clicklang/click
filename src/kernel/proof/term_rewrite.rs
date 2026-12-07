@@ -1450,9 +1450,14 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
             if variables.pointer_terms.is_some()
                 && matches!(value, ProgramValue::Int32(_) | ProgramValue::UInt32(_))
                 && let MachineOperandView::Shared(root) = operand
+                && (matches!(root.node(), KernelTermNode::MemoryLoad { .. })
+                    || matches!(
+                        root.node().written_word_slot(),
+                        Some(WrittenWordSlot::Read(..))
+                    ))
             {
-                // Each explicitly boxed value contributes its own written
-                // occurrences even if its producer is shared with another.
+                // A direct written read contributes its occurrence. A boxed
+                // arithmetic expression keeps the shared operand's walk.
                 collect_numeric_carriers(std::slice::from_ref(root), variables);
             } else {
                 collect_machine_operand_carriers(operand, variables);
