@@ -1975,7 +1975,7 @@ fn refresh_returned_local_bindings_from_stores(
         crate::kernel::eval::refresh_scalar_local_after_memory_store(
             state,
             &store.pointer,
-            &store.value,
+            store.value.byte_width(),
             assumptions,
         );
     }
@@ -3358,7 +3358,9 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
             let (_, word) = bytes.written_integer_operand()?;
             i64::try_from(word.uint64_constant()?).ok()
         }
-        ProgramValue::Int32(bytes) => Some(i64::from(bytes.as_const()? as i32)),
+        ProgramValue::Int32(bytes) => Some(i64::from(
+            MachineOperandView::Shared(bytes.operand_root()).word32_constant()? as i32,
+        )),
         _ => None,
     }
 }
@@ -4464,6 +4466,7 @@ fn execute_verified_function_applications_with_suspension(
                 identity: produced,
                 minted_by: &ModelMint::Produced {
                     callee: std::sync::Arc::from(application.name),
+                    by_proof_step: application.statement_free,
                 },
                 minted_at: caller_state.program_point().id(),
                 mint_id: crate::kernel::model_fields::MintId::next(),
@@ -4530,6 +4533,7 @@ fn execute_verified_function_applications_with_suspension(
                     identity: before.identity,
                     minted_by: &ModelMint::CallReturn {
                         callee: std::sync::Arc::from(application.name),
+                        by_proof_step: application.statement_free,
                     },
                     minted_at: caller_state.program_point().id(),
                     mint_id: crate::kernel::model_fields::MintId::next(),
@@ -12097,11 +12101,12 @@ fn string_literal_instance_constant(
     let value = u32::try_from(value).ok()?;
     Some(match program_type {
         ProgramType::UInt64 => ProgramValue::uint64_literal(u64::from(value)),
-        ProgramType::Int64 => {
-            ProgramValue::Int64(OldMachineTerm::uint64_constant(u64::from(value)))
-        }
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(value)),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::constant(value)),
+        ProgramType::Int64 => crate::kernel::wrap_exact_machine_value(
+            MachineIntegerType::Int64,
+            OldMachineTerm::uint64_constant(u64::from(value)),
+        )?,
+        ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
+        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(value)),
         _ => return None,
     })
 }
@@ -16441,7 +16446,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             let ProgramValue::Int32(quantity) = value else {
                 return Err("instance body quantity must have type int32".into());
             };
-            let fact = resource_quantity_nonnegativity(MachineOperandView::Old(&quantity));
+            let fact = resource_quantity_nonnegativity(MachineOperandView::Shared(
+                quantity.operand_root(),
+            ));
             opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
             opening_facts.push(fact);
         }
@@ -21644,6 +21651,11 @@ fn evaluate_function_declared_resource_spec(
                         "resource `{name}` has an invalid allocation element count"
                     ))));
                 }
+            };
+            let Some(count) = count.export_written_word() else {
+                return Ok(Err(RuntimeError::FunctionContract(format!(
+                    "resource `{name}` has an invalid allocation element count"
+                ))));
             };
             int32(OldMachineTerm::multiply(
                 count,

@@ -160,18 +160,17 @@ impl ExactMixedCallKey {
             ));
         }
         if let Some(view) = FloatOperandView::from_shared(root) {
-            let value = match root.node() {
-                KernelTermNode::FloatBinary { .. } | KernelTermNode::FloatNegate { .. } => {
-                    view.format().value(OldMachineTerm::FloatArithmetic(
-                        StoredFloatArithmetic::from_root(root),
-                    ))
-                }
-                KernelTermNode::FloatLiteral { .. }
+            match root.node() {
+                KernelTermNode::FloatBinary { .. }
+                | KernelTermNode::FloatNegate { .. }
+                | KernelTermNode::FloatLiteral { .. }
                 | KernelTermNode::Variable(_)
-                | KernelTermNode::ImportedScalar(_) => root.float_native_value()?.clone(),
+                | KernelTermNode::ImportedScalar(_) => {}
                 _ => return None,
-            };
-            return Some(PureFunctionArgument::Value(value));
+            }
+            return Some(PureFunctionArgument::Value(
+                view.format().retain(root.clone()),
+            ));
         }
         if let KernelType::Program(ty) = root.ty()
             && let Some(format) = MachineIntegerType::from_program_type(*ty)
@@ -185,13 +184,12 @@ impl ExactMixedCallKey {
                 crate::kernel::wrap_exact_machine_value(format, word)?,
             ));
         }
+        // An Integer, algebraic or array argument is exported as a call
+        // captures it: a constructor with fields keeps them, and an array
+        // keeps its reference.
         if root.ty() == &KernelType::Integer
             || matches!(root.ty(), KernelType::Algebraic(_))
-                && matches!(
-                    root.node(),
-                    KernelTermNode::Variable(_) | KernelTermNode::AlgebraicRead(_)
-                )
-            || matches!(root.node(), KernelTermNode::Constructor(constructor) if constructor.fields.is_empty())
+            || matches!(root.node(), KernelTermNode::ArrayReference { .. })
         {
             return export.argument(root).ok();
         }

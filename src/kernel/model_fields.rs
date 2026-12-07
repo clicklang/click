@@ -90,9 +90,19 @@ const MAX_REGISTERED: usize = 100_000;
 pub(crate) enum ModelMint {
     /// A call returned ownership of the instance. Its identity survived and its
     /// field values did not, so only the callee's own `ensures` relate the two.
-    CallReturn { callee: Arc<str> },
-    /// A contract's `produces` created the instance at the call.
-    Produced { callee: Arc<str> },
+    /// `by_proof_step` records that the call was a tactic or lemma
+    /// application, which runs no target-language statement: no program
+    /// point names what it minted.
+    CallReturn {
+        callee: Arc<str>,
+        by_proof_step: bool,
+    },
+    /// A contract's `produces` created the instance at the call;
+    /// `by_proof_step` as for [`ModelMint::CallReturn`].
+    Produced {
+        callee: Arc<str>,
+        by_proof_step: bool,
+    },
     /// A loop head havocked the model of a binder the loop declares, so the
     /// body starts from an arbitrary model of it.
     LoopHead,
@@ -108,6 +118,25 @@ pub(crate) enum ModelMint {
     /// spelling with the variable because a resource identity can be reused
     /// by a different binder.
     ContractEntry { owner: Arc<str> },
+}
+
+impl ModelMint {
+    /// The tactic or lemma whose application made this mint, where a proof
+    /// step made it. A proof step runs no target-language statement, so no
+    /// program point names what it minted.
+    pub(crate) fn proof_step_callee(&self) -> Option<&str> {
+        match self {
+            ModelMint::CallReturn {
+                callee,
+                by_proof_step: true,
+            }
+            | ModelMint::Produced {
+                callee,
+                by_proof_step: true,
+            } => Some(callee),
+            _ => None,
+        }
+    }
 }
 
 /// One fresh model-field variable: which instance's field it is, and why it

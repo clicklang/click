@@ -1354,7 +1354,7 @@ impl<'a> Proof<'a> {
                             }
                             _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                 Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
+                                _ => MachineIntegerType::Int32.symbolic_value(variable),
                             },
                         };
                         if algebraic.is_some() {
@@ -1407,7 +1407,7 @@ impl<'a> Proof<'a> {
                                 SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                     match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                         Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                        _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
+                                        _ => MachineIntegerType::Int32.symbolic_value(variable),
                                     },
                                 )),
                             );
@@ -1440,7 +1440,7 @@ impl<'a> Proof<'a> {
                             SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
                                     Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => ProgramValue::Int32(OldMachineTerm::var(variable)),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
                                 },
                             )),
                         );
@@ -1600,12 +1600,17 @@ impl<'a> Proof<'a> {
                     StoredConditionTerm::written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::GreaterEqual,
-                        [current, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+                        [
+                            current.operand_view(),
+                            MachineOperandView::Old(&OldMachineTerm::constant(0)),
+                        ],
                     ),
                     true,
                 );
                 if !self.facts().contains(&nonnegative)
-                    && !self.facts().has_nonnegative_induction_domain(current)
+                    && !current
+                        .export_written_word()
+                        .is_some_and(|word| self.facts().has_nonnegative_induction_domain(&word))
                 {
                     return Err(self.step_error(format!(
                         "`induct({parameter})` requires a proof that `{parameter}` is nonnegative"

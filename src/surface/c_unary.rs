@@ -59,7 +59,14 @@ pub enum CUnaryOp {
     Load,
     /// The address of the function `key` names. The operand is only how the
     /// source spelled the name; the address does not depend on it.
-    FunctionAddress(String),
+    /// `signature` is the function's declared type, which the program's own
+    /// `&f` takes wherever a typed pointer receives it;
+    /// [`CallbackSignature::UNSPECIFIED`](crate::kernel::CallbackSignature::UNSPECIFIED)
+    /// where the front end gives none.
+    FunctionAddress {
+        key: String,
+        signature: crate::kernel::CallbackSignature,
+    },
 }
 
 impl CastShape {
@@ -214,7 +221,7 @@ impl CUnaryOp {
             }
             Self::CheckedObjectAddress => ProgramExpression::CheckedObjectAddress(operand),
             Self::Load => ProgramExpression::Load(operand),
-            Self::FunctionAddress(key) => ProgramExpression::FunctionAddress(key.clone()),
+            Self::FunctionAddress { key, signature } => function_address(key, *signature),
         }
     }
 
@@ -243,5 +250,23 @@ impl CUnaryOp {
             Self::TypedLoad(shape) => Some(shape),
             _ => None,
         }
+    }
+}
+
+/// The address of the function `key`, at its declared `signature`: the kernel's
+/// direct function address, converted by the cast that retags it as a typed
+/// store does.
+pub(crate) fn function_address(
+    key: &str,
+    signature: crate::kernel::CallbackSignature,
+) -> ProgramExpression {
+    let address = ProgramExpression::FunctionAddress(key.to_string());
+    if signature == crate::kernel::CallbackSignature::UNSPECIFIED {
+        address
+    } else {
+        crate::kernel::program_expression::cast(
+            address,
+            crate::kernel::ProgramType::FunctionPointer(signature),
+        )
     }
 }

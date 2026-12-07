@@ -185,17 +185,11 @@ fn actual_nested_call_production_and_native_handoffs_scale_linearly() {
                 };
                 assert_eq!(next.children(), &[root.clone()]);
                 let next = next.clone();
-                let ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                    arguments,
-                    ..
-                }) = value.into_native()
-                else {
+                let ProgramValue::UInt32(word) = value.into_native() else {
                     panic!()
                 };
-                let [PureFunctionArgument::SharedMachine(argument)] = arguments.as_slice() else {
-                    panic!("retained argument")
-                };
-                assert_eq!(argument.shared_operand(), Some(&root));
+                assert_eq!(word.operand_root().id(), next.id());
+                assert_eq!(word.operand_root().children()[0].id(), root.id());
                 root = next;
             }
         });

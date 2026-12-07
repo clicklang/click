@@ -406,6 +406,19 @@ fn source_locations_parse_from_the_right_and_are_one_based() {
     assert!(parse_source_location("example.click:1").is_err());
 }
 
+/// The sites `claims` select, after checking each selects one file's.
+fn select_claim_sites(
+    sites: &[AuditSite],
+    claims: &[AuditClaim],
+) -> Result<Vec<AuditSite>, String> {
+    check_claim_sites(sites, claims, true)?;
+    Ok(sites
+        .iter()
+        .filter(|site| claims.iter().any(|claim| claim.selects(site)))
+        .cloned()
+        .collect())
+}
+
 #[test]
 fn named_claim_selection_is_exact_ordered_and_rejects_ambiguity() {
     let site = |path: &str, claim: &str, line| AuditSite {
@@ -594,10 +607,10 @@ fn changed_audit_selects_markdown_claims_for_relative_targets() {
             ["--changed-since", "HEAD", path.to_str().unwrap()].map(str::to_string),
         )
         .unwrap();
-        let inventory =
-            prepare_audit(&arguments, Instant::now() + Duration::from_secs(30)).unwrap();
-        assert_eq!(inventory.scoped_sites.len(), 1, "{}", path.display());
-        let site = &inventory.scoped_sites[0];
+        let (scoped_sites, _) =
+            discover_audit_sites(&arguments, Instant::now() + Duration::from_secs(30)).unwrap();
+        assert_eq!(scoped_sites.len(), 1, "{}", path.display());
+        let site = &scoped_sites[0];
         assert_eq!(site.click_path, fs::canonicalize(&fixture).unwrap());
         assert_eq!(site.claim, arithmetic_result);
     }
@@ -646,6 +659,7 @@ fn resume_command_retries_the_cursor_inclusively() {
         keep_going: false,
         exclude: vec![PathBuf::from("examples with spaces/skipped")],
         max_sites: Some(1),
+        jobs: None,
     };
     let location = SourceLocation {
         path: PathBuf::from("/tmp/example.click"),
@@ -1700,10 +1714,17 @@ int32 compare_smart(uint8 bytes[]) {
         smart.iter().all(|site| site.claim == compare_smart),
         "{smart:?}"
     );
-    let (implicit, failures) = implicit_solve_sites(
-        std::slice::from_ref(&click_path),
+    let mut worker =
+        AuditSessionWorker::start_with(&click_path, AuditLimits::default().session, true).unwrap();
+    let claims = worker
+        .implicit_claims
+        .take()
+        .expect("a discovering session reports its implicit-closer claims");
+    let (implicit, failures) = implicit_sites(
+        &fs::canonicalize(&click_path).unwrap(),
+        &worker.source,
+        claims,
         &smart,
-        AuditLimits::default().session,
         false,
     )
     .unwrap();
@@ -2680,6 +2701,7 @@ int32 compare(uint8 bytes[]) {
                             elapsed: Duration::ZERO,
                         },
                         expansion: request.expansion_claim.map(|_| expansion.clone()),
+                        implicit_claims: None,
                     }))
                     .unwrap();
             }
@@ -2693,6 +2715,7 @@ int32 compare(uint8 bytes[]) {
                 work: 0,
                 elapsed: Duration::ZERO,
             },
+            implicit_claims: None,
         };
         let error = audit_claim_rewrite(&sites[0], &mut worker, &limits, deadline, false)
             .expect_err("a whole-claim rewrite must include the implicit solve's evidence");
@@ -2850,20 +2873,31 @@ fn keep_going_audits_other_files_after_an_inventory_failure() {
         ])
         .unwrap()
     };
-    let inventory = prepare_audit(&arguments(), Instant::now() + Duration::from_secs(30))
-        .expect("a broken file must not abort the inventory");
-    assert_eq!(inventory.discovery_failures.len(), 1);
-    assert!(inventory.discovery_failures[0].contains("broken.md"));
-    assert!(inventory.discovery_failures[0].contains("Click writes conjunction as `and`"));
-    assert_eq!(inventory.scoped_sites.len(), 1);
+    let (scoped_sites, discovery_failures) =
+        discover_audit_sites(&arguments(), Instant::now() + Duration::from_secs(30))
+            .expect("a broken file must not abort the inventory");
+    assert_eq!(discovery_failures.len(), 1);
+    assert!(discovery_failures[0].contains("broken.md"));
+    assert!(discovery_failures[0].contains("Click writes conjunction as `and`"));
+    assert_eq!(scoped_sites.len(), 1);
     assert_eq!(
-        inventory.scoped_sites[0].click_path,
+        scoped_sites[0].click_path,
         fs::canonicalize(healthy).unwrap()
     );
     assert_eq!(
         run_audit(arguments()).unwrap_err(),
         "1 expansion audit check(s) failed"
     );
+    // Sources audited one at a time and in parallel reach the same verdict.
+    for jobs in [1, 2] {
+        let mut arguments = arguments();
+        arguments.jobs = Some(jobs);
+        assert_eq!(
+            run_audit(arguments).unwrap_err(),
+            "1 expansion audit check(s) failed",
+            "{jobs} jobs"
+        );
+    }
 }
 
 /// The session budget bounds one source's inventory, as it bounds one
@@ -2903,18 +2937,16 @@ fn inventory_budget_applies_to_each_source() {
     // Under the old whole-run inventory budget, the three sources together
     // exhausted this, and the later ones failed their inventory.
     arguments.limits.session.work = 2 * one_source;
-    let inventory = prepare_audit(&arguments, Instant::now() + Duration::from_secs(60)).unwrap();
+    let (scoped_sites, discovery_failures) =
+        discover_audit_sites(&arguments, Instant::now() + Duration::from_secs(60)).unwrap();
     assert!(
-        !inventory
-            .discovery_failures
+        !discovery_failures
             .iter()
             .any(|failure| failure.contains("inventory")),
-        "{:?}",
-        inventory.discovery_failures
+        "{discovery_failures:?}"
     );
     assert_eq!(
-        inventory
-            .scoped_sites
+        scoped_sites
             .iter()
             .filter(|site| site.claim_shown.contains("(in identity"))
             .count(),
@@ -2934,32 +2966,19 @@ fn body_safety_proofs_have_one_auditable_source_site() {
     .unwrap();
     let arguments =
         || parse_arguments(["--keep-going".to_string(), path.display().to_string()]).unwrap();
-    let inventory = prepare_audit(&arguments(), Instant::now() + Duration::from_secs(30)).unwrap();
-    assert!(
-        inventory.discovery_failures.is_empty(),
-        "{:?}",
-        inventory.discovery_failures
-    );
+    let (scoped_sites, discovery_failures) =
+        discover_audit_sites(&arguments(), Instant::now() + Duration::from_secs(30)).unwrap();
+    assert!(discovery_failures.is_empty(), "{discovery_failures:?}");
     assert_eq!(
-        inventory.scoped_sites.len(),
+        scoped_sites.len(),
         2,
         "the synthetic ensure label must not duplicate the body-safety site"
     );
     let source = load_audit_source(&path).unwrap();
     let body_safety = &claim_in(&path, &source, "}\ntheorem healthy");
     let healthy = claim_in(&path, &source, "ensures 0 == 0");
-    assert!(
-        inventory
-            .scoped_sites
-            .iter()
-            .any(|site| &site.claim == body_safety)
-    );
-    assert!(
-        inventory
-            .scoped_sites
-            .iter()
-            .any(|site| site.claim == healthy)
-    );
+    assert!(scoped_sites.iter().any(|site| &site.claim == body_safety));
+    assert!(scoped_sites.iter().any(|site| site.claim == healthy));
     let VerificationInput::Bundle(inputs) = &source.inputs else {
         panic!("the fixture has ordinary C sources");
     };

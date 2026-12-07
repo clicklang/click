@@ -561,6 +561,15 @@ pub(crate) fn machine_operand_syntax_cmp(
         {
             continue;
         }
+        // ReadPoint has no written equality or ordering contribution.
+        // LoadCell orders by its Load, followed by the read kind.
+        if let (Some(left), Some(right)) = (a.held_read_identity(), b.held_read_identity()) {
+            let order = left.cmp(&right);
+            if !order.is_eq() {
+                return order;
+            }
+            continue;
+        }
         let (left_prefix, right_prefix) = (prefix(a), prefix(b));
         let order = left_prefix.cmp(&right_prefix);
         if !order.is_eq() {
@@ -675,6 +684,57 @@ pub(crate) fn machine_operand_syntax_cmp(
 mod tests {
     use super::*;
     use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelType, ProgramType};
+
+    #[test]
+    fn machine_read_syntax_order_uses_held_loads_without_opening_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let first = Address::symbolic(Variable(1_098_021));
+        let second = Address::symbolic(Variable(1_098_022));
+        let reads = [
+            (point.clone().for_exact_read(), &first, kind),
+            (point.clone().for_indexed_cell_read(), &first, kind),
+            (point.clone().for_exact_read(), &second, kind),
+            (point.for_exact_read(), &first, LoadKind::UInt32),
+        ]
+        .map(|(point, address, kind)| KernelMemoryRead::at(point, address).written_read(kind));
+        let native = reads.each_ref().map(|read| read.clone().into_word());
+        let retained = reads.map(|read| KernelTerm::from_owned_machine_read(format, read));
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            native[0], native[1],
+            "selection is not the written identity"
+        );
+        assert_ne!(native[0], native[2]);
+        assert_ne!(native[0], native[3]);
+        for (i, root) in retained.iter().enumerate() {
+            let left = MachineOperandView::Shared(root);
+            assert_eq!(
+                left.read_kind(),
+                MachineOperandView::Old(&native[i]).read_kind()
+            );
+            for (j, other) in retained.iter().enumerate() {
+                let expected = native[i].cmp(&native[j]);
+                let right = MachineOperandView::Shared(other);
+                assert_eq!(machine_operand_syntax_cmp(left, right), expected);
+                assert_eq!(
+                    machine_operand_syntax_cmp(left, MachineOperandView::Old(&native[j])),
+                    expected,
+                );
+                assert_eq!(
+                    machine_operand_syntax_cmp(MachineOperandView::Old(&native[i]), right),
+                    expected,
+                );
+            }
+            let Some(WrittenWordSlot::Read(_, output)) = root.node().written_word_slot() else {
+                panic!("registered read");
+            };
+            assert!(output.get().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn corresponding_mixed_calls_keep_each_written_read_selection_cold() {
@@ -794,7 +854,7 @@ mod tests {
         let before = SymbolicMemory::new();
         let after = before.clone().store(
             Address::symbolic(Variable(1_008_016)),
-            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let reads = [before, after].map(|memory| {
             let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));
@@ -904,9 +964,17 @@ mod tests {
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(ProgramValue::Int32(nested)),
-                    AlgebraicValue::Program(ProgramValue::Int128(variable(1))),
-                    AlgebraicValue::Program(ProgramValue::UInt128(variable(2))),
+                    AlgebraicValue::Program(crate::kernel::int32(nested)),
+                    AlgebraicValue::Program(
+                        MachineIntegerType::Int128
+                            .value_from_term(variable(1))
+                            .unwrap(),
+                    ),
+                    AlgebraicValue::Program(
+                        MachineIntegerType::UInt128
+                            .value_from_term(variable(2))
+                            .unwrap(),
+                    ),
                 ],
             };
             let native = |bits| OldMachineTerm::AlgebraicMatch {
@@ -915,9 +983,17 @@ mod tests {
                     arm(
                         "Arm",
                         vec![
-                            AlgebraicValue::Program(ProgramValue::Int32(variable(3))),
-                            AlgebraicValue::Program(ProgramValue::Int128(variable(4))),
-                            AlgebraicValue::Program(ProgramValue::UInt128(variable(5))),
+                            AlgebraicValue::Program(crate::kernel::int32(variable(3))),
+                            AlgebraicValue::Program(
+                                MachineIntegerType::Int128
+                                    .value_from_term(variable(4))
+                                    .unwrap(),
+                            ),
+                            AlgebraicValue::Program(
+                                MachineIntegerType::UInt128
+                                    .value_from_term(variable(5))
+                                    .unwrap(),
+                            ),
                         ],
                         OldMachineTerm::constant(bits),
                     ),
@@ -925,7 +1001,11 @@ mod tests {
                         "Later",
                         (0..arity)
                             .map(|index| {
-                                AlgebraicValue::Program(ProgramValue::UInt128(variable(6 + index)))
+                                AlgebraicValue::Program(
+                                    MachineIntegerType::UInt128
+                                        .value_from_term(variable(6 + index))
+                                        .unwrap(),
+                                )
                             })
                             .collect(),
                         variable(6),

@@ -27,7 +27,7 @@ are longer-term work, after those priorities (maintainer, 2026-10-14 and
 | Smart planning and proof search | No | Part of `src/surface` | `src/surface/planning`, `src/surface/proof/smart_*` |
 | C front end and target model | Yes | 29,000 lines of Rust | `src/languages/c` |
 | C++ and Rust import, with their pinned external front ends | Yes, for those languages | 11,000 and 8,000 lines of Rust, plus a 4,500-line C++ exporter | `src/languages/cpp`, `src/languages/rust`, `tools/cpp-exporter` |
-| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 220 theorems, 41 of them kernel standard, in 9,658 lines | `library/` |
+| Click library theorems | Proved ones are checked by `verify_standard_library`; kernel standard theorems are trusted kernel builders whose declarations it shape-checks. All are then applied without re-checking | 229 theorems, 41 of them kernel standard, in 8,051 lines | `library/` |
 | Library interfaces: contracts for code Click does not verify | Yes: assumptions | Eight families, each reported by `click verify` ([Library interfaces](#library-interfaces)) | `library/c/`, `src/languages/c/`, `src/languages/cpp/standard_library.rs`, `src/languages/rust/standard_library.rs`, your sidecars |
 | CLI rendering and profiling | No: they do not decide validity | 9,500 lines of Rust | `src/bin` |
 
@@ -121,11 +121,11 @@ call to one is checked against its [library interface](#library-interfaces). See
 
 ## The Click library
 
-The `library/` modules declare 220 theorems. `verify_standard_library`
+The `library/` modules declare 229 theorems. `verify_standard_library`
 checks each one, in one of two ways; the gate runs it
 (`standard_library_theorems_are_proved_by_their_own_entry_point`):
 
-- **179 are proved.** Their written or default proofs are checked like any
+- **188 are proved.** Their written or default proofs are checked like any
   other proof. They include the `int32` increment, predecessor, order and
   definedness lemmas, the in-range `+` and `-` observation laws at `int32`,
   `int64`, `uint32` and `uint64`, the `uint32` and `uint64` product laws,
@@ -181,7 +181,7 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-The unsigned address-word library adds thirteen elementary word axioms and thirty
+The unsigned address-word library adds fourteen elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and
 `uint64` indices). They state bitwise identities and guarded low/high mask laws over
 wrapping `uint64` arithmetic, and the element-width scaling of an address. One byte-pointer distance axiom,
@@ -193,6 +193,14 @@ are checked by an independent modular arithmetic oracle at small values,
 high bits, mask boundaries and wrapping endpoints. The neutral-bit and
 alignment-weakening helpers are proved. Applications keep the exact alignment
 and mask guards; no axiom grants memory access or changes a read's identity.
+
+One of those word axioms, `integer::uint64_and_bits`, defines `&` bit by bit:
+`to_integer(a & b)` is twice the `&` of the halved operands plus the product
+of their low bits. The low-mask laws are proved from it by induction on the
+mask width: `uint64_and_low_mask` reads `x & m` as `x` mod `power_of_two(k)`
+when `m` is `power_of_two(k) - 1`, and `uint64_and_low_mask_keep` reads it as
+`x` when `x < power_of_two(k)`. The modular oracle checks the axiom with the
+other word laws.
 
 Four elementary Integer multiplication axioms in `library/integer.click`,
 `multiply_commutative`, `multiply_negate`, `multiply_add`, and

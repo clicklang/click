@@ -70,6 +70,23 @@ pub(crate) fn lowering_reason(message: &str) -> String {
     format!("lowering: {}", lines.join(" / "))
 }
 
+/// Notes why a raise route declined, only when nothing under it explained
+/// the failure: no reason noted and no innermost unspelled term kept. A
+/// route's own reason then names the route without hiding a more specific
+/// cause found beneath it.
+pub(crate) fn note_decline(reason: impl FnOnce() -> String) {
+    if UNSPELLED.with(|slot| slot.borrow().is_some()) {
+        return;
+    }
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(reason());
+        }
+    });
+}
+
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
@@ -329,6 +346,31 @@ mod tests {
         let other = compare(CompareRelation::LessEqual, true);
         assert_eq!(classify(&below, &other), RoundTrip::Differs);
         assert!(!denotes_same_fact(&below, &other));
+    }
+
+    /// A declining route's reason is the record's reason only when nothing
+    /// beneath it explained the failure: an earlier reason or an innermost
+    /// unspelled term takes precedence, and outside collection nothing is
+    /// built.
+    #[test]
+    fn a_route_decline_yields_to_a_more_specific_cause() {
+        note_decline(|| unreachable!("no fact is being raised"));
+        let ((), reasons) = collecting_reasons(|| {
+            note_decline(|| "route: declined".to_string());
+            note_decline(|| "outer route: declined".to_string());
+        });
+        assert_eq!(reasons, "route: declined");
+        let ((), reasons) = collecting_reasons(|| {
+            note_reason(|| "point read: its version point has no name".to_string());
+            note_decline(|| unreachable!("a reason was already noted"));
+        });
+        assert_eq!(reasons, "point read: its version point has no name");
+        let ((), reasons) = collecting_reasons(|| {
+            spelling(|| "term ArrayReference".to_string(), || None::<()>);
+            note_decline(|| unreachable!("an unspelled term was kept"));
+            note_unspelled_reason();
+        });
+        assert_eq!(reasons, "unspelled: term ArrayReference");
     }
 
     /// Reasons are kept only while a fact is being raised, once each, and
@@ -1530,12 +1572,12 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
-    /// A model-field value its binder no longer holds is spelled by the
-    /// mint that introduced it: the contract's `b.tag` as `old(b.tag)` once
-    /// `b` is consumed, and the first call's `c.tag` at that call's exit once
-    /// the second call consumes `c`.
+    /// A model-field value its binder no longer holds is still spelled by
+    /// that binder while no later step rebinds the name: the contract's
+    /// `b.tag` stays `b.tag` once `b` is consumed. Once the second call
+    /// rebinds `c`, the first call's `c.tag` is spelled at that call's exit.
     #[test]
-    fn a_consumed_model_field_is_raised_by_its_mint() {
+    fn a_consumed_model_field_is_raised_by_its_binder_or_its_mint() {
         let c = "struct node { struct node *next; };\n\
                  void touch(struct node *child) {}\n\
                  void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
@@ -1584,8 +1626,9 @@ void caller(struct node* child, int32* slot) {
             })
             .collect::<Vec<_>>();
         assert!(
-            rows.iter()
-                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("old(b.tag)")),
+            rows.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("b.tag > 0")
+                && !raised.contains("old(b.tag)")),
             "{rows:#?}"
         );
         assert!(
@@ -1985,6 +2028,98 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.77s in the parallel gate"]
+    fn a_narrow_call_with_a_compound_argument_round_trips() {
+        // A `uint8` library result whose argument is an arithmetic word is
+        // retained as a mixed call, not a captured application; it was
+        // refused as a narrow observation and raised to nothing.
+        let name = "retained_call_arguments_preserve_mathematical_conditional_guards.md";
+        let lines = round_trips(
+            name,
+            include_str!(
+                "../../../mdtests/retained_call_arguments_preserve_mathematical_conditional_guards.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| original.contains("decimal_digit(v, k - "))
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 8, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.6s in the parallel gate"]
+    fn a_match_over_an_observed_pointer_binder_round_trips() {
+        // A goal matching on a model whose arm binds a pointer field raised
+        // to nothing: the binder's declaration is an observed pointer, whose
+        // binder variable was not read through it.
+        let lines = round_trips(
+            "a_match_over_an_observed_pointer_binder_raises.md",
+            include_str!("../../../mdtests/a_match_over_an_observed_pointer_binder_raises.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.contains("match old(s.model)"))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.84s in the parallel gate"]
+    fn a_match_rewritten_onto_a_constructor_round_trips() {
+        // A rewrite keeps a match on a constructor as written. Its arms
+        // re-use C payload binders as constructor fields, which lowering
+        // casts to their own types, so lowering's evaluation found no
+        // retained form and selected the arm.
+        let lines = round_trips(
+            "normalize_algebraic_match_after_rewrite.md",
+            include_str!("../../../mdtests/normalize_algebraic_match_after_rewrite.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.starts_with("match Payload::At("))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
+        );
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.57s in the parallel gate"]
+    fn an_algebraic_parameter_shadowed_by_an_intro_round_trips() {
+        // Under `intro(n)`, a fact about the algebraic parameter `n` raised
+        // as `n`, which lowers to the introduced binder: its retained
+        // `outer.n` alias was not read for an algebraic declaration.
+        let lines = round_trips(
+            "intro_name_shadows_outer_binding.md",
+            include_str!("../../../mdtests/intro_name_shadows_outer_binding.md"),
+        );
+        let shadowed = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Outcome::Zero"))
+            .collect::<Vec<_>>();
+        assert!(!shadowed.is_empty(), "{lines:#?}");
+        assert!(
+            shadowed.iter().all(|(outcome, _)| outcome == "same"),
+            "{shadowed:#?}"
+        );
+    }
+
+    #[test]
     fn a_narrow_library_call_result_round_trips() {
         // A `uint8` result of a Click function raised to nothing, with no
         // reason noted: a narrow machine observation was refused before its
@@ -2328,6 +2463,58 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
         );
+    }
+
+    /// A conditional operand of a 64-bit equality raises with its arms as
+    /// written: `if flag { x } else { 3u64 }` and a call declared `uint64`,
+    /// not converted to the equality's `int64` filing, which lowers to a
+    /// different term.
+    /// A `uint64` call whose argument is a constructor with fields keeps its
+    /// arguments as the call captures them: the raised `second(Pair::Pair(a,
+    /// 7u64)) == 7u64` lowers through the mixed-call carrier rather than
+    /// panicking for want of one.
+    #[test]
+    fn a_wide_call_on_a_constructed_value_lowers_from_its_raised_form() {
+        let lines = raised_round_trips(
+            "a_library_field_function_of_a_constructed_value_stays_a_call.md",
+            include_str!(
+                "../../../mdtests/a_library_field_function_of_a_constructed_value_stays_a_call.md"
+            ),
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, line)| line == "second(Pair::Pair(a, 7u64)) == 7u64"),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_conditional_in_a_wide_equality_round_trips_with_its_arms_as_written() {
+        let lines = raised_round_trips(
+            "a_conditional_in_a_wide_equality_raises_its_arms_as_written.md",
+            include_str!(
+                "../../../mdtests/a_conditional_in_a_wide_equality_raises_its_arms_as_written.md"
+            ),
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        for raised in [
+            "(if flag == true { x } else { 3u64 }) == x",
+            "(if flag == true { 3u64 } else { wide_step(x) }) == wide_step(x)",
+            "(if (~z as uint64) < (y as uint64) { z } else { 3u64 }) == 3u64",
+        ] {
+            assert!(
+                lines.iter().any(|(_, line)| line == raised),
+                "{raised}: {lines:#?}"
+            );
+        }
     }
 
     /// A read in a 64-bit equality raises as the read as written, not as a
@@ -3017,9 +3204,13 @@ theorem leaf_depth(left: Tree) {
     ensures depth(left) == 0;
 }
 "#;
-        let lines = capture(|| {
-            crate::surface::verify_c_sources(source, &[]).unwrap();
+        let (lines, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+            capture(|| {
+                crate::surface::verify_c_sources(source, &[]).unwrap();
+            })
         });
+        // A clause naming the introduced binder types it.
+        assert!(untyped.is_empty(), "{untyped:#?}");
         let introduced = lines
             .iter()
             .filter(|line| line.contains("\tintro()\t") && line.contains("Tree::Node("))

@@ -8805,7 +8805,7 @@ fn c_wide_scalar_struct_fields_execute_at_declared_widths() {
                         "packet".into(),
                         crate::kernel::AddressOffset::constant(8),
                     ),
-                    crate::kernel::int64(crate::kernel::OldMachineTerm::int64_constant(-9)),
+                    crate::kernel::ProgramValue::int64_literal(-9),
                 )
                 .store(
                     crate::kernel::Address::new(

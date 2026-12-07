@@ -390,11 +390,11 @@ pub(super) fn fixed_memory_bound(expression: &ProgramExpression) -> Option<Progr
     let (written, _) = word.written_literal_bits()?;
     match (format, written) {
         (MachineIntegerType::Int32, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
-            Some(ProgramValue::Int32(word.literal()?))
+            Some(crate::kernel::int32(word.literal()?))
         }
-        (MachineIntegerType::Int64, MachineIntegerType::Int64) => {
-            Some(ProgramValue::Int64(word.literal()?))
-        }
+        (MachineIntegerType::Int64, MachineIntegerType::Int64) => Some(
+            ProgramValue::int64_literal(word.written_literal_bits()?.1 as i64),
+        ),
         _ => None,
     }
 }

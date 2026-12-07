@@ -4254,7 +4254,7 @@ mod integer_equality_fact_index_tests {
                 "retained_state-alpha-facts".into(),
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let source_fact = less_equal(
             IntegerTerm::constant_i64(9),
@@ -4289,11 +4289,11 @@ mod integer_equality_fact_index_tests {
                 Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
                 // A value the binder does not name: an occurrence of the
                 // binder inside the body's state would be bound too.
-                ProgramValue::Int32(OldMachineTerm::var(Variable(207_900))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(207_900))),
             );
         let changed_memory = memory.clone().store(
             Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let source = loadable_forall(
             &memory,
@@ -4403,14 +4403,14 @@ mod integer_equality_fact_index_tests {
                     arguments: vec![
                         Term::ExecutionState(Box::new(state)),
                         Term::ProgramValue(
-                            (ProgramValue::Int32(OldMachineTerm::var(binder))).into(),
+                            (crate::kernel::int32(OldMachineTerm::var(binder))).into(),
                         ),
                     ],
                 },
             )
         };
-        let state =
-            ExecutionState::new().with_local("x", ProgramValue::Int32(OldMachineTerm::constant(7)));
+        let state = ExecutionState::new()
+            .with_local("x", crate::kernel::int32(OldMachineTerm::constant(7)));
         let available = predicate("first", Variable(300_001), state.clone());
         let renamed = predicate("second", Variable(300_002), state.clone());
         let independently_empty = predicate("second", Variable(300_002), ExecutionState::new());
@@ -4418,7 +4418,7 @@ mod integer_equality_fact_index_tests {
         let changed_state = predicate(
             "second",
             Variable(300_002),
-            state.with_local("x", ProgramValue::Int32(OldMachineTerm::constant(8))),
+            state.with_local("x", crate::kernel::int32(OldMachineTerm::constant(8))),
         );
         assert_eq!(
             quantified_equivalence_index_key(&available),
@@ -4443,7 +4443,7 @@ mod integer_equality_fact_index_tests {
         let memory = SymbolicMemory::new().with_block(block, 32);
         let changed_memory = memory.clone().store(
             Address::new(block.into(), AddressOffset::constant(0)),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let consequent = loadable_exists(&memory, "callee", Variable(207_700), block, None, 4);
         let renamed = loadable_exists(&memory, "caller", Variable(207_800), block, None, 4);
@@ -4754,7 +4754,7 @@ mod integer_equality_fact_index_tests {
                 "retained_state-alpha-facts".into(),
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let source_fact = equality(
             IntegerTerm::constant_i64(9),

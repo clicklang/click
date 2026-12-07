@@ -10,7 +10,9 @@ fn specification_execution_adapter_retains_growing_machine_results() {
             expression = SpecExpression::Add(
                 Box::new(expression),
                 Box::new(SpecExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::var(Variable(998253)),
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
+                        Variable(998253),
+                    )),
                 ))),
             );
         }
@@ -72,13 +74,16 @@ fn specification_machine_expression_handoff_does_not_export_growing_results() {
     let mut work = Vec::new();
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut source =
-            ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::var(Variable(999998))));
+        let mut source = ProgramExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(999998))),
+        ));
         for _ in 0..size {
             source = ProgramExpression::Add(
                 Box::new(source),
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
-                    OldMachineTerm::uint32_constant(1),
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(1),
+                    ),
                 ))),
             );
         }
@@ -118,7 +123,7 @@ fn boolean_lowering_keeps_growing_logical_results_shared() {
             );
         }
         let expression = SpecExpression::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Bool(OldMachineTerm::BoolCast {
+            ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
                 value: condition,
             }),
@@ -192,7 +197,7 @@ fn float_lowering_conversions_keep_growing_operands_shared() {
             );
         }
         let expression = SpecExpression::Cast(
-            Box::new(SpecExpression::value(ProgramValue::Float32(value))),
+            Box::new(SpecExpression::value(crate::kernel::float32(value))),
             ProgramType::Float64,
         );
         let exports = KernelTermExport::float_export_count();
@@ -235,7 +240,7 @@ fn mixed_call_assembly_keeps_growing_float_arguments_shared() {
             let expression = SpecExpression::PureFunctionApplication {
                 name: "mixed_float_prefix".into(),
                 arguments: vec![
-                    SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
+                    SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
                         value,
                     ))),
                     SpecPureFunctionArgument::Value(SpecExpression::value(int32(1))),

@@ -236,7 +236,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let before = base
             .store(
                 shared.clone(),
-                ProgramValue::Int32(OldMachineTerm::var(old_name)),
+                crate::kernel::int32(OldMachineTerm::var(old_name)),
             )
             .store(private.clone(), int32(7));
         let assumptions = PureFactContext::new().assume_condition_field(

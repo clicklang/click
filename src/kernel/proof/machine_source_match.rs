@@ -276,7 +276,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(SymbolicMemory::new().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let read = |state: &SharedMemory, address: &Address, kind| {
             KernelTerm::scalar_read_descriptor(format, &ProgramPoint::at(state), address, kind)
@@ -327,10 +327,13 @@ mod tests {
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(payload))),
-                    AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(Variable(
-                        1_006_617,
-                    )))),
+                    AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::Int128.symbolic_value(payload),
+                    ),
+                    AlgebraicValue::Program(
+                        crate::kernel::MachineIntegerType::UInt128
+                            .symbolic_value(Variable(1_006_617)),
+                    ),
                 ],
             };
             OldMachineTerm::AlgebraicMatch {
@@ -338,12 +341,14 @@ mod tests {
                 arms: vec![AlgebraicBitvectorMatchArm {
                     variant: "Arm".into(),
                     bindings: vec![
-                        AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(
-                            Variable(1_006_618),
-                        ))),
-                        AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(
-                            unsigned_binding,
-                        ))),
+                        AlgebraicValue::Program(
+                            crate::kernel::MachineIntegerType::Int128
+                                .symbolic_value(Variable(1_006_618)),
+                        ),
+                        AlgebraicValue::Program(
+                            crate::kernel::MachineIntegerType::UInt128
+                                .symbolic_value(unsigned_binding),
+                        ),
                     ],
                     binding_names: Default::default(),
                     body: OldMachineTerm::constant(5),
@@ -483,7 +488,7 @@ mod tests {
         let name = "checked_machine_source";
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(var),
             ))],
         };
@@ -521,7 +526,9 @@ mod tests {
         let guard = SharedPureApplication::intern(
             "nested_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt16(
-                OldMachineTerm::var(Variable(1_006_628)),
+                crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::var(Variable(
+                    1_006_628,
+                ))),
             ))],
         );
         let stored = KernelTermImport::for_exact_field_inputs().boolean_call(&guard);
@@ -538,7 +545,7 @@ mod tests {
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
         let source_application = SharedPureApplication::intern(
             "written_float_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Float32(
+            vec![PureFunctionArgument::Value(crate::kernel::float32(
                 float.clone(),
             ))],
         );
@@ -566,11 +573,13 @@ mod tests {
         let written = |to| OldMachineTerm::ClickFunctionApplication {
             name: "with_guard".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-                    to,
-                    value: StoredConditionTerm::from_written_call(&guard),
-                })),
-                PureFunctionArgument::Value(ProgramValue::Float32(float.clone())),
+                PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                    OldMachineTerm::BoolCast {
+                        to,
+                        value: StoredConditionTerm::from_written_call(&guard),
+                    },
+                )),
+                PureFunctionArgument::Value(crate::kernel::float32(float.clone())),
                 PureFunctionArgument::Integer(number.clone()),
             ],
         };
@@ -612,7 +621,9 @@ mod tests {
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+                )),
                 PureFunctionArgument::Integer(integer(9)),
             ],
         };
@@ -643,7 +654,7 @@ mod tests {
                 KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
             value.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::AlgebraicMatch {
                         scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
                         arms: vec![AlgebraicBitvectorMatchArm {

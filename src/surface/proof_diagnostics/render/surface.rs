@@ -1614,9 +1614,9 @@ impl Printer<'_> {
             return elided;
         }
         let value = if single {
-            crate::kernel::ProgramValue::Float32(value.clone())
+            crate::kernel::float32(value.clone())
         } else {
-            crate::kernel::ProgramValue::Float64(value.clone())
+            crate::kernel::float64(value.clone())
         };
         crate::surface::diagnostics::exact_float_literal_spelling(&value).map(atom)
     }
@@ -3172,9 +3172,7 @@ impl Printer<'_> {
         }
         if !self.source_mode() {
             return match value {
-                ProgramValue::Bool(value) => {
-                    self.bool_cvalue(MachineOperandView::Old(value), depth)
-                }
+                ProgramValue::Bool(value) => self.bool_cvalue(value.operand_view(), depth),
                 ProgramValue::Pointer(pointer) => {
                     let naming = self.labels.naming.clone()?;
                     self.exact_pointer_value(pointer, &naming).map(atom)
@@ -3186,7 +3184,7 @@ impl Printer<'_> {
             ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             ProgramValue::Parameter(term) => self.algebraic(term, depth),
             ProgramValue::Void => Some(atom("void")),
-            ProgramValue::Bool(value) => self.bool_cvalue(MachineOperandView::Old(value), depth),
+            ProgramValue::Bool(value) => self.bool_cvalue(value.operand_view(), depth),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
                 if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>
@@ -3195,9 +3193,8 @@ impl Printer<'_> {
                     crate::surface::diagnostics::exact_float_literal_spelling(value).unwrap(),
                 ))
             }
-            ProgramValue::Float32(value) | ProgramValue::Float64(value) => {
-                self.bitvector(value, None, depth)
-            }
+            ProgramValue::Float32(value) => self.bitvector(value.old_form(), None, depth),
+            ProgramValue::Float64(value) => self.bitvector(value.old_form(), None, depth),
             ProgramValue::Pointer(pointer) if pointer.is_wide() => self.slice(pointer, depth),
             // A pointer converted from an integer word is the written
             // conversion, `(word as (struct node *))`, as the raiser spells it.
@@ -4064,10 +4061,10 @@ mod tests {
             ),
         ];
         let arguments = [
-            crate::kernel::ProgramExpression::value(ProgramValue::Float64(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float64(OldMachineTerm::var(
                 Variable(7),
             ))),
-            crate::kernel::ProgramExpression::value(ProgramValue::Float32(OldMachineTerm::var(
+            crate::kernel::ProgramExpression::value(crate::kernel::float32(OldMachineTerm::var(
                 Variable(8),
             ))),
         ];
@@ -4193,8 +4190,8 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: name.clone(),
                 bindings: vec![
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(2)))),
-                    AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(3)))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(2)))),
+                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(3)))),
                 ],
                 body,
                 binding_names: BindingNames::written(&["_0".into(), "_1".into()]),
@@ -4224,7 +4221,7 @@ mod tests {
         labels.source_name(Variable(7), "r".into());
         let application = crate::kernel::SharedPureApplication::intern(
             "size".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(7)),
             ))],
         );
@@ -4297,6 +4294,7 @@ mod tests {
                 901_002,
                 ModelMint::CallReturn {
                     callee: "refill".into(),
+                    by_proof_step: false,
                 },
             ),
         ]);
@@ -4821,7 +4819,7 @@ mod tests {
     fn the_contract_result_local_prints_as_result() {
         let state = ExecutionState::new().with_local(
             crate::kernel::CONTRACT_RESULT,
-            ProgramValue::Int32(OldMachineTerm::var(Variable(7))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(7))),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         assert_eq!(
@@ -4833,10 +4831,10 @@ mod tests {
     #[test]
     fn reassigned_parameters_do_not_rename_their_old_value_as_current() {
         let entry = ExecutionState::new()
-            .with_local("i", ProgramValue::Int32(OldMachineTerm::var(Variable(7))));
+            .with_local("i", crate::kernel::int32(OldMachineTerm::var(Variable(7))));
         let current = entry
             .clone()
-            .with_local("i", ProgramValue::Int32(OldMachineTerm::var(Variable(8))));
+            .with_local("i", crate::kernel::int32(OldMachineTerm::var(Variable(8))));
         let (names, values) = crate::surface::diagnostics::local_naming_tables(&entry);
         let mut labels =
             MemoryStateLabels::with_state(ParameterBinding::new(&names, &values), &current);
@@ -4908,7 +4906,7 @@ mod resource_tests {
         });
         let slots = reads.clone().map(RetainedProgramValue::from);
         let literal =
-            ProgramValue::UInt8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
+            crate::kernel::uint8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
         let token = |arguments| {
             ResourceFact::View(Resource::Token {
                 name: "pair".into(),

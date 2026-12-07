@@ -859,6 +859,9 @@ fn theorem_statement_error(
             ExecutionLimit::GuardedConjunctionTooLong
             | ExecutionLimit::SymbolicPointerConditional
             | ExecutionLimit::UnsupportedMatchArmResult { .. }
+            | ExecutionLimit::PointerWordCallArgument
+            | ExecutionLimit::WidenedMatchOperand
+            | ExecutionLimit::MemoryReadInSignedWideReading
             | ExecutionLimit::UnsupportedPureFunctionResult(_),
             _,
         ) => diagnostic.with_kind(ClickErrorKind::Unsupported),
@@ -912,10 +915,10 @@ fn pure_theorem_parameter_values_with_generic_pointers(
             let interface_type = parameter.click_type().interface_type()?;
             let value = match interface_type {
                 InterfaceType::Int128 => {
-                    ProgramValue::Int128(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int128.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt128 => {
-                    ProgramValue::UInt128(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt128.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Parameter(name) => crate::kernel::symbolic_call_result(
                     ProgramType::Parameter(name),
@@ -951,40 +954,40 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     interface_type.to_kernel_type(),
                 ),
                 InterfaceType::Int8 => {
-                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Int16 => {
-                    ProgramValue::Int16(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int16.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Int32 => {
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int32.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt32 => {
-                    ProgramValue::UInt32(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt32.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
-                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                    ProgramValue::Int8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt8 => {
-                    ProgramValue::UInt8(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt16 => {
-                    ProgramValue::UInt16(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt16.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Int64(_) => {
-                    ProgramValue::Int64(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int64.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt64(_) => {
-                    crate::kernel::MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
+                    MachineIntegerType::UInt64.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Float32 => {
-                    ProgramValue::Float32(OldMachineTerm::var(Variable(index as u64)))
+                    crate::kernel::float32(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Float64 => {
-                    ProgramValue::Float64(OldMachineTerm::var(Variable(index as u64)))
+                    crate::kernel::float64(OldMachineTerm::var(Variable(index as u64)))
                 }
                 InterfaceType::Int8Pointer | InterfaceType::Int8Array(_) => {
                     ProgramValue::typed_pointer(
@@ -1513,8 +1516,8 @@ fn verify_theorem_ensure(
         .parameters()
         .iter()
         .map(|parameter| match context.values.get(parameter.name()) {
-            Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))) => {
-                Some(*variable.variable())
+            Some(value @ ProgramValue::Int32(_)) => {
+                crate::kernel::single_variable_of_program_value(value)
             }
             _ => None,
         })
@@ -1628,7 +1631,10 @@ fn refinement_preparation_error(
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
-                | ExecutionLimit::UnsupportedMatchArmResult { .. } => {
+                | ExecutionLimit::UnsupportedMatchArmResult { .. }
+                | ExecutionLimit::PointerWordCallArgument
+                | ExecutionLimit::WidenedMatchOperand
+                | ExecutionLimit::MemoryReadInSignedWideReading => {
                     error.with_kind(ClickErrorKind::Unsupported)
                 }
                 ExecutionLimit::UnsupportedPureFunctionResult(_) => {
@@ -2367,8 +2373,14 @@ fn verify_kernel_standard_theorem_axiom(
     {
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
-            Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
-            Some(ProgramValue::Int64(value)) => Ok((MachineIntegerType::Int64, value.clone())),
+            Some(ProgramValue::Int32(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int32, word))
+                .ok_or_else(|| ClickError::new("elements index has no written int32 word")),
+            Some(ProgramValue::Int64(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int64, word))
+                .ok_or_else(|| ClickError::new("elements index has no written int64 word")),
             Some(ProgramValue::UInt64(value)) => value
                 .export_written_word()
                 .map(|word| (MachineIntegerType::UInt64, word))
@@ -2410,7 +2422,10 @@ fn verify_kernel_standard_theorem_axiom(
     ) {
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
-            Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
+            Some(ProgramValue::Int32(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int32, word))
+                .ok_or_else(|| ClickError::new("interval bound has no written int32 word")),
             Some(ProgramValue::UInt64(value)) => value
                 .export_written_word()
                 .map(|word| (MachineIntegerType::UInt64, word))
@@ -2592,7 +2607,12 @@ fn verify_kernel_standard_theorem_axiom(
         let uint32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt32(term)) => Ok(term.clone()),
+                Some(ProgramValue::UInt32(term)) => term.export_written_word().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` kernel parameter `{}` has no written uint32 word",
+                        parameter.name()
+                    ))
+                }),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint32",
                     parameter.name()
@@ -2635,7 +2655,12 @@ fn verify_kernel_standard_theorem_axiom(
         let int32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::Int32(term)) => Ok(term.clone()),
+                Some(ProgramValue::Int32(term)) => term.export_written_word().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` kernel parameter `{}` has no written int32 word",
+                        parameter.name()
+                    ))
+                }),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be int32",
                     parameter.name()
@@ -4915,15 +4940,9 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
         Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
             u8::try_from(value).ok()?,
         ))),
-        Some(ConstantType::Int32) => {
-            ProgramValue::Int32(OldMachineTerm::constant(i32::try_from(value).ok()? as u32))
-        }
-        Some(ConstantType::UInt32) => {
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::try_from(value).ok()?))
-        }
-        Some(ConstantType::Int64) => {
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::try_from(value).ok()?))
-        }
+        Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
+        Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),
         Some(ConstantType::UInt64) => {
             return Some(SyntaxTerm::ProgramExpression(
                 crate::kernel::program_expression::uint64_literal(u64::try_from(value).ok()?),

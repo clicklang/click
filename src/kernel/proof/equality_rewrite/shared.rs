@@ -103,6 +103,10 @@ pub(in crate::kernel::proof) fn binary(
 }
 fn binary_uncached(format: T, op: O, mut left: KernelTerm, mut right: KernelTerm) -> KernelTerm {
     crate::instrumentation::record_deterministic_work(1);
+    // Lowering folds an operation on two written literals.
+    if let Some(folded) = KernelTerm::literal_machine_binary(format, op, &left, &right) {
+        return folded;
+    }
     let raw = |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
     if matches!(format, T::Int32 | T::UInt32) {
         if matches!(op, O::Add | O::Subtract) {
@@ -1126,7 +1130,7 @@ mod tests {
         for format in crate::kernel::machine_integer::FORMATS {
             let application = SharedPureApplication::intern(
                 "exact_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
                     from.clone(),
                 ))],
             );
@@ -1307,7 +1311,7 @@ mod tests {
         let pointer = SymbolicMemory::global_pointer("opaque-canonical");
         let later = intern_memory(memory.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(1006433))),
+            crate::kernel::int32(OldMachineTerm::var(Variable(1006433))),
         ));
         let sum = |memory: SharedMemory, literal| {
             OldMachineTerm::written_binary(

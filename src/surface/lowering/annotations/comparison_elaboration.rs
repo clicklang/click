@@ -26,6 +26,25 @@ impl AnnotationLowerer<'_> {
     }
 }
 
+/// Lowering's refusal of a cast to `uint8 *` of an operand that is no
+/// scalar object pointer.
+const BYTE_VIEW_OF_NO_SCALAR_POINTER: &str =
+    "native byte-view cast expects a scalar object pointer operand";
+
+/// Lowering's refusal of an algebraic value read as a C value.
+const ALGEBRAIC_AS_NATIVE: &str =
+    "an algebraic value is valid only as a comparison operand or match scrutinee";
+
+/// Whether `term` is an algebraic constructor or variable, read now or at
+/// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
+fn algebraic_value(term: &SyntaxTerm) -> bool {
+    match term {
+        SyntaxTerm::Old(operand) => algebraic_value(operand),
+        SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => true,
+        _ => false,
+    }
+}
+
 impl Elaborator<'_> {
     /// Elaborate a proposition to Surface in the lowering context it is
     /// lowered in: its connectives, and each comparison directly under them
@@ -85,6 +104,12 @@ impl Elaborator<'_> {
                         };
                     } else if let Some(operand) = self.native_operand(expression, typing) {
                         *node = SurfaceProposition::Defined { operand };
+                    } else if algebraic_value(expression) {
+                        // Lowering reads the operand as a C value, which an
+                        // algebraic value, now or at entry, is not.
+                        *node = SurfaceProposition::Refused {
+                            message: ALGEBRAIC_AS_NATIVE.to_string(),
+                        };
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -1043,11 +1068,9 @@ impl AnnotationLowerer<'_> {
                     .expect("a native literal elaborates only from a u64 value");
                 Ok(SpecExpression::value(match ty {
                     ProgramType::Int32 => {
-                        ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                        crate::kernel::int32(OldMachineTerm::constant(value as u32))
                     }
-                    ProgramType::Int64 => {
-                        ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
-                    }
+                    ProgramType::Int64 => ProgramValue::int64_literal(value as i64),
                     _ => return Ok(SpecExpression::uint64_literal(value)),
                 }))
             }
@@ -1418,7 +1441,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::value(if index == RangeFoldIndex::UInt64 {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
-                        ProgramValue::Int32(item_term)
+                        crate::kernel::int32(item_term)
                     }),
                 );
                 let (start, end) = (Box::new(start), Box::new(end));
@@ -2574,12 +2597,13 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => self
-                        .refused_algebraic(&scrutinee, typing)
-                        .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
-                            scrutinee,
-                            arms,
-                        })),
+                    None => {
+                        self.refused_algebraic(&scrutinee, typing)
+                            .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
+                                scrutinee,
+                                arms,
+                            }))
+                    }
                 }
             }
             // An Integer conditional: its condition a clause, its branches
@@ -2640,12 +2664,12 @@ impl Elaborator<'_> {
                 if name == "to_integer"
                     && matches!(
                         arguments.as_slice(),
-                        [SyntaxTerm::AlgebraicVariable { .. } | SyntaxTerm::AlgebraicConstructor { .. }]
+                        [SyntaxTerm::AlgebraicVariable { .. }
+                            | SyntaxTerm::AlgebraicConstructor { .. }]
                     ) =>
             {
                 SurfaceTerm::Refused {
-                    message: "an algebraic value is valid only as a comparison operand or match scrutinee"
-                        .to_string(),
+                    message: ALGEBRAIC_AS_NATIVE.to_string(),
                 }
             }
             // A state reference's operand is typed where it is read, in that
@@ -3069,6 +3093,21 @@ impl Elaborator<'_> {
                 integer_mode: *integer_mode,
             };
         }
+        // A byte view of a native operand that is no scalar object pointer
+        // is refused, after its operand, as lowering refuses it.
+        if let SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(_),
+        } = &term
+            && let Some(operand) = self.native_operand(operand, typing)
+        {
+            return match operand {
+                refused @ SurfaceTerm::Refused { .. } => refused,
+                _ => SurfaceTerm::Refused {
+                    message: BYTE_VIEW_OF_NO_SCALAR_POINTER.to_string(),
+                },
+            };
+        }
         // A member offset or subobject the front end resolved, of a native
         // pointer operand.
         if let SyntaxTerm::CUnary {
@@ -3167,6 +3206,17 @@ impl Elaborator<'_> {
             return SurfaceTerm::Dereference {
                 pointer: Box::new(pointer),
                 value_type,
+            };
+        }
+        // `&f` is the address of the C function `f`, at the signature its
+        // declaration gives, as lowering reads it.
+        if let SyntaxTerm::CUnary {
+            op: CUnaryOp::FunctionAddress { key, signature },
+            ..
+        } = &term
+        {
+            return SurfaceTerm::Program {
+                expression: crate::surface::c_unary::function_address(key, *signature),
             };
         }
         // A C expression the front end resolved is read as it resolved it,
@@ -3544,6 +3594,24 @@ impl Elaborator<'_> {
                     message: integer_binding_as_c_value(&name),
                 },
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
+                // A name lowering binds to a value, such as the index of a
+                // range fold lowered from its Syntax form, has that value's
+                // type.
+                None if let Some(interface_type) = typing
+                    .program_binding_click_type(name.as_str())
+                    .and_then(|click_type| click_type.interface_type()) =>
+                {
+                    SurfaceTerm::Name {
+                        name,
+                        ty: LeafType::Program(interface_type.to_kernel_type()),
+                    }
+                }
+                // A global or static aggregate, such as an array of
+                // structs, is read as a `uint8` pointer to its storage.
+                None if self.declarations.is_global_aggregate(&name) => SurfaceTerm::Name {
+                    name,
+                    ty: LeafType::Program(ProgramType::UInt8Pointer),
+                },
                 None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
@@ -3904,10 +3972,22 @@ impl Elaborator<'_> {
         let term = self.native_operand(value, typing)?;
         // The body sees the name at its stated type, or else at its C
         // value's, as an algebraic `let`'s body does.
-        let declared = click_type.cloned().or_else(|| {
-            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                .filter(|click_type| click_type.interface_type().is_some())
-        });
+        let declared = click_type
+            .cloned()
+            .or_else(|| {
+                self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|click_type| click_type.interface_type().is_some())
+            })
+            // A literal has the type C gives its value, in any scope.
+            .or_else(|| match &term {
+                SurfaceTerm::IntegerLiteral {
+                    ty: LeafType::Program(ty),
+                    ..
+                } => Some(ClickType::Program(
+                    generics::interface_type_from_program_type(*ty),
+                )),
+                _ => None,
+            });
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
@@ -5203,9 +5283,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        // A generated binder the clause declares at an algebraic type.
+        // A generated binder the clause declares, or the scope binds, at an
+        // algebraic type: lowering reads it among the algebraic bindings.
         if let Some(binder) = term.generated_binder()
-            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
             && let Some(ClickType::Algebraic(algebraic_type)) = typing.algebraic_binding_click_type(
                 &crate::surface::binders::SurfaceBinder::Generated(binder),
             )
@@ -5630,6 +5710,12 @@ impl Elaborator<'_> {
             return typing
                 .is_integer_binding(name.as_str())
                 .then(|| integer_binding_as_c_value(name));
+        }
+        // A resource field with no C type, such as an Integer field, has no
+        // C value.
+        if let SyntaxTerm::ResourceField(access) = term {
+            return (!matches!(access.click_type, Some(ClickType::Program(_))))
+                .then(|| "expected a scalar resource field".to_string());
         }
         // Native arithmetic lowers its operands in order, so an operand
         // with no C value refuses it.

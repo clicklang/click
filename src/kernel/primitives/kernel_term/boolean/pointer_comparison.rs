@@ -108,7 +108,7 @@ mod tests {
             Address::new(
                 AddressBase::PureFunctionApplication(SharedPureApplication::intern(
                     "raw_pointer_call".into(),
-                    vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    vec![PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::var(Variable(999002)),
                     ))],
                 )),
@@ -284,7 +284,7 @@ mod tests {
             .with_block("offset-other", 4);
         let after = before.clone().store(
             crate::kernel::SymbolicMemory::global_pointer("offset-other"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let memory_a = crate::kernel::intern_memory(before);
         let memory_b = crate::kernel::intern_memory(after);

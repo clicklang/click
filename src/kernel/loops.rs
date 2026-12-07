@@ -661,7 +661,7 @@ fn execute_modeled_pthread_mutex_paths(
         } else if initializing
             && !matches!(&path.values[1],
                 ProgramValue::Pointer(pointer) if pointer.is_null())
-            && !matches!(&path.values[1], ProgramValue::Int32(literal_word) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32, 0))))
+            && !matches!(&path.values[1], ProgramValue::Int32(literal_word) if matches!(crate::kernel::MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32, 0))))
         {
             refusal("modeled-pthread mutex init requires null attributes")
         } else {
@@ -960,7 +960,7 @@ fn execute_modeled_pthread_mutex_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            ProgramValue::Int32(OldMachineTerm::constant(0)),
+                            crate::kernel::int32(OldMachineTerm::constant(0)),
                             &mut path.obligations,
                             &current,
                         )
@@ -977,7 +977,7 @@ fn execute_modeled_pthread_mutex_paths(
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: matches!(outcome, StatementOutcome::Normal(_))
-                .then(|| ProgramValue::Int32(OldMachineTerm::constant(0)).into()),
+                .then(|| crate::kernel::int32(OldMachineTerm::constant(0)).into()),
             outcome,
             facts: path.facts,
             obligations: path.obligations,
@@ -1230,7 +1230,7 @@ fn execute_modeled_pthread_create_paths(
                                 )?;
                                 let status =
                                     OldMachineTerm::var(budget.allocate_kernel_variable()?);
-                                let result = ProgramValue::Int32(status.clone());
+                                let result = int32(status.clone());
                                 call_result = Some(result.clone());
                                 let ModeledCreateStatus::CallResult(call) = status_destination
                                 else {
@@ -1355,7 +1355,7 @@ fn execute_modeled_pthread_join_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            ProgramValue::Int32(OldMachineTerm::constant(0)),
+                            crate::kernel::int32(OldMachineTerm::constant(0)),
                             &mut path.obligations,
                             &current,
                         )
@@ -1373,7 +1373,7 @@ fn execute_modeled_pthread_join_paths(
         };
         paths.push(
             StatementExecutionPath::new(outcome, path.facts, path.obligations)
-                .with_call_result(Some(ProgramValue::Int32(OldMachineTerm::constant(0)))),
+                .with_call_result(Some(crate::kernel::int32(OldMachineTerm::constant(0)))),
         );
     }
     budget.check_path_width(paths.len())?;
@@ -3280,19 +3280,19 @@ fn scalar_bitvector(value: &ProgramValue) -> Option<crate::kernel::MachineOperan
     use crate::kernel::MachineOperandView;
     match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::UInt64(word) => Some(MachineOperandView::Shared(word.operand_root())),
-        ProgramValue::Int8(term) => Some(MachineOperandView::Old(term)),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => Some(MachineOperandView::Old(term)),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => Some(value.written_integer_operand()?.1),
+        ProgramValue::Bool(term) => Some(term.operand_view()),
+        ProgramValue::Float32(term) => Some(MachineOperandView::Old(term.old_form())),
+        ProgramValue::Float64(term) => Some(MachineOperandView::Old(term.old_form())),
         ProgramValue::Void | ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => None,
     }
 }
@@ -4103,8 +4103,11 @@ fn abstract_loop_exit_memory(
 /// enumerated, and this changes a produced equation rather than lowering.
 fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> ProgramValue {
     match value {
-        ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
-            match crate::kernel::assumptions::exact_signed_constant(term, context) {
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            let (_, word) = value
+                .written_integer_operand()
+                .expect("retained 32-bit operand");
+            match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
                     ProgramValue::Int32(_) => int32(OldMachineTerm::constant(constant as u32)),
                     _ => uint32(OldMachineTerm::constant(constant as u32)),
@@ -4157,20 +4160,21 @@ fn fresh_loop_local_value(
     }
     let variable = variables.next_in(budget)?;
     Ok(Some(match program_type {
-        ProgramType::Bool => ProgramValue::Bool(OldMachineTerm::var(variable)),
+        ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
         ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
         ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
         ProgramType::Int32 => int32(OldMachineTerm::var(variable)),
         ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
         ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
         ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
-        ProgramType::Int64 => ProgramValue::Int64(OldMachineTerm::var(variable))
+        ProgramType::Int64 => MachineIntegerType::Int64
+            .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
         ProgramType::UInt64 => MachineIntegerType::UInt64
             .symbolic_value(variable)
             .complete_word(Address::symbolic(variable)),
-        ProgramType::Float32 => ProgramValue::Float32(OldMachineTerm::var(variable)),
-        ProgramType::Float64 => ProgramValue::Float64(OldMachineTerm::var(variable)),
+        ProgramType::Float32 => crate::kernel::float32(OldMachineTerm::var(variable)),
+        ProgramType::Float64 => crate::kernel::float64(OldMachineTerm::var(variable)),
         ProgramType::FunctionPointer(_) => {
             ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
         }

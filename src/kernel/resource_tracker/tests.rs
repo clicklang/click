@@ -14,7 +14,7 @@ fn at(block: AddressBase, offset: i64) -> Address {
 }
 
 fn one() -> ProgramValue {
-    ProgramValue::Int32(OldMachineTerm::constant(1))
+    crate::kernel::int32(OldMachineTerm::constant(1))
 }
 
 fn point(memory: &SymbolicMemory) -> ProgramPoint {
@@ -132,10 +132,10 @@ mod saved_states {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
             "cell".into(),
-            vec![ProgramValue::Int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
             schema(),
             vec![
-                AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::constant(rank))),
+                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::constant(rank))),
                 AlgebraicValue::Integer(IntegerTerm::constant(num_bigint::BigInt::from(mark))),
             ]
             .into(),
@@ -409,7 +409,7 @@ fn branch_join_identity_retains_inputs_through_read_projection() {
     let a = before.clone().store(other.clone(), one());
     let b = before.clone().store(
         other.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(2)),
+        crate::kernel::int32(OldMachineTerm::constant(2)),
     );
     let unchanged = a
         .clone()
@@ -560,7 +560,7 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     );
     let application = crate::kernel::SharedPureApplication::intern(
         "opaque_dependency".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+        vec![PureFunctionArgument::Value(crate::kernel::int32(read(
             "local:f:i",
         )))],
     );
@@ -744,7 +744,7 @@ fn path_of_stores(start: &ExecutionState, stores: &[(&str, u32)]) -> Vec<Executi
     for (name, value) in stores {
         let memory = state.memory().clone().store(
             at(block(name), 0),
-            ProgramValue::Int32(OldMachineTerm::constant(*value)),
+            crate::kernel::int32(OldMachineTerm::constant(*value)),
         );
         state = state.with_memory(memory);
         states.push(state.clone());

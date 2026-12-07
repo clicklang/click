@@ -82,13 +82,15 @@ fn specification_execution_handoff_keeps_the_produced_root_and_debts() {
 fn program_expression_handoff_preserves_values_and_errors() {
     let _session = crate::kernel::VerificationSession::enter();
     for expression in [
-        ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(7))),
+        ProgramExpression::value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7)),
+        )),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(1),
             ))),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
+            Box::new(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(0),
             ))),
         ),
@@ -347,7 +349,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
                         ..
                     }
             );
-        let value = ProgramValue::Bool(word);
+        let value = ProgramValue::from_written_bool(word);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
             expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
@@ -862,7 +864,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     );
     let arguments = vec![
         SpecPureFunctionArgument::Value(sum(MachineIntegerType::UInt32)),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Float32(
+        SpecPureFunctionArgument::Value(SpecExpression::value(crate::kernel::float32(
             crate::kernel::KernelFloatType::Float32.written_binary(
                 FloatBinaryOperator::Add,
                 [
@@ -881,7 +883,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(IntegerTerm::Variable(
             Variable(999964),
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Bool(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
@@ -956,13 +958,16 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         );
         let old = evaluate(true);
         if result_type == ProgramType::Bool {
-            let SpecValue::Native(ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })) =
-                &old.value
-            else {
+            let SpecValue::Native(ProgramValue::Bool(word)) = &old.value else {
                 panic!("expected a native Boolean result word");
             };
-            let _root = value.root().expect("retained call in the native result");
-            assert_eq!(value.producer_view().call_name(), Some("mixed_roots"));
+            let (_, root) = word
+                .cast_operand()
+                .expect("retained call in the native result");
+            assert_eq!(
+                crate::kernel::BooleanOperandView::Shared(root).call_name(),
+                Some("mixed_roots")
+            );
         }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
@@ -974,7 +979,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     for value in [
         ProgramValue::Void,
         ProgramValue::Pointer(pointer),
-        ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+        ProgramValue::from_written_bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
     ] {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),
@@ -1028,7 +1033,7 @@ fn nested_boolean_call_keeps_its_root_beside_an_opaque_array_reference() {
         ))],
     );
     let variable = Variable(999968);
-    let pointer = ProgramValue::Int32(OldMachineTerm::var(variable));
+    let pointer = crate::kernel::int32(OldMachineTerm::var(variable));
     let outer = |pointer: ProgramValue| {
         call(
             "outer_array_guard",

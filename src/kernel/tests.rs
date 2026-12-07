@@ -179,14 +179,19 @@ fn explicit_frame_in_view(
             StoredConditionTerm::reduced_pointer_equal(&a.clone(), &b.clone())
         }
         (ProgramValue::Int32(a), ProgramValue::Int32(b)) => {
-            StoredConditionTerm::int32_equal(a.clone(), b.clone())
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [a.operand_view(), b.operand_view()],
+            )
         }
-        (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => StoredConditionTerm::machine_compare(
-            MachineIntegerType::UInt8,
-            CompareRelation::Equal,
-            a.clone(),
-            b.clone(),
-        ),
+        (ProgramValue::UInt8(a), ProgramValue::UInt8(b)) => {
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::UInt8,
+                CompareRelation::Equal,
+                [a, b].map(|word| MachineOperandView::Shared(word.operand_root())),
+            )
+        }
         (ProgramValue::UInt64(a), ProgramValue::UInt64(b)) => {
             StoredConditionTerm::machine_compare_views(
                 MachineIntegerType::UInt64,

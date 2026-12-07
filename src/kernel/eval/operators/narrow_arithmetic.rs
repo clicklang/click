@@ -28,16 +28,16 @@ pub(in crate::kernel) fn narrow_operand(
     value: &ProgramValue,
 ) -> Option<OldMachineTerm> {
     match value {
-        ProgramValue::Int8(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::UInt16(term) => {
-            (MachineIntegerType::from_program_type(value.program_type()) == Some(format))
-                .then(|| term.clone())
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_) => {
+            let (source, operand) = value.written_integer_operand()?;
+            (source == format).then(|| operand.written_predicate_operand().into_owned())
         }
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
-                &literal_word.written_literal_bits() =>
+                &MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits() =>
         {
             let value = num_bigint::BigInt::from(constant_u32(*bits) as i32);
             let (low, high) = format.format().bounds();
@@ -61,18 +61,13 @@ pub(in crate::kernel) fn native_narrow_binary(
     if !is_narrow_format(format) || !crate::kernel::primitives::is_native_narrow_operator(op) {
         return None;
     }
-    let left = narrow_operand(format, left)?;
-    let right = if op == MachineBinaryOp::ShiftLeft {
-        // A native narrow shift's count is a 32-bit word, as a 32-bit
-        // shift's is, so the shift meets its promoted spelling (rule N).
-        match right.numeric_value() {
-            ProgramValue::Int32(count) | ProgramValue::UInt32(count) => count.clone(),
-            _ => return None,
-        }
-    } else {
-        narrow_operand(format, right)?
-    };
-    format.value_from_term(OldMachineTerm::machine_binary(format, op, left, right))
+    let root = crate::kernel::spec::execution_narrow_binary(
+        format,
+        op,
+        &ExecutionValue::Native(left.clone()),
+        &ExecutionValue::Native(right.clone()),
+    )?;
+    ProgramValue::from_narrow_root(&root)
 }
 
 /// `~value` at the narrow `format`, when `value` is a value of that format.
@@ -83,11 +78,9 @@ pub(in crate::kernel) fn native_narrow_not(
     if !is_narrow_format(format) {
         return None;
     }
-    format.value_from_term(OldMachineTerm::machine_unary(
-        format,
-        MachineUnaryOp::BitwiseNot,
-        narrow_operand(format, value)?,
-    ))
+    let root =
+        crate::kernel::spec::execution_narrow_not(format, &ExecutionValue::Native(value.clone()))?;
+    ProgramValue::from_narrow_root(&root)
 }
 
 /// Rust retains the promoted operation's term. The narrow MIN/-1 exclusion
@@ -138,7 +131,9 @@ pub(in crate::kernel) fn apply_rust_narrow_signed_division(
             .value_from_term(conversion::convert_term(
                 MachineIntegerType::Int32,
                 format,
-                term.clone(),
+                MachineOperandView::Shared(term.operand_root())
+                    .written_predicate_operand()
+                    .into_owned(),
             ))
             .expect("checked narrow division carrier");
         path.facts.extend(

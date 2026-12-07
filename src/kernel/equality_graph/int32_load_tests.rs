@@ -192,7 +192,7 @@ fn structural_word_read_requires_its_explicit_store_equation() {
         memory()
             .memory()
             .clone()
-            .store(pointer.clone(), ProgramValue::Int32(value.clone())),
+            .store(pointer.clone(), crate::kernel::int32(value.clone())),
     );
     // The typed word producer supplies its access width before graph queries.
     let read = OldMachineTerm::read_named(
@@ -214,7 +214,7 @@ fn structural_word_read_requires_its_explicit_store_equation() {
     let equation = crate::kernel::memory_history::store_value_equation(
         retained_state.memory(),
         &address(993185),
-        &ProgramValue::Int32(value.clone()),
+        &crate::kernel::int32(value.clone()),
     )
     .expect("word store equation");
     let established = empty.clone().assume_proposition(equation);

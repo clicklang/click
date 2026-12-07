@@ -29,7 +29,7 @@ fn copying_a_union_drops_destination_views_absent_from_source() {
         .store_union(
             destination.clone(),
             ProgramType::Int32,
-            ProgramValue::Int32(OldMachineTerm::constant(0x5151)),
+            crate::kernel::int32(OldMachineTerm::constant(0x5151)),
         );
 
     let site = crate::kernel::ProgramPoint::starting_at(&memory);
@@ -78,13 +78,13 @@ fn forgotten_local_packet(
         .with_block(destination.base.clone(), 8)
         .store(
             source.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
     if union_written {
         memory = memory.store_union(
             source.offset_by_bytes(4),
             ProgramType::Int32,
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
         );
     }
     // `source[u] = …` for an index the facts do not place: every cell
@@ -117,11 +117,11 @@ fn copying_forgotten_initialized_fields_carries_unknown_values() {
             copied.known_union_value(&destination.offset_by_bytes(4), ProgramType::Int32),
         ),
     ] {
-        let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, field, LoadKind::Int32))) =
-            value
-        else {
+        let Some(ProgramValue::Int32(word)) = value else {
             panic!("expected a typed read of the forgotten source field");
         };
+        let (point, field, kind) = word.operand_view().written_read_parts().unwrap();
+        assert_eq!(kind, LoadKind::Int32);
         assert_eq!(point.read_version_id(), source_point.id());
         assert_eq!(*field, source.offset_by_bytes(offset));
     }
@@ -177,11 +177,10 @@ fn aggregate_copy_array_keeps_its_caller_source_point_after_an_earlier_field() {
     assert!(runs.next().is_none());
     assert_eq!(run.count(), 4);
     assert_eq!(run.reading_source().id(), point.id());
-    let Some(ProgramValue::UInt32(OldMachineTerm::MemoryLoad(version, address, kind))) =
-        copied.known_value(&target.offset_by_bytes(8))
-    else {
+    let Some(ProgramValue::UInt32(word)) = copied.known_value(&target.offset_by_bytes(8)) else {
         panic!("a typed read from the caller's field");
     };
+    let (version, address, kind) = word.operand_view().written_read_parts().unwrap();
     assert_eq!(kind, LoadKind::UInt32);
     assert_eq!(*address, source.offset_by_bytes(8));
     assert_eq!(version.read_version_id(), entry.program_point_id());
@@ -419,11 +418,12 @@ fn aggregate_copy_union_reads_keep_the_caller_versions() {
         &layout,
     )
     .unwrap();
-    let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, address, kind))) =
+    let Some(ProgramValue::Int32(word)) =
         copied.known_union_value(&target_member, ProgramType::Int32)
     else {
         panic!("expected a typed caller word");
     };
+    let (point, address, kind) = word.operand_view().written_read_parts().unwrap();
     assert_eq!(kind, LoadKind::Int32);
     assert_eq!(point.read_version_id(), entry.program_point_id());
     assert_eq!(*address, source_member);
@@ -500,11 +500,10 @@ fn verified_aggregate_argument_keeps_caller_entry_read() {
     .expect("bind a checked aggregate argument");
 
     let slot = bound.locals.slot("input").expect("private argument slot");
-    let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, address, kind))) =
-        bound.memory().known_value(slot)
-    else {
+    let Some(ProgramValue::Int32(word)) = bound.memory().known_value(slot) else {
         panic!("expected a typed caller word");
     };
+    let (point, address, kind) = word.operand_view().written_read_parts().unwrap();
     assert_eq!(kind, LoadKind::Int32);
     assert_eq!(point.read_version_id(), caller.program_point_id());
     assert_eq!(*address, source);
@@ -596,7 +595,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     assert_eq!(value.shared(), Some(&root));
     let overwritten = copied.store(
         target.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
     );
     assert!(
         overwritten

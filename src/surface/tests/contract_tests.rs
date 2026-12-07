@@ -213,8 +213,12 @@ fn native_contract_byte_casts_check_their_type_boundary() {
         let proof =
             format!("verifying \"bytes.c\"; int32 probe({parameter}) {{ ensures {expression}; }}");
         let source = format!("int32 probe({parameter}) {{ return 0; }}");
-        let error = verify_c_sources(&proof, &[("bytes.c", &source)]).unwrap_err();
+        let (outcome, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+            verify_c_sources(&proof, &[("bytes.c", &source)])
+        });
+        let error = outcome.unwrap_err();
         assert!(error.message().contains(diagnostic), "{}", error.message());
+        assert!(untyped.is_empty(), "{expression}: {untyped:#?}");
     }
 }
 
@@ -3104,8 +3108,13 @@ fn casts_of_resource_fields_keep_their_declared_scalar_types() {
         "{refusal:?}"
     );
     let mathematical = source.replace("field size: int32", "field size: Integer");
-    verify_c_sources(&mathematical, &[("field.c", c)])
-        .expect_err("a C cast cannot replace an explicit Integer conversion");
+    let (outcome, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+        verify_c_sources(&mathematical, &[("field.c", c)])
+    });
+    outcome.expect_err("a C cast cannot replace an explicit Integer conversion");
+    // The contract's cast of the Integer field is refused at elaboration,
+    // as lowering refuses it.
+    assert!(untyped.is_empty(), "{untyped:#?}");
 }
 
 #[test]
@@ -3527,6 +3536,46 @@ fn an_existential_range_guard_is_owed_once_when_lowered_again() {
     }
 }
 
+/// `is_a<T>(p)` raises from the class its predicate names, so a pointer
+/// that carries no evidence of that class still spells the fact: with
+/// `parent == cid`, `rewrite(parent->rb_right, cid->rb_right)` focuses
+/// `is_a<struct rb_node>(cid->rb_right)`, and both it and the proved
+/// `is_a<struct rb_node>(parent->rb_right)` round-trip. The raiser used to
+/// take the class from the pointer's own evidence, which these pointers lack.
+#[test]
+#[ignore = "nightly: 0.5s in the parallel gate"]
+fn an_is_a_fact_raises_from_the_class_its_predicate_names() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_pointer_equality_rewrites_the_argument_of_is_a.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let facts = lines
+        .iter()
+        .filter(|line| line.contains("is_a<struct rb_node>("))
+        .collect::<Vec<_>>();
+    for spelling in [
+        "is_a<struct rb_node>(cid->rb_right)",
+        "is_a<struct rb_node>(parent->rb_right)",
+    ] {
+        assert!(
+            facts.iter().any(|line| line.contains(spelling)),
+            "{spelling} is audited: {lines:#?}"
+        );
+    }
+    for line in &facts {
+        assert!(
+            line.starts_with("same\t"),
+            "the is_a fact round-trips: {line}"
+        );
+    }
+}
+
 /// A field of a call's prepared parameter object, a constant number of bytes
 /// in, raises from the object's introduction: after `first(q)` the fact about
 /// `p.b` is `load<uint32>(byte_offset(region(5).parameter(p), 4)) == 2`, which
@@ -3777,6 +3826,63 @@ fn an_integer_model_field_raises_as_its_field() {
     }
 }
 
+/// A model field a tactic minted and a `fold` then moved into another
+/// instance raises as the field of the instance the move recorded:
+/// `whole.tag`, read in the binder that received it. The contract input it
+/// equals is spelled by its own binder, `child.tag`, which still names that
+/// value after the fold consumed it.
+#[test]
+fn a_moved_model_field_raises_as_the_field_it_was_moved_to() {
+    let lines = model_field_audit_lines("mdtests/stored_pointer_child_survives_resource_unfold.md");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("same\t") && line.contains("whole.tag == child.tag")),
+        "the moved value is spelled by its holder: {lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
+/// A model field a call minted, then assigned by a later call that keeps the
+/// instance, raises at the point that names its mint:
+/// `at(statement(0).exit, model.total)`, which lowers back to the value the
+/// first call minted while the bare `model.total` names the new one.
+#[test]
+fn a_reassigned_model_field_raises_where_it_was_minted() {
+    let lines = model_field_audit_lines(
+        "mdtests/a_model_field_reassigned_after_its_call_is_read_where_minted.md",
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with("same\t")
+            && line
+                .contains("(model.total : Integer) == (at(statement(0).exit, model.total) + 1)")),
+        "the earlier value is spelled at its mint: {lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
+fn model_field_audit_lines(fixture: &str) -> Vec<String> {
+    let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    })
+}
+
+fn assert_every_record_round_trips(lines: &[String]) {
+    let differing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        differing.is_empty(),
+        "every record round-trips: {differing:#?}"
+    );
+}
+
 /// A memory range whose carrier is its allocation raises through the
 /// allocation's byte view. The Linux `container_of` contract names
 /// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
@@ -3814,6 +3920,102 @@ fn a_formatted_length_with_empty_pieces_round_trips() {
     assert!(
         differing.is_empty(),
         "the call result round-trips: {differing:#?}"
+    );
+}
+
+/// A generic call raises by its source name, `count(old(p), ..)`, with its
+/// parameter argument raised by the parameter's declaration. Lowering infers
+/// the call's type argument from that declaration's type, as it does from
+/// the written name, and builds the same `count::<uint8>` instance.
+#[test]
+#[ignore = "nightly: 1.6s in the parallel gate"]
+fn a_generic_call_on_a_raised_parameter_infers_its_type_argument() {
+    for path in [
+        "mdtests/stdlib_permutation_count_over_bytes_rejects_overwrite.md",
+        "mdtests/marked_pointer_valued_calls_keep_their_element_width.md",
+    ] {
+        let (source, programs) = super::expansion_tests::mdtest_sources(path);
+        let programs = programs
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+            // The first file expects a refused step; only its audit matters.
+            let _ = verify_c_sources(&source, &programs);
+        });
+        assert!(!lines.is_empty(), "{path}: facts are audited");
+        let failing = lines
+            .iter()
+            .filter(|line| !line.starts_with("same\t"))
+            .collect::<Vec<_>>();
+        assert!(
+            failing.is_empty(),
+            "{path}: generic calls round-trip: {failing:#?}"
+        );
+    }
+}
+
+/// A `void *` parameter the contract reads through its declared struct cast
+/// raises through that cast where a fact holds it at the struct-pointer
+/// type, as the argument of a predicate over the struct: the frozen
+/// worker's `range_filled(argument as (struct range_job *))` lowers back,
+/// where the bare `void *` has no pointee to unfold the predicate through.
+#[test]
+#[ignore = "nightly: 3.6s in the parallel gate"]
+fn a_cast_void_pointer_parameter_raises_through_its_declared_cast() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/fork_join_worker_direct_contract.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    assert!(
+        lines.iter().any(|line| line.contains("range_filled")),
+        "the predicate over the cast parameter is audited: {lines:#?}"
+    );
+    let failing = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        failing.is_empty(),
+        "cast parameter reads round-trip: {failing:#?}"
+    );
+}
+
+/// An automatic array's storage raises as the array's name, as C spells the
+/// decayed array, and a read of its element as `a[0]`: a predicate over the
+/// array and its unfolding lower back to the facts they raise from.
+#[test]
+fn an_automatic_array_raises_by_its_name() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/predicate_automatic_array_ref_keeps_version.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let predicate = lines
+        .iter()
+        .filter(|line| line.contains("first_is("))
+        .collect::<Vec<_>>();
+    assert!(
+        !predicate.is_empty(),
+        "the predicate's facts are audited: {lines:#?}"
+    );
+    let failing = predicate
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        failing.is_empty(),
+        "the array and its element round-trip: {failing:#?}"
     );
 }
 
@@ -4447,4 +4649,123 @@ fn an_allocation_carried_range_raises_through_its_byte_view() {
         .filter(|line| !line.starts_with("same\t"))
         .collect::<Vec<_>>();
     assert!(differing.is_empty(), "ranges round-trip: {differing:#?}");
+}
+
+/// A heap node's viewable bytes, `sizeof(Node<T>)` of them, raise at the
+/// state whose memory the fact reads: in `Stack<T>::push`, after the new
+/// node is linked, `at(function.entry, viewable(memory((this->head as
+/// (uint8 *))[0..sizeof(Node<T>)])))` round-trips. The raiser used to spell
+/// only a byte count that is a constant multiple of four, so this fact had
+/// no spelling.
+#[test]
+#[ignore = "nightly: 2.0s in the parallel gate"]
+fn a_symbolic_sizeof_viewable_range_raises_at_its_reading_state() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests/cpp_class_object_state_named_in_a_proof.md");
+    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+    let source = fixture.click_source.as_deref().unwrap();
+    let project = crate::surface::ClickProject::new(
+        "proof.click",
+        [crate::surface::ClickModuleSource::new(
+            "proof.click",
+            source,
+            [],
+        )],
+    );
+    let push = source
+        .find("template<class T> void Stack<T>::push")
+        .expect("push declaration");
+    let offset = push
+        + source[push..]
+            .find("match state.items")
+            .expect("push proof");
+    let position = expansion::position_at_offset(source, offset);
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        crate::surface::verify_project_at(
+            &project,
+            &inputs.program_inputs(),
+            position.line,
+            position.column,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    });
+    let ranges = lines
+        .iter()
+        .filter(|line| line.contains("[0..sizeof(Node<T>)]") && line.contains("viewable("))
+        .collect::<Vec<_>>();
+    assert!(
+        ranges.iter().any(|line| line.contains(
+            "at(function.entry, viewable(memory((this->head as (uint8 *))[0..sizeof(Node<T>)])))"
+        )),
+        "the entry range is raised: {lines:#?}"
+    );
+    for line in &ranges {
+        assert!(line.starts_with("same\t"), "the range round-trips: {line}");
+    }
+}
+
+/// A memory a resolved thread create made is spelled at the statement that
+/// resolved it: the resolution continues from the create's own point, so the
+/// points it replays lie between the create's entry and that statement's
+/// exit, which names them. `viewable(cell[0..1])` round-trips there instead
+/// of finding no recorded point holding its memory.
+#[test]
+#[ignore = "nightly: 0.8s in the parallel gate"]
+fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/modeled_pthread_composite_resource_transfer.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let ranges = lines
+        .iter()
+        .filter(|line| line.contains("viewable(cell[0..1])"))
+        .collect::<Vec<_>>();
+    assert!(!ranges.is_empty(), "the range is audited: {lines:#?}");
+    for line in &ranges {
+        assert!(line.starts_with("same\t"), "the range round-trips: {line}");
+    }
+}
+
+/// A byte read of a string literal raises as the read it is. Unfolding
+/// `format_output` over `printf("hello, world\n")` states that the first
+/// output byte is `*("hello.c"::main.string_literal(0))`; the kernel keeps
+/// that `char` as a retained `UInt8` read, and it raises as
+/// `load<uint8>(...)` at its version point and lowers back to itself. Since
+/// #6094 retained narrow payloads as written words, this fact had no
+/// spelling: the raiser spelled only 64-bit retained reads.
+#[test]
+#[ignore = "nightly: 2.7s in the parallel gate"]
+fn a_string_literal_byte_read_raises_as_a_load() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello-world");
+    let proof = std::fs::read_to_string(root.join("hello.click")).unwrap();
+    let c = std::fs::read_to_string(root.join("hello.c")).unwrap();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&proof, &[("hello.c", &c)]).unwrap();
+    });
+    let reads = lines
+        .iter()
+        .filter(|line| line.contains("load<uint8>(((\"hello.c\"::main.string_literal(0)"))
+        .collect::<Vec<_>>();
+    assert!(!reads.is_empty(), "the byte read is raised: {lines:#?}");
+    for line in &reads {
+        assert!(
+            line.starts_with("same\t"),
+            "the byte read round-trips: {line}"
+        );
+    }
+    let unraised = lines
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(
+        unraised.is_empty(),
+        "every hello.click fact round-trips: {unraised:#?}"
+    );
 }

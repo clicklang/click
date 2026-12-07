@@ -362,20 +362,40 @@ fn preserve_field(
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(b)),
-        ) => integer_equality(MachineIntegerType::Int32, a.clone(), b.clone())?,
-        // An 8-bit field value is native: its equality is at its own format.
+        ) => integer_equality(
+            MachineIntegerType::Int32,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
+        // The byte equality uses the written unsigned carrier.
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt8(b)),
-        ) => integer_equality(MachineIntegerType::UInt8, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::UInt8,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt32(b)),
-        ) => integer_equality(MachineIntegerType::UInt32, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::UInt32,
+            a.export_written_word()?,
+            b.export_written_word()?,
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int64(b)),
-        ) => integer_equality(MachineIntegerType::Int64, a.clone(), b.clone())?,
+        ) => integer_equality(
+            MachineIntegerType::Int64,
+            crate::kernel::MachineOperandView::Shared(a.operand_root())
+                .written_predicate_operand()
+                .into_owned(),
+            crate::kernel::MachineOperandView::Shared(b.operand_root())
+                .written_predicate_operand()
+                .into_owned(),
+        )?,
         (
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(a)),
             crate::kernel::ResourceFieldValue::Program(ProgramValue::UInt64(b)),
@@ -452,8 +472,8 @@ fn observation_equality(
         (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
             let mut import = KernelTermImport::for_exact_field_inputs();
             let root = KernelTerm::boolean_equal([
-                import.truth_of_bool_word(a),
-                import.truth_of_bool_word(b),
+                import.truth_of_bool_word(a.old_form()),
+                import.truth_of_bool_word(b.old_form()),
             ]);
             StoredConditionTerm::from_root(root).expect("Boolean equality")
         }
@@ -478,17 +498,19 @@ fn observation_equality(
 
 fn integer_bits(value: ProgramValue) -> Option<OldMachineTerm> {
     match value {
-        ProgramValue::Int8(t)
-        | ProgramValue::UInt8(t)
-        | ProgramValue::Int16(t)
-        | ProgramValue::UInt16(t)
-        | ProgramValue::Int32(t)
-        | ProgramValue::UInt32(t)
-        | ProgramValue::Int64(t)
-        | ProgramValue::Int128(t)
-        | ProgramValue::UInt128(t) => Some(t),
-        ProgramValue::UInt64(word) => Some(
-            crate::kernel::MachineOperandView::Shared(word.operand_root())
+        ProgramValue::Int32(word) => word.export_written_word(),
+        ProgramValue::UInt32(word) => word.export_written_word(),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_)) => Some(
+            value
+                .written_integer_operand()?
+                .1
                 .written_predicate_operand()
                 .into_owned(),
         ),
@@ -681,17 +703,17 @@ mod tests {
             // Grow both related history and unrelated memory.
             memory = memory.store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
             );
             memory = memory.store(
                 Address::symbolic(Variable(8_420_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
             );
         }
         let before = ExecutionState::new().with_memory(memory.clone());
         let after = ExecutionState::new().with_memory(memory.store(
             Address::symbolic(Variable(8_430_000)),
-            ProgramValue::Int32(1u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         let footprint =
             crate::kernel::RegionFootprint::transition("selected".into(), &before, &after);
@@ -1050,7 +1072,7 @@ mod tests {
         for i in 0..history {
             before = before.store(
                 Address::symbolic(Variable(8_320_000 + i)),
-                ProgramValue::Int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
             );
         }
         if cached {
@@ -1067,7 +1089,7 @@ mod tests {
             .without_possible_aliasing_cells(&changed, 4, &PureFactContext::new())
             .store(
                 changed.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(1)),
+                crate::kernel::int32(OldMachineTerm::constant(1)),
             );
         let resource = |p, bytes| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
@@ -1150,12 +1172,12 @@ mod tests {
             typed_reads::record_at(
                 &footprint.before_point,
                 &address,
-                &ProgramValue::Bool(before.clone()),
+                &ProgramValue::from_written_bool(before.clone()),
             );
             typed_reads::record_at(
                 &footprint.after_point,
                 &address,
-                &ProgramValue::Bool(word.clone()),
+                &ProgramValue::from_written_bool(word.clone()),
             );
             let kind = ReadType::Boolean;
             let Some(Proposition::ConditionIs(condition, true)) =
@@ -1286,7 +1308,7 @@ mod tests {
             LoadKind::Bits64,
             MachineIntegerType::Int64,
             8,
-            ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
+            ProgramValue::int64_literal(i64::MIN),
         );
         check_indexed_preservation(
             LoadKind::Bits64,
@@ -1298,42 +1320,40 @@ mod tests {
             LoadKind::UInt32,
             MachineIntegerType::UInt32,
             4,
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(0x8000_0000)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(0x8000_0000),
+            )),
         );
         check_indexed_preservation(
             LoadKind::Int16,
             MachineIntegerType::Int16,
             2,
-            ProgramValue::Int16(OldMachineTerm::narrow_constant(
-                MachineIntegerType::Int16,
-                0x8000,
+            ProgramValue::Int16(crate::kernel::RetainedInt16::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::Int16, 0x8000),
             )),
         );
         check_indexed_preservation(
             LoadKind::UInt16,
             MachineIntegerType::UInt16,
             2,
-            ProgramValue::UInt16(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt16,
-                0x8000,
+            ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 0x8000),
             )),
         );
         check_indexed_preservation(
             LoadKind::Int8,
             MachineIntegerType::Int8,
             1,
-            ProgramValue::Int8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::Int8,
-                0x80,
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::Int8, 0x80),
             )),
         );
         check_indexed_preservation(
             LoadKind::UInt8,
             MachineIntegerType::UInt8,
             1,
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                0x80,
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0x80),
             )),
         );
     }
@@ -1366,7 +1386,7 @@ mod tests {
             before
                 .memory()
                 .clone()
-                .store(other, ProgramValue::Int32(OldMachineTerm::constant(1))),
+                .store(other, crate::kernel::int32(OldMachineTerm::constant(1))),
         );
         let read = |state: &ExecutionState| {
             let version = state

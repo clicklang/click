@@ -150,7 +150,9 @@ fn guard_cell_value(
         .known_value(&cell)
         .and_then(|stored| iterated.guard().cell_type.read_cell(&stored))
     {
-        return Ok(value);
+        return value
+            .export_written_word()
+            .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into());
     }
     let point = state.program_point();
     let value_type = iterated.guard().cell_type;
@@ -185,7 +187,9 @@ fn guard_cell_value(
             .all(|fact| assumptions.proves_exact(fact.proposition()))
             && obligations.is_empty() =>
         {
-            Ok(value.clone())
+            value
+                .export_written_word()
+                .ok_or_else(|| "the iterated guard does not denote one logical int32 value".into())
         }
         _ => Err("the iterated guard does not denote one logical int32 value".into()),
     }
@@ -656,10 +660,10 @@ impl IteratedStorePlan {
 /// known false; a store that makes the guard true therefore leaves `j` a hole
 /// until indexed `fold` restores the element. A store at an index whose element the
 /// fact may still hold is refused: it would silently change the fact.
-pub(crate) fn plan_iterated_guard_store(
+pub(in crate::kernel) fn plan_iterated_guard_store(
     state: &ExecutionState,
     pointer: &Address,
-    value: &ProgramValue,
+    value: &CertifiedStoreValue,
     assumptions: &PureFactContext,
 ) -> Result<IteratedStorePlan, String> {
     let resources = state.resources();
@@ -706,7 +710,7 @@ pub(crate) fn plan_iterated_guard_store(
         if value.byte_width() != iterated.guard().cell_width {
             return Err(refusal("the store does not write one whole guard cell"));
         }
-        let ProgramValue::Int32(stored) = value else {
+        let CertifiedStoreValue::Native(ProgramValue::Int32(stored)) = value else {
             return Err(refusal("the stored value is not an `int32`"));
         };
         let out_of_range = index_out_of_range(assumptions, iterated, &index);
@@ -743,7 +747,9 @@ pub(crate) fn plan_iterated_guard_store(
                 }
             },
         };
-        let stored_guard = guard_holds_for(assumptions, iterated, stored);
+        let stored_guard = stored
+            .export_written_word()
+            .and_then(|word| guard_holds_for(assumptions, iterated, &word));
         let after = if out_of_range || stored_guard == Some(false) {
             let position = during.holes().len() - 1;
             during.without_hole_at(position)
@@ -786,7 +792,7 @@ mod tests {
         let entry = entry.with_function_entry_memory(memory);
         let written = entry.clone().with_memory(entry.memory().clone().store(
             guard.offset_by_bytes(4),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let read = guard_cell_value(
             &written,

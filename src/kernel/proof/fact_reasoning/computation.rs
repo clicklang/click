@@ -396,7 +396,7 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     else {
         return None;
     };
-    Some(value.clone())
+    value.export_written_word()
 }
 
 /// A native comparison can read a literal already stored at its exact
@@ -1107,10 +1107,11 @@ fn constructor_payload_variable(field: &AlgebraicValue) -> Option<Variable> {
             node: AlgebraicTermNode::Variable(variable),
             ..
         }) => Some(*variable),
-        AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value,
-        })) => value.operand_view().variable().copied(),
+        AlgebraicValue::Program(ProgramValue::Bool(word))
+            if let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand() =>
+        {
+            BooleanOperandView::Shared(condition).variable().copied()
+        }
         AlgebraicValue::Program(value) => written_constructor_machine_payload(value)?
             .1
             .variable()
@@ -2096,11 +2097,11 @@ mod tests {
         );
         assert_eq!(
             constructor_payload_variable(
-                &ProgramValue::Float64(OldMachineTerm::var(variable)).into()
+                &crate::kernel::float64(OldMachineTerm::var(variable)).into()
             ),
             None
         );
-        let boolean = ProgramValue::Bool(OldMachineTerm::BoolCast {
+        let boolean = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
             value: StoredConditionTerm::variable(variable),
         });
@@ -2115,11 +2116,14 @@ mod tests {
                 .into()
         ));
         assert!(!is_constructor_payload_literal(
-            &ProgramValue::Int64(wide).into()
+            &ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(wide)).into()
         ));
         let full = OldMachineTerm::literal_word(MachineIntegerType::UInt128, 1u128 << 100);
         assert!(is_constructor_payload_literal(
-            &ProgramValue::UInt128(full.clone()).into()
+            &ProgramValue::UInt128(crate::kernel::RetainedUInt128::from_written_word(
+                full.clone()
+            ))
+            .into()
         ));
         assert!(crate::kernel::RetainedUInt64::from_exact_word(full).is_none());
     }
@@ -2390,7 +2394,7 @@ mod tests {
             let mut memory = empty.clone().store_union(
                 destination.clone(),
                 ProgramType::Int32,
-                ProgramValue::Int32(copied.clone()),
+                crate::kernel::int32(copied.clone()),
             );
             for i in 0..count {
                 let other = Address::new(

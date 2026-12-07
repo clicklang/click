@@ -394,7 +394,7 @@ mod tests {
         let mixed_name = "opaque_transport_argument";
         let mixed_arguments = vec![
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-            PureFunctionArgument::Value(ProgramValue::Float64(read(opaque, LoadKind::Float64))),
+            PureFunctionArgument::Value(crate::kernel::float64(read(opaque, LoadKind::Float64))),
         ];
         let application = SharedPureApplication::intern(mixed_name.into(), mixed_arguments.clone());
         let captured = SharedMachineIntegerTerm::intern(
@@ -562,7 +562,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let call = SharedPureApplication::intern(
             "slice".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(999985)),
             ))],
         );
@@ -719,7 +719,7 @@ mod float_call_tests {
             "c_float32_to_int32",
             OldMachineTerm::ClickFunctionApplication {
                 name: "float_index".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Float32(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
                     OldMachineTerm::var(Variable(1008209)),
                 ))],
             },
@@ -754,7 +754,7 @@ mod float_call_identity_tests {
                 "c_float32_to_int32",
                 OldMachineTerm::ClickFunctionApplication {
                     name: "float_identity".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Float32(
+                    arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
                         crate::kernel::KernelFloatType::Float32.written_binary(
                             operator,
                             [

@@ -482,11 +482,16 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
 
 /// Check retained arithmetic without naming any read. The outer option
 /// indicates whether the borrowed walk handled every operand.
-pub(in crate::kernel) fn retained_uint64_width_mismatch(
+pub(in crate::kernel) fn retained_word64_width_mismatch(
     root: &KernelTerm,
 ) -> Option<Option<WidthMismatch>> {
     use CarrierWidth::{Bits32, Bits64};
-    let mut pending = vec![(root, Bits64, "ProgramValue::UInt64")];
+    let site = match root.ty() {
+        KernelType::Program(ProgramType::Int64) => "ProgramValue::Int64",
+        KernelType::Program(ProgramType::UInt64) => "ProgramValue::UInt64",
+        _ => return None,
+    };
+    let mut pending = vec![(root, Bits64, site)];
     let mut visited = std::collections::HashSet::new();
     while let Some((node, expected, site)) = pending.pop() {
         let node = node.retained_observation_producer();
@@ -626,7 +631,9 @@ pub(crate) fn narrow_constant_out_of_range(value: &ProgramValue) -> Option<Narro
         return None;
     };
     // A `Bool` constant is the `uint8` constant 0 or 1 (rule C1).
-    let bits = term.narrow_constant_bits(crate::kernel::MachineIntegerType::UInt8)?;
+    let bits = term
+        .old_form()
+        .narrow_constant_bits(crate::kernel::MachineIntegerType::UInt8)?;
     (bits > 1).then_some(NarrowRangeViolation {
         site: "ProgramValue::Bool",
         bits: u32::try_from(bits).expect("an 8-bit constant"),

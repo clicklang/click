@@ -711,12 +711,61 @@ fn memories_equal_by_derivation(
                     &right.pointer.offset,
                     assumptions,
                 )))
-                && program_values_proven_equal_for_memory_resolution(
-                    &left.value,
-                    &right.value,
-                    assumptions,
-                )
+                && store_values_proven_equal(&left.value, &right.value, assumptions)
         })
+}
+
+fn store_values_proven_equal(
+    left: &CertifiedStoreValue,
+    right: &CertifiedStoreValue,
+    assumptions: &PureFactContext,
+) -> bool {
+    left == right
+        || left
+            .held_read_identity()
+            .zip(right.held_read_identity())
+            .is_some_and(|(left, right)| left == right)
+        || program_values_proven_equal_for_memory_resolution(
+            left.native_for_equivalence(),
+            right.native_for_equivalence(),
+            assumptions,
+        )
+}
+
+#[test]
+fn matching_signed_store_values_borrow_the_read_across_carriers() {
+    use crate::kernel::primitives::WrittenWordSlot;
+    use crate::kernel::{ExecutionValue, KernelMemoryRead, KernelTerm, StoredMemoryValue};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let kind = LoadKind::of_type(format.program_type()).unwrap();
+    let address = Address::symbolic(Variable(1_098_025));
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let exact = KernelMemoryRead::at(point.clone().for_exact_read(), &address).written_read(kind);
+    let indexed = KernelMemoryRead::at(point.for_indexed_cell_read(), &address).written_read(kind);
+    let root = KernelTerm::from_owned_machine_read(format, exact);
+    let selected =
+        StoredMemoryValue::from_registered_signed_read(&ExecutionValue::from(root.clone()))
+            .expect("retained signed read");
+    let retained = CertifiedStoreValue::RegisteredInt64Read(selected);
+    let native = CertifiedStoreValue::Native(ProgramValue::Int64(
+        crate::kernel::RetainedInt64::from_test_word(indexed.clone().into_word()),
+    ));
+    let unsigned = CertifiedStoreValue::Native(ProgramValue::UInt64(
+        crate::kernel::RetainedUInt64::from_read(indexed).unwrap(),
+    ));
+
+    assert_ne!(retained, native);
+    assert_ne!(retained.held_read_identity(), unsigned.held_read_identity());
+    let assumptions = PureFactContext::new();
+    assert!(store_values_proven_equal(&retained, &native, &assumptions));
+    assert!(store_values_proven_equal(&native, &retained, &assumptions));
+
+    let Some(WrittenWordSlot::Read(_, output)) = root.node().written_word_slot() else {
+        panic!("retained read");
+    };
+    assert!(output.get().is_none());
 }
 
 /// Two memories are equal when their derivation chains match edge by
@@ -975,7 +1024,7 @@ mod range_list_equality_graph_tests {
         let (a, b) = (var(91), var(92));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         ));
         let base = Address::symbolic(Variable(9100));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
@@ -2761,7 +2810,16 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, Completion
 fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let numeric = value.numeric_value();
     let (format, bits) = match numeric {
-        ProgramValue::UInt64(_) => {
+        ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)
+        | ProgramValue::Int32(_)
+        | ProgramValue::UInt32(_)
+        | ProgramValue::Int64(_)
+        | ProgramValue::UInt64(_)
+        | ProgramValue::Int128(_)
+        | ProgramValue::UInt128(_) => {
             let (_, word) = numeric.written_integer_operand()?;
             if matches!(word, crate::kernel::MachineOperandView::Old(term)
                 if !matches!(term, OldMachineTerm::RetainedLiteral(_)))
@@ -2772,22 +2830,18 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         }
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
-        ProgramValue::Bool(term)
-        | ProgramValue::Int8(term)
-        | ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => {
-            let OldMachineTerm::RetainedLiteral(_) = term else {
+        ProgramValue::Bool(term) => term.written_literal_bits()?,
+        ProgramValue::Float32(term) => {
+            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
                 return None;
             };
-            term.written_literal_bits()?
+            term.old_form().written_literal_bits()?
+        }
+        ProgramValue::Float64(term) => {
+            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
+                return None;
+            };
+            term.old_form().written_literal_bits()?
         }
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
@@ -3110,7 +3164,7 @@ mod checked_proposition_index_tests {
             function: Box::new(function.clone()),
             arguments: Vec::new(),
             outcome: FunctionOutcome::Return {
-                value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+                value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
                 state: Box::new(state),
             },
         };
@@ -3169,11 +3223,11 @@ mod heap_status_equality_tests {
         assert!(!memories_definitionally_equal(&base, &other, &assumptions));
 
         let left = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(base)),
         };
         let right = FunctionOutcome::Return {
-            value: ProgramValue::Int32(OldMachineTerm::constant(0)).into(),
+            value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
             state: Box::new(ExecutionState::new().with_memory(other)),
         };
         assert!(

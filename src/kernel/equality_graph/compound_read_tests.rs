@@ -15,7 +15,7 @@ fn number(format: M, n: u128) -> OldMachineTerm {
 }
 fn stored(format: M, value: OldMachineTerm) -> ProgramValue {
     match format {
-        M::Int32 => ProgramValue::Int32(value),
+        M::Int32 => crate::kernel::int32(value),
         M::UInt64 => ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value)),
         _ => unreachable!(),
     }

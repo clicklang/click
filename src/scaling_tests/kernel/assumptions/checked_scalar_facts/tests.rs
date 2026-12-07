@@ -162,7 +162,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
     ))));
     assert_ne!(key(&native), key(&different));
     let different_sort = promote(call(PureFunctionArgument::Value(ProgramValue::Int64(
-        OldMachineTerm::int64_constant(7),
+        crate::kernel::RetainedInt64::from_test_word(OldMachineTerm::int64_constant(7)),
     ))));
     assert_ne!(key(&native), key(&different_sort));
     let different_cast = OldMachineTerm::machine_integer_cast(
@@ -249,7 +249,7 @@ fn opaque_call_endpoint_observation_is_linear_cold_and_constant_warm() {
         let _session = crate::kernel::VerificationSession::enter();
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "shared_endpoint_leaf".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))],
         };

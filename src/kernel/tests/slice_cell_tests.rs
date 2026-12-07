@@ -131,7 +131,7 @@ fn a_store_into_a_slice_cell_ends_it() {
                 961_023,
             ))),
         ),
-        (4, ProgramValue::Int32(count(961_024))),
+        (4, crate::kernel::int32(count(961_024))),
     ] {
         let memory = store(
             store(SymbolicMemory::new(), 0, ProgramValue::Pointer(s.clone())),

@@ -11,7 +11,7 @@ fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<Pr
     vec![
         ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8Pointer),
         ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8Pointer),
-        ProgramValue::Int32(OldMachineTerm::constant(bytes)),
+        crate::kernel::int32(OldMachineTerm::constant(bytes)),
     ]
 }
 
@@ -29,7 +29,9 @@ fn representation_copy_transfers_a_fully_covered_cell() {
     let destination = heap_pointer("copy-destination");
     let entry = SymbolicMemory::new().store(
         source.clone(),
-        ProgramValue::UInt32(OldMachineTerm::constant(7)),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(7),
+        )),
     );
 
     let result = transfer_representation_copy_cells(
@@ -41,7 +43,9 @@ fn representation_copy_transfers_a_fully_covered_cell() {
 
     assert_eq!(
         result.known_value(&destination),
-        Some(ProgramValue::UInt32(OldMachineTerm::constant(7)))
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7))
+        ))
     );
 }
 
@@ -51,7 +55,9 @@ fn representation_copy_leaves_a_split_cell_unestablished() {
     let destination = heap_pointer("split-destination");
     let entry = SymbolicMemory::new().store(
         source.clone(),
-        ProgramValue::UInt32(OldMachineTerm::constant(7)),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(7),
+        )),
     );
 
     let result = transfer_representation_copy_cells(
@@ -87,7 +93,9 @@ fn cell(block: &str, index: u32) -> Address {
 }
 
 fn cell_value(index: u32) -> ProgramValue {
-    ProgramValue::UInt32(OldMachineTerm::constant(index))
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        OldMachineTerm::constant(index),
+    ))
 }
 
 fn source_with_cells(memory: SymbolicMemory, block: &str, cells: u32) -> SymbolicMemory {

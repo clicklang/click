@@ -2105,11 +2105,29 @@ INVENTORY
   26 unique smart source sites
 ```
 
-It then walks those unique `file:line:column` locations in path and source
-order. A bounded verifier worker is started lazily when the cursor reaches a
-sidecar or mdtest, so resuming in a later file does not initialize earlier
-files. The resulting certified function environment stays alive while the
-audit handles that file.
+It then visits the sources in path order, printing `SESSION [k/M] FILE` as
+each starts. A bounded verifier worker verifies each source once. That one
+verification also records the claims the implicit closer, implicit loop
+closer, or an implicit script tail ran on; each such claim with no smart site
+becomes one audit site, merged with the source's smart sites in source order.
+`--claim`, `--changed-since` and `--start-at` then select from that file's
+sites, so resuming in a later file does not verify earlier files. A source
+that is neither discovered nor holds a selected smart site is not verified. A
+`--claim` that names a location is checked once its file's session finishes,
+and a claim named by label once a second file holds it or the run ends. The
+resulting certified function environment stays alive while the audit handles
+that file, and `CLAIM [i/N]` counts the claims selected in it.
+
+With `--keep-going` and no `--max-sites`, sources are audited in parallel:
+one job per core, as long as the memory available at the start holds about
+3 GiB per job, or `--jobs N`. Each source's rows are printed together when it
+finishes, followed by `DONE [c/M] FILE (elapsed)`. Verdicts and deterministic
+work units do not depend on the job count, since each source's session,
+expansions, and replays run on their own threads with their own kernel
+tables. When the run bound stops a parallel run, it resumes at the earliest
+source that did not finish, so later sources that did finish are audited
+again. A run without `--keep-going`, or with `--max-sites`, audits one source
+at a time, so it stops at the first failure or cap in path order.
 
 Each selected claim is audited as a batch:
 

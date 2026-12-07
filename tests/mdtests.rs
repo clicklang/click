@@ -419,6 +419,7 @@ const NIGHTLY: &[&str] = &[
     "a_loop_writes_every_element_of_a_64_bit_block.md",      // 0.6s
     "a_loop_writing_through_the_struct_forgets_the_union_view.md", // 1.4s
     "a_mark_names_a_loop_head_value_after_a_long_body.md",   // 0.7s
+    "a_match_over_an_observed_pointer_binder_raises.md",     // 2.5s
     "a_measure_that_counts_passes_up_is_refused.md",         // 8.7s
     "a_member_pointer_kept_across_a_loop_keeps_its_subobject.md", // 1.9s
     "a_narrow_specification_sum_wraps_at_its_type.md",       // 0.6s
@@ -1872,7 +1873,9 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// scrutinee. A rewrite that substitutes `to_integer(..)` into a C index is
 /// refused, as lowering refuses the call there. An application over an arm
 /// binding outside its arm is refused with that argument. Under `at` a
-/// point's local is typed from its state in the lowering context too.
+/// point's local is typed from its state in the lowering context too. A
+/// contract's `&f` is the function's address, and a native `let` of a
+/// literal binds its name at the literal's type.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1906,6 +1909,10 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "a_maintain_arm_whose_nested_split_all_finishes_needs_no_finish_of_its_own.md",
         "a_rewritten_field_read_is_named_as_its_rewritten_source_lowers.md",
         "an_application_over_an_arm_binding_outside_its_arm_is_unbound.md",
+        "a_contract_function_address_names_only_that_function.md",
+        "a_contract_function_address_has_its_declared_type.md",
+        "c_named_contract_missing_fact_names_its_routes.md",
+        "an_untyped_let_binds_a_fold_initial_value.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));

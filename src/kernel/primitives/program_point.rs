@@ -1002,6 +1002,34 @@ impl PathLink {
         }
     }
 
+    /// The points before this one on its path, newest first, back to the
+    /// first for which `named` holds, which is left out; a branch join ends
+    /// the walk after it, as does the path's start. Costs the points walked.
+    pub(crate) fn points_back_to_named(
+        &self,
+        named: impl Fn(ProgramPointId) -> bool,
+    ) -> Vec<ProgramPointId> {
+        let mut points = Vec::new();
+        let mut link = self.clone();
+        loop {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(node) = link.node() else {
+                return points;
+            };
+            let [predecessor] = &*node.predecessors else {
+                return points;
+            };
+            let Some(id) = predecessor.id() else {
+                return points;
+            };
+            if named(id) {
+                return points;
+            }
+            points.push(id);
+            link = predecessor.clone();
+        }
+    }
+
     /// Visits every recorded step on every path from `from` to this point,
     /// each point once: the memory history of a region whose paths may
     /// branch and join. Each step is visited with the point it reached, and
@@ -3314,7 +3342,7 @@ mod tests {
         let slot = Address::new(block.clone(), AddressOffset::constant(0));
         SymbolicMemory::new()
             .with_block(block, 4)
-            .store(slot, ProgramValue::Int32(OldMachineTerm::constant(value)))
+            .store(slot, crate::kernel::int32(OldMachineTerm::constant(value)))
     }
 
     fn slot() -> Address {
@@ -3322,10 +3350,10 @@ mod tests {
     }
 
     fn stored(state: &ExecutionState, value: u32) -> ExecutionState {
-        let memory = state
-            .memory()
-            .clone()
-            .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(value)));
+        let memory = state.memory().clone().store(
+            slot(),
+            crate::kernel::int32(OldMachineTerm::constant(value)),
+        );
         state.clone().with_memory(memory)
     }
 
@@ -3488,7 +3516,7 @@ mod tests {
         let observe = |state: &ExecutionState| {
             state.memory().clone().materialize_named_cell(
                 cell.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(3)),
+                crate::kernel::int32(OldMachineTerm::constant(3)),
             )
         };
         let before = ExecutionState::default().with_memory(memory_holding(0));
@@ -3574,7 +3602,7 @@ mod tests {
         );
         let written = start.clone().with_memory(start.memory().clone().store(
             value.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let named = |state: &ExecutionState| {
             state
@@ -3590,7 +3618,7 @@ mod tests {
             .clone()
             .with_memory(elsewhere.memory().clone().store(
                 value.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(2)),
+                crate::kernel::int32(OldMachineTerm::constant(2)),
             ));
         assert_ne!(named(&own), named(&written));
     }
@@ -3605,7 +3633,7 @@ mod tests {
             entry
                 .memory()
                 .clone()
-                .store(cell, ProgramValue::Int32(OldMachineTerm::constant(7))),
+                .store(cell, crate::kernel::int32(OldMachineTerm::constant(7))),
         );
         let mut joined = effect.clone();
         joined.join_loop_exit_program_points(&[&effect]);
@@ -3653,7 +3681,7 @@ mod tests {
                 .clone()
                 .with_memory(after_local_store.memory().clone().store(
                     pointer.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(7)),
+                    crate::kernel::int32(OldMachineTerm::constant(7)),
                 ));
         let new_version = select(&overwritten).expect("the defining store is indexed");
         assert_ne!(new_version, version);
@@ -3702,7 +3730,7 @@ mod tests {
                 .clone()
                 .with_memory(after_local_store.memory().clone().store(
                     pointer_slot,
-                    ProgramValue::Int32(OldMachineTerm::constant(7)),
+                    crate::kernel::int32(OldMachineTerm::constant(7)),
                 ));
         assert_eq!(select(&after_external_store), None);
     }
@@ -3773,7 +3801,7 @@ mod tests {
 
         let changed = second.clone().with_memory(second.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ));
         assert!(
             join(&first, &changed)
@@ -3793,7 +3821,7 @@ mod tests {
         let write = |state: &ExecutionState, address: &Address, bits| {
             state.clone().with_memory(state.memory().clone().store(
                 address.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(bits)),
+                crate::kernel::int32(OldMachineTerm::constant(bits)),
             ))
         };
         let version = |point: &ProgramPoint, address: &Address| {
@@ -3852,12 +3880,10 @@ mod tests {
         let start = ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(left.base.clone(), 8));
         let store_word = |state: &ExecutionState, address: Address, bits| {
-            state.clone().with_memory(
-                state
-                    .memory()
-                    .clone()
-                    .store(address, ProgramValue::Int32(OldMachineTerm::constant(bits))),
-            )
+            state.clone().with_memory(state.memory().clone().store(
+                address,
+                crate::kernel::int32(OldMachineTerm::constant(bits)),
+            ))
         };
         let written = store_word(&start, right.clone(), 7);
         let sibling = store_word(&written, left.clone(), 1);
@@ -3880,9 +3906,8 @@ mod tests {
 
         let overlapping = store_word(&sibling, left.offset_by_bytes(2), 0);
         assert_eq!(version(&overlapping), None);
-        let byte = ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-            MachineIntegerType::UInt8,
-            0,
+        let byte = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
         ));
         let middle_byte = sibling.clone().with_memory(
             sibling
@@ -3895,7 +3920,7 @@ mod tests {
 
         let replacement = sibling.memory().clone().store(
             right.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         );
         let unlogged = sibling
             .clone()
@@ -3916,7 +3941,7 @@ mod tests {
         let write_sibling = |value| {
             split.clone().with_memory(split.memory().clone().store(
                 other.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(value)),
+                crate::kernel::int32(OldMachineTerm::constant(value)),
             ))
         };
         let left = write_sibling(2);
@@ -3960,7 +3985,7 @@ mod tests {
         let written = stored(&start, 7);
         let written = written.clone().with_memory(written.memory().clone().store(
             other.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
         ));
         let version = |state: &ExecutionState, pointer: &Address| {
             state
@@ -3994,7 +4019,7 @@ mod tests {
         let mut head = written.clone();
         head.replace_loop_head_local_cell(
             other.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         );
         let memory = head
             .memory()
@@ -4062,7 +4087,7 @@ mod tests {
         let second = first.offset_by_bytes(4);
         let start = ExecutionState::new()
             .with_memory(SymbolicMemory::new().with_block(first.base.clone(), 8));
-        let store = |place, value| (place, ProgramValue::Int32(OldMachineTerm::constant(value)));
+        let store = |place, value| (place, crate::kernel::int32(OldMachineTerm::constant(value)));
         let (address, value) = store(first.clone(), 7);
         let initial = start.memory().clone().store(address, value);
         let (address, value) = store(second.clone(), 8);
@@ -4073,9 +4098,8 @@ mod tests {
         };
         let overlap = start.clone().with_memory(batch.store(
             first.offset_by_bytes(2),
-            ProgramValue::UInt8(OldMachineTerm::narrow_constant(
-                MachineIntegerType::UInt8,
-                0,
+            ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 0),
             )),
         ));
         assert!(version(&overlap, &first).is_none());
@@ -4104,7 +4128,7 @@ mod tests {
         for (value, cell) in (7..).zip(&cells) {
             memory = memory.store(
                 cell.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(value)),
+                crate::kernel::int32(OldMachineTerm::constant(value)),
             );
         }
         let batch = start.with_memory(memory);
@@ -4209,7 +4233,7 @@ mod tests {
             for index in 0..count {
                 memory = memory.materialize_named_cell(
                     external.offset_by_bytes(4 * index),
-                    ProgramValue::Int32(OldMachineTerm::constant(index)),
+                    crate::kernel::int32(OldMachineTerm::constant(index)),
                 );
             }
             let (named, used) = crate::instrumentation::measure_deterministic_work(|| {
@@ -4229,7 +4253,7 @@ mod tests {
         let same_contents = written
             .memory()
             .clone()
-            .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(7)));
+            .store(slot(), crate::kernel::int32(OldMachineTerm::constant(7)));
         assert_eq!(&same_contents, written.memory());
         let rejected = written
             .clone()
@@ -4238,13 +4262,13 @@ mod tests {
         let next = written
             .memory()
             .clone()
-            .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(13)));
+            .store(slot(), crate::kernel::int32(OldMachineTerm::constant(13)));
         let indexed = written.clone().with_memory(next);
         assert_eq!(version(&indexed), indexed.program_point_id());
         let unlogged = written.clone().with_materialized_memory_at_current_point(
             same_contents.materialize_named_cell(
                 Address::symbolic(Variable(38_129)),
-                ProgramValue::Int32(OldMachineTerm::constant(99)),
+                crate::kernel::int32(OldMachineTerm::constant(99)),
             ),
         );
         assert_eq!(version(&unlogged), None);
@@ -4264,7 +4288,7 @@ mod tests {
                 .clone()
                 .with_function_entry_memory(declared.memory().clone().store(
                     slot.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(7)),
+                    crate::kernel::int32(OldMachineTerm::constant(7)),
                 ));
         for view in [&declared, &initialized] {
             assert_eq!(view.observation_point_id(), Some(root));
@@ -4290,7 +4314,7 @@ mod tests {
         let memory = start
             .memory()
             .clone()
-            .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(5)));
+            .store(slot(), crate::kernel::int32(OldMachineTerm::constant(5)));
         assert!(memory.pending_steps.is_some());
         assert!(intern_memory_ref(&memory).memory().pending_steps.is_none());
     }
@@ -4308,7 +4332,7 @@ mod tests {
             start
                 .memory()
                 .clone()
-                .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(7))),
+                .store(slot(), crate::kernel::int32(OldMachineTerm::constant(7))),
         );
         staged.program_point();
     }
@@ -4322,7 +4346,7 @@ mod tests {
         let taken = elsewhere
             .memory()
             .clone()
-            .store(slot(), ProgramValue::Int32(OldMachineTerm::constant(2)));
+            .store(slot(), crate::kernel::int32(OldMachineTerm::constant(2)));
         let mut here = start.clone();
         here.set_memory_continuing(&elsewhere, taken);
         assert_eq!(

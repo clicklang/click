@@ -39,7 +39,7 @@ fn int32_match_comparison_keeps_shared_constructor_payloads() {
                 KernelMatchArm::import(
                     &mut KernelTermImport::default(),
                     "Some",
-                    &[AlgebraicValue::Program(ProgramValue::Int32(
+                    &[AlgebraicValue::Program(crate::kernel::int32(
                         OldMachineTerm::var(Variable(999764)),
                     ))],
                     KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999764)),

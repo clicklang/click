@@ -516,7 +516,7 @@ mod tests {
         SpecProposition::Comparison {
             left: variable(CONTRACT_RESULT),
             operator,
-            right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+            right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
         }
     }
     #[test]

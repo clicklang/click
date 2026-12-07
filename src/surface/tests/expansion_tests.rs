@@ -12741,6 +12741,58 @@ fn post_execution_solve_expands_greater_equal_transitivity() {
         .expect("expanded non-strict-transitivity proof should check");
 }
 
+/// An increment's variable lower bound reads the same in either spelling:
+/// `result >= lower` and `lower <= result` expand to the same proof.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_39")]
+fn post_execution_solve_expands_a_mirrored_increment_lower_bound_alike() {
+    let c_source = r#"
+        int32 increment_above(int32 value, int32 lower, int32 upper) {
+            return value + 1;
+        }
+    "#;
+    let expand = |goal: &str| {
+        let click_source = format!(
+            r#"
+        verifying "increment_above.c";
+
+        int32 increment_above(int32 value, int32 lower, int32 upper) {{
+            requires lower <= value;
+            requires value < upper;
+            ensures {goal};
+        }} by {{
+            step_until(function.exit);
+            close();
+        }}
+    "#
+        );
+        let offset = click_source.rfind("close()").unwrap();
+        let line = click_source[..offset]
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1;
+        let column = offset
+            - click_source[..offset]
+                .rfind('\n')
+                .map(|offset| offset + 1)
+                .unwrap_or(0)
+            + 1;
+        let expanded = expand_c_tactic_source_at(
+            &click_source,
+            &[("increment_above.c", c_source)],
+            line,
+            column,
+        )
+        .expect("post-execution increment lower bound should expand");
+        assert!(!expanded.contains("derive using"), "{expanded}");
+        verify_c_sources(&expanded, &[("increment_above.c", c_source)])
+            .expect("expanded increment lower bound should check");
+        expanded.replace(goal, "GOAL")
+    };
+    assert_eq!(expand("result >= lower"), expand("lower <= result"));
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -13280,6 +13332,45 @@ fn deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
     assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded predecessor theorem should check");
+}
+
+/// The predecessor rule reads its goal in either written orientation: a goal
+/// written `to_integer(bound) >= to_integer(value - 1)` lowers in that
+/// orientation and expands to the same theorem application as its `<=` mirror.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_42")]
+fn deduce_expands_a_mirrored_predecessor_upper_bound_to_the_same_theorem() {
+    for goal in [
+        "to_integer(value - 1) <= to_integer(bound)",
+        "to_integer(bound) >= to_integer(value - 1)",
+    ] {
+        let click_source = format!(
+            r#"
+        theorem predecessor_keeps_upper_bound(value: int32, bound: int32) {{
+            requires 0 <= value;
+            requires value <= bound;
+            ensures {goal} by {{
+                deduce(
+                    0 <= value,
+                    value <= bound
+                );
+            }}
+        }}
+    "#
+        );
+        let offset = click_source.find("deduce").unwrap();
+        let position = expansion::position_at_offset(&click_source, offset);
+        let expanded =
+            expand_c_tactic_source_at(&click_source, &[], position.line, position.column)
+                .unwrap_or_else(|error| panic!("{goal}: {error:?}"));
+        assert!(
+            expanded.contains(
+                "apply(click::integer::int32_nonnegative_predecessor_upper_bound(value, bound));"
+            ),
+            "{goal}: {expanded}"
+        );
+        verify_click_theorems(&expanded).expect("expanded predecessor theorem should check");
+    }
 }
 
 #[test]
@@ -29915,6 +30006,7 @@ test_batches! {
         deduce_expands_nonstrict_unequal_order,
     ],
     expansion_batch_39: [
+        post_execution_solve_expands_a_mirrored_increment_lower_bound_alike,
         post_execution_solve_expands_greater_equal_transitivity,
     ],
     expansion_batch_40: [
@@ -29928,6 +30020,7 @@ test_batches! {
     ],
     expansion_batch_42: [
         deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_a_mirrored_predecessor_upper_bound_to_the_same_theorem,
     ],
     expansion_batch_43: [
         deduce_retains_equal_one_predecessor_zero_path,

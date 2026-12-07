@@ -96,7 +96,8 @@ site or container to `expansion.failures.tsv` in the same columns.
 
 Each `raise-lower.tsv` record's last fields are the reasons the raiser noted for
 reads it could not spell while raising that fact, for an `unraised` record
-with no such reason the innermost term it could not spell, and, for an
+with no such reason the innermost term it could not spell or, failing that,
+why the route that declined it did, and, for an
 `unlowered` record, the lowering error, separated by `; ` (the eleventh field,
 empty when there are none), then the claim's printed name,
 `PATH:LINE:COLUMN (in OWNER)` (the twelfth field; the claim field holds the
@@ -115,8 +116,11 @@ Reasons:
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
+| `memory read: no recorded point holds its memory` | a read at a snapshot whose memory is neither the current state's, the entry's, nor any recorded point's |
+| `predicate NAME: ...` | the predicate route declined, naming the argument and step that failed, such as `predicate sorted: argument 1's pointer is unspelled`, or `pointer has no object class` for an `is_a` fact |
+| `comparison: ...`, `condition NODE: no raise route` | the comparison route declined: no direct spelling for the operand format and relation, an operand that did not spell, or a condition shape with no route |
 | `lowering: ...` | on an `unlowered` record, the error lowering the raised form reported, every line joined by ` / `: the step, its cause, and any condition left unestablished. Reasons are recorded whole; the rendered fact, raised and lowered fields are cut at 300 characters |
-| `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition condition:Compare(int32 <=)`, when no term in it failed |
+| `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition MemoryLoadable`, when no term in it failed and no route noted why it declined |
 
 Count them over a run with, for example,
 `awk -F'\t' '$1 != "same" && $11 != "" { n[$11]++ } END { for (r in n) print n[r], r }' raise-lower.tsv`.
@@ -213,6 +217,7 @@ the phase watchdog's configured time limit in place.
 | `--keep-going` | off (expansion), on (lowering) | Continue after failures instead of stopping at the first failure. |
 | `--exclude PATH` | none | Leave out a proof container, or every one under a directory. Repeat the option for several. A path that matches nothing in the audited path is an error. |
 | `--max-sites COUNT` | unlimited | Run a positive bounded number of sites (proof containers, for a lowering audit) and print the next cursor. |
+| `--jobs COUNT` | one per core, up to the memory available at about 3 GiB each | Expansion audit only: audit this many sources at once. Applies with `--keep-going` and no `--max-sites`; otherwise sources are audited one at a time. Each source's rows print together when it finishes. |
 | `-h`, `--help` | none | Print command help and exit successfully. |
 
 Duplicate claim selection, a zero site count, an unknown claim, and an

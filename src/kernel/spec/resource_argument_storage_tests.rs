@@ -42,24 +42,26 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
     let word = OldMachineTerm::var(Variable(10993602));
     let call = |argument| {
         AlgebraicValue::Program(ProgramValue::UInt32(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "argument_input".into(),
-                arguments: vec![argument],
-            },
+            crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "argument_input".into(),
+                    arguments: vec![argument],
+                },
+            ),
         ))
     };
     let inputs = vec![
         call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         ))),
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         )),
-        AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::constant(2))),
-        AlgebraicValue::Program(ProgramValue::Float32(OldMachineTerm::uint32_constant(
+        AlgebraicValue::Program(ProgramValue::from_written_bool(OldMachineTerm::constant(2))),
+        AlgebraicValue::Program(crate::kernel::float32(OldMachineTerm::uint32_constant(
             0x7fc00123,
         ))),
-        AlgebraicValue::Program(ProgramValue::Float64(OldMachineTerm::uint64_constant(
+        AlgebraicValue::Program(crate::kernel::float64(OldMachineTerm::uint64_constant(
             0x8000000000000000,
         ))),
         AlgebraicValue::Integer(IntegerTerm::Variable(Variable(10993603))),

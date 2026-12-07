@@ -147,13 +147,13 @@ pub(in crate::surface::proof) fn match_arm_group_condition(
                         .map(SurfaceBinder::from)
                         .collect(),
                     body: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        ProgramValue::Int32(OldMachineTerm::constant(u32::from(selected[index]))),
+                        crate::kernel::int32(OldMachineTerm::constant(u32::from(selected[index]))),
                     )),
                 })
                 .collect(),
         },
         operator: ComparisonOperator::Equal,
-        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
+        right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
             OldMachineTerm::constant(1),
         ))),
     }

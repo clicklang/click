@@ -2098,6 +2098,18 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
         return false;
     }
     if left_var == right_var {
+        // The binder already has the same identity. Exact state keys can
+        // compare a selected read in this scope without renaming memory.
+        if matches!(left_sort, Sort::Algebraic(_))
+            && let (Some(left_key), Some(right_key)) = (
+                super::fact_keys::proposition_identity_key(left),
+                super::fact_keys::proposition_identity_key(right),
+            )
+            && left_key == right_key
+            && super::fact_keys::predicate_states_share_storage(left, right)
+        {
+            return true;
+        }
         return substituted_body_retained_order_equivalent(left_body, right_body);
     }
     // Neither binder name is necessarily fresh in the other body: it can
@@ -3185,7 +3197,7 @@ mod tests {
         let pointer = Address::new("p".into(), AddressOffset::constant(0));
         let after = intern_memory(before.memory().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let make = |binder, argument, memory: SharedMemory| {
             crate::kernel::quantifiers::test_exists(
@@ -4045,7 +4057,7 @@ mod integer_reflexivity_tests {
         let before = intern_memory(SymbolicMemory::new().with_block("listed-fold", 16));
         let after = intern_memory(before.as_ref().clone().store(
             Address::new("listed-fold".into(), AddressOffset::constant(0)),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let source = listed_loaded_fold(&before, 970_000, 979_000);
         let renamed = listed_loaded_fold(&before, 971_000, 979_000);
@@ -4200,7 +4212,7 @@ mod integer_reflexivity_tests {
             before
                 .memory()
                 .clone()
-                .store(a.clone(), ProgramValue::Int32(OldMachineTerm::constant(7))),
+                .store(a.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
         );
         let load = |memory: &crate::kernel::SharedMemory, address: &Address| {
             Address::symbolic(crate::kernel::load_variable_for_cell_with_origin(
@@ -4288,7 +4300,7 @@ mod integer_reflexivity_tests {
         );
         let after = crate::kernel::intern_memory(before.as_ref().clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let load_fold = |memory: &crate::kernel::SharedMemory, accumulator, item| {
             integer_fold(
@@ -4785,12 +4797,12 @@ mod annotated_address_condition_tests {
                 .with_block("annotated-address-index", 4)
                 .store(
                     cell.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(0)),
+                    crate::kernel::int32(OldMachineTerm::constant(0)),
                 ),
         );
         let after = intern_memory(before.memory().clone().store(
             cell.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let fact = |memory: SharedMemory, annotated: bool| {
             use crate::kernel::effective_type::{CAccessClass, CScalarClass};

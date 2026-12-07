@@ -167,11 +167,12 @@ mod tests {
         );
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
         let described = |width| {
-            let word =
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+            let word = PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
                     width,
                     StoredConditionTerm::from_written_call(&application),
-                )));
+                ),
+            ));
             SharedPureApplication::intern("key_outer".into(), vec![word.clone(), word])
         };
         let written = described(MachineIntegerType::UInt8);
@@ -214,17 +215,14 @@ mod tests {
                 vec![guard.clone()],
             );
             let application = outer.boolean_call_application().unwrap();
-            let [
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-                    to,
-                    value,
-                })),
-            ] = application.arguments()
+            let [PureFunctionArgument::Value(ProgramValue::Bool(word))] = application.arguments()
             else {
                 panic!("expected a Boolean word argument");
             };
-            assert_eq!(*to, MachineIntegerType::UInt8);
-            assert_eq!(value.root(), Some(&guard));
+            let (format, root) = word.cast_operand().expect("written Boolean cast");
+            assert_eq!(format, MachineIntegerType::UInt8);
+            assert_eq!(root, &guard);
+            let value = StoredConditionTerm::from_root(root.clone()).expect("Boolean guard");
 
             assert!(
                 value
@@ -409,8 +407,10 @@ mod tests {
             let application = SharedPureApplication::intern(
                 "read_guard".into(),
                 vec![
-                    PureFunctionArgument::Value(ProgramValue::UInt16(read.clone())),
-                    PureFunctionArgument::Value(ProgramValue::Int32(sibling)),
+                    PureFunctionArgument::Value(ProgramValue::UInt16(
+                        crate::kernel::RetainedUInt16::from_written_word(read.clone()),
+                    )),
+                    PureFunctionArgument::Value(crate::kernel::int32(sibling)),
                 ],
             );
             let exports = KernelTermExport::machine_export_count();

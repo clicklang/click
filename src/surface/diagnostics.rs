@@ -4451,12 +4451,12 @@ fn describe_model_field_version_stop(
         ),
         resource_tracker::Change::ModelReplaced { by } => {
             let cause = match by {
-                Some(crate::kernel::model_fields::ModelMint::CallReturn { callee }) => format!(
+                Some(crate::kernel::model_fields::ModelMint::CallReturn { callee, .. }) => format!(
                     "the call to `{callee}` returned ownership of `{owner}` with a new model, and \
                      `{callee}` promises nothing about this field. If it keeps the field, state \
                      {promise} on `{callee}`."
                 ),
-                Some(crate::kernel::model_fields::ModelMint::Produced { callee }) => format!(
+                Some(crate::kernel::model_fields::ModelMint::Produced { callee, .. }) => format!(
                     "the call to `{callee}` produced `{owner}`, so its model is fresh here. Only \
                      an {promise} on `{callee}` relates it to an earlier one."
                 ),
@@ -6712,65 +6712,67 @@ pub(super) fn describe_program_value(
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Parameter(term) => format!("{term:?}"),
         ProgramValue::Void => "void".to_string(),
-        ProgramValue::Int128(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i128",
-        ),
-        ProgramValue::UInt128(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u128",
-        ),
-        ProgramValue::Bool(value) => {
-            describe_program_bool_word(MachineOperandView::Old(value), parameter_binding)
+        value @ ProgramValue::Int128(_) => {
+            let (_, word) = value.written_integer_operand().expect("wide integer word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i128")
         }
-        ProgramValue::Int8(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i8",
-        ),
-        ProgramValue::Int16(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i16",
-        ),
-        ProgramValue::Int32(value) => describe_bitvector_with_context(value, parameter_binding),
-        ProgramValue::UInt8(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u8",
-        ),
+        value @ ProgramValue::UInt128(_) => {
+            let (_, word) = value.written_integer_operand().expect("wide integer word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u128")
+        }
+        ProgramValue::Bool(value) => {
+            describe_program_bool_word(value.operand_view(), parameter_binding)
+        }
+        value @ ProgramValue::Int8(_) => {
+            let (_, word) = value.written_integer_operand().expect("Int8 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i8")
+        }
+        value @ ProgramValue::Int16(_) => {
+            let (_, word) = value.written_integer_operand().expect("Int16 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i16")
+        }
+        ProgramValue::Int32(word) => {
+            describe_machine_operand(word.operand_view(), parameter_binding)
+        }
+        value @ ProgramValue::UInt8(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt8 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u8")
+        }
         ProgramValue::UInt32(literal_word)
-            if let Some(value) = &literal_word.written_word32_bits() =>
+            if let Some(value) = &literal_word.operand_view().written_word32_bits() =>
         {
             format!("{value}u32", value = constant_u32(*value))
         }
         ProgramValue::UInt32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
+            describe_machine_operand(value.operand_view(), parameter_binding),
             "u32",
         ),
-        ProgramValue::UInt16(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "u16",
-        ),
+        value @ ProgramValue::UInt16(_) => {
+            let (_, word) = value.written_integer_operand().expect("UInt16 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u16")
+        }
         // A 64-bit constant already carries its suffix.
-        ProgramValue::Int64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "i64",
-        ),
+        value @ ProgramValue::Int64(_) => {
+            let (_, word) = value.written_integer_operand().expect("Int64 word");
+            typed_literal_spelling(describe_machine_operand(word, parameter_binding), "i64")
+        }
         value @ ProgramValue::UInt64(_) => {
             let (_, word) = value.written_integer_operand().expect("UInt64 word");
             typed_literal_spelling(describe_machine_operand(word, parameter_binding), "u64")
         }
-        value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
-            if exact_float_literal_spelling(value).is_some() =>
-        {
-            exact_float_literal_spelling(value).unwrap()
+        value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)) => {
+            let operand = crate::kernel::FloatOperandView::from_value(value).expect("float value");
+            exact_float_operand_spelling(operand).unwrap_or_else(|| {
+                let suffix = match operand.format() {
+                    crate::kernel::KernelFloatType::Float32 => "f32",
+                    crate::kernel::KernelFloatType::Float64 => "f64",
+                };
+                typed_literal_spelling(
+                    describe_float_diagnostic_operand(operand, parameter_binding),
+                    suffix,
+                )
+            })
         }
-        ProgramValue::Float32(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "f32",
-        ),
-        ProgramValue::Float64(value) => typed_literal_spelling(
-            describe_bitvector_with_context(value, parameter_binding),
-            "f64",
-        ),
         ProgramValue::Pointer(pointer)
             if matches!(
                 pointer.address().base,
@@ -8611,7 +8613,7 @@ fn describe_contract_expression_grouping_casts(
         SyntaxTerm::CUnary { operand, op } => {
             let operand = describe_contract_expression(operand);
             match op {
-                CUnaryOp::FunctionAddress(_) => format!("&{operand}"),
+                CUnaryOp::FunctionAddress { .. } => format!("&{operand}"),
                 CUnaryOp::Cast(CastShape {
                     target_type: ProgramType::VoidPointer,
                     integer_mode: crate::kernel::IntegerCastMode::PointerCoercion,
@@ -9998,7 +10000,7 @@ mod boolean_value_diagnostic_tests {
         let written = OldMachineTerm::read_named(point, cell.clone(), LoadKind::UInt8);
         let expected = crate::kernel::scalar_read_observation(MachineOperandView::Old(&written))
             .expect("a written byte read");
-        let raw_bool = ProgramValue::Bool(written.clone());
+        let raw_bool = ProgramValue::from_written_bool(written.clone());
         let mut import = KernelTermImport::default();
         let raw_read = import.argument(&PureFunctionArgument::Value(raw_bool.clone()));
         let written_match = OldMachineTerm::AlgebraicMatch {
@@ -10023,7 +10025,7 @@ mod boolean_value_diagnostic_tests {
         );
         for (root, written) in [
             (&raw_read, raw_bool),
-            (&raw_match, ProgramValue::Bool(written_match)),
+            (&raw_match, ProgramValue::from_written_bool(written_match)),
         ] {
             let binding = ParameterBinding::default();
             assert_eq!(
@@ -10051,13 +10053,14 @@ mod boolean_value_diagnostic_tests {
         ]
         .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
         let arguments = [
-            ProgramValue::UInt32(OldMachineTerm::var(variable)),
-            ProgramValue::UInt8(OldMachineTerm::var(variable)),
-            ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt32,
-                held.clone(),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(variable),
             )),
-            ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+            crate::kernel::uint8(OldMachineTerm::var(variable)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt32, held.clone()),
+            )),
+            crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 held.clone(),
             )),
@@ -10093,7 +10096,7 @@ mod boolean_value_diagnostic_tests {
         assert_eq!(
             describe_execution_value(&ExecutionValue::Shared(guard), unnamed),
             describe_program_value(
-                &ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                &ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
                     held
                 )),
@@ -10149,7 +10152,7 @@ mod boolean_value_diagnostic_tests {
         let names = ["left_flag", "right_flag"]
             .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
         let arguments = guards.each_ref().map(|guard| {
-            ProgramExpression::value(ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+            ProgramExpression::value(crate::kernel::uint8(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
                 guard.clone(),
             )))
@@ -10183,10 +10186,10 @@ mod float_diagnostic_tests {
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "scale".into(),
             arguments: vec![
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(3),
                 )),
-                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(4),
                 )),
             ],
@@ -10783,7 +10786,7 @@ mod wide_pointer_description_tests {
                 .unwrap();
                 let arguments = cells.each_ref().map(|address| {
                     ProgramExpression::value(if ty == ProgramType::Int32 {
-                        ProgramValue::Int32(OldMachineTerm::read_named(
+                        crate::kernel::int32(OldMachineTerm::read_named(
                             point.clone(),
                             address.clone(),
                             LoadKind::Int32,

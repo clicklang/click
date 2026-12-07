@@ -362,15 +362,15 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
     let bool_call = KernelTerm::checked_call(KernelType::Bool, "guard".into(), vec![]);
     for bodies in [
         [
-            ProgramValue::Float32(OldMachineTerm::uint32_constant(0x8000_0000)),
-            ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_1234)),
+            crate::kernel::float32(OldMachineTerm::uint32_constant(0x8000_0000)),
+            crate::kernel::float32(OldMachineTerm::constant(0x7fc0_1234)),
         ],
         [
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(1 << 63)),
-            ProgramValue::Float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(1 << 63)),
+            crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
         ],
         [
-            ProgramValue::Bool(OldMachineTerm::var(variable)),
+            ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
             bool_call.boolean_value().unwrap(),
         ],
     ] {
@@ -447,18 +447,19 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
             key,
             crate::kernel::execution_value::storage_keys::ProgramStorageKey::native(&written)
         );
-        let Some(MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms })) =
-            program_value_bitvector_input(&written)
-        else {
-            panic!("written scalar match")
-        };
-        assert_eq!(scrutinee.node, AlgebraicTermNode::Variable(Variable(7030)));
-        assert_eq!(arms[0].variant, "None");
-        assert_eq!(arms[1].variant, "Some");
-        for (arm, value) in arms.iter().zip(&bodies) {
-            assert!(program_value_bitvector_input(value).is_some_and(|word| {
-                word.same_predicate_operand(MachineOperandView::Old(&arm.body))
-            }));
+        let matched = program_value_bitvector_input(&written)
+            .and_then(MachineOperandView::matched)
+            .expect("written scalar match");
+        assert_eq!(
+            matched.scrutinee.node,
+            AlgebraicTermNode::Variable(Variable(7030))
+        );
+        assert!(matched.arms().map(|arm| arm.variant).eq(["None", "Some"]));
+        for (arm, value) in matched.arms().zip(&bodies) {
+            assert!(
+                program_value_bitvector_input(value)
+                    .is_some_and(|word| word.same_predicate_operand(arm.body))
+            );
         }
         if let Some(float) = path.value.float() {
             assert!(float.syntax_equal(FloatOperandView::from_value(&written).unwrap()));
@@ -715,9 +716,11 @@ fn match_on_symbolic_algebraic_value_remains_one_expression_path() {
     );
     assert!(paths[0].facts.is_empty());
     assert!(paths[0].obligations.is_empty());
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("unknown match should lower to an algebraic-match term");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) = written.as_ref() else {
         panic!("unknown match should lower to an algebraic-match term");
     };
     assert_eq!(
@@ -781,9 +784,11 @@ fn nested_match_binder_remains_symbolic_inside_its_arm() {
         matched.arguments[2].node(),
         crate::kernel::KernelTermNode::Match(_)
     ));
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { arms, .. }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("the outer match should remain symbolic");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
         panic!("the outer match should remain symbolic");
     };
     let OldMachineTerm::AlgebraicMatch { .. } = &arms[1].body else {
@@ -875,7 +880,11 @@ fn match_on_known_constructor_keeps_the_written_match() {
     // evaluation keeps the match with its constructor scrutinee.
     assert_eq!(paths.len(), 1);
     let value = paths[0].value.clone().into_native();
-    let ProgramValue::Int32(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = &value else {
+    let ProgramValue::Int32(word) = &value else {
+        panic!("a known constructor keeps its match: {value:?}");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) = written.as_ref() else {
         panic!("a known constructor keeps its match: {value:?}");
     };
     let AlgebraicTermNode::Constructor { variant, fields } = &scrutinee.node else {
@@ -884,7 +893,7 @@ fn match_on_known_constructor_keeps_the_written_match() {
     assert_eq!(variant, "Some");
     assert_eq!(
         fields,
-        &vec![AlgebraicValue::Program(ProgramValue::Int32(
+        &vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::constant(7)
         ))]
     );
@@ -975,7 +984,7 @@ fn pure_function_application_is_not_eagerly_evaluated() {
                 _ => panic!("common integer call result"),
             })
             .unwrap(),
-        PureFunctionArgument::Value(ProgramValue::Int32(
+        PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::ClickFunctionApplication {
                 name: "increment".to_string(),
                 arguments: vec![PureFunctionArgument::Value(int32(41))],
@@ -1009,9 +1018,11 @@ fn pure_function_application_retains_symbolic_algebraic_argument() {
     .expect("an ADT argument should remain one typed term");
 
     assert_eq!(paths.len(), 1);
-    let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
-        &paths[0].value.clone().into_native()
-    else {
+    let ProgramValue::Int32(word) = &paths[0].value.clone().into_native() else {
+        panic!("pure call should remain an application");
+    };
+    let written = word.export_written_word();
+    let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) = written.as_ref() else {
         panic!("pure call should remain an application");
     };
     assert_eq!(
@@ -1201,7 +1212,7 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "Some".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::Subtract(
-                Box::new(SpecExpression::value(ProgramValue::Int32(
+                Box::new(SpecExpression::value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(90_001)),
                 ))),
                 Box::new(SpecExpression::value(int32(1))),
@@ -1522,7 +1533,7 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let point = state.program_point().for_exact_read();
     let cell = Address::symbolic(Variable(999_763));
     let word = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
-    let witnessed = maybe_constructor(Some(ProgramValue::Int32(word.clone())));
+    let witnessed = maybe_constructor(Some(crate::kernel::int32(word.clone())));
     let construct = |field| {
         crate::kernel::KernelConstructor {
             algebraic_type: witnessed.algebraic_type.clone(),
@@ -1539,8 +1550,8 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
     let application = SharedPureApplication::intern(
         "enum_field_read".into(),
         vec![
-            PureFunctionArgument::Value(ProgramValue::Int32(word)),
-            PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(23))),
+            PureFunctionArgument::Value(crate::kernel::int32(word)),
+            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(23))),
         ],
     );
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);

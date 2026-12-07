@@ -1890,16 +1890,25 @@ impl EqualityGraph {
                 },
                 Work::Value(value) => match value {
                     ProgramValue::Pointer(pointer) => pointers.push(pointer.address().clone()),
-                    ProgramValue::Bool(t)
-                    | ProgramValue::Int8(t)
-                    | ProgramValue::UInt8(t)
-                    | ProgramValue::Int16(t)
-                    | ProgramValue::UInt16(t)
-                    | ProgramValue::Int32(t)
-                    | ProgramValue::UInt32(t)
-                    | ProgramValue::Int64(t)
-                    | ProgramValue::Int128(t)
-                    | ProgramValue::UInt128(t) => pending.push(Work::Machine(t)),
+                    ProgramValue::Bool(t) => pending.push(Work::Machine(t.old_form())),
+                    value @ (ProgramValue::Int32(_)
+                    | ProgramValue::UInt32(_)
+                    | ProgramValue::Int8(_)
+                    | ProgramValue::UInt8(_)
+                    | ProgramValue::Int16(_)
+                    | ProgramValue::UInt16(_)
+                    | ProgramValue::Int128(_)
+                    | ProgramValue::UInt128(_)) => {
+                        let (_, MachineOperandView::Shared(root)) =
+                            value.written_integer_operand().expect("wide integer")
+                        else {
+                            unreachable!("retained wide integer");
+                        };
+                        pending.push(Work::SharedMachine(root));
+                    }
+                    ProgramValue::Int64(word) => {
+                        pending.push(Work::SharedMachine(word.operand_root()))
+                    }
                     ProgramValue::UInt64(word) => {
                         pending.push(Work::SharedMachine(word.operand_root()))
                     }
@@ -4186,7 +4195,7 @@ mod tests {
             memory
                 .memory()
                 .clone()
-                .store(p.clone(), ProgramValue::Int32(OldMachineTerm::constant(7))),
+                .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
         );
         let from_p = Address::loaded_value(&memory, &p);
         let from_p_again = Address::loaded_value(&memory, &p);
@@ -4321,7 +4330,7 @@ mod tests {
                 memory
                     .memory()
                     .clone()
-                    .store(p.clone(), ProgramValue::Int32(OldMachineTerm::constant(7))),
+                    .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
             );
             assert!(!graph.are_equal(&left, &Address::loaded_value(&changed, &q)));
         }
@@ -4335,7 +4344,7 @@ mod tests {
         // A later state where the cell `p` addresses was written.
         let other_memory = crate::kernel::intern_memory(memory.memory().clone().store(
             at(symbolic(41), 0),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let name = |memory: &crate::kernel::SharedMemory, address: Address| {
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
@@ -4406,7 +4415,7 @@ mod tests {
         let before = crate::kernel::SymbolicMemory::new().with_block(AddressBase::Heap(95_001), 16);
         let after = before.clone().store(
             other.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         );
         let name = |memory: &crate::kernel::SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
@@ -4693,7 +4702,7 @@ mod tests {
         let cases = [
             (
                 LoadKind::Int32,
-                ProgramValue::Int32(OldMachineTerm::constant(3)),
+                crate::kernel::int32(OldMachineTerm::constant(3)),
             ),
             (LoadKind::Bits64, ProgramValue::uint64_literal(3)),
         ];
@@ -4795,7 +4804,7 @@ mod boolean_cast_dependency_tests {
             .unwrap();
         let exports = KernelTermExport::machine_export_count();
         for argument in [
-            PureFunctionArgument::Value(ProgramValue::Int32(native)),
+            PureFunctionArgument::Value(crate::kernel::int32(native)),
             PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, root).unwrap(),
             ),

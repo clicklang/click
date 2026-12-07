@@ -6397,7 +6397,7 @@ impl AnnotationLowerer<'_> {
         let item_carrier = if wide {
             crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
         } else {
-            ProgramValue::Int32(OldMachineTerm::var(variable))
+            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
         };
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.clone();
@@ -7228,31 +7228,16 @@ impl AnnotationLowerer<'_> {
         identity: crate::kernel::InstanceRef,
         name: &str,
     ) -> Result<&'s crate::kernel::ResourceInstance, String> {
-        if let Some(instance) = state.retired_resource_instance(identity) {
-            return Ok(instance);
-        }
-        let Some(current) = self.local_type_state.and_then(|current| {
-            current
-                .resource_instance_fields(identity)
-                .or_else(|| current.retired_resource_instance(identity))
-        }) else {
-            return Err(format!(
-                "resource instance `{name}` is not owned at this state"
-            ));
-        };
-        // A call's mint records the call's entry, but the instance exists
-        // only after the call; every other mint's point is where the
-        // instance exists.
-        if current.introduction().is_some_and(|introduced| {
-            Some(introduced.point) == state.program_point_id()
-                && !matches!(
-                    introduced.minted_by,
-                    crate::kernel::model_fields::ModelMint::CallReturn { .. }
-                        | crate::kernel::model_fields::ModelMint::Produced { .. }
-                )
-        }) {
-            return Ok(current);
-        }
+        let current =
+            match crate::surface::unheld_point_instance(state, self.local_type_state, identity) {
+                Ok(instance) => return Ok(instance),
+                Err(crate::surface::PointInstanceGap::NotOwned) => {
+                    return Err(format!(
+                        "resource instance `{name}` is not owned at this state"
+                    ));
+                }
+                Err(crate::surface::PointInstanceGap::NotYet(current)) => current,
+            };
         let point = point.map_or_else(
             || "this point".to_string(),
             |point| {
@@ -7265,7 +7250,7 @@ impl AnnotationLowerer<'_> {
         Err(
             match self
                 .retained_states
-                .and_then(|states| states.introduced_instance_point(current))
+                .and_then(|states| states.introduced_instance_point(current, self.local_type_state))
             {
                 Some(selector) => format!(
                     "`{name}` did not exist yet at {point}; it was introduced at `{}`",
@@ -7682,7 +7667,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::value(if unsigned64 {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
-                        ProgramValue::Int32(item_term)
+                        crate::kernel::int32(item_term)
                     }),
                 );
                 let body = self.lower_contract_integer_to_spec(body, &body_environment)?;
@@ -7982,10 +7967,12 @@ impl AnnotationLowerer<'_> {
                 exact: false,
             }),
             SyntaxTerm::CUnary {
-                op: CUnaryOp::FunctionAddress(key),
+                op: CUnaryOp::FunctionAddress { key, signature },
                 ..
             } => self.lower_contract_expression_to_spec(
-                &SyntaxTerm::ProgramExpression(ProgramExpression::FunctionAddress(key.clone())),
+                &SyntaxTerm::ProgramExpression(crate::surface::c_unary::function_address(
+                    key, *signature,
+                )),
                 environment,
             ),
             SyntaxTerm::CUnary { operand, op } => {
@@ -8071,7 +8058,7 @@ impl AnnotationLowerer<'_> {
                         rebound_environment.contract_result_in_scope = false;
                         self.lower_program_expression_to_spec(&lowered, &rebound_environment)
                     }
-                    CUnaryOp::FunctionAddress(_) => unreachable!("matched above"),
+                    CUnaryOp::FunctionAddress { .. } => unreachable!("matched above"),
                 }
             }
 
@@ -8094,9 +8081,9 @@ impl AnnotationLowerer<'_> {
                     "an arbitrary Integer literal requires Integer context".to_string()
                 })?;
                 let value = if value <= i32::MAX as u64 {
-                    ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                    crate::kernel::int32(OldMachineTerm::constant(value as u32))
                 } else if value <= i64::MAX as u64 {
-                    ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
+                    ProgramValue::int64_literal(value as i64)
                 } else {
                     return Ok(SpecExpression::uint64_literal(value));
                 };
@@ -10503,18 +10490,22 @@ impl AnnotationLowerer<'_> {
                     ProgramType::UInt8Pointer,
                 )))
             }
-            None if self.entry_state.global_object_type(&name).is_some() => {
+            None if let Some(value_type) = self.entry_state.global_object_type(&name) => {
+                // A `bool` object has no C pointer type, so its cell is read
+                // through its storage's byte address, as a static's is; the
+                // load names its `Bool` type. Others read through `&g`.
+                let pointer = match self.entry_state.locals().global_object_pointer(&name) {
+                    Some(slot) if value_type.pointer_to().is_none() => SpecExpression::value(
+                        ProgramValue::typed_pointer(slot.clone(), ProgramType::UInt8Pointer),
+                    ),
+                    _ => SpecExpression::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+                        ProgramExpression::Variable(name.clone()),
+                    ))),
+                };
                 Ok(SpecExpression::MemoryLoad {
                     point: environment.current_point.clone(),
-                    pointer: Box::new(SpecExpression::ProgramExpression(
-                        ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
-                            name.clone(),
-                        ))),
-                    )),
-                    value_type: self
-                        .entry_state
-                        .global_object_type(&name)
-                        .expect("checked global object type"),
+                    pointer: Box::new(pointer),
+                    value_type,
                     exact: false,
                 })
             }
@@ -12043,7 +12034,7 @@ mod integer_source_quantifier_tests {
             .with_block(heap_pointer.base.clone(), 4)
             .store(
                 heap_pointer,
-                ProgramValue::Int32(OldMachineTerm::var(unrelated_heap_variable)),
+                crate::kernel::int32(OldMachineTerm::var(unrelated_heap_variable)),
             );
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),
@@ -12113,37 +12104,43 @@ mod integer_source_quantifier_tests {
                     *left =
                         SyntaxTerm::ProgramExpression(ProgramExpression::value(captured.clone()));
                 }
-                let lowered = elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
-                    &proposition,
-                    BTreeMap::new(),
-                    BTreeMap::new(),
-                    &state,
-                    &state,
-                    ProgramValueBindings::new(),
-                    [("x".to_string(), captured.clone())].into_iter().collect(),
-                    Default::default(),
-                    &PersistentBinderMap::default(),
-                    None,
-                    &RecordedStates::new(),
-                    SpecDefinitions::new(
-                        &PredicateEnvironment::new(&[]),
-                        &ClickFunctionEnvironment::new(&[]),
-                    ),
-                    BTreeSet::new(),
-                    BTreeMap::new(),
-                    // The theorem declares `x`, as its application does.
-                    FixedStateDeclarations {
-                        click_parameter_types: BTreeMap::from([(
-                            "x".to_string(),
-                            ClickType::Program(crate::languages::interface::InterfaceType::UInt64(
-                                crate::languages::c::target::LongRank::Long,
-                            )),
-                        )]),
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
+                // The theorem's parameter `x` is typed where it is read.
+                let (lowered, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
+                    elaborate_fixed_state_proposition_with_algebraic_and_integer_values(
+                        &proposition,
+                        BTreeMap::new(),
+                        BTreeMap::new(),
+                        &state,
+                        &state,
+                        ProgramValueBindings::new(),
+                        [("x".to_string(), captured.clone())].into_iter().collect(),
+                        Default::default(),
+                        &PersistentBinderMap::default(),
+                        None,
+                        &RecordedStates::new(),
+                        SpecDefinitions::new(
+                            &PredicateEnvironment::new(&[]),
+                            &ClickFunctionEnvironment::new(&[]),
+                        ),
+                        BTreeSet::new(),
+                        BTreeMap::new(),
+                        // The theorem declares `x`, as its application does.
+                        FixedStateDeclarations {
+                            click_parameter_types: BTreeMap::from([(
+                                "x".to_string(),
+                                ClickType::Program(
+                                    crate::languages::interface::InterfaceType::UInt64(
+                                        crate::languages::c::target::LongRank::Long,
+                                    ),
+                                ),
+                            )]),
+                            ..Default::default()
+                        },
+                        None,
+                    )
+                });
+                let lowered = lowered.unwrap();
+                assert!(untyped.is_empty(), "{untyped:#?}");
                 let SpecProposition::ForAllMachineInteger { variable, body, .. } = lowered else {
                     panic!("expected machine forall")
                 };

@@ -7,6 +7,7 @@ use crate::kernel::WrittenPointerEquality;
 use crate::kernel::binary_term;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
+use crate::kernel::primitives::{ApplicationArgumentView, ApplicationSlot, WrittenWordSlot};
 use crate::kernel::{
     BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
     PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
@@ -18,13 +19,14 @@ use crate::kernel::{MachineCastSpelling, cast_op};
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
     TypedMachine(&'a str, &'a [A]),
+    WrittenMachine(&'a str, &'a [ApplicationSlot]),
 }
 
 impl<'a> CallInput<'a> {
     fn name(&self) -> &'a str {
         match self {
             Self::Captured(application) => application.name(),
-            Self::TypedMachine(name, _) => name,
+            Self::TypedMachine(name, _) | Self::WrittenMachine(name, _) => name,
         }
     }
 
@@ -32,13 +34,22 @@ impl<'a> CallInput<'a> {
         match self {
             Self::Captured(application) => application.arity(),
             Self::TypedMachine(_, arguments) => arguments.len(),
+            Self::WrittenMachine(_, slots) => slots.len(),
         }
     }
 
-    fn argument(&self, index: usize) -> &'a A {
+    fn argument(&self, index: usize) -> ApplicationArgumentView<'a> {
         match self {
-            Self::Captured(application) => application.argument(index),
-            Self::TypedMachine(_, arguments) => &arguments[index],
+            Self::Captured(application) => application.argument_slot(index).expect("call slot"),
+            Self::TypedMachine(_, arguments) => {
+                ApplicationArgumentView::Descriptor(&arguments[index])
+            }
+            Self::WrittenMachine(_, slots) => match &slots[index] {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    ApplicationArgumentView::Scalar(producer)
+                }
+                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+            },
         }
     }
 }
@@ -655,8 +666,10 @@ impl TermClasses {
             Machine(&'a T, W),
             RetainedMachine(&'a crate::kernel::SharedMachineIntegerTerm, W),
             CommonMachine(&'a crate::kernel::KernelTerm, W),
+            RememberCommonMachine(&'a crate::kernel::KernelTerm, W),
             OpaqueCount(&'a T),
             Argument(&'a A),
+            CallArgument(ApplicationArgumentView<'a>),
             Value(&'a ProgramValue),
             Wrap(ArgumentTag),
             Call(u64, usize),
@@ -717,7 +730,7 @@ impl TermClasses {
                         pending.extend(
                             (0..arity)
                                 .rev()
-                                .map(|index| Work::Argument(application.argument(index))),
+                                .map(|index| Work::CallArgument(application.argument(index))),
                         );
                         continue;
                     }
@@ -1043,7 +1056,31 @@ impl TermClasses {
                     continue;
                 }
                 Work::CommonMachine(root, width) => {
-                    values.push(self.intern_shared_machine(root, width));
+                    if let Some((_, class)) = self.shared_machine_classes.get(&(root.id(), width)) {
+                        values.push(*class);
+                        continue;
+                    }
+                    // Retain the shared class memo while keeping mixed calls
+                    // and their typed arguments on the same worklist.
+                    let call = match root.node().written_word_slot() {
+                        Some(WrittenWordSlot::MixedCall(call)) => {
+                            let (name, slots) = call.parts();
+                            Some(CallInput::WrittenMachine(name, slots))
+                        }
+                        _ => root.captured_machine_application().map(CallInput::Captured),
+                    };
+                    if let Some(call) = call {
+                        pending.push(Work::RememberCommonMachine(root, width));
+                        pending.push(Work::Application(call, CallHead::Machine(width)));
+                    } else {
+                        values.push(self.intern_shared_machine(root, width));
+                    }
+                    continue;
+                }
+                Work::RememberCommonMachine(root, width) => {
+                    let class = *values.last().expect("registered machine call");
+                    self.shared_machine_classes
+                        .insert((root.id(), width), (root.clone(), class));
                     continue;
                 }
                 Work::RetainedMachine(term, width) => {
@@ -1405,6 +1442,27 @@ impl TermClasses {
                         Node::Int32(MachineAtom::int32(value))
                     }
                 }
+                Work::CallArgument(argument) => {
+                    match argument {
+                        ApplicationArgumentView::Scalar(producer)
+                            if !producer.is_pointer_integer()
+                                && let Some(format) = MachineIntegerType::from_program_type(
+                                    producer.program_type(),
+                                )
+                                && let Some(root) = producer.written_operand_root() =>
+                        {
+                            pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                            pending.push(Work::CommonMachine(root, W::of_machine_type(format)));
+                        }
+                        ApplicationArgumentView::Scalar(producer) => {
+                            pending.push(Work::Value(producer.old_form()));
+                        }
+                        ApplicationArgumentView::Descriptor(argument) => {
+                            pending.push(Work::Argument(argument));
+                        }
+                    }
+                    continue;
+                }
                 Work::Argument(argument) => {
                     match argument {
                         A::Value(value) => pending.push(Work::Value(value)),
@@ -1444,29 +1502,39 @@ impl TermClasses {
                 }
                 Work::Value(value) => {
                     let value = value.numeric_value();
+                    if let ProgramValue::Int64(word) = value {
+                        pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::Int64)));
+                        pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
                     if let ProgramValue::UInt64(word) = value {
                         pending.push(Work::Wrap(ArgumentTag::Value(ProgramType::UInt64)));
                         pending.push(Work::CommonMachine(word.operand_root(), W::Bits64));
+                        continue;
+                    }
+                    if let Some((format, crate::kernel::MachineOperandView::Shared(root))) = value
+                        .written_integer_operand()
+                        .filter(|(format, _)| matches!(format.format().bits(), 8 | 16 | 32 | 128))
+                    {
+                        let width = match format.format().bits() {
+                            8 => W::Bits8,
+                            16 => W::Bits16,
+                            32 => W::Bits32,
+                            _ => W::Bits128,
+                        };
+                        pending.push(Work::Wrap(ArgumentTag::Value(format.program_type())));
+                        pending.push(Work::CommonMachine(root, width));
                         continue;
                     }
                     let scalar = match value {
                         // A `Bool` travels as its 8-bit carrier (rule C1),
                         // and an 8- or 16-bit value is a value of its width.
                         ProgramValue::Bool(t) => Some((ProgramType::Bool, t, W::Bits8)),
-                        ProgramValue::Int8(t) => Some((ProgramType::Int8, t, W::Bits8)),
-                        ProgramValue::UInt8(t) => Some((ProgramType::UInt8, t, W::Bits8)),
-                        ProgramValue::Int16(t) => Some((ProgramType::Int16, t, W::Bits16)),
-                        ProgramValue::UInt16(t) => Some((ProgramType::UInt16, t, W::Bits16)),
-                        ProgramValue::Int32(t) => Some((ProgramType::Int32, t, W::Bits32)),
-                        ProgramValue::UInt32(t) => Some((ProgramType::UInt32, t, W::Bits32)),
-                        ProgramValue::Int64(t) => Some((ProgramType::Int64, t, W::Bits64)),
-                        ProgramValue::Int128(t) => Some((ProgramType::Int128, t, W::Bits128)),
-                        ProgramValue::UInt128(t) => Some((ProgramType::UInt128, t, W::Bits128)),
                         _ => None,
                     };
                     if let Some((ty, term, width)) = scalar {
                         pending.push(Work::Wrap(ArgumentTag::Value(ty)));
-                        pending.push(Work::Machine(term, width));
+                        pending.push(Work::Machine(term.old_form(), width));
                         continue;
                     }
                     if let ProgramValue::Pointer(pointer) = value {

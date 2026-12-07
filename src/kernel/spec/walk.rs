@@ -409,7 +409,7 @@ mod tests {
     use super::*;
 
     fn int(value: u32) -> SpecExpression {
-        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value)))
+        SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value)))
     }
 
     fn comparison(left: SpecExpression, right: SpecExpression) -> SpecProposition {

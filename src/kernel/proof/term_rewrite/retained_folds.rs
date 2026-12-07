@@ -91,12 +91,12 @@ mod tests {
         let application = SharedPureApplication::intern(
             "mixed_integer_body".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(source.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(source.clone())),
                 PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
                     format,
                     replacement.clone(),
                 )),
-                PureFunctionArgument::Value(ProgramValue::Int32(read)),
+                PureFunctionArgument::Value(crate::kernel::int32(read)),
             ],
         );
         let body =

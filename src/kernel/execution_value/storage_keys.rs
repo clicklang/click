@@ -18,6 +18,10 @@ enum BooleanKeyKind {
 }
 
 impl BooleanStorageKey {
+    pub(in crate::kernel) fn written(root: &KernelTerm) -> Self {
+        root.scalar_storage_key().into_boolean()
+    }
+
     pub(super) fn native(word: &OldMachineTerm) -> Self {
         Self(match word {
             OldMachineTerm::BoolCast { to, value } => {
@@ -39,7 +43,7 @@ impl BooleanStorageKey {
                     else {
                         unreachable!("raw Boolean argument");
                     };
-                    Self::native(word)
+                    word.written_key()
                 }
                 _ => unreachable!("raw Boolean carrier"),
             };
@@ -287,10 +291,13 @@ impl ProgramStorageKey {
         }
         match value {
             crate::kernel::integer_c_value!(_) => unreachable!("handled machine integer"),
-            ProgramValue::Float32(word) | ProgramValue::Float64(word) => {
-                Self::Scalar(value.program_type(), ScalarStorageKey::native(word))
+            ProgramValue::Float32(word) => {
+                Self::Scalar(value.program_type(), word.root().scalar_storage_key())
             }
-            ProgramValue::Bool(word) => Self::Boolean(BooleanStorageKey::native(word)),
+            ProgramValue::Float64(word) => {
+                Self::Scalar(value.program_type(), word.root().scalar_storage_key())
+            }
+            ProgramValue::Bool(word) => Self::Boolean(word.written_key()),
             ProgramValue::Pointer(pointer) => Self::Pointer(PointerStorageKey::native(pointer)),
             ProgramValue::Parameter(value) => Self::Algebraic(AlgebraicStorageKey::native(value)),
             ProgramValue::Void => Self::Void,
@@ -350,6 +357,10 @@ impl ProgramStorageKey {
     pub(super) fn hash_memory<H: Hasher>(&self, state: &mut H) {
         match self {
             Self::Void => isize::from(self.rank()).hash(state),
+            Self::Scalar(ProgramType::Int32 | ProgramType::UInt32, key) => {
+                isize::from(self.rank()).hash(state);
+                key.hash_word32_operand(state);
+            }
             Self::Scalar(ty, key)
                 if MachineIntegerType::from_program_type(*ty).is_some()
                     && let Some(atom) = key.atom() =>

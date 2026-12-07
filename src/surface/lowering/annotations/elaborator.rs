@@ -667,6 +667,8 @@ impl Elaborator<'_> {
             | SyntaxTerm::At { expression, .. } => {
                 self.contract_operand_is_void_pointer(expression, typing)
             }
+            // A `void *` stepped by bytes is a `void *`.
+            SyntaxTerm::Add(pointer, _) => self.contract_operand_is_void_pointer(pointer, typing),
             _ => false,
         }
     }
@@ -1420,6 +1422,20 @@ impl Elaborator<'_> {
                         crate::surface::generics::interface_type_from_program_type(slice),
                     ))
                 })),
+            // A local or parameter raised by its declaration, rather than
+            // spelled by name, has the type its source spelling has: where
+            // that spelling is unique it resolves back to this declaration.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Local(id),
+            )) => match id.source_spelling() {
+                Some(spelling) => self.infer_unconstrained_call_argument_type(
+                    &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        crate::kernel::BindingName::Named(spelling.into()),
+                    )),
+                    typing,
+                ),
+                None => Ok(None),
+            },
             SyntaxTerm::Call { name, arguments } => {
                 let definition = self
                     .definitions

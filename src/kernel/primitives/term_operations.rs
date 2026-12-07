@@ -3741,51 +3741,51 @@ impl ProgramType {
             OldMachineTerm::machine_integer_cast(source, destination, term.clone())
         };
         match (self, stored) {
-            (Self::UInt8, ProgramValue::Int8(term)) => Some(ProgramValue::UInt8(reinterpret(
-                MachineIntegerType::Int8,
-                MachineIntegerType::UInt8,
-                term,
-            ))),
-            (Self::Int8, ProgramValue::UInt8(term)) => Some(ProgramValue::Int8(reinterpret(
-                MachineIntegerType::UInt8,
-                MachineIntegerType::Int8,
-                term,
-            ))),
-            (Self::UInt16, ProgramValue::Int16(term)) => Some(ProgramValue::UInt16(reinterpret(
-                MachineIntegerType::Int16,
-                MachineIntegerType::UInt16,
-                term,
-            ))),
-            (Self::Int16, ProgramValue::UInt16(term)) => Some(ProgramValue::Int16(reinterpret(
-                MachineIntegerType::UInt16,
-                MachineIntegerType::Int16,
-                term,
-            ))),
+            (Self::UInt8, ProgramValue::Int8(_))
+            | (Self::Int8, ProgramValue::UInt8(_))
+            | (Self::UInt16, ProgramValue::Int16(_))
+            | (Self::Int16, ProgramValue::UInt16(_)) => {
+                let (source, operand) = stored.written_integer_operand()?;
+                let destination = MachineIntegerType::from_program_type(self)?;
+                let word = operand.written_predicate_operand();
+                crate::kernel::wrap_exact_machine_value(
+                    destination,
+                    reinterpret(source, destination, &word),
+                )
+            }
             // Rule K5: the four bytes read in the other signedness are the
             // stored word under the sign cast σ.
-            (Self::UInt32, ProgramValue::Int32(term)) => {
-                Some(ProgramValue::UInt32(OldMachineTerm::sign_cast32(
-                    MachineIntegerType::Int32,
-                    MachineIntegerType::UInt32,
-                    term.clone(),
-                )))
+            (Self::UInt32, ProgramValue::Int32(_)) | (Self::Int32, ProgramValue::UInt32(_)) => {
+                let (source, operand) = stored.written_integer_operand()?;
+                let destination = MachineIntegerType::from_program_type(self)?;
+                let value = crate::kernel::ExecutionValue::Native(stored.clone());
+                if let Some(root) = crate::kernel::spec::execution_machine_cast(
+                    &value,
+                    destination,
+                    crate::kernel::IntegerCastMode::Modulo,
+                ) {
+                    if let Some(value) = ProgramValue::from_word32_root(&root) {
+                        return Some(value);
+                    }
+                }
+                let word = operand.try_written_predicate_operand().ok()?.into_owned();
+                wrap_exact_machine_value(
+                    destination,
+                    OldMachineTerm::sign_cast32(source, destination, word),
+                )
             }
-            (Self::Int32, ProgramValue::UInt32(term)) => {
-                Some(ProgramValue::Int32(OldMachineTerm::sign_cast32(
-                    MachineIntegerType::UInt32,
-                    MachineIntegerType::Int32,
-                    term.clone(),
-                )))
+            (Self::UInt64, ProgramValue::Int64(_)) => {
+                crate::kernel::machine_integer::conversion::convert_value(
+                    stored.clone(),
+                    MachineIntegerType::UInt64,
+                )
             }
-            (Self::UInt64, ProgramValue::Int64(term)) => wrap_exact_machine_value(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::uint64_from_int64(term.clone()),
-            ),
             (Self::Int64, ProgramValue::UInt64(_)) => {
                 let term = crate::kernel::spec::program_value_bitvector_term(stored)?;
-                Some(ProgramValue::Int64(OldMachineTerm::int64_from_uint64_bits(
-                    term,
-                )))
+                wrap_exact_machine_value(
+                    MachineIntegerType::Int64,
+                    OldMachineTerm::int64_from_uint64_bits(term),
+                )
             }
             _ => None,
         }
@@ -3793,12 +3793,10 @@ impl ProgramType {
 
     pub(crate) fn accepts(self, value: &ProgramValue) -> bool {
         match (self, value.numeric_value()) {
-            (Self::Int128, ProgramValue::Int128(term)) => {
-                MachineIntegerType::Int128.accepts_wide_term(term)
-            }
-            (Self::UInt128, ProgramValue::UInt128(term)) => {
-                MachineIntegerType::UInt128.accepts_wide_term(term)
-            }
+            (Self::Int128, ProgramValue::Int128(term)) => MachineIntegerType::Int128
+                .accepts_wide_operand(MachineOperandView::Shared(term.operand_root())),
+            (Self::UInt128, ProgramValue::UInt128(term)) => MachineIntegerType::UInt128
+                .accepts_wide_operand(MachineOperandView::Shared(term.operand_root())),
             (Self::Int8, ProgramValue::Int8(_)) => true,
             (Self::Parameter(name), ProgramValue::Parameter(term)) => {
                 term.algebraic_type == name.algebraic_type()
@@ -4021,28 +4019,20 @@ impl ProgramValue {
     pub(crate) fn written_integer_operand(
         &self,
     ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
-        let word = match self {
-            Self::UInt64(word) => {
-                return Some((
-                    MachineIntegerType::UInt64,
-                    MachineOperandView::Shared(word.operand_root()),
-                ));
-            }
-            Self::Int8(word)
-            | Self::Int16(word)
-            | Self::Int32(word)
-            | Self::Int64(word)
-            | Self::Int128(word)
-            | Self::UInt8(word)
-            | Self::UInt16(word)
-            | Self::UInt32(word)
-            | Self::UInt128(word) => word,
+        let (format, root) = match self {
+            Self::UInt64(word) => (MachineIntegerType::UInt64, word.operand_root()),
+            Self::Int64(word) => (MachineIntegerType::Int64, word.operand_root()),
+            Self::Int128(word) => (MachineIntegerType::Int128, word.operand_root()),
+            Self::UInt128(word) => (MachineIntegerType::UInt128, word.operand_root()),
+            Self::Int16(word) => (MachineIntegerType::Int16, word.operand_root()),
+            Self::UInt16(word) => (MachineIntegerType::UInt16, word.operand_root()),
+            Self::Int8(word) => (MachineIntegerType::Int8, word.operand_root()),
+            Self::UInt8(word) => (MachineIntegerType::UInt8, word.operand_root()),
+            Self::Int32(word) => (MachineIntegerType::Int32, word.operand_root()),
+            Self::UInt32(word) => (MachineIntegerType::UInt32, word.operand_root()),
             _ => return None,
         };
-        Some((
-            MachineIntegerType::from_program_type(self.program_type())?,
-            MachineOperandView::Old(word),
-        ))
+        Some((format, MachineOperandView::Shared(root)))
     }
 
     /// Mathematical observation, deliberately without a representation record.
@@ -4346,7 +4336,7 @@ impl SharedPureApplication {
     }
 
     pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        self.integer_address_operand()?.legacy_uint64_word()
+        self.integer_address_operand()?.legacy_retained_word()
     }
 }
 

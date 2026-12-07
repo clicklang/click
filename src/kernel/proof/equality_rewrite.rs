@@ -16,13 +16,14 @@ fn written_leaf_rewrite<'a>(
     move |leaf| rewrite_term(leaf, &written[0], &written[1])
 }
 
-fn rewrite_retained_uint64(
-    word: &RetainedUInt64,
+fn rewrite_retained_word64<const SIGNED: bool>(
+    word: &crate::kernel::primitives::RetainedWord64<SIGNED>,
     rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
-) -> RetainedUInt64 {
+) -> crate::kernel::primitives::RetainedWord64<SIGNED> {
+    use crate::kernel::primitives::RetainedWord64;
     let root = word.operand_root();
     let Some(operand) =
-        SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, root.clone())
+        SharedMachineIntegerTerm::from_shared(RetainedWord64::<SIGNED>::FORMAT, root.clone())
     else {
         return word.clone();
     };
@@ -33,7 +34,26 @@ fn rewrite_retained_uint64(
     else {
         return word.clone();
     };
-    RetainedUInt64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
+    RetainedWord64::from_operator_result(rewritten.clone()).unwrap_or_else(|_| word.clone())
+}
+
+fn rewrite_retained_integer<const SIGNED: bool, const BITS: u8>(
+    word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
+    rewrite: impl FnOnce(&SharedMachineIntegerTerm) -> SharedMachineIntegerTerm,
+) -> crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS> {
+    use crate::kernel::primitives::RetainedWrittenInteger;
+    let Some(operand) = SharedMachineIntegerTerm::from_shared(
+        RetainedWrittenInteger::<SIGNED, BITS>::FORMAT,
+        word.operand_root().clone(),
+    ) else {
+        return word.clone();
+    };
+    let rewritten = rewrite(&operand);
+    rewritten
+        .shared_operand()
+        .filter(|root| *root != word.operand_root())
+        .and_then(RetainedWrittenInteger::from_exact_root)
+        .unwrap_or_else(|| word.clone())
 }
 
 fn rewrite_pointer_index<'a>(
@@ -158,7 +178,6 @@ use crate::kernel::CompareRelation;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
-use crate::kernel::constant_u32;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use std::cell::RefCell;
@@ -1315,39 +1334,11 @@ fn rewrite_term(
         (rewrite_term(left, from, to), rewrite_term(right, from, to))
     };
     // Substituting a constant can leave a two-constant operation
-    // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal); folding
-    // it is deterministic arithmetic on the rewritten node only, so the
-    // rewritten goal states the value the substitution denotes.
+    // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal). It folds
+    // through the constructor lowering uses, so the rewritten goal lowers
+    // back to itself; the fold reads only the two literals.
     match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
-        binary_term!(Int32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            match (&left, &right) {
-                (left_word, right_word)
-                    if let Some(first) = &left_word.written_word32_bits()
-                        && let Some(second) = &right_word.written_word32_bits() =>
-                {
-                    OldMachineTerm::constant(
-                        constant_u32(*first).wrapping_add(constant_u32(*second)),
-                    )
-                }
-                _ => binary_node!(Int32, Add, left, right),
-            }
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            match (&left, &right) {
-                (left_word, right_word)
-                    if let Some(first) = &left_word.written_word32_bits()
-                        && let Some(second) = &right_word.written_word32_bits() =>
-                {
-                    OldMachineTerm::constant(
-                        constant_u32(*first).wrapping_sub(constant_u32(*second)),
-                    )
-                }
-                _ => binary_node!(Int32, Subtract, left, right),
-            }
-        }
         binary_term!(Int32, Multiply, left, right) => {
             OldMachineTerm::multiply(rewrite_term(left, from, to), rewrite_term(right, from, to))
         }
@@ -1366,24 +1357,6 @@ fn rewrite_term(
         }
         // The same at `uint32`, whose operators and constants keep their
         // format.
-        binary_term!(UInt32, Add, left, right) => {
-            let (left, right) = binary(left, right);
-            match (left.constant32(), right.constant32()) {
-                (Some(first), Some(second)) => {
-                    OldMachineTerm::uint32_constant(first.wrapping_add(second))
-                }
-                _ => binary_node!(UInt32, Add, left, right),
-            }
-        }
-        binary_term!(UInt32, Subtract, left, right) => {
-            let (left, right) = binary(left, right);
-            match (left.constant32(), right.constant32()) {
-                (Some(first), Some(second)) => {
-                    OldMachineTerm::uint32_constant(first.wrapping_sub(second))
-                }
-                _ => binary_node!(UInt32, Subtract, left, right),
-            }
-        }
         binary_term!(UInt32, Multiply, left, right) => OldMachineTerm::multiply_at(
             MachineIntegerType::UInt32,
             rewrite_term(left, from, to),
@@ -1447,38 +1420,37 @@ fn rewrite_term(
         }
         OldMachineTerm::RetainedLiteral(_) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
-            (
-                Some((
-                    op @ crate::kernel::BitvectorBinaryOp::Machine(
+            (Some((op, left, right)), _) => {
+                let (left, right) = binary(left, right);
+                if let crate::kernel::BitvectorBinaryOp::Machine(format, operator) = op
+                    && let Some(folded) = literal_binary(format, operator, &left, &right)
+                {
+                    return folded;
+                }
+                let written_words = || {
+                    [&left, &right].into_iter().all(|word| {
+                        crate::kernel::MachineOperandView::from(word)
+                            .written_word32()
+                            .is_some()
+                    })
+                };
+                if !op.is_bitvector32() {
+                    op.build(left, right)
+                } else if matches!(
+                    op,
+                    crate::kernel::BitvectorBinaryOp::Machine(
                         _,
                         MachineBinaryOp::Divide
-                        | MachineBinaryOp::Remainder
-                        | MachineBinaryOp::ShiftRight,
-                    ),
-                    left,
-                    right,
-                )),
-                _,
-            ) if op.is_bitvector32() => {
-                let left = rewrite_term(left, from, to);
-                let right = rewrite_term(right, from, to);
-                if [&left, &right].into_iter().all(|word| {
-                    crate::kernel::MachineOperandView::from(word)
-                        .written_word32()
-                        .is_some()
-                }) {
+                            | MachineBinaryOp::Remainder
+                            | MachineBinaryOp::ShiftRight,
+                    )
+                ) && written_words()
+                {
                     op.build(left, right)
                 } else {
+                    // Other 32-bit word operators are rebuilt as bare nodes.
                     op.build_raw(left, right)
                 }
-            }
-            // Other 32-bit word operators are rebuilt as bare nodes, the rest
-            // through their smart constructors.
-            (Some((op, left, right)), _) if op.is_bitvector32() => {
-                op.build_raw(rewrite_term(left, from, to), rewrite_term(right, from, to))
-            }
-            (Some((op, left, right)), _) => {
-                op.build(rewrite_term(left, from, to), rewrite_term(right, from, to))
             }
             (_, Some((op, value))) if op.is_bitvector32() => {
                 op.build_raw(rewrite_term(value, from, to))
@@ -1487,6 +1459,22 @@ fn rewrite_term(
             _ => unreachable!("every other variant has its own arm"),
         },
     }
+}
+
+/// Two written literals that substitution leaves under one machine operator,
+/// folded by the constructor lowering uses for the same operation.
+pub(super) fn literal_binary(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+) -> Option<OldMachineTerm> {
+    let literal = |term: &OldMachineTerm| {
+        let (written, bits) = term.written_literal_bits()?;
+        Some(KernelTerm::machine_word(written, bits))
+    };
+    let folded = KernelTerm::literal_machine_binary(format, op, &literal(left)?, &literal(right)?)?;
+    KernelTermExport::machine(&folded).ok()
 }
 
 fn rewrite_atomic_by_word_equality(
@@ -1720,21 +1708,41 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 rewrite_shared,
             ))),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => ProgramValue::Bool(rewrite_term(term)),
-            ProgramValue::Int8(term) => ProgramValue::Int8(rewrite_term(term)),
-            ProgramValue::Int16(term) => ProgramValue::Int16(rewrite_term(term)),
-            ProgramValue::Int32(term) => ProgramValue::Int32(rewrite_term(term)),
-            ProgramValue::UInt8(term) => ProgramValue::UInt8(rewrite_term(term)),
-            ProgramValue::UInt16(term) => ProgramValue::UInt16(rewrite_term(term)),
-            ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
-            ProgramValue::Int64(term) => ProgramValue::Int64(rewrite_term(term)),
-            ProgramValue::UInt64(term) => {
-                ProgramValue::UInt64(rewrite_retained_uint64(term, rewrite_shared))
+            ProgramValue::Bool(term) => {
+                ProgramValue::from_written_bool(rewrite_term(term.old_form()))
             }
-            ProgramValue::Int128(term) => ProgramValue::Int128(rewrite_term(term)),
-            ProgramValue::UInt128(term) => ProgramValue::UInt128(rewrite_term(term)),
-            ProgramValue::Float32(term) => ProgramValue::Float32(rewrite_term(term)),
-            ProgramValue::Float64(term) => ProgramValue::Float64(rewrite_term(term)),
+            ProgramValue::Int8(term) => {
+                ProgramValue::Int8(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::Int16(term) => {
+                ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::Int32(term) => {
+                ProgramValue::Int32(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::UInt8(term) => {
+                ProgramValue::UInt8(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::UInt16(term) => {
+                ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::UInt32(term) => {
+                ProgramValue::UInt32(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::Int64(term) => {
+                ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
+            }
+            ProgramValue::UInt64(term) => {
+                ProgramValue::UInt64(rewrite_retained_word64(term, rewrite_shared))
+            }
+            ProgramValue::Int128(term) => {
+                ProgramValue::Int128(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::UInt128(term) => {
+                ProgramValue::UInt128(rewrite_retained_integer(term, rewrite_shared))
+            }
+            ProgramValue::Float32(term) => crate::kernel::float32(rewrite_term(term.old_form())),
+            ProgramValue::Float64(term) => crate::kernel::float64(rewrite_term(term.old_form())),
             ProgramValue::Pointer(pointer) => {
                 ProgramValue::Pointer(pointer.map_addresses(rewrite_pointer, rewrite_term))
             }
@@ -2691,16 +2699,22 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ));
                             }
                             PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                                ProgramValue::Int32(rewrite_leaf(value))
+                                ProgramValue::Int32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt32(value)) => {
-                                ProgramValue::UInt32(rewrite_leaf(value))
+                                ProgramValue::UInt32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
-                                ProgramValue::Int64(rewrite_leaf(value))
+                                ProgramValue::Int64(rewrite_retained_word64(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt64(value)) => {
-                                ProgramValue::UInt64(rewrite_retained_uint64(value, |word| {
+                                ProgramValue::UInt64(rewrite_retained_word64(value, |word| {
                                     rewrite_pointer_index(word, from, to)
                                 }))
                             }
@@ -3159,9 +3173,10 @@ mod tests {
                 8,
             ),
         ] {
-            let memory = intern_memory(
-                SymbolicMemory::new().store(to.clone(), ProgramValue::Int32(7u32.into())),
-            );
+            let memory = intern_memory(SymbolicMemory::new().store(
+                to.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            ));
             let point = ProgramPoint::at(&memory).for_exact_read();
             let load =
                 crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, kind, bytes);
@@ -3316,12 +3331,12 @@ mod tests {
             let from = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
             let to = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
             let store = |state: &crate::kernel::ExecutionState, cell: Address| {
-                state.clone().with_memory(
-                    state
-                        .memory()
-                        .clone()
-                        .store(cell, ProgramValue::Int32(1u32.into())),
-                )
+                state.clone().with_memory(state.memory().clone().store(
+                    cell,
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        1u32.into(),
+                    )),
+                ))
             };
             let low = store(&crate::kernel::ExecutionState::new(), to.clone());
             let high = store(&low, to.offset_by_bytes(4));
@@ -3474,9 +3489,10 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_960));
         let to = Address::symbolic(Variable(998_961));
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new().store(to.clone(), ProgramValue::Int32(7u32.into())),
-        );
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
+            to.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        ));
         let read = |address: &Address| {
             let load = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
@@ -4672,10 +4688,9 @@ mod tests {
             AddressOffset::constant(0),
         );
         let before = SymbolicMemory::new().with_block("integer-rewrite-retained_state", 8);
-        let after = before.clone().store(
-            pointer.clone(),
-            ProgramValue::Int64(OldMachineTerm::int64_constant(9)),
-        );
+        let after = before
+            .clone()
+            .store(pointer.clone(), ProgramValue::int64_literal(9));
         let observe = |memory: SymbolicMemory| {
             IntegerTerm::from_machine(
                 MachineIntegerType::Int64,
@@ -4868,7 +4883,7 @@ mod tests {
                 if wide {
                     ProgramValue::uint64_literal(7)
                 } else {
-                    ProgramValue::Int32(OldMachineTerm::constant(7))
+                    crate::kernel::int32(OldMachineTerm::constant(7))
                 },
             );
             let kind = if wide {
@@ -5182,11 +5197,11 @@ mod tests {
             .with_block("rewrite-presentation", 4)
             .store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(42)),
+                crate::kernel::int32(OldMachineTerm::constant(42)),
             );
         let changed = memory.clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(43)),
+            crate::kernel::int32(OldMachineTerm::constant(43)),
         );
         let load = |memory| {
             OldMachineTerm::read_named(
@@ -5282,7 +5297,7 @@ mod tests {
             variable(free),
             OldMachineTerm::ClickFunctionApplication {
                 name: "f".to_string(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(variable(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(variable(
                     bound,
                 )))],
             },

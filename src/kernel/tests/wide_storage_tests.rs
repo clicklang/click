@@ -39,7 +39,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
         literal(crate::kernel::program_expression::uint128_literal(
             (1u128 << 127) | (1u128 << 65) | 1,
         )),
-        ProgramValue::Int128(OldMachineTerm::var(Variable(152_001))),
+        crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(152_001)),
     ] {
         let ty = value.program_type();
         let state = ExecutionState::new().with_memory(
@@ -154,11 +154,9 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
         );
         assert!(!machine.accepts_wide_term(&raw));
         assert!(IntegerTerm::from_machine(machine, raw.clone()).is_none());
-        let wrapped = if machine == MachineIntegerType::Int128 {
-            ProgramValue::Int128(raw)
-        } else {
-            ProgramValue::UInt128(raw)
-        };
+        let wrapped = machine
+            .value_from_term(raw)
+            .expect("written wrong-kind read");
         assert!(matches!(
             paths(&state, &ProgramExpression::value(wrapped))[0].outcome,
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)

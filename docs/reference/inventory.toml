@@ -1767,6 +1767,10 @@ id = "cli.audit.--max-sites"
 path = "reference/cli/audit.md#options-and-defaults"
 
 [[item]]
+id = "cli.audit.--jobs"
+path = "reference/cli/audit.md#options-and-defaults"
+
+[[item]]
 id = "cli.audit.--help"
 path = "reference/cli/audit.md#options-and-defaults"
 
@@ -5511,6 +5515,54 @@ path = "reference/library/index.md#integerfloat64_pointer_translate_uint64"
 [[item]]
 id = "library.theorem.integer::float64_pointer_add_associate_uint64"
 path = "reference/library/index.md#integerfloat64_pointer_add_associate_uint64"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_bits"
+path = "reference/library/index.md#integeruint64_and_bits"
+
+[[item]]
+id = "library.function.integer::power_of_two"
+path = "reference/library/index.md#integerpower_of_two"
+
+[[item]]
+id = "library.function.integer::uint64_shift_down"
+path = "reference/library/index.md#integeruint64_shift_down"
+
+[[item]]
+id = "library.theorem.integer::power_of_two_positive"
+path = "reference/library/index.md#integerpower_of_two_positive"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_reassemble"
+path = "reference/library/index.md#integeruint64_and_low_mask_reassemble"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_bound"
+path = "reference/library/index.md#integeruint64_and_low_mask_bound"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_bit"
+path = "reference/library/index.md#integeruint64_and_low_mask_bit"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_step"
+path = "reference/library/index.md#integeruint64_and_low_mask_step"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_base"
+path = "reference/library/index.md#integeruint64_and_low_mask_base"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_split"
+path = "reference/library/index.md#integeruint64_and_low_mask_split"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask"
+path = "reference/library/index.md#integeruint64_and_low_mask"
+
+[[item]]
+id = "library.theorem.integer::uint64_and_low_mask_keep"
+path = "reference/library/index.md#integeruint64_and_low_mask_keep"
 
 [[item]]
 id = "library.type.VarArg"

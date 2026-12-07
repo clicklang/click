@@ -19,9 +19,18 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
                 OldMachineTerm::int64_constant(1),
             );
         }
+        // Admit the written expression once, before performing a cast on the
+        // held operand. The admission checks each distinct written node.
+        let (value, admission_work) = crate::instrumentation::measure_deterministic_work(|| {
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(operand))
+        });
+        assert!(
+            admission_work <= size + 4,
+            "size {size}, admission work {admission_work}"
+        );
         let (converted, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::machine_integer::conversion::convert_value(
-                ProgramValue::Int64(operand),
+                value,
                 MachineIntegerType::Int128,
             )
         });
@@ -31,10 +40,14 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
         assert_eq!(work, 3, "size {size}");
         let (accepted, validation_work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                MachineIntegerType::Int128.accepts_wide_term(&term)
+                MachineIntegerType::Int128.accepts_wide_operand(
+                    crate::kernel::MachineOperandView::Shared(term.operand_root()),
+                )
             });
         assert!(accepted);
-        assert_eq!(validation_work, 2);
+        // The cast already owns a checked typed operand. Reading its format
+        // and shape does not visit the operand or open its native output.
+        assert_eq!(validation_work, 0, "size {size}");
     }
 }
 
@@ -68,14 +81,10 @@ fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
                     MachineIntegerType::Int16,
                 )
             });
-            assert_eq!(
-                converted.unwrap().program_type(),
-                super::super::super::ProgramType::Int16
-            );
-            // Conversion observes the held word, builds the cast, and
-            // emits its legacy destination. None of these steps walks the
-            // input expression.
-            assert_eq!(work, 5, "size {size}, right nested {right_nested}");
+            assert!(matches!(converted, Some(ProgramValue::Int16(_))));
+            // Conversion observes the held word and stores the checked cast.
+            // The retained destination avoids writing the intermediate word.
+            assert_eq!(work, 3, "size {size}, right nested {right_nested}");
         }
     }
 }
@@ -402,7 +411,7 @@ fn one_load_per_integer_cell_across_selections_and_widths() {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8));
         let written = start.clone().with_memory(start.memory().clone().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ));
         let point = written.program_point();
         let indexed = point

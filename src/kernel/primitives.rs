@@ -304,7 +304,7 @@ pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
     KernelObservedArgument, KernelObservedPointer, KernelTerm, KernelTermNode, KernelType,
-    KernelWrittenMachine, Pointer, SubobjectBounds,
+    KernelWrittenMachine, Pointer, RetainedBool, RetainedFloat, SubobjectBounds,
 };
 #[allow(unused_imports)]
 pub(crate) use kernel_term::{
@@ -361,6 +361,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::RecordedInteger;
+pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::placing_kept_range;
 pub(crate) use memory_state::{held_read_fingerprint, held_term_fingerprint};
 mod statement_sequence;
@@ -384,11 +385,15 @@ mod memory_equality_index;
 mod sequence_values;
 pub use sequence_values::{SequenceValues, SequenceValuesIter};
 mod descriptor_values;
-pub(in crate::kernel) use descriptor_values::{ConditionFacts, WrittenConditionKey};
+pub(in crate::kernel) use descriptor_values::{
+    ConditionFacts, RetainedWord64, RetainedWord128, RetainedWrittenInteger, WrittenConditionKey,
+};
 pub(crate) use descriptor_values::{PointerEquality, WrittenPointerEquality};
 pub use descriptor_values::{
-    RetainedUInt64, StoredAlgebraicTerm, StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm,
-    StoredPointerOffset, StoredProgramValue,
+    RetainedInt8, RetainedInt16, RetainedInt32, RetainedInt64, RetainedInt128, RetainedUInt8,
+    RetainedUInt16, RetainedUInt32, RetainedUInt64, RetainedUInt128, StoredAlgebraicTerm,
+    StoredConditionTerm, StoredIntegerTerm, StoredMachineTerm, StoredPointerOffset,
+    StoredProgramValue,
 };
 mod resource_fields;
 pub(crate) use resource_fields::StoredResourceField;
@@ -3536,21 +3541,21 @@ pub enum ProgramValue {
     /// C `_Bool` values are represented by a 32-bit term whose value is
     /// always normalized to zero or one.  The storage width remains the
     /// ABI-defined one byte width exposed by `ProgramType::Bool`.
-    Bool(OldMachineTerm),
-    Int8(OldMachineTerm),
-    Int16(OldMachineTerm),
-    Int32(OldMachineTerm),
-    UInt8(OldMachineTerm),
-    UInt16(OldMachineTerm),
-    UInt32(OldMachineTerm),
-    Int64(OldMachineTerm),
+    Bool(RetainedBool),
+    Int8(RetainedInt8),
+    Int16(RetainedInt16),
+    Int32(RetainedInt32),
+    UInt8(RetainedUInt8),
+    UInt16(RetainedUInt16),
+    UInt32(RetainedUInt32),
+    Int64(RetainedInt64),
     UInt64(RetainedUInt64),
-    Int128(OldMachineTerm),
-    UInt128(OldMachineTerm),
+    Int128(RetainedInt128),
+    UInt128(RetainedUInt128),
     /// IEEE-754 binary32 payload represented in the shared checked term arena.
-    Float32(OldMachineTerm),
+    Float32(RetainedFloat<false>),
     /// IEEE-754 binary64 payload represented in the shared checked term arena.
-    Float64(OldMachineTerm),
+    Float64(RetainedFloat<true>),
     Pointer(Pointer),
     /// A value of an abstract type parameter: the spec value of that rigid
     /// type it is.
@@ -5340,21 +5345,23 @@ impl AlgebraicTerm {
                     ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
                     ProgramValue::Parameter(term) => pending.push(Node::Algebraic(term)),
                     ProgramValue::Void => {}
-                    ProgramValue::Bool(v) => visit(MachineOperandView::Old(v)),
+                    ProgramValue::Bool(v) => visit(v.operand_view()),
                     ProgramValue::Pointer(v) => pending.push(Node::Offset(&v.address().offset)),
-                    ProgramValue::Int8(v) => visit(MachineOperandView::Old(v)),
-                    ProgramValue::Int16(v)
-                    | ProgramValue::UInt16(v)
-                    | ProgramValue::UInt8(v)
-                    | ProgramValue::Int32(v)
-                    | ProgramValue::UInt32(v)
-                    | ProgramValue::Int64(v)
-                    | ProgramValue::Int128(v)
-                    | ProgramValue::UInt128(v)
-                    | ProgramValue::Float32(v)
-                    | ProgramValue::Float64(v) => visit(MachineOperandView::Old(v)),
-                    value @ ProgramValue::UInt64(_) => {
-                        let (_, word) = value.written_integer_operand().expect("UInt64 word");
+                    ProgramValue::Float32(v) => visit(MachineOperandView::Old(v.old_form())),
+                    ProgramValue::Float64(v) => visit(MachineOperandView::Old(v.old_form())),
+                    value @ (ProgramValue::Int8(_)
+                    | ProgramValue::UInt8(_)
+                    | ProgramValue::Int16(_)
+                    | ProgramValue::UInt16(_)
+                    | ProgramValue::Int32(_)
+                    | ProgramValue::UInt32(_)
+                    | ProgramValue::Int64(_)
+                    | ProgramValue::UInt64(_)
+                    | ProgramValue::Int128(_)
+                    | ProgramValue::UInt128(_)) => {
+                        let (_, word) = value
+                            .written_integer_operand()
+                            .expect("retained integer word");
                         visit(word);
                     }
                 },
@@ -8801,6 +8808,22 @@ pub enum ExecutionLimit {
     UnsupportedMatchArmResult {
         pointer: bool,
     },
+    /// A `uint64` call compared natively whose argument is a complete
+    /// pointer word, `f(address(p))`: the `uint64` call carrier keeps a
+    /// pointer word only through its own checked carrier, which does not
+    /// exist yet.
+    PointerWordCallArgument,
+    /// A 64-bit operation compared natively with an `int`-valued `match`
+    /// widened as its operand, `w & (match c { .. } as uint64)`: the
+    /// written word of a `match` is carried only at `uint64`, so the widened
+    /// `int32` match has no carrier yet.
+    WidenedMatchOperand,
+    /// An `int64` reading of an unsigned 64-bit word compared natively whose
+    /// operands contain a memory read with no registered load,
+    /// `w == ((w + (load<uint8>(p) as int32 - 48) as uint64) as int64)`: the
+    /// `int64` carrier admits a read only once checked execution registers
+    /// it, so the reading has no carrier yet.
+    MemoryReadInSignedWideReading,
     /// A conjunction whose right side owes evaluation domains read under
     /// more than [`GUARDED_CONJUNCTION_LIMIT`] earlier conjuncts. Each such
     /// domain carries its whole guard, so a longer chain is refused rather
@@ -8896,6 +8919,15 @@ impl ExecutionLimit {
             }
             Self::UnsupportedMatchArmResult { pointer: false } => {
                 "a `match` whose arms produce a value of an unsupported type".to_string()
+            }
+            Self::PointerWordCallArgument => {
+                "a complete pointer word as a UInt64 call argument".to_string()
+            }
+            Self::WidenedMatchOperand => {
+                "a `match` widened inside a 64-bit operation".to_string()
+            }
+            Self::MemoryReadInSignedWideReading => {
+                "a memory read inside an `int64` reading of an unsigned word".to_string()
             }
             Self::GuardedConjunctionTooLong => format!(
                 "a conjunction guarding evaluation domains by more than {GUARDED_CONJUNCTION_LIMIT} conjuncts"
@@ -9950,7 +9982,12 @@ impl AllocationSize {
     /// The `allocation` token's byte-count argument: an `int32` or a `uint64`.
     pub(crate) fn token_value(&self) -> Option<ProgramValue> {
         match self.kind {
-            AllocationSizeKind::Int32 => Some(ProgramValue::Int32(self.bytes.old_form().clone())),
+            AllocationSizeKind::Int32 => self
+                .bytes
+                .producer_root()
+                .as_ref()
+                .and_then(ProgramValue::from_word32_root)
+                .or_else(|| Some(crate::kernel::int32(self.bytes.old_form().clone()))),
             AllocationSizeKind::UInt64 => {
                 RetainedUInt64::from_stored(&self.bytes).map(ProgramValue::UInt64)
             }
@@ -17692,6 +17729,58 @@ pub struct CertifiedExecutionFactTransport {
     pub(super) theorem: Theorem,
 }
 
+/// The exact value carried by a checked store event.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum CertifiedStoreValue {
+    Native(ProgramValue),
+    RegisteredInt64Read(StoredMemoryValue),
+}
+
+impl CertifiedStoreValue {
+    /// Match the exact stored carrier and read without flattening its producer.
+    pub(in crate::kernel) fn held_read_identity(
+        &self,
+    ) -> Option<(MachineIntegerType, &Load, LoadKind)> {
+        let (format, operand) = match self {
+            Self::Native(value) => value.written_integer_operand()?,
+            Self::RegisteredInt64Read(value) => (
+                MachineIntegerType::Int64,
+                MachineOperandView::Shared(value.registered_signed_read_root()?),
+            ),
+        };
+        let (load, kind) = operand.held_read_identity()?;
+        Some((format, load, kind))
+    }
+
+    /// The legacy equivalence graph still consumes native values.
+    pub(in crate::kernel) fn native_for_equivalence(&self) -> &ProgramValue {
+        match self {
+            Self::Native(value) => value,
+            Self::RegisteredInt64Read(value) => value.native(),
+        }
+    }
+
+    pub(in crate::kernel) fn program_type(&self) -> ProgramType {
+        match self {
+            Self::Native(value) => value.program_type(),
+            Self::RegisteredInt64Read(_) => ProgramType::Int64,
+        }
+    }
+
+    pub(in crate::kernel) fn byte_width(&self) -> u32 {
+        match self {
+            Self::Native(value) => value.byte_width(),
+            Self::RegisteredInt64Read(read) => read.byte_width(),
+        }
+    }
+}
+
+impl From<ProgramValue> for CertifiedStoreValue {
+    fn from(value: ProgramValue) -> Self {
+        Self::Native(value)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct CertifiedMemoryStore {
     pub(super) before: SymbolicMemory,
@@ -17699,7 +17788,7 @@ pub(super) struct CertifiedMemoryStore {
     /// The point the store's own state stands at.
     pub(super) after_point: ProgramPoint,
     pub(super) pointer: Address,
-    pub(super) value: ProgramValue,
+    pub(super) value: CertifiedStoreValue,
     pub(super) authorized_range: Option<MemoryRange>,
     pub(super) source: super::StatementStoreSource,
     pub(super) value_equation: Option<Arc<Proposition>>,

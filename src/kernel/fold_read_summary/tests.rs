@@ -21,11 +21,11 @@ fn name(text: &str) -> SpecExpression {
 }
 
 fn int(value: u32) -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value)))
+    SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value)))
 }
 
 fn item() -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(ITEM)))
+    SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(ITEM)))
 }
 
 fn read_at(elements: SpecExpression) -> SpecExpression {
@@ -425,7 +425,7 @@ fn byte_offset(pointer: &Address, bytes: i64) -> Address {
 }
 
 fn one() -> ProgramValue {
-    ProgramValue::Int32(OldMachineTerm::constant(1))
+    crate::kernel::int32(OldMachineTerm::constant(1))
 }
 
 fn application(
@@ -445,8 +445,8 @@ fn application(
                 )),
                 element_type: ProgramType::Int32,
             },
-            PureFunctionArgument::Value(ProgramValue::Int32(start)),
-            PureFunctionArgument::Value(ProgramValue::Int32(end)),
+            PureFunctionArgument::Value(crate::kernel::int32(start)),
+            PureFunctionArgument::Value(crate::kernel::int32(end)),
         ],
     )
 }
@@ -573,7 +573,7 @@ fn byte_widths_decide_partial_overlap_of_the_boundary_cells() {
     let before = SymbolicMemory::new();
     let old = application(&before, &v, bv(LO), bv(HI));
     let last = OldMachineTerm::subtract(bv(HI), OldMachineTerm::constant(1));
-    let wide = ProgramValue::Int64(OldMachineTerm::int64_constant(0));
+    let wide = ProgramValue::int64_literal(0);
     // An eight-byte store at `v + 4*(hi - 1)` covers the last cell and the
     // endpoint cell. Nothing may separate it, even with `hi - 1 >= lo`.
     let after = before
@@ -786,7 +786,7 @@ fn sibling_and_unrelated_histories_and_unsummarized_functions() {
         let _session = enter_fold_read_test();
         SymbolicMemory::new().store(
             element(&v, bv(HI)),
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
+            crate::kernel::int32(OldMachineTerm::constant(2)),
         )
     };
     let _session = enter_fold_read_test();
@@ -1029,8 +1029,8 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
                     pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(2))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(2))),
             ],
         )
     };

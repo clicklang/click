@@ -1274,18 +1274,18 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
         let (core, mut value) = constructor_partition_fixture(2);
         value.node = crate::kernel::AlgebraicTermNode::Constructor {
             variant: "C0".into(),
-            fields: vec![crate::kernel::AlgebraicValue::Program(ProgramValue::Int32(
-                OldMachineTerm::ClickFunctionApplication {
+            fields: vec![crate::kernel::AlgebraicValue::Program(
+                crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
                     name: "opaque_payload".into(),
                     arguments: (0..count)
                         .map(|i| {
-                            crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
+                            crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                                 OldMachineTerm::var(Variable(8_100_000 + i)),
                             ))
                         })
                         .collect(),
-                },
-            ))],
+                }),
+            )],
         };
         let root = PureFactStore::default();
         let (partition, _) = core
@@ -1597,7 +1597,7 @@ fn a_case_partition_after_many_sequential_matches_does_not_scan_them() {
             for (binder, _) in earlier.iter().flatten() {
                 facts = facts.with_fact(Proposition::Equal(
                     crate::kernel::Term::ProgramValue(
-                        ProgramValue::Int32(OldMachineTerm::var(*binder)).into(),
+                        crate::kernel::int32(OldMachineTerm::var(*binder)).into(),
                     ),
                     crate::kernel::Term::ProgramValue(int32(0).into()),
                 ));

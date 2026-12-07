@@ -439,7 +439,8 @@ fn input_arguments(
             }
             InterfaceType::Int64(_) => {
                 arguments.push(ProgramExpression::value(
-                    ProgramValue::Int64(OldMachineTerm::var(Variable(arguments.len() as u64)))
+                    crate::kernel::MachineIntegerType::Int64
+                        .symbolic_value(Variable(arguments.len() as u64))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
@@ -451,12 +452,12 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float32(
+                arguments.push(ProgramExpression::value(crate::kernel::float32(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::value(ProgramValue::Float64(
+                arguments.push(ProgramExpression::value(crate::kernel::float64(
                     OldMachineTerm::var(Variable(arguments.len() as u64)),
                 )));
             }
@@ -2982,9 +2983,9 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 ClickError::new("an arbitrary Integer literal requires Integer context")
             })?;
             let value = if value <= i32::MAX as u64 {
-                ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                crate::kernel::int32(OldMachineTerm::constant(value as u32))
             } else if value <= i64::MAX as u64 {
-                ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
+                ProgramValue::int64_literal(value as i64)
             } else {
                 return Ok(crate::kernel::program_expression::uint64_literal(value));
             };
@@ -2995,7 +2996,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
                 && let Ok(value) = text.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Ok(ProgramExpression::value(ProgramValue::Int32(
+                return Ok(ProgramExpression::value(crate::kernel::int32(
                     OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                 )));
             }
@@ -4390,17 +4391,17 @@ mod entry_cell_tests {
                 memory_with_symbolic_loadable_cells(entry.memory().clone(), &source, &ranges);
             let cell = base.offset_by_bytes(4 * width);
             let value = match memory.load(&cell) {
-                ExpressionOutcome::Value(
-                    ProgramValue::Float32(value) | ProgramValue::Float64(value),
-                ) => value,
+                ExpressionOutcome::Value(value) => value,
                 other => panic!("expected a seeded {ty:?} cell, got {other:?}"),
             };
-            let OldMachineTerm::MemoryLoad(point, address, kind) = value else {
+            let operand = crate::kernel::FloatOperandView::from_value(&value).unwrap();
+            let Some(OldMachineTerm::MemoryLoad(point, address, kind)) = operand.written_operand()
+            else {
                 panic!("expected a symbolic float read");
             };
             assert_eq!(point.read_version_id(), source.id());
-            assert_eq!(*address, cell);
-            assert_eq!(kind, crate::kernel::LoadKind::of_type(ty).unwrap());
+            assert_eq!(**address, cell);
+            assert_eq!(*kind, crate::kernel::LoadKind::of_type(ty).unwrap());
         }
     }
 
@@ -4442,12 +4443,7 @@ mod entry_cell_tests {
                     memory.load(&generic_base.offset_by_bytes(generic.byte_width())),
                 )
             });
-            let ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
-                integer,
-                _,
-                _,
-            ))) = word
-            else {
+            let ExpressionOutcome::Value(ProgramValue::Int32(word)) = word else {
                 panic!("seeded integer cell");
             };
             let ExpressionOutcome::Value(ProgramValue::Parameter(item)) = item else {
@@ -4457,6 +4453,10 @@ mod entry_cell_tests {
             else {
                 panic!("generic cell must name its read");
             };
+            let (integer, _, _) = word
+                .operand_view()
+                .written_read_parts()
+                .expect("seeded integer cell");
             assert_eq!(integer.read_version_id(), source.id());
             assert_eq!(generic.read_version_id(), source.id());
             let installed = entry.clone().with_function_entry_memory(memory);
@@ -4471,7 +4471,7 @@ mod entry_cell_tests {
                 installed
                     .program_point()
                     .ordinary_typed_version(&symbolic_element, ProgramType::Int32),
-                Some(crate::kernel::ProgramPoint::from(integer)),
+                Some(integer.clone()),
             );
             work.push(cost);
         }

@@ -128,7 +128,7 @@ fn heap_pointer_arguments_refuse_a_symbolic_match_without_exporting_its_arms() {
         let match_value =
             ExecutionValue::Shared(symbolic_heap_argument(MachineIntegerType::Int32, depth));
         let expression = ProgramExpression::value(match_value);
-        let size = ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(4)));
+        let size = ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(4)));
         let state = ExecutionState::new();
         let facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();

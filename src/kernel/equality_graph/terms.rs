@@ -2456,7 +2456,8 @@ impl TermClasses {
                     | Application::Int32Unary(..)
                     | Application::Int32Scaled(..)
                     | Application::Int64Scaled(..)
-            ) {
+            ) || self.is_word32_widening(application)
+            {
                 let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
                 self.constant_uses.insert(root, uses.with_value(id));
             }
@@ -2728,6 +2729,17 @@ impl TermClasses {
         None
     }
 
+    /// Whether `application` widens a 32-bit operand to a 64-bit word, so
+    /// that its operand's constant folds it.
+    fn is_word32_widening(&self, application: Application) -> bool {
+        matches!(application, Application::Apply(function, _)
+        if matches!(
+            self.machine_heads.get(&function),
+            Some(machine_relations::MachineHead::Unary(op))
+                if machine_relations::widened_word32_constant(*op, 0).is_some()
+        ))
+    }
+
     fn reindex_application(&mut self, id: u64, pending: &mut PendingUnions) {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(old) = self.application_signatures.get(&id).copied()
@@ -2974,6 +2986,21 @@ impl TermClasses {
                 )));
                 pending.push((id, literal));
             }
+        }
+        // A widening of a 32-bit class that holds a constant is that
+        // constant's 64-bit word, as the narrow conversions above fold. One
+        // lookup per firing; the operand class learning its constant later
+        // reindexes this application through `constant_uses`.
+        if let Application::Apply(function, operand) = signature
+            && let Some(machine_relations::MachineHead::Unary(op)) =
+                self.machine_heads.get(&function).copied()
+            && let Some(value) = self.int32_constants.get(&operand).copied()
+            && let Some(bits) = machine_relations::widened_word32_constant(op, value)
+        {
+            let literal = self.intern_node(Node::UInt64(MachineAtom::uint64(
+                crate::kernel::OldMachineTerm::uint64_constant(bits),
+            )));
+            pending.push((id, literal));
         }
         if let Some(other) = self.signatures.get(&signature) {
             if *other != id {
@@ -3583,7 +3610,7 @@ mod tests {
         let address = Address::symbolic(Variable(12));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             address.clone(),
-            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
             OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(

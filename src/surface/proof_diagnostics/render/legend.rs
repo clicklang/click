@@ -775,9 +775,10 @@ mod tests {
     fn pure_pointer_legend_preserves_argument_states_and_nested_pointer_labels() {
         let base = Address::new("local:p".into(), AddressOffset::constant(0));
         let before = SymbolicMemory::new();
-        let after = before
-            .clone()
-            .store(base.clone(), ProgramValue::Int32(7u32.into()));
+        let after = before.clone().store(
+            base.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
         let mut labels = MemoryStateLabels::default();
         for memory in [before, after] {
             labels.pointer_value_name(&pure_pointer(
@@ -831,7 +832,7 @@ mod tests {
                 .with_block("local:origin-test", 4)
                 .store(
                     Address::new("local:origin-test".into(), AddressOffset::constant(0)),
-                    ProgramValue::Int32(OldMachineTerm::constant(9)),
+                    crate::kernel::int32(OldMachineTerm::constant(9)),
                 )
         })
         .join()
@@ -924,7 +925,7 @@ mod tests {
         let address = Address::symbolic(Variable(986_402));
         let memory = SymbolicMemory::new().store(
             address.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let mut labels = MemoryStateLabels::default();
         labels.immutable_pointer_name(&address, "p");

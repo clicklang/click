@@ -169,32 +169,32 @@ pub(crate) fn resources_directly_match(
                 "kernel",
                 "resource context equality",
                 "resource direct match: bitvector value",
-                || int32_values_proven_equal_for_memory_resolution(left, right, assumptions),
+                || {
+                    int32_operand_values_equal_for_memory_resolution(
+                        MachineOperandView::Shared(left.operand_root()),
+                        MachineOperandView::Shared(right.operand_root()),
+                        assumptions,
+                    )
+                },
             )
         }
-        (ProgramValue::UInt8(left), ProgramValue::UInt8(right)) => {
+        (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
+        | (ProgramValue::Int8(_), ProgramValue::Int8(_))
+        | (ProgramValue::Int16(_), ProgramValue::Int16(_))
+        | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
+            let (_, left) = left.written_integer_operand().expect("narrow operand");
+            let (_, right) = right.written_integer_operand().expect("narrow operand");
             crate::instrumentation::measure_operation(
                 "kernel",
                 "resource context equality",
                 "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
-            )
-        }
-        (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "resource context equality",
-                "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
-            )
-        }
-        (ProgramValue::Int16(left), ProgramValue::Int16(right))
-        | (ProgramValue::UInt16(left), ProgramValue::UInt16(right)) => {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "resource context equality",
-                "resource direct match: bitvector value",
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions),
+                || {
+                    bitvector_terms_proven_equal_for_memory_resolution(
+                        &left.written_predicate_operand(),
+                        &right.written_predicate_operand(),
+                        assumptions,
+                    )
+                },
             )
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
@@ -483,25 +483,43 @@ pub(crate) fn canonical_memory_deep(memory: &SymbolicMemory) -> SymbolicMemory {
     result
 }
 
-/// The compatibility word for the native canonical walker. A read already
-/// supplies its own written point and address without opening its output.
-fn uint64_word_for_canonicalization(word: &RetainedUInt64) -> Option<OldMachineTerm> {
-    if let Some(read) = word.written_read() {
-        return Some(read.clone().into_word());
+/// Compatibility input to the native canonical walker. A registered read
+/// supplies the exact selected point and address without opening its output.
+fn word64_for_canonicalization<const SIGNED: bool>(
+    word: &RetainedWord64<SIGNED>,
+) -> Option<OldMachineTerm> {
+    match word.written_read() {
+        Some(read) => Some(read.clone().into_word()),
+        None => KernelTermExport::machine(word.operand_root()).ok(),
     }
-    KernelTermExport::machine(word.operand_root()).ok()
 }
 
-fn canonicalize_retained_uint64(word: &RetainedUInt64, preserve_root_read: bool) -> ProgramValue {
-    let original = || ProgramValue::UInt64(word.clone());
+fn canonicalize_retained_word64<const SIGNED: bool>(
+    word: &RetainedWord64<SIGNED>,
+    preserve_root_read: bool,
+) -> RetainedWord64<SIGNED> {
     if (preserve_root_read && word.written_read().is_some()) || word.written_leaf().is_some() {
-        return original();
+        return word.clone();
     }
-    let Some(written) = uint64_word_for_canonicalization(word) else {
-        return original();
+    let Some(written) = word64_for_canonicalization(word) else {
+        return word.clone();
     };
     let canonical = canonicalize_atomic_loads(&written);
-    wrap_exact_machine_value(MachineIntegerType::UInt64, canonical).unwrap_or_else(original)
+    RetainedWord64::from_exact_word(canonical).unwrap_or_else(|| word.clone())
+}
+
+fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
+    word: &crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS>,
+    preserve_root_read: bool,
+) -> crate::kernel::primitives::RetainedWrittenInteger<SIGNED, BITS> {
+    use crate::kernel::primitives::RetainedWrittenInteger;
+    let view = MachineOperandView::Shared(word.operand_root());
+    if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
+        return word.clone();
+    }
+    let written = view.written_predicate_operand();
+    let canonical = canonicalize_atomic_loads(&written);
+    RetainedWrittenInteger::from_written_word(canonical)
 }
 
 fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
@@ -519,8 +537,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         ProgramValue::PointerInteger(record) => ProgramValue::PointerInteger(PointerIntegerValue {
             kind: record.kind.clone(),
             numeric: Box::new(match record.numeric.as_ref() {
-                ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
+                ProgramValue::Int64(word) => {
+                    ProgramValue::Int64(canonicalize_retained_word64(word, false))
+                }
+                ProgramValue::UInt64(word) => {
+                    ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+                }
                 _ => unreachable!("LP64 representation"),
             }),
             pointer: Box::new(
@@ -531,19 +553,29 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         }),
         ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
         ProgramValue::Void => ProgramValue::Void,
-        ProgramValue::Bool(term) => ProgramValue::Bool(scalar(term)),
-        ProgramValue::Int8(term) => ProgramValue::Int8(scalar(term)),
-        ProgramValue::Int16(term) => ProgramValue::Int16(scalar(term)),
-        ProgramValue::Int32(term) => ProgramValue::Int32(scalar(term)),
-        ProgramValue::UInt8(term) => ProgramValue::UInt8(scalar(term)),
-        ProgramValue::UInt16(term) => ProgramValue::UInt16(scalar(term)),
-        ProgramValue::UInt32(term) => ProgramValue::UInt32(scalar(term)),
-        ProgramValue::Int64(term) => ProgramValue::Int64(scalar(term)),
-        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, true),
-        ProgramValue::Int128(term) => ProgramValue::Int128(scalar(term)),
-        ProgramValue::UInt128(term) => ProgramValue::UInt128(scalar(term)),
-        ProgramValue::Float32(term) => ProgramValue::Float32(scalar(term)),
-        ProgramValue::Float64(term) => ProgramValue::Float64(scalar(term)),
+        ProgramValue::Bool(term) => ProgramValue::from_written_bool(scalar(term.old_form())),
+        ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_retained_integer(term, true)),
+        ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_retained_integer(term, true)),
+        ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_retained_integer(term, true)),
+        ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_retained_integer(term, true)),
+        ProgramValue::UInt16(term) => {
+            ProgramValue::UInt16(canonicalize_retained_integer(term, true))
+        }
+        ProgramValue::UInt32(term) => {
+            ProgramValue::UInt32(canonicalize_retained_integer(term, true))
+        }
+        ProgramValue::Int64(word) => ProgramValue::Int64(canonicalize_retained_word64(word, true)),
+        ProgramValue::UInt64(word) => {
+            ProgramValue::UInt64(canonicalize_retained_word64(word, true))
+        }
+        ProgramValue::Int128(term) => {
+            ProgramValue::Int128(canonicalize_retained_integer(term, true))
+        }
+        ProgramValue::UInt128(term) => {
+            ProgramValue::UInt128(canonicalize_retained_integer(term, true))
+        }
+        ProgramValue::Float32(term) => crate::kernel::float32(scalar(term.old_form())),
+        ProgramValue::Float64(term) => crate::kernel::float64(scalar(term.old_form())),
         ProgramValue::Pointer(pointer) => {
             ProgramValue::Pointer(pointer.map_addresses(canonicalize_pointer_loads, scalar))
         }
@@ -607,8 +639,12 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
                 ProgramValue::PointerInteger(PointerIntegerValue {
                     kind: record.kind.clone(),
                     numeric: Box::new(match record.numeric.as_ref() {
-                        ProgramValue::Int64(t) => ProgramValue::Int64(canonicalize_atomic_loads(t)),
-                        ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
+                        ProgramValue::Int64(word) => {
+                            ProgramValue::Int64(canonicalize_retained_word64(word, false))
+                        }
+                        ProgramValue::UInt64(word) => {
+                            ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+                        }
                         _ => unreachable!("LP64 representation"),
                     }),
                     pointer: Box::new(
@@ -620,19 +656,45 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
             }
             ProgramValue::Parameter(term) => ProgramValue::Parameter(term.clone()),
             ProgramValue::Void => ProgramValue::Void,
-            ProgramValue::Bool(term) => ProgramValue::Bool(canonicalize_atomic_loads(term)),
-            ProgramValue::Int8(term) => ProgramValue::Int8(canonicalize_atomic_loads(term)),
-            ProgramValue::Int16(term) => ProgramValue::Int16(canonicalize_atomic_loads(term)),
-            ProgramValue::Int32(term) => ProgramValue::Int32(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt8(term) => ProgramValue::UInt8(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt16(term) => ProgramValue::UInt16(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt32(term) => ProgramValue::UInt32(canonicalize_atomic_loads(term)),
-            ProgramValue::Int64(term) => ProgramValue::Int64(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt64(word) => canonicalize_retained_uint64(word, false),
-            ProgramValue::Int128(term) => ProgramValue::Int128(canonicalize_atomic_loads(term)),
-            ProgramValue::UInt128(term) => ProgramValue::UInt128(canonicalize_atomic_loads(term)),
-            ProgramValue::Float32(term) => ProgramValue::Float32(canonicalize_atomic_loads(term)),
-            ProgramValue::Float64(term) => ProgramValue::Float64(canonicalize_atomic_loads(term)),
+            ProgramValue::Bool(term) => {
+                ProgramValue::from_written_bool(canonicalize_atomic_loads(term.old_form()))
+            }
+            ProgramValue::Int8(term) => {
+                ProgramValue::Int8(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::Int16(term) => {
+                ProgramValue::Int16(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::Int32(term) => {
+                ProgramValue::Int32(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::UInt8(term) => {
+                ProgramValue::UInt8(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::UInt16(term) => {
+                ProgramValue::UInt16(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::UInt32(term) => {
+                ProgramValue::UInt32(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::Int64(word) => {
+                ProgramValue::Int64(canonicalize_retained_word64(word, false))
+            }
+            ProgramValue::UInt64(word) => {
+                ProgramValue::UInt64(canonicalize_retained_word64(word, false))
+            }
+            ProgramValue::Int128(term) => {
+                ProgramValue::Int128(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::UInt128(term) => {
+                ProgramValue::UInt128(canonicalize_retained_integer(term, false))
+            }
+            ProgramValue::Float32(term) => {
+                crate::kernel::float32(canonicalize_atomic_loads(term.old_form()))
+            }
+            ProgramValue::Float64(term) => {
+                crate::kernel::float64(canonicalize_atomic_loads(term.old_form()))
+            }
             ProgramValue::Pointer(pointer) => ProgramValue::Pointer(
                 pointer.map_addresses(canonicalize_pointer_loads, canonicalize_atomic_loads),
             ),
@@ -3037,11 +3099,13 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
                 bytes,
                 |stored| matches_stored_narrow_read(stored, kind, bytes, value).then_some(true),
                 |shown| {
-                    matches!(
-                        kind.read_cell(&shown.native()),
-                        Some(crate::kernel::integer32_c_value!(resolved))
-                            if crate::kernel::MachineOperandView::Old(&resolved).retain(MachineIntegerType::Int32) == value.retain(MachineIntegerType::Int32)
-                    )
+                    kind.read_cell(&shown.native())
+                        .and_then(|resolved| {
+                            let (format, operand) = resolved.written_integer_operand()?;
+                            (format.format().bits() <= 32)
+                                .then(|| operand.retain(MachineIntegerType::Int32))
+                        })
+                        .is_some_and(|resolved| resolved == value.retain(MachineIntegerType::Int32))
                 },
             ) == Some(true)
         };
@@ -3397,16 +3461,13 @@ fn memory_materializes_atomic_load(
     if !kind.reads_value(&value) {
         return false;
     }
-    let (ProgramValue::Int8(word)
-    | ProgramValue::Int16(word)
-    | ProgramValue::Int32(word)
-    | ProgramValue::UInt8(word)
-    | ProgramValue::UInt16(word)
-    | ProgramValue::UInt32(word)) = &value
-    else {
+    let Some((format, operand)) = value.written_integer_operand() else {
         return false;
     };
-    crate::kernel::MachineOperandView::Old(word)
+    if format.format().bits() > 32 {
+        return false;
+    }
+    operand
         .read_point()
         .is_some_and(|(source, cell, source_kind)| {
             source_kind == kind
@@ -4278,13 +4339,18 @@ fn canonical_read_cell_value(
     // the same bits (`LoadKind::read_cell`).
     let cell = kind.read_cell(&cell)?;
     match cell {
+        ProgramValue::Int64(word) => {
+            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
+        }
         ProgramValue::UInt64(word) => {
-            uint64_word_for_canonicalization(&word).map(CanonicalReadValue::Written)
+            word64_for_canonicalization(&word).map(CanonicalReadValue::Written)
         }
-        crate::kernel::integer32_c_value!(value) | ProgramValue::Int64(value) => {
-            Some(CanonicalReadValue::Written(value))
+        cell => {
+            let (carrier, operand) = cell.written_integer_operand()?;
+            (carrier.format().bits() <= 32).then(|| {
+                CanonicalReadValue::Written(operand.written_predicate_operand().into_owned())
+            })
         }
-        _ => None,
     }
 }
 
@@ -4623,15 +4689,17 @@ pub(crate) fn narrow_read_has_recorded_value(
         ) else {
             return false;
         };
-        let word = match value {
-            ProgramValue::Bool(word)
-            | ProgramValue::Int8(word)
-            | ProgramValue::Int16(word)
-            | ProgramValue::Int32(word)
-            | ProgramValue::UInt8(word)
-            | ProgramValue::UInt16(word)
-            | ProgramValue::UInt32(word) => word,
-            _ => return false,
+        let word = match &value {
+            ProgramValue::Bool(word) => word.old_form().clone(),
+            value => {
+                let Some((format, operand)) = value.written_integer_operand() else {
+                    return false;
+                };
+                if format.format().bits() > 32 {
+                    return false;
+                }
+                operand.written_predicate_operand().into_owned()
+            }
         };
         // The comparison's format: the widening's, or a narrow read's own.
         let (word, format) = match (widening, kind) {
@@ -5105,7 +5173,7 @@ mod condition_fact_graph_equivalence_tests {
         let (a, b) = (var(91), var(92));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
+            crate::kernel::int32(OldMachineTerm::constant(9)),
         ));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let source = less_than(sum(load(&before, a.clone())), var(93));
@@ -5236,12 +5304,30 @@ pub(super) fn store_value_equation_at(
         ));
     }
     let (format, stored_bits) = match value.numeric_value() {
-        ProgramValue::Bool(term) => (MachineIntegerType::UInt8, MachineOperandView::Old(term)),
+        ProgramValue::Bool(term) => (MachineIntegerType::UInt8, term.operand_view()),
         value => value.written_integer_operand()?,
     };
     // What the store wrote is the read of its own kind there,
     // equated at the stored value's format. Bool uses its byte carrier.
     let kind = LoadKind::of_value(value)?;
+    Some(store_machine_equation_at(
+        after,
+        pointer,
+        format,
+        kind,
+        value.byte_width(),
+        stored_bits,
+    ))
+}
+
+pub(super) fn store_machine_equation_at(
+    after: &ProgramPoint,
+    pointer: &Address,
+    format: MachineIntegerType,
+    kind: LoadKind,
+    byte_width: u32,
+    stored_bits: MachineOperandView<'_>,
+) -> Proposition {
     // The store wrote a cell of the value's width; the read naming it
     // records that width as it is built.
     // For an indexed store, publish the same typed read that ordinary
@@ -5249,23 +5335,34 @@ pub(super) fn store_value_equation_at(
     let read = if let Some(version) = after.indexed_integer_version(pointer, kind)
         && version.read_version_id() == after.id()
     {
-        crate::kernel::eval::scalar_read_for_exact_cell_at(
-            &version,
-            pointer,
-            kind,
-            value.byte_width(),
-        )
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&version, pointer, kind, byte_width)
     } else {
         crate::kernel::eval::canonical_form_of_load_at(after, pointer.clone(), kind)
     };
     // Use the language comparison constructor as well as its width:
     // 64/128-bit equality has one sign-free, signed-format spelling.
-    let condition = StoredConditionTerm::machine_compare_views(
-        format,
-        CompareRelation::Equal,
-        [MachineOperandView::Old(&read), stored_bits],
-    );
-    Some(Proposition::condition_is(condition, true))
+    let operands = [MachineOperandView::Old(&read), stored_bits];
+    let condition = if format == MachineIntegerType::Int64
+        && let MachineOperandView::Shared(root) = stored_bits
+        && let Some(WrittenWordSlot::Read(held, _)) = root.node().written_word_slot()
+        && let OldMachineTerm::MemoryLoad(_, cell, written_kind) = &read
+    {
+        // For two registered reads the load and kind decide reflexivity.
+        // The general comparison's shape queries ask for the signed word.
+        let (load, held_kind) = held.identity();
+        if cell.load() == &load && *written_kind == held_kind {
+            StoredConditionTerm::constant(true)
+        } else {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                operands,
+            )
+        }
+    } else {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, operands)
+    };
+    Proposition::condition_is(condition, true)
 }
 
 pub(crate) fn certified_store_loadability_facts(
@@ -5277,10 +5374,10 @@ pub(crate) fn certified_store_loadability_facts(
             let store = fact.certified_store_data()?;
             // The store materializes one cell of the value's own width; a
             // pointer is `C_POINTER_BYTE_WIDTH` bytes, not four.
-            let byte_width = match &store.value {
-                ProgramValue::Void => return None,
-                value => value.byte_width(),
-            };
+            if store.value.program_type() == ProgramType::Void {
+                return None;
+            }
+            let byte_width = store.value.byte_width();
             Some(Proposition::memory_loadable(
                 &store.after,
                 store.after_point.path_link().clone(),
@@ -6406,19 +6503,22 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                         };
                         // The state's own cell answers only a read of its
                         // kind: an `int32` cell is not a byte read's value.
-                        let resolved = match memory
+                        let resolved = memory
                             .seen_memory()
                             .known_value(pointer)
                             .filter(|_| kind.is_word32())
                             .and_then(|value| kind.read_cell(&value))
-                        {
-                            Some(ProgramValue::Int32(value) | ProgramValue::UInt32(value))
-                                if value != load =>
-                            {
-                                Some(value)
-                            }
-                            _ => assumptions.resolve_memory_load_term(&load),
-                        };
+                            .and_then(|value| {
+                                let (_, operand) = value.written_integer_operand()?;
+                                if operand.same_predicate_operand(MachineOperandView::Old(&load)) {
+                                    return None;
+                                }
+                                operand
+                                    .try_written_predicate_operand()
+                                    .ok()
+                                    .map(|word| word.into_owned())
+                            })
+                            .or_else(|| assumptions.resolve_memory_load_term(&load));
                         let Some(resolved) = resolved else {
                             active_loads.remove(&load);
                             results.push(load);
@@ -6482,7 +6582,7 @@ mod exact_load_normalization_tests {
             AddressOffset::constant(0),
         );
         (0..length).fold(OldMachineTerm::constant(tail), |value, _| {
-            let memory = SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(value));
+            let memory = SymbolicMemory::new().store(pointer.clone(), crate::kernel::int32(value));
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&(intern_memory(memory))),
                 pointer.clone(),
@@ -6518,7 +6618,7 @@ mod exact_load_normalization_tests {
             .with_block("kind-checked-cell", 4)
             .store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(256)),
+                crate::kernel::int32(OldMachineTerm::constant(256)),
             );
         let signed_byte = SymbolicMemory::new()
             .with_block("kind-checked-cell", 4)
@@ -6559,7 +6659,10 @@ mod exact_load_normalization_tests {
         let source = SymbolicMemory::new().with_block("kind-checked-cell", 4);
         let materialized = source.clone().store(
             pointer.clone(),
-            ProgramValue::Int8(load(&source, LoadKind::Int8)),
+            ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(load(
+                &source,
+                LoadKind::Int8,
+            ))),
         );
         assert!(memory_materializes_atomic_load(
             &materialized,
@@ -6600,7 +6703,7 @@ fn effect_pointer_equality_retains_exact_loads_and_explicit_offset_facts() {
     let pointer = Address::new("effect-offset".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     );
     let loaded = AddressOffset::scaled_int32_node(
         crate::kernel::OldMachineTerm::read_named(
@@ -6868,12 +6971,12 @@ mod opaque_pointer_frame_tests {
         }
         assert!(pointer_read_provenance_equal(&left, &right, &same_storage));
         assert!(pointer_read_bounds_equal(&left, &right, &same_storage));
-        let overwritten = intern_memory(
-            memory
-                .memory()
-                .clone()
-                .store(a.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-        );
+        let overwritten = intern_memory(memory.memory().clone().store(
+            a.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         let changed = Address::loaded_value(&overwritten, &d);
         assert!(!pointer_read_provenance_equal(
             &left,
@@ -6895,11 +6998,12 @@ mod opaque_pointer_frame_tests {
         );
         let a = Address::loaded_value(&left, &field);
         let context = PureFactContext::new();
-        let changed = intern_memory(
-            base.memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-        );
+        let changed = intern_memory(base.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         assert!(!complete_pointer_reads_equal_across_frame(
             &a,
             &Address::loaded_value(&changed, &field),
@@ -6948,12 +7052,12 @@ mod opaque_pointer_frame_tests {
             &scalar_indexed,
             &context
         ));
-        let changed = intern_memory(
-            right
-                .memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-        );
+        let changed = intern_memory(right.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0u32.into(),
+            )),
+        ));
         let c = read(&changed);
         assert!(c.as_loaded_value().is_some());
         assert!(!complete_pointer_reads_equal_across_frame(&a, &c, &context));
@@ -6968,7 +7072,7 @@ mod opaque_pointer_frame_tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(before.memory().clone().store(
             buffer.clone().offset_by_bytes(4),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         ));
         let read = |retained_state: &SharedMemory| Address::loaded_value(retained_state, &field);
         let separation = |header_words: u32| Proposition::ResourceSeparate {
@@ -6998,7 +7102,7 @@ mod opaque_pointer_frame_tests {
         ));
         let overwritten = intern_memory(after.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::Int32(0u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
         ));
         assert!(!pointer_read_provenance_equal(
             &read(&before),
@@ -7029,7 +7133,12 @@ mod opaque_pointer_frame_tests {
             before
                 .clone()
                 .without_possible_aliasing_cells(&write, 4, &PureFactContext::new())
-                .store(write.clone(), ProgramValue::Int32(7u32.into())),
+                .store(
+                    write.clone(),
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        7u32.into(),
+                    )),
+                ),
         );
         let read = |memory: &SharedMemory| {
             Pointer::from_read(
@@ -7068,7 +7177,7 @@ mod opaque_pointer_frame_tests {
         assert!(!too_short.pointer_provenance_match(&read(&memory), &stored));
         let partial = intern_memory(memory.memory().clone().store(
             field.clone().offset_by_bytes(4),
-            ProgramValue::Int32(0u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
         ));
         assert!(!context.pointer_provenance_match(&read(&partial), &stored));
     }
@@ -7178,7 +7287,7 @@ mod opaque_pointer_frame_tests {
                 forgotten
                     .memory()
                     .clone()
-                    .store(address, ProgramValue::Int32(OldMachineTerm::constant(7))),
+                    .store(address, crate::kernel::int32(OldMachineTerm::constant(7))),
             );
             assert!(!pointer_read_has_recorded_value(
                 &changed, &stored, &context
@@ -7298,7 +7407,7 @@ mod opaque_pointer_frame_tests {
                 AddressBase::Concrete("local:wide-unrelated".into()),
                 AddressOffset::constant(0),
             ),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let source = after_store(&unrelated, write.clone(), ProgramValue::uint64_literal(42));
         let read_at = |state: &crate::kernel::ExecutionState| {
@@ -7331,7 +7440,7 @@ mod opaque_pointer_frame_tests {
             let changed = read_at(&after_store(
                 &source,
                 at,
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
+                crate::kernel::int32(OldMachineTerm::constant(7)),
             ));
             assert!(!wide_read_has_recorded_value(&changed, &value, &context));
         }
@@ -7355,7 +7464,7 @@ mod opaque_pointer_frame_tests {
         let changed = read_at(&after_store(
             &source,
             unknown,
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let (proved, diagnostics) =
             capture_read_resolutions(|| wide_read_has_recorded_value(&changed, &value, &context));
@@ -7521,7 +7630,7 @@ mod canonical_numeric_run_tests {
                 .with_block("canonical-index", 4)
                 .store(
                     index_cell.clone(),
-                    ProgramValue::Int32(OldMachineTerm::constant(8)),
+                    crate::kernel::int32(OldMachineTerm::constant(8)),
                 ),
         );
         let base = Address::new(
@@ -7780,7 +7889,9 @@ mod direct_unchanged_scaling_tests {
     }
 
     fn value(index: usize) -> ProgramValue {
-        ProgramValue::UInt32(OldMachineTerm::uint32_constant(index as u32))
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::uint32_constant(index as u32),
+        ))
     }
 
     /// The memory history's liveness query walks only the steps between its
@@ -7922,9 +8033,13 @@ fn certified_scalar_store_equations_name_the_read_at_its_actual_width() {
             one,
         );
         let value = match format {
-            MachineIntegerType::Int32 => ProgramValue::Int32(term.clone()),
-            MachineIntegerType::UInt32 => ProgramValue::UInt32(term.clone()),
-            MachineIntegerType::Int64 => ProgramValue::Int64(term.clone()),
+            MachineIntegerType::Int32 => crate::kernel::int32(term.clone()),
+            MachineIntegerType::UInt32 => ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(term.clone()),
+            ),
+            MachineIntegerType::Int64 => {
+                ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(term.clone()))
+            }
             MachineIntegerType::UInt64 => wrap_exact_machine_value(format, term.clone()).unwrap(),
             _ => unreachable!(),
         };
@@ -7987,12 +8102,12 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
     let before = SymbolicMemory::new().with_block("array", 4096);
     let after = before
         .clone()
-        .store(cell(stored), ProgramValue::Int32(variable(value)));
+        .store(cell(stored), crate::kernel::int32(variable(value)));
     let facts: ExecutionFacts = vec![ExecutionPureFact::certified_store(
         before,
         ProgramPoint::of_memory(&after),
         cell(stored),
-        ProgramValue::Int32(variable(value)),
+        crate::kernel::int32(variable(value)),
         None,
     )]
     .into();
@@ -8132,7 +8247,10 @@ mod retained_offset_evidence_tests {
             ))
             .is_none()
         );
-        let changed = right.store(read.clone(), ProgramValue::Int32(7u32.into()));
+        let changed = right.store(
+            read.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
         let changed = offset(&load(&changed), 4);
         assert!(
             with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed)).is_none()
@@ -8182,7 +8300,7 @@ mod retained_boolean_dependency_tests {
         );
         let call = crate::kernel::SharedPureApplication::intern(
             "opaque_memory_dependency".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(read(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(read(
                 ProgramPoint::at(&hidden),
             )))],
         );
@@ -8228,7 +8346,7 @@ mod common_boolean_transport_tests {
         let cell = SymbolicMemory::global_pointer("typed-call-frame");
         let after = ProgramPoint::of_memory(&before.store(
             SymbolicMemory::global_pointer("other-call-frame"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         ));
         let kind = LoadKind::UInt16;
         let read = KernelTermImport::default().machine(
@@ -8287,7 +8405,7 @@ mod common_boolean_transport_tests {
         let address = SymbolicMemory::global_pointer("bool-transport");
         let after = before.store(
             SymbolicMemory::global_pointer("other-transport"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let point = ProgramPoint::of_memory(&after);
         let read =
@@ -8433,7 +8551,7 @@ mod common_boolean_transport_tests {
         let application = crate::kernel::SharedPureApplication::intern(
             "slice_of".into(),
             vec![crate::kernel::PureFunctionArgument::Value(
-                ProgramValue::Int32(OldMachineTerm::var(Variable(972_020))),
+                crate::kernel::int32(OldMachineTerm::var(Variable(972_020))),
             )],
         );
         let slice = crate::kernel::spec::pure_slice_application_value(
@@ -8530,7 +8648,7 @@ mod common_boolean_read_tests {
             .with_block("bool-memory-other", 4);
         let after = before.clone().store(
             SymbolicMemory::global_pointer("bool-memory-other"),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let old = crate::kernel::intern_memory(before);
         let new = crate::kernel::intern_memory(after);

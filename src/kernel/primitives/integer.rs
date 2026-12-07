@@ -4,6 +4,7 @@
 //! is also the arena for C machine values and therefore carries machine-width
 //! and overflow semantics.  Mathematical integers have no C representation.
 
+use super::kernel_term::ExactWrittenKey;
 use super::*;
 #[cfg(test)]
 use crate::kernel::constant_u32;
@@ -295,11 +296,9 @@ impl PureApplicationArgumentKey {
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
-        if let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            to: MachineIntegerType::UInt8,
-            value,
-        })) = argument
-            && let Some(identity) = value.operand_view().call_identity()
+        if let PureFunctionArgument::Value(ProgramValue::Bool(word)) = argument
+            && let Some((MachineIntegerType::UInt8, condition)) = word.cast_operand()
+            && let Some(identity) = BooleanOperandView::Shared(condition).call_identity()
         {
             return Self::BooleanCall(identity);
         }
@@ -317,14 +316,11 @@ impl PureApplicationArgumentKey {
                 ),
             );
         }
-        if let PureFunctionArgument::Value(
-            value @ (ProgramValue::Float32(word) | ProgramValue::Float64(word)),
-        ) = argument
+        if let PureFunctionArgument::Value(value) = argument
+            && let Some(crate::kernel::FloatOperandView::Shared(root)) =
+                crate::kernel::FloatOperandView::from_value(value)
         {
-            return Self::Float(
-                value.program_type(),
-                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(word),
-            );
+            return Self::Float(value.program_type(), root.scalar_storage_key());
         }
         if let PureFunctionArgument::Algebraic(value) = argument
             && let AlgebraicTermNode::Variable(variable) = &value.node
@@ -1079,21 +1075,25 @@ pub enum MachineIntegerType {
 impl MachineIntegerType {
     /// Make a symbolic value for a fresh declaration or proof binder.
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
-        let word = || OldMachineTerm::var(variable);
         match self {
-            Self::Int8 => ProgramValue::Int8(word()),
-            Self::Int16 => ProgramValue::Int16(word()),
-            Self::Int32 => ProgramValue::Int32(word()),
-            Self::UInt8 => ProgramValue::UInt8(word()),
-            Self::UInt16 => ProgramValue::UInt16(word()),
-            Self::UInt32 => ProgramValue::UInt32(word()),
-            Self::Int64 => ProgramValue::Int64(word()),
+            Self::Int8 => ProgramValue::Int8(crate::kernel::RetainedInt8::variable(variable)),
+            Self::Int16 => ProgramValue::Int16(crate::kernel::RetainedInt16::variable(variable)),
+            Self::Int32 => ProgramValue::Int32(crate::kernel::RetainedInt32::variable(variable)),
+            Self::UInt8 => ProgramValue::UInt8(crate::kernel::RetainedUInt8::variable(variable)),
+            Self::UInt16 => ProgramValue::UInt16(crate::kernel::RetainedUInt16::variable(variable)),
+            Self::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::variable(variable)),
+            Self::Int64 => ProgramValue::Int64(
+                RetainedInt64::from_declared_variable(variable)
+                    .expect("a symbolic declaration has no load identity"),
+            ),
             Self::UInt64 => ProgramValue::UInt64(
                 RetainedUInt64::from_declared_variable(variable)
                     .expect("a symbolic declaration has no load identity"),
             ),
-            Self::Int128 => ProgramValue::Int128(word()),
-            Self::UInt128 => ProgramValue::UInt128(word()),
+            Self::Int128 => ProgramValue::Int128(crate::kernel::RetainedInt128::variable(variable)),
+            Self::UInt128 => {
+                ProgramValue::UInt128(crate::kernel::RetainedUInt128::variable(variable))
+            }
         }
     }
 
@@ -1530,17 +1530,52 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         let written = root.node().nested_int32_word_call_key()?;
+        Some(Self::find_existing(&Self::written_call_compound_key(
+            ty, root, written,
+        )))
+    }
+
+    fn call_with_unsized_argument(ty: MachineIntegerType, root: &KernelTerm) -> Option<Self> {
+        let word32 = matches!(ty, MachineIntegerType::Int32 | MachineIntegerType::UInt32);
+        if !word32 && !crate::kernel::eval::is_narrow_format(ty) {
+            return None;
+        }
+        let (name, slots) = root.node().written_word_slots()?;
+        // The arithmetic importer requires an argument format. Selected reads
+        // and nested word calls in these slots lack one.
+        if !slots.iter().any(|slot| {
+            matches!(slot, WrittenWordSlot::Read(..))
+                || (word32 && matches!(slot, WrittenWordSlot::Call(_)))
+        }) || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+            .is_some()
+        {
+            return None;
+        }
+        let written = root.node().exact_written_call_key()?;
+        let key = Self::written_call_compound_key(ty, root, written);
+        Some(Self::intern_key(key, || MachineIntegerOperand::Selected {
+            identity: None,
+            producer: WrittenObservation::Root(root.clone()),
+            root: OnceLock::new(),
+            word: OnceLock::new(),
+        }))
+    }
+
+    fn written_call_compound_key(
+        ty: MachineIntegerType,
+        root: &KernelTerm,
+        written: ExactWrittenKey<'_>,
+    ) -> MachineIntegerKey {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         written.hash(&mut hash);
-        let key = MachineIntegerKey {
+        MachineIntegerKey {
             ty,
             source: MachineIntegerSourceKey::Compound {
                 arena: super::memory_arena_token(),
                 fingerprint: hash.finish(),
                 value: root.scalar_storage_key(),
             },
-        };
-        Some(Self::find_existing(&key))
+        }
     }
 
     pub(in crate::kernel) fn existing_int32_literal(root: &KernelTerm) -> Option<Option<Self>> {
@@ -1927,10 +1962,30 @@ impl SharedMachineIntegerTerm {
     }
 
     pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        if let MachineIntegerOperand::Selected {
+            producer: WrittenObservation::Root(root),
+            ..
+        } = &self.0.operand
+        {
+            return root.node().written_word_slots();
+        }
         let WrittenWordSlot::Call(call) = self.written_call_slot()? else {
             return None;
         };
         Some(call.parts())
+    }
+
+    /// The retained library call this observation was written as, when its
+    /// arguments mix retained forms ([`WrittenWordSlot::MixedCall`]).
+    pub(crate) fn written_mixed_call(&self) -> Option<&super::kernel_term::WrittenMixedCall> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. } => match value.as_ref() {
+                WrittenWordSlot::MixedCall(call) => Some(call),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 
     pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
@@ -3750,12 +3805,12 @@ mod tests {
         let source = SharedPureApplication::intern(
             "rebuild_mixed_slots".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(read)),
+                PureFunctionArgument::Value(crate::kernel::int32(read)),
                 PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::index(
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(1 << 63),
                 )),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(5))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(5))),
             ],
         );
         let keep = source
@@ -3816,7 +3871,10 @@ mod tests {
             panic!("kept boxed, shared, and replaced boxed arguments in order");
         };
         assert_eq!(shared.ty(), MachineIntegerType::UInt64);
-        assert_eq!(word, &OldMachineTerm::constant(7));
+        assert_eq!(
+            word.operand_view().written_literal_bits(),
+            Some((MachineIntegerType::Int32, 7))
+        );
         let native =
             SharedPureApplication::intern(rebuilt.name().into(), rebuilt.arguments().to_vec());
         assert_eq!(rebuilt.id(), native.id());
@@ -3910,7 +3968,7 @@ mod tests {
                     algebraic_type: algebraic_type.clone(),
                     node: AlgebraicTermNode::Constructor {
                         variant: "Arm".into(),
-                        fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                        fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                             OldMachineTerm::read_named(
                                 point.clone(),
                                 address.clone(),
@@ -3932,7 +3990,8 @@ mod tests {
                 let [AlgebraicValue::Program(ProgramValue::Int32(word))] = fields.as_slice() else {
                     panic!("retained read field");
                 };
-                let (selected, _, _) = MachineOperandView::Old(word)
+                let (selected, _, _) = word
+                    .operand_view()
                     .written_read_point()
                     .expect("selected read");
                 assert!(selected.written_read_key() == point.written_read_key());
@@ -3960,7 +4019,7 @@ mod tests {
                 } else {
                     point.clone().for_indexed_cell_read()
                 };
-                call(ProgramValue::Float32(OldMachineTerm::read_named(
+                call(crate::kernel::float32(OldMachineTerm::read_named(
                     at,
                     address.clone(),
                     LoadKind::Float32,
@@ -3988,22 +4047,22 @@ mod tests {
                 assert!(!application.has_native_call_output());
             }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
-                let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
-                    at,
-                    _,
-                    _,
-                ))) = application.argument(0)
+                let PureFunctionArgument::Value(ProgramValue::Float32(read)) =
+                    application.argument(0)
                 else {
+                    panic!("written float argument")
+                };
+                let OldMachineTerm::MemoryLoad(at, _, _) = read.old_form() else {
                     panic!("written float read")
                 };
                 assert_eq!(at.is_exact_read(), exact);
             }
             let literal = OldMachineTerm::uint32_constant(0x7fc0_0001);
-            let a = call(ProgramValue::Float32(literal.clone()));
+            let a = call(crate::kernel::float32(literal.clone()));
             for other in [
-                ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
-                ProgramValue::Float32(OldMachineTerm::constant(0x7fc0_0001)),
-                ProgramValue::Float64(literal),
+                crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc0_0002)),
+                crate::kernel::float32(OldMachineTerm::constant(0x7fc0_0001)),
+                crate::kernel::float64(literal),
             ] {
                 assert_ne!(a, call(other));
             }
@@ -4146,11 +4205,14 @@ mod tests {
                 [(first, first_exact), (second, !first_exact)]
             {
                 let raised = branch.locals.get("result").unwrap().clone().into_native();
-                let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
-                    arguments, ..
-                }) = raised
+                let ProgramValue::Int32(word) = raised else {
+                    panic!("machine call");
+                };
+                let written = word.export_written_word();
+                let Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) =
+                    written.as_ref()
                 else {
-                    panic!("machine call")
+                    panic!("machine call");
                 };
                 let MachineIntegerOperand::Application { producer, .. } = &observation.0.operand
                 else {
@@ -4724,10 +4786,10 @@ mod tests {
         let whole = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "counted".to_string(),
             vec![
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(start),
                 )),
-                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(end),
                 )),
             ],
@@ -5137,7 +5199,7 @@ mod tests {
             );
             let call = SharedPureApplication::intern(
                 "stable_hash_call".into(),
-                vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(912_002)),
                 ))],
             );
@@ -5145,7 +5207,7 @@ mod tests {
                 MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stable_hash_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                         OldMachineTerm::var(Variable(912_002)),
                     ))],
                 },

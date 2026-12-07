@@ -282,12 +282,13 @@ fn indexed_store_bounds(
     else {
         return None;
     };
+    let index = MachineOperandView::Shared(index.operand_root());
     let address = base.address();
     if address.base != AddressBase::ExternalArgument
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || index.as_const().is_some()
+        || index.word32_constant().is_some()
     {
         return None;
     }
@@ -301,6 +302,7 @@ fn indexed_store_bounds(
     {
         return None;
     }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
     Some([
         Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
@@ -935,7 +937,6 @@ fn write_program_lvalue_paths_for_initialization(
                     Some(crate::kernel::effective_type::CAccessClass::BitFieldByte(_))
                 ))
             .then(|| value.clone());
-            let value = value.into_native();
             // The borrow obligation names the evaluated source lvalue. Keep its
             // address before storage chooses an equivalent owner's coordinates.
             let source_pointer = pointer.clone();
@@ -1009,6 +1010,16 @@ fn write_program_lvalue_paths_for_initialization(
                     obligations,
                 )]);
             }
+            // Heap effective-type tracking and the pending-thread journal still
+            // consume native values. Ordinary signed reads can stay retained.
+            let value = if !matches!(pointer.base, AddressBase::Heap(_))
+                && state.pending_thread_create.is_none()
+                && let Some(read) = StoredMemoryValue::from_registered_signed_read(&value)
+            {
+                CertifiedStoreValue::RegisteredInt64Read(read)
+            } else {
+                CertifiedStoreValue::Native(value.into_native())
+            };
             let is_external = is_external_memory_pointer(&pointer)
                 || lvalue.provenance.as_ref().is_some_and(|origin| {
                     !effective_assumptions.provenance_equal(origin, &pointer.object_identity())
@@ -1123,7 +1134,7 @@ fn write_program_lvalue_paths_for_initialization(
                 mask,
             )) = &lvalue_classes.0
             {
-                let ProgramValue::UInt8(incoming) = value else {
+                let CertifiedStoreValue::Native(ProgramValue::UInt8(incoming)) = value else {
                     unreachable!("bit-field byte store has type uint8");
                 };
                 if !pointer.base.is_local_block() || !state.memory().access_in_bounds(&pointer, 1) {
@@ -1185,7 +1196,7 @@ fn write_program_lvalue_paths_for_initialization(
                         obligations,
                     )]);
                 }
-                value
+                CertifiedStoreValue::Native(value)
             } else {
                 value
             };
@@ -1196,21 +1207,31 @@ fn write_program_lvalue_paths_for_initialization(
             // certified store record, and the local refresh below describe.
             // With no byte view the store writes its own cell and forgets the
             // wider one, as before.
-            let (written_pointer, written_value) = if value.byte_width() == 1
-                && let Some(cell) =
-                    containing_integer_cell(state.memory(), &pointer, budget.program_byte_order())
-                && let Some(updated) = integer_cell_with_byte(&cell, &value)
-            {
-                (cell.pointer, updated)
-            } else if let Some(assembled) = assemble_declared_uint32_after_byte_store(
-                state.memory(),
-                &pointer,
-                &value,
-                budget.program_byte_order(),
-            ) {
-                assembled
-            } else {
-                (pointer.clone(), value.clone())
+            let (written_pointer, written_value) = match &value {
+                CertifiedStoreValue::Native(native) => {
+                    let assembled = if native.byte_width() == 1
+                        && let Some(cell) = containing_integer_cell(
+                            state.memory(),
+                            &pointer,
+                            budget.program_byte_order(),
+                        )
+                        && let Some(updated) = integer_cell_with_byte(&cell, native)
+                    {
+                        Some((cell.pointer, updated))
+                    } else {
+                        assemble_declared_uint32_after_byte_store(
+                            state.memory(),
+                            &pointer,
+                            native,
+                            budget.program_byte_order(),
+                        )
+                    };
+                    assembled.map_or_else(
+                        || (pointer.clone(), value.clone()),
+                        |(pointer, value)| (pointer, CertifiedStoreValue::Native(value)),
+                    )
+                }
+                CertifiedStoreValue::RegisteredInt64Read(_) => (pointer.clone(), value.clone()),
             };
             // A store to a guard cell of an iterated ownership fact is
             // permitted only where the fact claims nothing at that index
@@ -1267,19 +1288,25 @@ fn write_program_lvalue_paths_for_initialization(
                     }
                     None => effective_assumptions,
                 };
-            let retained_written = if let Some(root) = retained_direct
-                && ExecutionValue::Shared(root.clone()).program_type()
-                    == written_value.program_type()
-            {
-                // Byte assembly produces an integer. An unchanged Boolean,
-                // algebraic or float type keeps the original selected producer.
-                ExecutionValue::Shared(root)
-            } else {
-                match retained_pointer {
-                    Some(root) => {
-                        ExecutionValue::Shared(root).retain_checked_pointer(written_value.clone())
+            let retained_written: StoredMemoryValue = match &written_value {
+                CertifiedStoreValue::RegisteredInt64Read(read) => read.clone(),
+                CertifiedStoreValue::Native(native) => {
+                    if let Some(root) = retained_direct
+                        && ExecutionValue::Shared(root.clone()).program_type()
+                            == native.program_type()
+                    {
+                        // Byte assembly produces an integer. An unchanged Boolean,
+                        // algebraic or float type keeps the original selected producer.
+                        ExecutionValue::Shared(root).into()
+                    } else {
+                        match retained_pointer {
+                            Some(root) => {
+                                ExecutionValue::Shared(root).retain_checked_pointer(native.clone())
+                            }
+                            None => ExecutionValue::from(native.clone()).retain_pointer_result(),
+                        }
+                        .into()
                     }
-                    None => ExecutionValue::from(written_value.clone()).retain_pointer_result(),
                 }
             };
             let cache_owner = authorized_range.as_ref().filter(|_| {
@@ -1309,10 +1336,13 @@ fn write_program_lvalue_paths_for_initialization(
                 }
             }
             if let Some(pending) = &state.pending_thread_create {
+                let CertifiedStoreValue::Native(native) = &written_value else {
+                    unreachable!("thread stores preserve their replay payload");
+                };
                 state.pending_thread_create = Some(pending.with_delta(
                     super::super::threads::PendingThreadMemoryDelta::Store {
                         pointer: written_pointer.clone(),
-                        value: written_value.clone(),
+                        value: native.clone(),
                     },
                 ));
             }
@@ -1342,7 +1372,7 @@ fn write_program_lvalue_paths_for_initialization(
             // this exact state. Retain its read equation so congruence
             // can use a different, proven-equal address spelling without
             // re-running store resolution at the subsequent read.
-            if let ProgramValue::Pointer(stored) = &written_value {
+            if let CertifiedStoreValue::Native(ProgramValue::Pointer(stored)) = &written_value {
                 let point = state.program_point();
                 let value_type = stored.program_type();
                 let read = if let Some(version) =
@@ -1363,7 +1393,7 @@ fn write_program_lvalue_paths_for_initialization(
             refresh_scalar_local_after_memory_store(
                 &mut state,
                 &written_pointer,
-                &written_value,
+                written_value.byte_width(),
                 &effective_assumptions,
             );
             if is_volatile {
@@ -1372,7 +1402,12 @@ fn write_program_lvalue_paths_for_initialization(
                     VolatileAccessKind::Write,
                     pointer,
                     value_type,
-                    retained_volatile_value.unwrap_or_else(|| value.into()),
+                    retained_volatile_value.unwrap_or_else(|| {
+                        let CertifiedStoreValue::Native(native) = value else {
+                            unreachable!("volatile signed reads preserve their execution operand");
+                        };
+                        native.into()
+                    }),
                 )?);
             }
             Ok(vec![StatementExecutionPath::new(
@@ -1382,6 +1417,111 @@ fn write_program_lvalue_paths_for_initialization(
             )])
         }
     }
+}
+
+#[test]
+fn assignment_certifies_the_registered_signed_operand_without_exporting_it() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let ty = format.program_type();
+    let kind = LoadKind::of_type(ty).unwrap();
+    let target = SymbolicMemory::local_pointer("signed_store_target");
+    let source = Address::symbolic(Variable(1_089_011));
+    let unowned = ExecutionState::new().with_memory(
+        SymbolicMemory::new().with_declared_scalar_block(target.base.clone(), ty.byte_width(), ty),
+    );
+    let state = unowned
+        .clone()
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(
+            ResourceFact::own_memory(MemoryRange::access(target.clone(), ty)),
+        ));
+    let selected = state.program_point().for_exact_read();
+    let read = KernelMemoryRead::at(selected.clone(), &source).written_read(kind);
+    let root = KernelTerm::from_owned_machine_read(format, read.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let store = |state: &ExecutionState, value: ExecutionValue| {
+        let paths = write_program_lvalue_paths_for_initialization(
+            state,
+            LValue::memory_with_volatile(target.clone(), ty, false),
+            value,
+            ExecutionFacts::new(),
+            Vec::new(),
+            &PureFactContext::new(),
+            &mut ExecutionBudget::for_new_execution(),
+            false,
+            Default::default(),
+        )
+        .unwrap();
+        let [path]: [StatementExecutionPath; 1] = paths.try_into().unwrap();
+        path
+    };
+
+    let refused = store(&unowned, root.clone().into());
+    assert!(matches!(
+        refused.outcome,
+        StatementOutcome::RuntimeError(RuntimeError::MissingResource { .. })
+    ));
+
+    let path = store(&state, root.clone().into());
+    let StatementOutcome::Normal(after) = path.outcome else {
+        panic!("expected a successful ordinary store: {:?}", path.outcome);
+    };
+    let certificate = path
+        .facts
+        .fact_iter()
+        .find_map(ExecutionPureFact::certified_store_data)
+        .expect("checked store");
+    let CertifiedStoreValue::RegisteredInt64Read(value) = &certificate.value else {
+        panic!("the store certificate must own the retained signed producer");
+    };
+    assert_eq!(value.byte_width(), ty.byte_width());
+    let (carrier, written) = value.exact_written_read().expect("checked stored read");
+    assert_eq!(carrier, format);
+    assert_eq!(written.identity(), read.identity());
+    let (point, address, read_kind) = written.written_read_parts();
+    assert!(point.written_read_key() == selected.written_read_key());
+    assert_eq!((address, read_kind), (&source, kind));
+
+    let version = after
+        .program_point()
+        .indexed_integer_version(&target, kind)
+        .expect("version of the written cell");
+    let stored = version
+        .indexed_integer_store_value()
+        .expect("recorded value");
+    assert_eq!(stored, *value);
+    let equation = certificate
+        .value_equation
+        .as_deref()
+        .expect("store equation");
+    let Proposition::ConditionIs(guard, true) = equation else {
+        panic!("certified signed equality");
+    };
+    let KernelTermNode::BoolCompare {
+        format: compared,
+        relation,
+        arguments: [_, right],
+    } = guard.root().expect("stored equality root").node()
+    else {
+        panic!("expected the stored signed comparison");
+    };
+    assert_eq!((*compared, *relation), (format, CompareRelation::Equal));
+    assert_eq!(right, &root);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_native_argument());
+    let Some(WrittenWordSlot::Read(_, native_output)) = root.node().written_word_slot() else {
+        panic!("registered read root");
+    };
+    assert!(native_output.get().is_none());
+
+    let literal = ProgramValue::int64_literal(-1);
+    let control = store(&state, literal.clone().into());
+    let certificate = control
+        .facts
+        .fact_iter()
+        .find_map(ExecutionPureFact::certified_store_data)
+        .expect("checked store for a legacy input");
+    assert!(matches!(&certificate.value, CertifiedStoreValue::Native(value) if value == &literal));
 }
 
 /// End only the anonymous objects explicitly selected by this expression boundary.
@@ -2430,21 +2570,45 @@ fn allocation_size_value(
 ) -> Option<RequestedAllocationSize> {
     match value.numeric_value().clone() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(term, true, false)),
-        ProgramValue::Int8(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        ProgramValue::Int16(term) | ProgramValue::UInt8(term) | ProgramValue::UInt16(term) => {
-            Some(RequestedAllocationSize::int32(term, false, false))
+        ProgramValue::Bool(term) => Some(RequestedAllocationSize::int32(
+            term.old_form().clone(),
+            true,
+            false,
+        )),
+        value @ (ProgramValue::Int8(_)
+        | ProgramValue::UInt8(_)
+        | ProgramValue::Int16(_)
+        | ProgramValue::UInt16(_)) => {
+            let (_, word) = value.written_integer_operand()?;
+            Some(RequestedAllocationSize::int32(
+                word.written_predicate_operand().into_owned(),
+                false,
+                false,
+            ))
         }
-        ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
-        ProgramValue::Int64(term) => {
-            Some(match exact_signed_size_value((&term).into(), assumptions) {
+        ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(
+            term.export_written_word()?,
+            false,
+            false,
+        )),
+        ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(
+            term.export_written_word()?,
+            true,
+            true,
+        )),
+        ref value @ ProgramValue::Int64(ref term) => Some(
+            match exact_signed_size_value(
+                MachineOperandView::Shared(term.operand_root()),
+                assumptions,
+            ) {
                 Some(value) => fixed_allocation_size(value as u64, false),
-                None => {
-                    RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false)
-                }
-            })
-        }
+                None => RequestedAllocationSize::uint64(
+                    crate::kernel::spec::program_value_bitvector_term(value)
+                        .map(OldMachineTerm::uint64_from_int64)?,
+                    false,
+                ),
+            },
+        ),
         ref value @ ProgramValue::UInt64(ref term) => Some(
             match exact_unsigned_size_value(
                 MachineOperandView::Shared(term.operand_root()),
@@ -5314,7 +5478,7 @@ fn execute_execution_statement_leaf_paths(
             };
             let possible_values = Proposition::Or(equals(0), equals(1));
             let mut next = state.clone();
-            next.set_step_result(*step, ProgramValue::Int32(value));
+            next.set_step_result(*step, crate::kernel::int32(value));
             vec![StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(next)),
                 vec![ExecutionPureFact::certified(possible_values)].into(),
@@ -6103,7 +6267,7 @@ fn execute_program_switch_dispatch_paths(
         let ExpressionOutcome::Value(ProgramValue::Int32(result)) = outcome else {
             unreachable!("switch case conditions produce promoted int32 values");
         };
-        if result.as_const() == Some(1) {
+        if MachineOperandView::Shared(result.operand_root()).word32_constant() == Some(1) {
             paths.extend(execute_program_switch_suffix_paths(
                 state,
                 cases,
@@ -7120,7 +7284,7 @@ fn begin_aggregate_construction(
 pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     state: &mut ExecutionState,
     pointer: &Address,
-    value: &ProgramValue,
+    byte_width: u32,
     assumptions: &PureFactContext,
 ) {
     let slot = pointer.with_offset(AddressOffset::constant(0));
@@ -7132,7 +7296,7 @@ pub(in crate::kernel) fn refresh_scalar_local_after_memory_store(
     };
     let overlap = crate::kernel::reasoning::memory_resolution::access_byte_overlap(
         pointer,
-        value.byte_width(),
+        byte_width,
         &slot,
         program_type.byte_width(),
         assumptions,

@@ -280,6 +280,11 @@ pub(in crate::surface) struct ProgramLayouts {
         std::sync::Arc<BTreeMap<String, BTreeSet<Option<String>>>>,
     /// A C definition's execution name, indexed by translation unit and source spelling.
     pub(in crate::surface) qualified_functions: BTreeMap<(String, String), String>,
+    /// By C source spelling, the function a contract's `&name` addresses:
+    /// its execution name and declared signature. `None` where translation
+    /// units declare the spelling differently, so `&name` names no one function.
+    pub(in crate::surface) function_addresses:
+        BTreeMap<String, Option<(String, crate::kernel::CallbackSignature)>>,
     pub(in crate::surface) program_object_names: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     pub(in crate::surface) c_library_names_by_function:
         BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
@@ -1153,6 +1158,10 @@ struct Parser {
     source_aliases: BTreeMap<String, String>,
     ambiguous_default_source_aliases: BTreeMap<String, BTreeSet<String>>,
     qualified_functions: BTreeMap<(String, String), String>,
+    /// By C source spelling, the function a contract's `&name` addresses:
+    /// its execution name and declared signature. `None` where translation
+    /// units declare the spelling differently, so `&name` names no one function.
+    function_addresses: BTreeMap<String, Option<(String, crate::kernel::CallbackSignature)>>,
     qualified_objects: Option<BTreeMap<String, BTreeMap<String, parser::QualifiedCObject>>>,
     /// Set while a `tactic` declaration's signature is parsed: the name
     /// follows directly, the parameters use Click's `name: type` spelling,
@@ -2024,6 +2033,7 @@ impl Parser {
             .extend(layouts.library_modules);
         parser.qualified_objects = Some(layouts.qualified_objects);
         parser.qualified_functions = layouts.qualified_functions;
+        parser.function_addresses = layouts.function_addresses;
         parser.local_struct_pointers_by_function = layouts.local_struct_pointers;
         parser.closure_captures = layouts.closure_captures;
         parser.rust_generic_instances = layouts.rust_generic_instances;
@@ -2348,6 +2358,7 @@ impl Parser {
             source_aliases: BTreeMap::new(),
             ambiguous_default_source_aliases: BTreeMap::new(),
             qualified_functions: BTreeMap::new(),
+            function_addresses: BTreeMap::new(),
             qualified_objects: None,
             pending_tactic_signature: false,
             signature_name: None,
@@ -16504,7 +16515,10 @@ impl Parser {
             let (key, written) = self.parse_cpp_signature_reference(true)?;
             return Ok(SyntaxTerm::CUnary {
                 operand: Box::new(SyntaxTerm::Binding(written)),
-                op: CUnaryOp::FunctionAddress(key),
+                op: CUnaryOp::FunctionAddress {
+                    key,
+                    signature: crate::kernel::CallbackSignature::UNSPECIFIED,
+                },
             });
         }
         if self.verifies_cpp()
@@ -16515,6 +16529,18 @@ impl Parser {
         }
         if self.peek() == Some(&Token::Amp) && self.at_reference_parameter_address() {
             return self.parse_reference_parameter_address();
+        }
+        if self.peek() == Some(&Token::Amp)
+            && let Some((key, signature)) = self.c_function_address_follows()
+        {
+            let Some(Token::Ident(written)) = self.peek_next().cloned() else {
+                unreachable!("a function address names its function");
+            };
+            self.position += 2;
+            return Ok(SyntaxTerm::CUnary {
+                operand: Box::new(SyntaxTerm::Binding(written)),
+                op: CUnaryOp::FunctionAddress { key, signature },
+            });
         }
         if self.peek() == Some(&Token::Amp) {
             self.check_unary_nesting_limit(depth)?;
@@ -16596,6 +16622,24 @@ impl Parser {
     fn parse_contract_postfix(&mut self) -> Result<SyntaxTerm, ClickError> {
         let expression = self.parse_contract_primary()?;
         self.parse_contract_postfix_suffix(expression)
+    }
+
+    /// The function `&name` addresses at `&`, with its declared signature:
+    /// `name` is a C function no value in scope shadows, and no postfix
+    /// operator follows it.
+    fn c_function_address_follows(&self) -> Option<(String, crate::kernel::CallbackSignature)> {
+        let Some(Token::Ident(name)) = self.peek_next() else {
+            return None;
+        };
+        if self.names.contains_any(NameKind::VALUES, name)
+            || matches!(
+                self.tokens.get(self.position + 2),
+                Some(Token::LParen | Token::LBracket | Token::Dot | Token::Arrow)
+            )
+        {
+            return None;
+        }
+        self.function_addresses.get(name).cloned().flatten()
     }
 
     /// Native parameter and result aliases name their referents.
@@ -19440,7 +19484,7 @@ impl Parser {
             Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value)),
             Some(Token::CharLiteral(value)) => Ok(
                 match self.character_constant_value(value)? {
-                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
+                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.operand_view().written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
                     _ => CExpression::UInt8Literal(value),
                 },
             ),
@@ -19889,7 +19933,7 @@ impl Parser {
             Some(syntax::PlainChar::Unsigned) => {
                 Ok(crate::kernel::uint8(u32::from(byte)))
             }
-            Some(plain @ syntax::PlainChar::Signed) => Ok(ProgramValue::Int32(OldMachineTerm::constant(
+            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(OldMachineTerm::constant(
                 plain.character_value(byte) as i32 as u32,
             ))),
             None => Err(self.error(format!(
@@ -20679,9 +20723,9 @@ fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression
             pointee_constant: false,
             explicit_qualification: false,
         }),
-        Box::new(ProgramExpression::value(crate::kernel::int64(
-            crate::kernel::OldMachineTerm::int64_constant(i64::from(width)),
-        ))),
+        Box::new(ProgramExpression::value(
+            crate::kernel::ProgramValue::int64_literal(i64::from(width)),
+        )),
     )
 }
 

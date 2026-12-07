@@ -134,7 +134,28 @@ options:
   --keep-going                continue after failures instead of stopping
   --exclude <PATH>            leave out a proof container, or every one
                               under a directory; may be repeated
-  --max-sites <COUNT>         bounded diagnostic run; prints the next cursor";
+  --max-sites <COUNT>         bounded diagnostic run; prints the next cursor
+  --jobs <COUNT>              sources audited at once with --keep-going;
+                              default: one per core, as available memory
+                              allows; a run without --keep-going or with
+                              --max-sites audits one at a time";
+
+/// Writes progress to an [`AuditOutput`], as `print!` writes to stdout.
+macro_rules! out {
+    ($out:expr, $($argument:tt)*) => {
+        $out.write(format_args!($($argument)*))
+    };
+}
+
+/// Writes a progress line to an [`AuditOutput`], as `println!` does.
+macro_rules! outln {
+    ($out:expr) => {
+        $out.write(format_args!("\n"))
+    };
+    ($out:expr, $($argument:tt)*) => {
+        $out.write(format_args!("{}\n", format_args!($($argument)*)))
+    };
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
@@ -149,6 +170,8 @@ struct Arguments {
     /// Proof containers, or directories of them, left out of the audit.
     exclude: Vec<PathBuf>,
     max_sites: Option<usize>,
+    /// Sources audited at once; `None` picks [`default_audit_jobs`].
+    jobs: Option<usize>,
 }
 
 /// The bounds on one audit phase: a deterministic work budget, which is the
@@ -327,6 +350,10 @@ struct AuditSessionWorker {
     thread: Option<thread::JoinHandle<()>>,
     /// What initializing the session cost.
     initialization: PhaseCost,
+    /// With discovery, the source's claims whose verification ran the
+    /// implicit closer or an implicit script tail, observed while the
+    /// session's own verification ran.
+    implicit_claims: Option<BTreeSet<String>>,
 }
 
 struct SessionRequest {
@@ -339,7 +366,12 @@ struct SessionRequest {
 struct SessionResponse {
     cost: PhaseCost,
     expansion: Option<String>,
+    implicit_claims: Option<BTreeSet<String>>,
 }
+
+/// The memory one source's audit is allowed when choosing how many sources
+/// to audit at once.
+const AUDIT_JOB_BYTES: u64 = 3 << 30;
 
 /// At least the main thread's usual 8 MiB, so a proof that `click verify`
 /// checks on the main thread does not overflow only in the audit session.
@@ -347,6 +379,13 @@ const SESSION_THREAD_STACK_BYTES: usize = 64 << 20;
 
 impl AuditSessionWorker {
     fn start(click_path: &Path, limit: PhaseLimit) -> Result<Self, String> {
+        Self::start_with(click_path, limit, false)
+    }
+
+    /// Starts the session; with `discover`, its one verification also
+    /// records which claims the implicit closer ran on, so a source is
+    /// verified once for both discovery and auditing.
+    fn start_with(click_path: &Path, limit: PhaseLimit, discover: bool) -> Result<Self, String> {
         let source = load_audit_source(click_path)?;
         let session_source = source.clone();
         let (request_sender, request_receiver) = mpsc::channel::<SessionRequest>();
@@ -357,13 +396,21 @@ impl AuditSessionWorker {
             .spawn(move || {
                 let (session, verified) =
                     match run_phase("verification-session initialization", limit, || {
-                        start_session(&session_source)
+                        if !discover {
+                            return start_session(&session_source).map(|session| (session, None));
+                        }
+                        let (started, events) =
+                            click::instrumentation::collect(|| start_session(&session_source));
+                        let (session, verified) = started?;
+                        let claims = implicit_claims(events, &session);
+                        Ok(((session, verified), Some(claims)))
                     }) {
-                        Ok((session, cost)) => {
+                        Ok(((session, implicit_claims), cost)) => {
                             if response_sender
                                 .send(Ok(SessionResponse {
                                     cost,
                                     expansion: None,
+                                    implicit_claims,
                                 }))
                                 .is_err()
                             {
@@ -386,12 +433,17 @@ impl AuditSessionWorker {
                             )
                             .map_err(|error| error.report())
                         })
-                        .map(|(expansion, cost)| SessionResponse { cost, expansion })
+                        .map(|(expansion, cost)| SessionResponse {
+                            cost,
+                            expansion,
+                            implicit_claims: None,
+                        })
                     } else {
                         verify_in_session(&session, &session_source, &request).map(|cost| {
                             SessionResponse {
                                 cost,
                                 expansion: None,
+                                implicit_claims: None,
                             }
                         })
                     };
@@ -407,8 +459,11 @@ impl AuditSessionWorker {
             responses: response_receiver,
             thread: Some(thread),
             initialization: PhaseCost::default(),
+            implicit_claims: None,
         };
-        worker.initialization = worker.receive("verification-session initialization")?.cost;
+        let initialized = worker.receive("verification-session initialization")?;
+        worker.initialization = initialized.cost;
+        worker.implicit_claims = initialized.implicit_claims;
         Ok(worker)
     }
 
@@ -773,6 +828,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
     let mut keep_going = false;
     let mut exclude = Vec::new();
     let mut max_sites = None;
+    let mut jobs = None;
     let mut parse_options = true;
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
@@ -850,6 +906,9 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
             "--max-sites" => {
                 max_sites = Some(parse_next_count(&mut arguments, &argument)?);
             }
+            "--jobs" => {
+                jobs = Some(parse_next_count(&mut arguments, &argument)?);
+            }
             _ if argument.starts_with('-') => {
                 return Err(format!("unknown option `{argument}`\n{USAGE}"));
             }
@@ -868,6 +927,7 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
         keep_going,
         exclude,
         max_sites,
+        jobs,
     })
 }
 
@@ -927,11 +987,26 @@ fn parse_work_units(source: &str) -> Result<usize, String> {
 }
 
 struct AuditInventory {
-    sites: Vec<AuditSite>,
-    scoped_sites: Vec<AuditSite>,
+    /// The sources to visit, in path order.
+    files: Vec<AuditFile>,
+    claims: Vec<AuditClaim>,
+    changed: Option<ChangedScope>,
+    /// Sources whose smart sites could not be inventoried.
     discovery_failures: Vec<String>,
 }
 
+struct AuditFile {
+    path: PathBuf,
+    /// Its smart sites, in source order.
+    smart: Vec<AuditSite>,
+    /// Whether its session's verification also finds the claims the
+    /// implicit closer proves with no smart site.
+    discover: bool,
+}
+
+/// Inventories every source's smart sites without executing a proof. The
+/// claims the implicit closer proves are found as each source's session
+/// verifies it, so a source is verified once.
 fn prepare_audit(arguments: &Arguments, deadline: Instant) -> Result<AuditInventory, String> {
     let sources = without_excluded(audit_targets(&arguments.path)?, &arguments.exclude)?;
     println!("INVENTORY");
@@ -989,6 +1064,7 @@ fn prepare_audit(arguments: &Arguments, deadline: Instant) -> Result<AuditInvent
         sites.len()
     );
     let claims = resolve_audit_claims(&sources, &arguments.claims)?;
+    check_claim_sites(&sites, &claims, false)?;
     // A claim the implicit closer proves without a smart site is found by
     // verifying its source; a run naming claims by location reads only theirs.
     let discovery_sources = if !claims.is_empty() && claims.iter().all(|claim| claim.path.is_some())
@@ -997,64 +1073,356 @@ fn prepare_audit(arguments: &Arguments, deadline: Instant) -> Result<AuditInvent
             .iter()
             .filter_map(|claim| claim.path.clone())
             .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
     } else {
-        sources.clone()
+        sources.iter().cloned().collect()
     };
-    let (implicit_sites, implicit_failures) = implicit_solve_sites(
-        &discovery_sources,
-        &sites,
-        arguments.limits.session.within(deadline)?,
-        arguments.keep_going,
-    )?;
-    for failure in &implicit_failures {
-        println!("  implicit-solve discovery FAILED: {failure}");
-        let (path, message) = failure.split_once(": ").unwrap_or((failure, failure));
-        record_audit_failure(path, message);
+    let changed = match (&arguments.changed_since, sources.first()) {
+        (Some(revision), Some(first)) => Some(ChangedScope::new(first, revision)?),
+        _ => None,
+    };
+    let mut smart_by_path = BTreeMap::<PathBuf, Vec<AuditSite>>::new();
+    for site in sites {
+        smart_by_path
+            .entry(site.click_path.clone())
+            .or_default()
+            .push(site);
     }
+    let files = sources
+        .into_iter()
+        .filter_map(|path| {
+            let smart = smart_by_path.remove(&path).unwrap_or_default();
+            let discover = discovery_sources.contains(&path);
+            (discover || !smart.is_empty()).then_some(AuditFile {
+                path,
+                smart,
+                discover,
+            })
+        })
+        .collect::<Vec<_>>();
     println!(
-        "  {} claims proved by the implicit closer with no smart site",
-        implicit_sites.len()
+        "  {} sources to verify; each finds its implicit-closer claims as it is verified",
+        files.len()
     );
-    discovery_failures.extend(implicit_failures);
-    sites.extend(implicit_sites);
-    sites.sort_by(|left, right| {
-        (&left.click_path, left.position.line, left.position.column).cmp(&(
-            &right.click_path,
-            right.position.line,
-            right.position.column,
-        ))
-    });
-    let claim_sites = select_claim_sites(&sites, &claims)?;
-    if !arguments.claims.is_empty() {
-        println!(
-            "  selected {} sites in {} named claims",
-            claim_sites.len(),
-            arguments.claims.len()
-        );
-    }
-    let scoped_sites = if let Some(revision) = &arguments.changed_since {
-        let selected = select_changed_sites(&sources, &claim_sites, revision)?;
-        let selected_claims = selected
-            .iter()
-            .map(|site| (site.click_path.clone(), site.claim.clone()))
-            .collect::<BTreeSet<_>>()
-            .len();
-        println!(
-            "  selected {} sites in {selected_claims} affected claims since {revision}",
-            selected.len()
-        );
-        selected
-    } else {
-        claim_sites
-    };
-
     Ok(AuditInventory {
-        sites,
-        scoped_sites,
+        files,
+        claims,
+        changed,
         discovery_failures,
     })
+}
+
+/// The sites of one source that `--claim`, `--changed-since` and
+/// `--start-at` select, in that order.
+fn select_file_sites(
+    inventory: &AuditInventory,
+    path: &Path,
+    sites: Vec<AuditSite>,
+    start_at: Option<&SourceLocation>,
+) -> Result<Vec<AuditSite>, String> {
+    let mut selected = if inventory.claims.is_empty() {
+        sites
+    } else {
+        sites
+            .into_iter()
+            .filter(|site| inventory.claims.iter().any(|claim| claim.selects(site)))
+            .collect()
+    };
+    if let Some(scope) = &inventory.changed {
+        selected = scope.select(path, selected)?;
+    }
+    let first = first_site_at_or_after(&selected, start_at);
+    selected.drain(..first);
+    Ok(selected)
+}
+
+/// One source, opened for auditing.
+struct OpenedFile {
+    /// Every site of the source: its smart sites and, when discovered, the
+    /// claims the implicit closer proves with no smart site.
+    sites: Vec<AuditSite>,
+    /// The sites this run audits.
+    selected: Vec<AuditSite>,
+    /// The session that verified it, kept when a site is selected.
+    worker: Option<AuditSessionWorker>,
+    /// Implicit-closer claims whose source position could not be read.
+    failures: Vec<String>,
+    /// Why its verification failed.
+    failed: Option<String>,
+}
+
+/// Verifies one source in its audit session, once, and finds its sites. A
+/// source neither discovered nor holding a selected smart site is not
+/// verified.
+fn open_audit_file(
+    inventory: &AuditInventory,
+    file: &AuditFile,
+    start_at: Option<&SourceLocation>,
+    limit: PhaseLimit,
+    keep_going: bool,
+) -> Result<OpenedFile, String> {
+    let selected_smart = || select_file_sites(inventory, &file.path, file.smart.clone(), start_at);
+    if !file.discover {
+        let selected = selected_smart()?;
+        if selected.is_empty() {
+            return Ok(OpenedFile {
+                sites: file.smart.clone(),
+                selected,
+                worker: None,
+                failures: Vec::new(),
+                failed: None,
+            });
+        }
+        return Ok(match AuditSessionWorker::start(&file.path, limit) {
+            Ok(worker) => OpenedFile {
+                sites: file.smart.clone(),
+                selected,
+                worker: Some(worker),
+                failures: Vec::new(),
+                failed: None,
+            },
+            Err(message) => OpenedFile {
+                sites: file.smart.clone(),
+                selected,
+                worker: None,
+                failures: Vec::new(),
+                failed: Some(message),
+            },
+        });
+    }
+    let mut worker = match AuditSessionWorker::start_with(&file.path, limit, true) {
+        Ok(worker) => worker,
+        Err(message) => {
+            return Ok(OpenedFile {
+                sites: file.smart.clone(),
+                selected: selected_smart()?,
+                worker: None,
+                failures: Vec::new(),
+                failed: Some(message),
+            });
+        }
+    };
+    let claims = worker.implicit_claims.take().unwrap_or_default();
+    let (implicit, failures) =
+        implicit_sites(&file.path, &worker.source, claims, &file.smart, keep_going)?;
+    let mut sites = file.smart.clone();
+    sites.extend(implicit);
+    sites.sort_by_key(|site| (site.position.line, site.position.column));
+    let selected = select_file_sites(inventory, &file.path, sites.clone(), start_at)?;
+    Ok(OpenedFile {
+        sites,
+        worker: (!selected.is_empty()).then_some(worker),
+        selected,
+        failures,
+        failed: None,
+    })
+}
+
+/// Where a run resumes at the start of `path`: the user's cursor when it is
+/// in that file, otherwise its first line.
+fn file_start(path: &Path, start_at: Option<&SourceLocation>) -> SourceLocation {
+    match start_at {
+        Some(start) if start.path == path => start.clone(),
+        _ => SourceLocation {
+            path: path.to_path_buf(),
+            line: 1,
+            column: 1,
+        },
+    }
+}
+
+/// The sites every source selects and the failures discovering them
+/// reports, opening each source as an audit does, without auditing.
+#[cfg(test)]
+fn discover_audit_sites(
+    arguments: &Arguments,
+    deadline: Instant,
+) -> Result<(Vec<AuditSite>, Vec<String>), String> {
+    let inventory = prepare_audit(arguments, deadline)?;
+    let mut sites = Vec::new();
+    let mut failures = inventory.discovery_failures.clone();
+    for file in &inventory.files {
+        let limit = arguments.limits.session.within(deadline)?;
+        let opened = open_audit_file(&inventory, file, None, limit, arguments.keep_going)?;
+        failures.extend(opened.failures);
+        if let Some(message) = opened.failed
+            && file.smart.is_empty()
+        {
+            failures.push(format!("{}: {message}", file.path.display()));
+        }
+        sites.extend(opened.selected);
+    }
+    Ok((sites, failures))
+}
+
+/// Counts shared by every source of one run.
+#[derive(Default)]
+struct AuditCounts {
+    audited_sites: usize,
+    site_failures: usize,
+    claim_failures: usize,
+    session_failures: usize,
+    attempted_sites: usize,
+}
+
+/// How auditing one source's selected sites ended.
+struct FileAudit {
+    /// The run stops here: out of time, at the site cap, or at a failure
+    /// without `--keep-going`.
+    stopped: bool,
+    out_of_time: bool,
+    /// The first selected site not audited.
+    resume: Option<AuditSite>,
+}
+
+/// What one source contributed to the run.
+#[derive(Default)]
+struct FileOutcome {
+    /// Its sites selected for auditing.
+    discovered: usize,
+    /// Every site of it, kept only to check `--claim`.
+    claim_sites: Vec<AuditSite>,
+    /// Set when the run stops at this source: whether the run bound
+    /// stopped it, and where to resume; `None` resumes at the next source.
+    stop: Option<(bool, Option<SourceLocation>)>,
+}
+
+/// Opens one source, checks the `--claim` selections it settles, and audits
+/// its selected sites, adding to `counts` and writing its progress to `out`.
+#[allow(clippy::too_many_arguments)]
+fn audit_file(
+    arguments: &Arguments,
+    inventory: &AuditInventory,
+    file: &AuditFile,
+    (index, total): (usize, usize),
+    start_at: Option<&SourceLocation>,
+    deadline: Instant,
+    counts: &mut AuditCounts,
+    out: &mut AuditOutput,
+) -> Result<FileOutcome, String> {
+    let mut outcome = FileOutcome::default();
+    let stop_here = || Some((true, Some(file_start(&file.path, start_at))));
+    out!(
+        out,
+        "SESSION [{}/{total}] {} ... ",
+        index + 1,
+        file.path.display()
+    );
+    let Ok(session_limit) = arguments.limits.session.within(deadline) else {
+        outln!(out, "STOPPED ({RUN_LIMIT_EXHAUSTED})");
+        outcome.stop = stop_here();
+        return Ok(outcome);
+    };
+    let opened = match open_audit_file(
+        inventory,
+        file,
+        start_at,
+        session_limit,
+        arguments.keep_going,
+    ) {
+        Ok(opened) => opened,
+        Err(message) => {
+            outln!(out, "FAIL");
+            return Err(message);
+        }
+    };
+    if !inventory.claims.is_empty() {
+        outcome.claim_sites = opened.sites.clone();
+        if opened.failed.is_none() {
+            // A claim named by location is settled once its file's session
+            // has found its sites.
+            let located = inventory
+                .claims
+                .iter()
+                .filter(|claim| claim.path.as_ref() == Some(&file.path))
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Err(message) = check_claim_sites(&opened.sites, &located, true) {
+                outln!(out, "FAIL");
+                return Err(message);
+            }
+        }
+    }
+    if let Some(message) = opened.failed {
+        if Instant::now() >= deadline {
+            outln!(out, "STOPPED");
+            outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+            outcome.stop = stop_here();
+            return Ok(outcome);
+        }
+        if let Some(site) = opened.selected.first() {
+            outln!(out, "FAIL");
+            outln!(out, "    {}", message.replace('\n', "\n    "));
+            print_resume(out, arguments, site);
+            record_audit_failure(&file.path.display().to_string(), &message);
+            counts.session_failures += 1;
+            if !arguments.keep_going {
+                outcome.stop = Some((false, None));
+            }
+        } else if file.smart.is_empty() {
+            // A source with no smart site is checked only by discovery.
+            outln!(out, "FAIL");
+            outln!(out, "    {}", message.replace('\n', "\n    "));
+            record_audit_failure(&file.path.display().to_string(), &message);
+            counts.session_failures += 1;
+        } else {
+            outln!(out, "not verified; none of its sites is selected");
+        }
+        return Ok(outcome);
+    }
+    match &opened.worker {
+        Some(worker) => outln!(
+            out,
+            "ready ({}; {} sites)",
+            worker.initialization,
+            opened.selected.len()
+        ),
+        None => outln!(out, "verified; none of its sites is selected"),
+    }
+    for failure in &opened.failures {
+        outln!(out, "  implicit-solve discovery FAILED: {failure}");
+        let (path, message) = failure.split_once(": ").unwrap_or((failure, failure));
+        record_audit_failure(path, message);
+        counts.session_failures += 1;
+    }
+    let Some(worker) = opened.worker else {
+        return Ok(outcome);
+    };
+    outcome.discovered = opened.selected.len();
+    let audit = audit_file_sites(
+        arguments,
+        &opened.selected,
+        &opened.sites,
+        worker,
+        deadline,
+        counts,
+        out,
+    )?;
+    if audit.stopped {
+        outcome.stop = Some((audit.out_of_time, audit.resume.as_ref().map(site_location)));
+    }
+    Ok(outcome)
+}
+
+/// How many sources to audit at once: one per available core, but no more
+/// than the memory available now holds at [`AUDIT_JOB_BYTES`] each.
+fn default_audit_jobs() -> usize {
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let available = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|meminfo| {
+            meminfo.lines().find_map(|line| {
+                let kilobytes = line.strip_prefix("MemAvailable:")?;
+                kilobytes
+                    .trim()
+                    .trim_end_matches("kB")
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .map(|kilobytes| kilobytes * 1024);
+    let by_memory = available.map_or(1, |bytes| (bytes / AUDIT_JOB_BYTES).max(1) as usize);
+    cores.min(by_memory).max(1)
 }
 
 fn run_audit(arguments: Arguments) -> Result<(), String> {
@@ -1063,13 +1431,13 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
     let inventory = prepare_audit(&arguments, deadline);
     if Instant::now() >= deadline {
         // Before inventory finishes there is no safe site cursor to invent.
-        // Keep the user's cursor, or the first selected site if it is known.
+        // Keep the user's cursor, or the first source's start if it is known.
         let resume_at = arguments.start_at.clone().or_else(|| {
             inventory
                 .as_ref()
                 .ok()
-                .and_then(|inventory| inventory.scoped_sites.first())
-                .map(site_location)
+                .and_then(|inventory| inventory.files.first())
+                .map(|file| file_start(&file.path, None))
         });
         println!("\nSUMMARY: 0 sites passed; audit preparation stopped");
         println!("RESUME:");
@@ -1081,11 +1449,7 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
             format_duration(arguments.time_limit),
         ));
     }
-    let AuditInventory {
-        sites,
-        scoped_sites,
-        discovery_failures,
-    } = inventory?;
+    let inventory = inventory?;
 
     let start_at = arguments
         .start_at
@@ -1093,9 +1457,10 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
         .map(canonicalize_location)
         .transpose()?;
     if let Some(start_at) = &start_at
-        && !scoped_sites
+        && !inventory
+            .files
             .iter()
-            .any(|site| site.click_path == start_at.path)
+            .any(|file| file.path == start_at.path)
     {
         return Err(format!(
             "`--start-at` path `{}` has no smart tactic sites in `{}`",
@@ -1103,46 +1468,29 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
             arguments.path.display()
         ));
     }
-    let first = first_site_at_or_after(&scoped_sites, start_at.as_ref());
-    if start_at.is_some() && first == scoped_sites.len() {
-        return Err("`--start-at` is after the final smart tactic site".to_string());
+    let files = inventory
+        .files
+        .iter()
+        .filter(|file| {
+            start_at
+                .as_ref()
+                .is_none_or(|start| file.path >= start.path)
+        })
+        .collect::<Vec<_>>();
+    // A site cap or a stop at the first failure needs one cursor through
+    // the sources in order.
+    let jobs = if arguments.max_sites.is_some() || !arguments.keep_going {
+        1
+    } else {
+        arguments.jobs.unwrap_or_else(default_audit_jobs)
     }
+    .clamp(1, files.len().max(1));
 
-    let selected = &scoped_sites[first..];
-    let mut selected_claim_counts = BTreeMap::new();
-    let mut selected_claim_order = BTreeMap::new();
-    for site in selected {
-        let key = (site.click_path.clone(), site.claim.clone());
-        let next = selected_claim_order.len() + 1;
-        selected_claim_order.entry(key.clone()).or_insert(next);
-        *selected_claim_counts.entry(key).or_default() += 1;
-    }
-    let mut audited_sites = 0;
-    let mut site_failures = 0;
-    let mut session_failures = discovery_failures.len();
-    let mut attempted_sites = 0;
-    let mut worker: Option<(PathBuf, AuditSessionWorker)> = None;
-    let mut cursor = 0;
-    let mut out_of_time = false;
-    let mut cold_reverified_claims = std::collections::BTreeSet::new();
-    let mut concise_progress: Option<ConciseClaimProgress> = None;
-    // Sites of the current claim whose rewrites await its one verification:
-    // each site's position in `selected` and its rewritten container.
-    let mut pending: Vec<(usize, String)> = Vec::new();
-    // Every inventoried site of each claim, to tell a wholly selected claim
-    // from one a cursor or a change selection covers in part.
-    let mut inventoried_claim_counts: BTreeMap<(PathBuf, String), usize> = BTreeMap::new();
-    for site in &sites {
-        *inventoried_claim_counts
-            .entry((site.click_path.clone(), site.claim.clone()))
-            .or_default() += 1;
-    }
-    let mut claim_failures = 0;
     let limits = &arguments.limits;
     println!(
         "\nClick expansion audit (work budgets: session {}, expansion {}, verification {}, \
          work increase reporting slack {} units; crash bounds: session {}, expansion {}, verification {}; \
-         run limit {})",
+         run limit {}; {jobs} {})",
         limits.session.work,
         limits.expansion.work,
         limits.verification.work,
@@ -1151,329 +1499,128 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
         format_duration(limits.expansion.time),
         format_duration(limits.verification.time),
         format_duration(arguments.time_limit),
+        if jobs == 1 { "job" } else { "jobs" },
     );
 
-    while cursor < selected.len() {
-        if arguments
-            .max_sites
-            .is_some_and(|limit| attempted_sites == limit)
-        {
-            break;
-        }
-        if Instant::now() >= deadline {
-            out_of_time = true;
-            break;
-        }
-        let site = &selected[cursor];
-        let needs_session = worker
-            .as_ref()
-            .is_none_or(|(path, current)| path != &site.click_path || !current.is_alive());
-        if needs_session {
-            worker = None;
-            print!("SESSION {} ... ", site.click_path.display());
-            std::io::stdout()
-                .flush()
-                .map_err(|error| format!("failed to flush audit progress: {error}"))?;
-            let session_limit = match arguments.limits.session.within(deadline) {
-                Ok(limit) => limit,
-                Err(_) => {
-                    println!("STOPPED ({RUN_LIMIT_EXHAUSTED})");
-                    out_of_time = true;
-                    break;
-                }
-            };
-            match AuditSessionWorker::start(&site.click_path, session_limit) {
-                Ok(new_worker) => {
-                    println!("ready ({})", new_worker.initialization);
-                    worker = Some((site.click_path.clone(), new_worker));
-                }
-                Err(message) => {
-                    if Instant::now() >= deadline {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
-                        out_of_time = true;
-                        break;
-                    }
-                    println!("FAIL");
-                    println!("    {}", message.replace('\n', "\n    "));
-                    print_resume(&arguments, site);
-                    record_audit_failure(&site.click_path.display().to_string(), &message);
-                    session_failures += 1;
-                    if !arguments.keep_going {
-                        break;
-                    }
-                    let failed_path = site.click_path.clone();
-                    while cursor < selected.len() && selected[cursor].click_path == failed_path {
-                        cursor += 1;
-                    }
-                    continue;
-                }
-            }
-        }
-
-        // Every selected slice of a claim shares one capture and one rewrite
-        // check. A cap limits the slice before either expansion route runs.
-        let claim_key = (site.click_path.clone(), site.claim.clone());
-        let claim_sites = selected[cursor..]
-            .iter()
-            .take_while(|next| next.click_path == site.click_path && next.claim == site.claim)
-            .count();
-        let at_claim_start = pending.is_empty()
-            && cursor
-                .checked_sub(1)
-                .and_then(|previous| selected.get(previous))
-                .is_none_or(|previous| {
-                    previous.click_path != site.click_path || previous.claim != site.claim
-                });
-        let claim_sites = claim_sites.min(
-            arguments
+    let mut run = RunState {
+        counts: AuditCounts {
+            session_failures: inventory.discovery_failures.len(),
+            ..AuditCounts::default()
+        },
+        ..RunState::default()
+    };
+    if jobs == 1 {
+        let mut out = AuditOutput::stdout();
+        for (index, file) in files.iter().enumerate() {
+            let capped = arguments
                 .max_sites
-                .map_or(usize::MAX, |limit| limit.saturating_sub(attempted_sites)),
-        );
-        let whole_claim = inventoried_claim_counts.get(&claim_key) == Some(&claim_sites);
-        if at_claim_start {
-            print!(
-                "CLAIM [{}/{}] {}  {} ({claim_sites} sites) ... ",
-                selected_claim_order[&claim_key],
-                selected_claim_order.len(),
-                site.click_path.display(),
-                site.claim_shown,
-            );
-            std::io::stdout()
-                .flush()
-                .map_err(|error| format!("failed to flush audit progress: {error}"))?;
-            let current = &mut worker
-                .as_mut()
-                .expect("the selected sidecar session was initialized")
-                .1;
-            let audit = if whole_claim {
-                audit_claim_rewrite(
-                    site,
-                    current,
-                    &arguments.limits,
-                    deadline,
-                    arguments.verbose,
-                )
-            } else {
-                audit_selected_claim_rewrite(
-                    &selected[cursor..cursor + claim_sites],
-                    current,
-                    &arguments.limits,
-                    deadline,
-                    arguments.verbose,
-                )
-            };
-            if Instant::now() >= deadline {
-                println!("STOPPED");
-                println!("    {RUN_LIMIT_EXHAUSTED}");
-                out_of_time = true;
+                .is_some_and(|limit| run.counts.attempted_sites == limit);
+            if capped || Instant::now() >= deadline {
+                run.stop(
+                    index,
+                    !capped,
+                    Some(file_start(&file.path, start_at.as_ref())),
+                );
                 break;
             }
-            match audit {
-                Ok(costs) => {
-                    if arguments.verbose {
-                        println!("ok ({claim_sites} sites together: {})", costs.detail);
-                    } else {
-                        println!("ok ({claim_sites} sites)");
-                    }
-                    if let Some(note) = costs.work_increase {
-                        println!("    {note}");
-                    }
-                    cold_reverified_claims.insert(claim_key);
-                    attempted_sites += claim_sites;
-                    audited_sites += claim_sites;
-                    cursor += claim_sites;
-                    continue;
-                }
-                Err(message) => {
-                    if message == RUN_LIMIT_EXHAUSTED {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
-                        out_of_time = true;
-                        break;
-                    }
-                    println!("FAIL");
-                    println!("    {}", message.replace('\n', "\n    "));
-                    println!("REPRODUCE:");
-                    println!(
-                        "  {}",
-                        reproduce_claim_command(&arguments, site, whole_claim, claim_sites)
-                    );
-                    print_resume(&arguments, site);
-                    record_audit_failure(&format_location(&site_location(site)), &message);
-                    claim_failures += 1;
-                    attempted_sites += claim_sites;
-                    if !arguments.keep_going {
-                        break;
-                    }
-                    cursor += claim_sites;
-                    continue;
-                }
-            }
-        }
-
-        attempted_sites += 1;
-        let label = format_location(&site_location(site));
-        if arguments.verbose {
-            print!(
-                "[{}/{}] {label}  {} ({}) ... ",
-                first + cursor + 1,
-                scoped_sites.len(),
-                site.claim,
-                site.tactic_name,
-            );
-        } else if concise_progress.is_none() {
-            let key = (site.click_path.clone(), site.claim.clone());
-            print!(
-                "CLAIM [{}/{}] {}  {} ({} sites) ... ",
-                selected_claim_order[&key],
-                selected_claim_order.len(),
-                site.click_path.display(),
-                site.claim_shown,
-                selected_claim_counts[&key],
-            );
-            concise_progress = Some(ConciseClaimProgress {
-                passed: 0,
-                total: selected_claim_counts[&key],
-            });
-        }
-        std::io::stdout()
-            .flush()
-            .map_err(|error| format!("failed to flush audit progress: {error}"))?;
-        let current = &mut worker
-            .as_mut()
-            .expect("the selected sidecar session was initialized")
-            .1;
-        let cold_reverify =
-            cold_reverified_claims.insert((site.click_path.clone(), site.claim.clone()));
-        let next_is_same_claim = selected
-            .get(cursor + 1)
-            .is_some_and(|next| next.click_path == site.click_path && next.claim == site.claim);
-        let capped = arguments
-            .max_sites
-            .is_some_and(|limit| attempted_sites == limit);
-        let mut stop = false;
-        match audit_site_rewrite(site, current, &arguments.limits, cold_reverify, deadline) {
-            Ok(rewrite) => {
-                if arguments.verbose {
-                    println!("{}", render_site_rewrite(&rewrite));
-                }
-                pending.push((cursor, rewrite.expanded));
-            }
-            Err(message) => {
-                if Instant::now() >= deadline || message == RUN_LIMIT_EXHAUSTED {
-                    println!("STOPPED");
-                    println!("    {RUN_LIMIT_EXHAUSTED}");
-                    out_of_time = true;
-                    break;
-                }
-                if arguments.verbose {
-                    println!("FAIL");
-                } else {
-                    println!("FAIL at {label} ({})", site.tactic_name);
-                    concise_progress = None;
-                }
-                println!("    {}", message.replace('\n', "\n    "));
-                print_resume(&arguments, site);
-                record_audit_failure(&format_location(&site_location(site)), &message);
-                site_failures += 1;
-                stop = !arguments.keep_going;
-            }
-        }
-        // The claim's rewrites are verified together once its last selected
-        // site has been expanded.
-        if !pending.is_empty() && (!next_is_same_claim || capped || stop) {
-            if arguments.verbose {
-                print!(
-                    "CLAIM {} verify {} rewrite(s) ... ",
-                    site.claim,
-                    pending.len()
-                );
-                std::io::stdout()
-                    .flush()
-                    .map_err(|error| format!("failed to flush audit progress: {error}"))?;
-            }
-            let rewrites = pending
-                .iter()
-                .map(|(_, expanded)| expanded.as_str())
-                .collect::<Vec<_>>();
-            match verify_claim_rewrites(
-                current,
-                &site.claim,
-                &rewrites,
-                &arguments.limits,
+            let outcome = audit_file(
+                &arguments,
+                &inventory,
+                file,
+                (index, files.len()),
+                start_at.as_ref(),
                 deadline,
-            ) {
-                Ok(cost) => {
-                    audited_sites += pending.len();
-                    if arguments.verbose {
-                        println!("ok ({cost})");
-                    } else if let Some(progress) = concise_progress.as_mut() {
-                        progress.passed += pending.len();
-                        if !next_is_same_claim {
-                            println!("ok ({} sites)", progress.passed);
-                        } else {
-                            println!(
-                                "partial ({}/{} sites passed)",
-                                progress.passed, progress.total
-                            );
-                        }
-                        concise_progress = None;
-                    }
-                }
-                Err(failures) => {
-                    if Instant::now() >= deadline
-                        || failures
-                            .iter()
-                            .any(|(_, message)| message == RUN_LIMIT_EXHAUSTED)
-                    {
-                        println!("STOPPED");
-                        println!("    {RUN_LIMIT_EXHAUSTED}");
-                        out_of_time = true;
-                        break;
-                    }
-                    println!("FAIL");
-                    concise_progress = None;
-                    for (index, message) in &failures {
-                        let failed = &selected[pending[*index].0];
-                        println!(
-                            "  {} ({})",
-                            format_location(&site_location(failed)),
-                            failed.tactic_name
-                        );
-                        println!("    {}", message.replace('\n', "\n    "));
-                        record_audit_failure(&format_location(&site_location(failed)), message);
-                    }
-                    print_resume(&arguments, &selected[pending[failures[0].0].0]);
-                    audited_sites += pending.len() - failures.len();
-                    site_failures += failures.len();
-                    stop |= !arguments.keep_going;
-                }
+                &mut run.counts,
+                &mut out,
+            )?;
+            if let Some((out_of_time, resume)) = run.add(&inventory, index, outcome)? {
+                let resume = resume.or_else(|| {
+                    files
+                        .get(index + 1)
+                        .map(|next| file_start(&next.path, start_at.as_ref()))
+                });
+                run.stop(index, out_of_time, resume);
+                break;
             }
-            pending.clear();
         }
-        if stop {
-            break;
+    } else {
+        let shared = std::sync::Mutex::new((run, 0_usize));
+        let indices = (0..files.len()).collect::<Vec<_>>();
+        let failures = cli::run_parallel(&indices, jobs, |&index| {
+            let file = files[index];
+            if Instant::now() >= deadline {
+                shared
+                    .lock()
+                    .map_err(|_| "an audit worker panicked".to_string())?
+                    .0
+                    .stop(index, true, Some(file_start(&file.path, start_at.as_ref())));
+                return Ok(());
+            }
+            let mut out = AuditOutput::buffered();
+            let mut counts = AuditCounts::default();
+            let outcome = audit_file(
+                &arguments,
+                &inventory,
+                file,
+                (index, files.len()),
+                start_at.as_ref(),
+                deadline,
+                &mut counts,
+                &mut out,
+            );
+            let mut shared = shared
+                .lock()
+                .map_err(|_| "an audit worker panicked".to_string())?;
+            let (run, completed) = &mut *shared;
+            *completed += 1;
+            print!("{}", out.buffer.unwrap_or_default());
+            println!(
+                "DONE [{}/{}] {} ({:.0?} elapsed)",
+                completed,
+                files.len(),
+                file.path.display(),
+                started.elapsed()
+            );
+            let _ = std::io::stdout().flush();
+            run.counts.add(&counts);
+            if let Some((out_of_time, resume)) = run.add(&inventory, index, outcome?)? {
+                run.stop(index, out_of_time, resume);
+            }
+            Ok(())
+        });
+        let (parallel_run, _) = shared
+            .into_inner()
+            .map_err(|_| "an audit worker panicked".to_string())?;
+        run = parallel_run;
+        if let Some((_, message)) = failures.into_iter().next() {
+            return Err(message);
         }
-        cursor += 1;
     }
-    // Sites expanded but not yet verified with their claim were not audited;
-    // a resumed run starts from the first of them.
-    if let Some((first, _)) = pending.first() {
-        cursor = *first;
+    let RunState {
+        counts,
+        discovered_sites,
+        claim_sites,
+        stopped_at,
+        out_of_time,
+        resume_at,
+    } = run;
+    if stopped_at.is_none() {
+        check_claim_sites(&claim_sites, &inventory.claims, true)?;
+        if start_at.is_some() && discovered_sites == 0 {
+            return Err("`--start-at` is after the final smart tactic site".to_string());
+        }
     }
 
-    if let Some(progress) = concise_progress.take() {
-        println!(
-            "partial ({}/{} sites passed)",
-            progress.passed, progress.total
-        );
-    }
-
+    let AuditCounts {
+        audited_sites,
+        site_failures,
+        claim_failures,
+        session_failures,
+        attempted_sites,
+    } = counts;
     println!(
         "\nSUMMARY: {audited_sites} sites passed; {site_failures} site failures; \
-         {claim_failures} claim failures; {session_failures} session failures; {} sites discovered{}",
-        scoped_sites.len(),
+         {claim_failures} claim failures; {session_failures} session failures; {discovered_sites} sites discovered{}",
         if arguments.max_sites.is_some() {
             " (bounded run)"
         } else {
@@ -1495,18 +1642,23 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
     if let Ok(mut slot) = EXPANSION_HEADLINE.lock() {
         *slot = Some(headline);
     }
+    let print_resume_at = |location: &SourceLocation| {
+        println!();
+        println!("RESUME:");
+        println!("  {}", resume_command(&arguments, Some(location)));
+        let _ = std::io::stdout().flush();
+    };
     if out_of_time {
-        if cursor < selected.len() {
-            println!();
-            print_resume(&arguments, &selected[cursor]);
+        if let Some(location) = &resume_at {
+            print_resume_at(location);
         }
         return Err(format!(
-            "audit stopped at its {} wall-clock run bound after {} of {} selected sites{}; \
+            "audit stopped at its {} wall-clock run bound after {} of {} discovered sites{}; \
              this bound paces a long audit and is not a verdict about any proof, so resume \
              with the command above",
             format_duration(arguments.time_limit),
             attempted_sites,
-            selected.len(),
+            discovered_sites,
             if failures == 0 {
                 String::new()
             } else {
@@ -1515,14 +1667,414 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
         ));
     }
     if failures == 0 {
-        if cursor < selected.len() {
-            println!();
-            print_resume(&arguments, &selected[cursor]);
+        if let Some(location) = &resume_at {
+            print_resume_at(location);
         }
         Ok(())
     } else {
         Err(format!("{failures} expansion audit check(s) failed"))
     }
+}
+
+/// What the sources audited so far add up to.
+#[derive(Default)]
+struct RunState {
+    counts: AuditCounts,
+    discovered_sites: usize,
+    /// Every site of the visited sources, to check `--claim` once discovery
+    /// has found the claims the implicit closer alone proves.
+    claim_sites: Vec<AuditSite>,
+    /// The earliest source, in path order, at which the run stopped.
+    stopped_at: Option<usize>,
+    out_of_time: bool,
+    /// Where a stopped run resumes.
+    resume_at: Option<SourceLocation>,
+}
+
+impl RunState {
+    /// Adds one source's outcome; returns how the run stops there, if it
+    /// does. A claim named by label is reported as soon as a second file
+    /// holds it.
+    #[allow(clippy::type_complexity)]
+    fn add(
+        &mut self,
+        inventory: &AuditInventory,
+        _index: usize,
+        outcome: FileOutcome,
+    ) -> Result<Option<(bool, Option<SourceLocation>)>, String> {
+        self.discovered_sites += outcome.discovered;
+        if !outcome.claim_sites.is_empty() {
+            self.claim_sites.extend(outcome.claim_sites);
+            check_claim_sites(&self.claim_sites, &inventory.claims, false)?;
+        }
+        Ok(outcome.stop)
+    }
+
+    /// Records a stop at source `index`. Sources finish out of order in
+    /// parallel, so the run resumes at the earliest one that stopped.
+    fn stop(&mut self, index: usize, out_of_time: bool, resume: Option<SourceLocation>) {
+        self.out_of_time |= out_of_time;
+        if self.stopped_at.is_none_or(|earliest| index < earliest) {
+            self.stopped_at = Some(index);
+            self.resume_at = resume;
+        }
+    }
+}
+
+impl AuditCounts {
+    fn add(&mut self, other: &AuditCounts) {
+        self.audited_sites += other.audited_sites;
+        self.site_failures += other.site_failures;
+        self.claim_failures += other.claim_failures;
+        self.session_failures += other.session_failures;
+        self.attempted_sites += other.attempted_sites;
+    }
+}
+
+/// Audits one source's selected sites with the session that verified it.
+fn audit_file_sites(
+    arguments: &Arguments,
+    selected: &[AuditSite],
+    sites: &[AuditSite],
+    worker: AuditSessionWorker,
+    deadline: Instant,
+    counts: &mut AuditCounts,
+    out: &mut AuditOutput,
+) -> Result<FileAudit, String> {
+    let mut selected_claim_counts = BTreeMap::new();
+    let mut selected_claim_order = BTreeMap::new();
+    for site in selected {
+        let key = site.claim.clone();
+        let next = selected_claim_order.len() + 1;
+        selected_claim_order.entry(key.clone()).or_insert(next);
+        *selected_claim_counts.entry(key).or_default() += 1;
+    }
+    // Every site of each claim, to tell a wholly selected claim from one a
+    // cursor or a change selection covers in part.
+    let mut inventoried_claim_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for site in sites {
+        *inventoried_claim_counts.entry(&site.claim).or_default() += 1;
+    }
+    let mut worker = Some(worker);
+    let mut cursor = 0;
+    let mut out_of_time = false;
+    let mut stopped = false;
+    let mut cold_reverified_claims = BTreeSet::new();
+    let mut concise_progress: Option<ConciseClaimProgress> = None;
+    // Sites of the current claim whose rewrites await its one verification:
+    // each site's position in `selected` and its rewritten container.
+    let mut pending: Vec<(usize, String)> = Vec::new();
+
+    while cursor < selected.len() {
+        if arguments
+            .max_sites
+            .is_some_and(|limit| counts.attempted_sites == limit)
+        {
+            stopped = true;
+            break;
+        }
+        if Instant::now() >= deadline {
+            out_of_time = true;
+            break;
+        }
+        let site = &selected[cursor];
+        if worker.as_ref().is_none_or(|current| !current.is_alive()) {
+            // The session ended with a crash bound; start it again.
+            worker = None;
+            out!(out, "SESSION {} ... ", site.click_path.display());
+            let session_limit = match arguments.limits.session.within(deadline) {
+                Ok(limit) => limit,
+                Err(_) => {
+                    outln!(out, "STOPPED ({RUN_LIMIT_EXHAUSTED})");
+                    out_of_time = true;
+                    break;
+                }
+            };
+            match AuditSessionWorker::start(&site.click_path, session_limit) {
+                Ok(new_worker) => {
+                    outln!(out, "ready ({})", new_worker.initialization);
+                    worker = Some(new_worker);
+                }
+                Err(message) => {
+                    if Instant::now() >= deadline {
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+                        out_of_time = true;
+                        break;
+                    }
+                    outln!(out, "FAIL");
+                    outln!(out, "    {}", message.replace('\n', "\n    "));
+                    print_resume(out, arguments, site);
+                    record_audit_failure(&site.click_path.display().to_string(), &message);
+                    counts.session_failures += 1;
+                    if !arguments.keep_going {
+                        stopped = true;
+                        break;
+                    }
+                    cursor = selected.len();
+                    continue;
+                }
+            }
+        }
+
+        // Every selected slice of a claim shares one capture and one rewrite
+        // check. A cap limits the slice before either expansion route runs.
+        let claim_key = site.claim.clone();
+        let claim_sites = selected[cursor..]
+            .iter()
+            .take_while(|next| next.claim == site.claim)
+            .count();
+        let at_claim_start = pending.is_empty()
+            && cursor
+                .checked_sub(1)
+                .and_then(|previous| selected.get(previous))
+                .is_none_or(|previous| previous.claim != site.claim);
+        let claim_sites = claim_sites.min(arguments.max_sites.map_or(usize::MAX, |limit| {
+            limit.saturating_sub(counts.attempted_sites)
+        }));
+        let whole_claim = inventoried_claim_counts.get(claim_key.as_str()) == Some(&claim_sites);
+        if at_claim_start {
+            out!(
+                out,
+                "CLAIM [{}/{}] {}  {} ({claim_sites} sites) ... ",
+                selected_claim_order[&claim_key],
+                selected_claim_order.len(),
+                site.click_path.display(),
+                site.claim_shown,
+            );
+            let current = worker
+                .as_mut()
+                .expect("the selected sidecar session was initialized");
+            let audit = if whole_claim {
+                audit_claim_rewrite(
+                    site,
+                    current,
+                    &arguments.limits,
+                    deadline,
+                    arguments.verbose,
+                )
+            } else {
+                audit_selected_claim_rewrite(
+                    &selected[cursor..cursor + claim_sites],
+                    current,
+                    &arguments.limits,
+                    deadline,
+                    arguments.verbose,
+                )
+            };
+            if Instant::now() >= deadline {
+                outln!(out, "STOPPED");
+                outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+                out_of_time = true;
+                break;
+            }
+            match audit {
+                Ok(costs) => {
+                    if arguments.verbose {
+                        outln!(out, "ok ({claim_sites} sites together: {})", costs.detail);
+                    } else {
+                        outln!(out, "ok ({claim_sites} sites)");
+                    }
+                    if let Some(note) = costs.work_increase {
+                        outln!(out, "    {note}");
+                    }
+                    cold_reverified_claims.insert(claim_key);
+                    counts.attempted_sites += claim_sites;
+                    counts.audited_sites += claim_sites;
+                    cursor += claim_sites;
+                    continue;
+                }
+                Err(message) => {
+                    if message == RUN_LIMIT_EXHAUSTED {
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+                        out_of_time = true;
+                        break;
+                    }
+                    outln!(out, "FAIL");
+                    outln!(out, "    {}", message.replace('\n', "\n    "));
+                    outln!(out, "REPRODUCE:");
+                    outln!(
+                        out,
+                        "  {}",
+                        reproduce_claim_command(arguments, site, whole_claim, claim_sites)
+                    );
+                    print_resume(out, arguments, site);
+                    record_audit_failure(&format_location(&site_location(site)), &message);
+                    counts.claim_failures += 1;
+                    counts.attempted_sites += claim_sites;
+                    if !arguments.keep_going {
+                        stopped = true;
+                        break;
+                    }
+                    cursor += claim_sites;
+                    continue;
+                }
+            }
+        }
+
+        counts.attempted_sites += 1;
+        let label = format_location(&site_location(site));
+        if arguments.verbose {
+            out!(
+                out,
+                "[{}/{}] {label}  {} ({}) ... ",
+                cursor + 1,
+                selected.len(),
+                site.claim,
+                site.tactic_name,
+            );
+        } else if concise_progress.is_none() {
+            out!(
+                out,
+                "CLAIM [{}/{}] {}  {} ({} sites) ... ",
+                selected_claim_order[&site.claim],
+                selected_claim_order.len(),
+                site.click_path.display(),
+                site.claim_shown,
+                selected_claim_counts[&site.claim],
+            );
+            concise_progress = Some(ConciseClaimProgress {
+                passed: 0,
+                total: selected_claim_counts[&site.claim],
+            });
+        }
+        let current = worker
+            .as_mut()
+            .expect("the selected sidecar session was initialized");
+        let cold_reverify = cold_reverified_claims.insert(site.claim.clone());
+        let next_is_same_claim = selected
+            .get(cursor + 1)
+            .is_some_and(|next| next.claim == site.claim);
+        let capped = arguments
+            .max_sites
+            .is_some_and(|limit| counts.attempted_sites == limit);
+        let mut stop = false;
+        match audit_site_rewrite(site, current, &arguments.limits, cold_reverify, deadline) {
+            Ok(rewrite) => {
+                if arguments.verbose {
+                    outln!(out, "{}", render_site_rewrite(&rewrite));
+                }
+                pending.push((cursor, rewrite.expanded));
+            }
+            Err(message) => {
+                if Instant::now() >= deadline || message == RUN_LIMIT_EXHAUSTED {
+                    outln!(out, "STOPPED");
+                    outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+                    out_of_time = true;
+                    break;
+                }
+                if arguments.verbose {
+                    outln!(out, "FAIL");
+                } else {
+                    outln!(out, "FAIL at {label} ({})", site.tactic_name);
+                    concise_progress = None;
+                }
+                outln!(out, "    {}", message.replace('\n', "\n    "));
+                print_resume(out, arguments, site);
+                record_audit_failure(&format_location(&site_location(site)), &message);
+                counts.site_failures += 1;
+                stop = !arguments.keep_going;
+            }
+        }
+        // The claim's rewrites are verified together once its last selected
+        // site has been expanded.
+        if !pending.is_empty() && (!next_is_same_claim || capped || stop) {
+            if arguments.verbose {
+                out!(
+                    out,
+                    "CLAIM {} verify {} rewrite(s) ... ",
+                    site.claim,
+                    pending.len()
+                );
+            }
+            let rewrites = pending
+                .iter()
+                .map(|(_, expanded)| expanded.as_str())
+                .collect::<Vec<_>>();
+            match verify_claim_rewrites(
+                current,
+                &site.claim,
+                &rewrites,
+                &arguments.limits,
+                deadline,
+            ) {
+                Ok(cost) => {
+                    counts.audited_sites += pending.len();
+                    if arguments.verbose {
+                        outln!(out, "ok ({cost})");
+                    } else if let Some(progress) = concise_progress.as_mut() {
+                        progress.passed += pending.len();
+                        if !next_is_same_claim {
+                            outln!(out, "ok ({} sites)", progress.passed);
+                        } else {
+                            outln!(
+                                out,
+                                "partial ({}/{} sites passed)",
+                                progress.passed,
+                                progress.total
+                            );
+                        }
+                        concise_progress = None;
+                    }
+                }
+                Err(failures) => {
+                    if Instant::now() >= deadline
+                        || failures
+                            .iter()
+                            .any(|(_, message)| message == RUN_LIMIT_EXHAUSTED)
+                    {
+                        outln!(out, "STOPPED");
+                        outln!(out, "    {RUN_LIMIT_EXHAUSTED}");
+                        out_of_time = true;
+                        break;
+                    }
+                    outln!(out, "FAIL");
+                    concise_progress = None;
+                    for (index, message) in &failures {
+                        let failed = &selected[pending[*index].0];
+                        outln!(
+                            out,
+                            "  {} ({})",
+                            format_location(&site_location(failed)),
+                            failed.tactic_name
+                        );
+                        outln!(out, "    {}", message.replace('\n', "\n    "));
+                        record_audit_failure(&format_location(&site_location(failed)), message);
+                    }
+                    print_resume(out, arguments, &selected[pending[failures[0].0].0]);
+                    counts.audited_sites += pending.len() - failures.len();
+                    counts.site_failures += failures.len();
+                    stop |= !arguments.keep_going;
+                }
+            }
+            pending.clear();
+        }
+        if stop {
+            stopped = true;
+            break;
+        }
+        cursor += 1;
+    }
+    // Sites expanded but not yet verified with their claim were not audited;
+    // a resumed run starts from the first of them.
+    if let Some((first, _)) = pending.first() {
+        cursor = *first;
+    }
+
+    if let Some(progress) = concise_progress.take() {
+        outln!(
+            out,
+            "partial ({}/{} sites passed)",
+            progress.passed,
+            progress.total
+        );
+    }
+    Ok(FileAudit {
+        stopped: stopped || out_of_time,
+        out_of_time,
+        resume: selected.get(cursor).cloned(),
+    })
 }
 
 /// Drops every source that is an excluded path or lies under one. An
@@ -1743,131 +2295,59 @@ fn inventory_sites(sources: &[PathBuf]) -> Result<Vec<AuditSite>, String> {
     Ok(sites.into_values().collect())
 }
 
+/// The claims whose verification ran the implicit closer, the implicit loop
+/// closer, or an implicit script tail, from the events of one source's
+/// verification.
+fn implicit_claims(
+    events: Vec<click::instrumentation::VerificationEvent>,
+    session: &ProgramVerificationSession,
+) -> BTreeSet<String> {
+    let mut claims = events
+        .into_iter()
+        .filter_map(|event| match event {
+            click::instrumentation::VerificationEvent::TacticStarted(tactic)
+                if tactic.tactic_name == click::instrumentation::IMPLICIT_SOLVE_TACTIC
+                    || tactic.tactic_name
+                        == click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
+                    || tactic.tactic_name == click::instrumentation::IMPLICIT_TAIL_TACTIC =>
+            {
+                Some(tactic.claim)
+            }
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    // Verifying a dependency can run its own implicit closer.
+    // The audit rewrites only proofs in the selected container.
+    claims.retain(|claim| !session.is_library_dependency_claim(claim));
+    claims
+}
+
 /// One site per claim whose bare simple tactics the implicit closer proves,
 /// or whose script's implicit tail runs C or closes a goal, and which holds
 /// no smart site: its whole expansion must verify without the implicit
-/// `close()`, so the audit expands it
-/// as it does a claim of smart sites. Finding them verifies each source once;
-/// a source with no smart site that does not verify is returned as a failure.
-fn implicit_solve_sites(
-    sources: &[PathBuf],
+/// `close()`, so the audit expands it as it does a claim of smart sites.
+/// `claims` come from the source's session verification, and `smart` are the
+/// source's smart sites.
+fn implicit_sites(
+    canonical_path: &Path,
+    source: &AuditSource,
+    claims: BTreeSet<String>,
     smart: &[AuditSite],
-    limit: PhaseLimit,
     keep_going: bool,
 ) -> Result<(Vec<AuditSite>, Vec<String>), String> {
+    let mut sites = Vec::new();
+    let mut failures = Vec::new();
+    if claims.is_empty() {
+        return Ok((sites, failures));
+    }
     let smart_claims = smart
         .iter()
-        .map(|site| (site.click_path.clone(), site.claim.clone()))
+        .map(|site| site.claim.as_str())
         .collect::<BTreeSet<_>>();
     let smart_positions = smart
         .iter()
-        .map(|site| {
-            (
-                site.click_path.clone(),
-                site.click_position.line,
-                site.click_position.column,
-            )
-        })
+        .map(|site| (site.click_position.line, site.click_position.column))
         .collect::<BTreeSet<_>>();
-    let mut sites = Vec::new();
-    let mut failures = Vec::new();
-    for source_path in sources {
-        if limit.deadline_exceeded() {
-            return Err(RUN_LIMIT_EXHAUSTED.to_string());
-        }
-        match implicit_solve_sites_in_source(
-            source_path,
-            &smart_claims,
-            &smart_positions,
-            limit,
-            keep_going,
-        ) {
-            Ok((source_sites, source_failures)) => {
-                sites.extend(source_sites);
-                failures.extend(source_failures);
-            }
-            Err(message) => {
-                if limit.deadline_exceeded() {
-                    return Err(RUN_LIMIT_EXHAUSTED.to_string());
-                }
-                if !keep_going {
-                    return Err(message);
-                }
-                failures.push(format!("{}: {message}", source_path.display()));
-            }
-        }
-    }
-    Ok((sites, failures))
-}
-
-fn implicit_solve_sites_in_source(
-    source_path: &Path,
-    smart_claims: &BTreeSet<(PathBuf, String)>,
-    smart_positions: &BTreeSet<(PathBuf, usize, usize)>,
-    limit: PhaseLimit,
-    keep_going: bool,
-) -> Result<(Vec<AuditSite>, Vec<String>), String> {
-    let mut sites = Vec::new();
-    let mut failures = Vec::new();
-    let canonical_path = fs::canonicalize(source_path)
-        .map_err(|error| format!("failed to resolve `{}`: {error}", source_path.display()))?;
-    if is_expected_failure_mdtest(&canonical_path)? {
-        return Ok((sites, failures));
-    }
-    let source = load_audit_source(&canonical_path)?;
-    // The kernel's tables are thread-local, as in a session.
-    let discovered = thread::scope(|scope| {
-        thread::Builder::new()
-            .name("click-audit-implicit-solve".to_string())
-            .stack_size(SESSION_THREAD_STACK_BYTES)
-            .spawn_scoped(scope, || {
-                run_phase("implicit-solve discovery", limit, || {
-                    let (verified, events) =
-                        click::instrumentation::collect(|| start_session(&source));
-                    let (session, _) = verified?;
-                    let mut claims = events
-                        .into_iter()
-                        .filter_map(|event| match event {
-                            click::instrumentation::VerificationEvent::TacticStarted(tactic)
-                                if tactic.tactic_name
-                                    == click::instrumentation::IMPLICIT_SOLVE_TACTIC
-                                    || tactic.tactic_name
-                                        == click::instrumentation::IMPLICIT_LOOP_CLOSER_TACTIC
-                                    || tactic.tactic_name
-                                        == click::instrumentation::IMPLICIT_TAIL_TACTIC =>
-                            {
-                                Some(tactic.claim)
-                            }
-                            _ => None,
-                        })
-                        .collect::<BTreeSet<_>>();
-                    // Verifying a dependency can run its own implicit closer.
-                    // The audit rewrites only proofs in the selected container.
-                    claims.retain(|claim| !session.is_library_dependency_claim(claim));
-                    Ok(claims)
-                })
-            })
-            .map_err(|error| format!("failed to start implicit-solve discovery: {error}"))?
-            .join()
-            .map_err(|_| format!(
-                "implicit-solve discovery thread panicked for `{}` (report this as a bug and include the `click audit` command)",
-                canonical_path.display()
-            ))?
-    });
-    let claims = match discovered {
-        Ok((claims, _)) => claims,
-        // A source with smart sites is verified again by its session,
-        // which reports the failure; for one without, this is the check.
-        Err(message) => {
-            if limit.deadline_exceeded() {
-                return Err(RUN_LIMIT_EXHAUSTED.to_string());
-            }
-            if !smart_claims.iter().any(|(path, _)| path == &canonical_path) {
-                failures.push(format!("{}: {message}", canonical_path.display()));
-            }
-            return Ok((sites, failures));
-        }
-    };
     let names = claim_ids(
         source.project.as_ref(),
         &source.click_source,
@@ -1886,11 +2366,11 @@ fn implicit_solve_sites_in_source(
         if !names.contains_key(&claim) {
             continue;
         }
-        if smart_claims.contains(&(canonical_path.clone(), claim.clone())) {
+        if smart_claims.contains(claim.as_str()) {
             continue;
         }
         let click_position =
-            match claim_source_position_for_source(&source, &source.click_source, &claim) {
+            match claim_source_position_for_source(source, &source.click_source, &claim) {
                 Ok(position) => position,
                 Err(message) if keep_going => {
                     failures.push(format!("{}: {message}", canonical_path.display()));
@@ -1901,15 +2381,11 @@ fn implicit_solve_sites_in_source(
         // Runtime instrumentation can name the same generated proof through
         // both its body-safety and synthetic ensure labels. The source site is
         // already inventoried under its canonical label.
-        if smart_positions.contains(&(
-            canonical_path.clone(),
-            click_position.line,
-            click_position.column,
-        )) {
+        if smart_positions.contains(&(click_position.line, click_position.column)) {
             continue;
         }
         sites.push(AuditSite {
-            click_path: canonical_path.clone(),
+            click_path: canonical_path.to_path_buf(),
             position: SourcePosition {
                 line: click_position.line + source.line_offset,
                 column: click_position.column,
@@ -2005,13 +2481,15 @@ fn resolve_audit_claims(sources: &[PathBuf], claims: &[String]) -> Result<Vec<Au
         .collect()
 }
 
-fn select_claim_sites(
+/// Checks the `--claim` selections against `sites`: every claim must select
+/// sites in one file, and, with `require_found`, in at least one. Before
+/// discovery only the smart sites are known, so a claim the implicit closer
+/// alone proves is found later.
+fn check_claim_sites(
     sites: &[AuditSite],
     claims: &[AuditClaim],
-) -> Result<Vec<AuditSite>, String> {
-    if claims.is_empty() {
-        return Ok(sites.to_vec());
-    }
+    require_found: bool,
+) -> Result<(), String> {
     for claim in claims {
         let paths = sites
             .iter()
@@ -2019,6 +2497,9 @@ fn select_claim_sites(
             .map(|site| site.click_path.clone())
             .collect::<BTreeSet<_>>();
         if paths.is_empty() {
+            if !require_found {
+                continue;
+            }
             if claim.path.is_some() {
                 return Err(format!(
                     "`{}` names claim `{}`, which has no smart tactic to audit",
@@ -2056,47 +2537,50 @@ fn select_claim_sites(
             ));
         }
     }
-    Ok(sites
-        .iter()
-        .filter(|site| claims.iter().any(|claim| claim.selects(site)))
-        .cloned()
-        .collect())
+    Ok(())
 }
 
-fn select_changed_sites(
-    sources: &[PathBuf],
-    sites: &[AuditSite],
-    revision: &str,
-) -> Result<Vec<AuditSite>, String> {
-    if sources.is_empty() {
-        return Ok(Vec::new());
-    }
-    let repo = git_repo_root(&sources[0])?;
-    git_commit_id(&repo, revision)?;
-    let changed_paths = git_changed_paths(&repo, revision)?;
-    if changed_paths_require_full_audit(&repo, &changed_paths) {
-        println!("  full audit: Click verifier or audit implementation changed");
-        return Ok(sites.to_vec());
+/// What `--changed-since` compares against, read once per run.
+struct ChangedScope {
+    repo: PathBuf,
+    revision: String,
+    /// The verifier or the audit itself changed, so every site is selected.
+    full: bool,
+}
+
+impl ChangedScope {
+    fn new(first_source: &Path, revision: &str) -> Result<Self, String> {
+        let repo = git_repo_root(first_source)?;
+        git_commit_id(&repo, revision)?;
+        let changed_paths = git_changed_paths(&repo, revision)?;
+        let full = changed_paths_require_full_audit(&repo, &changed_paths);
+        if full {
+            println!("  full audit: Click verifier or audit implementation changed");
+        }
+        Ok(Self {
+            repo,
+            revision: revision.to_string(),
+            full,
+        })
     }
 
-    let mut selected = Vec::new();
-    for source_path in sources {
-        let source_sites = sites
-            .iter()
-            .filter(|site| site.click_path == *source_path)
-            .cloned()
-            .collect::<Vec<_>>();
-        if source_sites.is_empty() {
-            continue;
+    /// The sites of one source whose claims changed since the revision.
+    fn select(
+        &self,
+        source_path: &Path,
+        source_sites: Vec<AuditSite>,
+    ) -> Result<Vec<AuditSite>, String> {
+        if self.full || source_sites.is_empty() {
+            return Ok(source_sites);
         }
+        let (repo, revision) = (&self.repo, self.revision.as_str());
         let current = load_audit_source(source_path)?;
-        let Some(baseline) = load_baseline_audit_source(&repo, revision, source_path)? else {
+        let Some(baseline) = load_baseline_audit_source(repo, revision, source_path)? else {
             println!(
                 "  full sidecar: `{}` is absent or incomplete at {revision}",
                 source_path.display()
             );
-            selected.extend(source_sites);
-            continue;
+            return Ok(source_sites);
         };
         let current_refs = source_refs(&current.c_sources);
         let baseline_refs = source_refs(&baseline.c_sources);
@@ -2113,13 +2597,11 @@ fn select_changed_sites(
                     source_path.display(),
                     error.report()
                 );
-                selected.extend(source_sites);
-                continue;
+                return Ok(source_sites);
             }
         };
         if selection.full_rebuild {
-            selected.extend(source_sites);
-            continue;
+            return Ok(source_sites);
         }
         let functions = selection
             .selected_functions
@@ -2138,13 +2620,11 @@ fn select_changed_sites(
                     source_path.display(),
                     error.report()
                 );
-                selected.extend(source_sites);
-                continue;
+                return Ok(source_sites);
             }
         };
-        selected.extend(select_function_sites(&source_sites, &owners, &functions));
+        Ok(select_function_sites(&source_sites, &owners, &functions))
     }
-    Ok(selected)
 }
 
 /// The sites whose claims the `functions` own. A claim whose owner the
@@ -2378,13 +2858,45 @@ fn audit_phase_error(phase: &str, message: String) -> String {
     }
 }
 
-fn print_resume(arguments: &Arguments, site: &AuditSite) {
-    println!("RESUME:");
-    println!(
+fn print_resume(out: &mut AuditOutput, arguments: &Arguments, site: &AuditSite) {
+    outln!(out, "RESUME:");
+    outln!(
+        out,
         "  {}",
         resume_command(arguments, Some(&site_location(site)))
     );
-    let _ = std::io::stdout().flush();
+}
+
+/// Where one source's progress goes: straight to stdout, or into a buffer
+/// printed whole when the source finishes, so sources audited in parallel
+/// do not interleave their rows.
+struct AuditOutput {
+    buffer: Option<String>,
+}
+
+impl AuditOutput {
+    fn stdout() -> Self {
+        Self { buffer: None }
+    }
+
+    fn buffered() -> Self {
+        Self {
+            buffer: Some(String::new()),
+        }
+    }
+
+    fn write(&mut self, text: std::fmt::Arguments<'_>) {
+        match &mut self.buffer {
+            Some(buffer) => {
+                let _ = std::fmt::Write::write_fmt(buffer, text);
+            }
+            None => {
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_fmt(text);
+                let _ = stdout.flush();
+            }
+        }
+    }
 }
 
 fn resume_command(arguments: &Arguments, location: Option<&SourceLocation>) -> String {

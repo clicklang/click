@@ -65,11 +65,9 @@ impl KernelTermImport {
         let mut values = Vec::new();
         while let Some((word, finish)) = pending.pop() {
             let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
-                values.push(
-                    self.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
-                        word.clone(),
-                    ))),
-                );
+                values.push(self.argument(&PureFunctionArgument::Value(
+                    ProgramValue::from_written_bool(word.clone()),
+                )));
                 continue;
             };
             if !finish {
@@ -115,7 +113,7 @@ impl KernelTerm {
                             let Some(ProgramValue::Bool(word)) = body.boolean_value() else {
                                 return Err("expected Boolean arm");
                             };
-                            return Ok(Self::retained_machine_operand(byte, (&word).into()));
+                            return Ok(Self::retained_machine_operand(byte, word.operand_view()));
                         }
                     };
                     Ok(Self::retained_machine_operand(byte, word.into()))
@@ -503,11 +501,15 @@ impl KernelMatch {
         let export_body = match ty {
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64 => {
                 |body: &KernelTerm| match KernelTermExport::default().argument(body)? {
-                    PureFunctionArgument::Value(
-                        ProgramValue::Bool(word)
-                        | ProgramValue::Float32(word)
-                        | ProgramValue::Float64(word),
-                    ) => Ok(word),
+                    PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
+                        Ok(word.old_form().clone())
+                    }
+                    PureFunctionArgument::Value(ProgramValue::Float32(word)) => {
+                        Ok(word.old_form().clone())
+                    }
+                    PureFunctionArgument::Value(ProgramValue::Float64(word)) => {
+                        Ok(word.old_form().clone())
+                    }
                     _ => Err("expected scalar match arm"),
                 }
             }
@@ -667,7 +669,7 @@ mod tests {
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
         valid.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(Variable(999653)),
             ))],
         };
@@ -712,7 +714,7 @@ mod tests {
             &Address::symbolic(Variable(999654)),
             LoadKind::Int32,
         );
-        let bindings = vec![AlgebraicValue::Program(ProgramValue::Int32(
+        let bindings = vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::var(variable),
         ))];
         let scrutinee =
@@ -786,12 +788,13 @@ mod tests {
                         panic!("expected a program field declaration");
                     };
                     assert_eq!(value.program_type(), program_type);
-                    let (ProgramValue::Int128(OldMachineTerm::RetainedVariable(retained))
-                    | ProgramValue::UInt128(OldMachineTerm::RetainedVariable(retained))) = value
+                    let (_, MachineOperandView::Shared(retained)) = value
+                        .written_integer_operand()
+                        .expect("exact wide declaration")
                     else {
-                        panic!("expected an exact wide declaration");
+                        panic!("expected a retained wide declaration");
                     };
-                    assert_eq!(retained.root(), binding);
+                    assert_eq!(retained, binding);
                     assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
                     current = &matched.arguments[1];
                 }

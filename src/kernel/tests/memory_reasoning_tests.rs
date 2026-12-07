@@ -1053,7 +1053,7 @@ fn direct_composite_resource_match_checks_pointer_load_across_block_declaration(
     for displacement in [0, 4] {
         let overwritten = later.clone().with_memory(later.memory().clone().store(
             field.clone().offset_by_bytes(displacement),
-            ProgramValue::Int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(OldMachineTerm::constant(0)),
         ));
         assert!(!resources_directly_match(
             &resource_at(&entry),
@@ -1642,7 +1642,9 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
     for offset in [0, 4] {
         let after = before.memory().clone().store(
             field.offset_by_bytes(offset),
-            ProgramValue::UInt32(OldMachineTerm::constant(7)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(7),
+            )),
         );
         assert!(
             prove_program_condition_fact_transport(
@@ -1942,7 +1944,7 @@ fn equality_fact_matching_transports_both_pointer_offset_endpoints() {
         .with_block("local:value", 4);
     let after = before
         .clone()
-        .store(local, ProgramValue::Int32(OldMachineTerm::constant(7)));
+        .store(local, crate::kernel::int32(OldMachineTerm::constant(7)));
     let load_offset = |memory: &SymbolicMemory, pointer: &Address| {
         AddressOffset::scale_int32(
             OldMachineTerm::read_named(
@@ -2575,7 +2577,7 @@ fn count_fold_split_requires_an_accumulator_independent_contribution() {
     verify(recursive.clone(), recursive, false);
     let call = OldMachineTerm::ClickFunctionApplication {
         name: "contribution".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+        arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
             total.clone(),
         ))],
     };
@@ -5966,7 +5968,7 @@ fn a_cell_straddling_two_owned_members_is_not_separated_from_either() {
     );
     assert!(
         !SymbolicMemory::new()
-            .store(object.clone(), int64(9))
+            .store(object.clone(), ProgramValue::int64_literal(9))
             .without_possible_aliasing_cells(&upper, 4, &words)
             .has_known_cell_at(&object),
         "the store forgets the straddling cell"
@@ -6312,7 +6314,9 @@ fn a_cached_parameter_partition_does_not_hide_aliases_or_wide_cells() {
             .has_known_cell_at(&q)
     );
     // The changed cell no longer fits inside its four-byte owner.
-    let widened = memory.clone().store(q.clone(), int64(9));
+    let widened = memory
+        .clone()
+        .store(q.clone(), ProgramValue::int64_literal(9));
     let reference = crate::kernel::reasoning::store_gap::with_store_gap_skip_disabled(|| {
         widened.without_possible_aliasing_cells(&p, 4, &assumptions)
     });

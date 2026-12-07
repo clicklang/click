@@ -26,12 +26,12 @@ fn graph_condition_reduction_scales_with_the_expression_not_ambient_facts() {
         );
         let input = OldMachineTerm::ClickFunctionApplication {
             name: "many".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(choice())); size],
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(choice())); size],
         };
         let expected = OldMachineTerm::ClickFunctionApplication {
             name: "many".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(
+                PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::constant(7)
                 ));
                 size

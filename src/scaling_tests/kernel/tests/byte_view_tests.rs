@@ -17,7 +17,9 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
         for byte in 0..3 {
             memory = memory.store(
                 word(byte),
-                ProgramValue::UInt8(OldMachineTerm::var(Variable(8000 + byte as u64))),
+                ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+                    OldMachineTerm::var(Variable(8000 + byte as u64)),
+                )),
             );
         }
         for index in 0..size {
@@ -26,10 +28,14 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
                     format!("global:other{index}").into(),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::UInt32(index.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    index.into(),
+                )),
             );
         }
-        let incoming = ProgramValue::UInt8(OldMachineTerm::var(Variable(8003)));
+        let incoming = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
+            OldMachineTerm::var(Variable(8003)),
+        ));
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             assemble(&memory, &word(3), &incoming, Some(ByteOrder::Little))
         });
@@ -48,7 +54,13 @@ fn byte_assembly_masks_symbolic_bytes_and_ignores_unrelated_memory() {
                 ),
             );
         }
-        assert_eq!(result, Some((word(0), ProgramValue::UInt32(expected))));
+        assert_eq!(
+            result,
+            Some((
+                word(0),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(expected))
+            ))
+        );
         samples.push(work);
     }
     assert!(
@@ -69,12 +81,16 @@ fn containing_cell_lookup_work_is_independent_of_unrelated_cells() {
                     AddressBase::from(format!("global:unrelated{index}").as_str()),
                     AddressOffset::constant(0),
                 ),
-                ProgramValue::UInt32(index.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    index.into(),
+                )),
             );
             // Cells after the access in the same block are outside the range.
             memory = memory.store(
                 word(8 + 4 * i64::from(index)),
-                ProgramValue::UInt32(index.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    index.into(),
+                )),
             );
         }
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {

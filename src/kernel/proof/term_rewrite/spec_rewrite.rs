@@ -2112,7 +2112,7 @@ mod tests {
                 destination: MachineIntegerType::Int32,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(7))),
+            right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(7))),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, IntegerTerm::constant_i64(7), &proposition)
@@ -2205,9 +2205,11 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(free_source))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(
+                    free_source,
+                ))),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2234,11 +2236,11 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(binder)))
+            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(binder)))
         );
         assert_eq!(
             right,
-            SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(free_source)))
+            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(free_source)))
         );
     }
 
@@ -2270,9 +2272,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(load))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(load))),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2362,10 +2364,10 @@ mod tests {
             left: SpecIntegerExpression::RangeFold {
                 names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
-                    start: Box::new(SpecExpression::value(ProgramValue::Int32(
+                    start: Box::new(SpecExpression::value(crate::kernel::int32(
                         OldMachineTerm::constant(0),
                     ))),
-                    end: Box::new(SpecExpression::value(ProgramValue::Int32(
+                    end: Box::new(SpecExpression::value(crate::kernel::int32(
                         OldMachineTerm::constant(1),
                     ))),
                 },
@@ -2375,7 +2377,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(fold_item))),
+                        SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(fold_item))),
                     ))),
                 )),
             },

@@ -1386,11 +1386,58 @@ pub(crate) fn structural_native_comparison_of_integer_observation(
     let (operator, operands) = written_integer_comparison(condition)?;
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
         .boxed_condition()
+        .map(|spelling| in_written_orientation(operator, spelling))
 }
 
 /// The machine spelling of a specification comparison, when its immediate
-/// Integer operands observe one machine format and the comparison stays nonconstant.
+/// Integer operands observe one machine format and the comparison stays
+/// nonconstant. It keeps the written orientation: `to_integer(u) > 126`
+/// spells `u > 126`, as the native comparison written directly does.
 pub(in crate::kernel) fn stored_machine_spelling(
+    operator: IntegerComparisonOperator,
+    operands: [&KernelTerm; 2],
+) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
+    ordered_machine_spelling(operator, operands)
+        .map(|spelling| in_written_orientation(operator, spelling))
+}
+
+/// A machine spelling of the written `operator` built over the operands
+/// `order_integer_operands` put in `<` order (the written right first), with
+/// the written order restored: `b < a` for a written `a > b` becomes `a > b`.
+pub(in crate::kernel) fn in_written_orientation(
+    operator: IntegerComparisonOperator,
+    (condition, truth): (StoredConditionTerm, bool),
+) -> (StoredConditionTerm, bool) {
+    let converse = match operator {
+        IntegerComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+        IntegerComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
+        _ => return (condition, truth),
+    };
+    let Some(root) = condition.root() else {
+        return (condition, truth);
+    };
+    let KernelTermNode::BoolCompare {
+        format,
+        relation,
+        arguments: [right, left],
+    } = root.node()
+    else {
+        return (condition, truth);
+    };
+    let relation = match (relation, converse) {
+        (CompareRelation::LessThan, CompareRelation::GreaterThan)
+        | (CompareRelation::LessEqual, CompareRelation::GreaterEqual) => converse,
+        _ => return (condition, truth),
+    };
+    let root = KernelTerm::boolean_comparison_raw(*format, relation, [left.clone(), right.clone()]);
+    (
+        StoredConditionTerm::from_root(root).expect("machine comparison"),
+        truth,
+    )
+}
+
+/// [`stored_machine_spelling`] in the `<` order of [`order_integer_operands`].
+fn ordered_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
@@ -2396,6 +2443,51 @@ mod stored_spelling_tests {
     }
 
     #[test]
+    fn stored_machine_spelling_keeps_the_written_orientation() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt8;
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(1_021_807),
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(format, variable.clone()).unwrap();
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation));
+        let literal = KernelTerm::integer_literal(126.into());
+        // `to_integer(u) > 126` spells `u > 126`, and `126 < to_integer(u)`
+        // spells `126 < u`: each as written.
+        for (operator, operands, relation, variable_first) in [
+            (
+                IntegerComparisonOperator::GreaterThan,
+                [integer.root(), &literal],
+                CompareRelation::GreaterThan,
+                true,
+            ),
+            (
+                IntegerComparisonOperator::GreaterEqual,
+                [integer.root(), &literal],
+                CompareRelation::GreaterEqual,
+                true,
+            ),
+            (
+                IntegerComparisonOperator::LessThan,
+                [&literal, integer.root()],
+                CompareRelation::LessThan,
+                false,
+            ),
+        ] {
+            let (condition, truth) =
+                stored_machine_spelling(operator, operands).expect("narrow machine comparison");
+            assert!(truth);
+            let (carrier, written, words) = condition.producer_view().comparison().unwrap();
+            assert_eq!((carrier, written), (format, relation));
+            let variable_at = if variable_first { 0 } else { 1 };
+            assert!(
+                matches!(words[variable_at], MachineOperandView::Shared(root) if root == &variable)
+            );
+        }
+    }
+
+    #[test]
     fn stored_machine_spelling_retains_a_fold_under_arithmetic() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -2441,9 +2533,9 @@ mod stored_spelling_tests {
             ),
             (
                 IntegerComparisonOperator::GreaterThan,
-                CompareRelation::LessThan,
+                CompareRelation::GreaterThan,
                 true,
-                1,
+                0,
             ),
         ] {
             let (condition, truth) =

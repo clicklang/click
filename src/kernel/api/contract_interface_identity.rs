@@ -780,7 +780,7 @@ mod tests {
                         program_type: ProgramType::Int32,
                     },
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 }],
                 vec![],
                 vec![],

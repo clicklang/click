@@ -61,13 +61,12 @@ impl Carrier {
                         .parse::<u64>()
                         .ok()
                         .map(crate::kernel::program_expression::uint64_literal),
-                    Self::Int64 => text.parse::<i64>().ok().map(|value| {
-                        ProgramExpression::value(ProgramValue::Int64(
-                            OldMachineTerm::int64_constant(value),
-                        ))
-                    }),
+                    Self::Int64 => text
+                        .parse::<i64>()
+                        .ok()
+                        .map(|value| ProgramExpression::value(ProgramValue::int64_literal(value))),
                     Self::UInt32 => text.parse::<u32>().ok().map(|value| {
-                        ProgramExpression::value(ProgramValue::UInt32(
+                        ProgramExpression::value(crate::kernel::uint32(
                             OldMachineTerm::uint32_constant(value),
                         ))
                     }),

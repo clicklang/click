@@ -254,7 +254,7 @@ fn contract_expression_for_instantiation_value(value: &OldMachineTerm) -> Option
         return None;
     };
     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-        ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*bits))),
+        crate::kernel::int32(OldMachineTerm::constant(constant_u32(*bits))),
     )))
 }
 
@@ -714,9 +714,7 @@ pub(super) fn plan_explicit_named_signed_rule(
         .or_else(|| plan_explicit_strict_implies_nonstrict(goal, premise_pairs))
         .or_else(|| plan_explicit_greater_equal_to_reversed_less_equal(goal, premise_pairs))
         .or_else(|| plan_explicit_not_strict_implies_greater_equal(goal, premise_pairs))
-        .or_else(|| plan_explicit_greater_equal_transitive(goal, premise_pairs))
         .or_else(|| plan_explicit_negated_strict_successor_bound(goal, premise_pairs))
-        .or_else(|| plan_explicit_increment_greater_equal_lower_bound(goal, premise_pairs))
         .or_else(|| plan_explicit_increment_strict_greater_lower_bound(goal, premise_pairs))
         .or_else(|| {
             SIGNED_TRANSITIVE_CHAINS
@@ -2976,8 +2974,8 @@ pub(super) fn plan_recorded_load_address_congruence(
     Some(tactics)
 }
 
-/// The goal-side counterpart of [`signed_strict_parts`]: a goal written
-/// `<`, not its reversed (`>`) spelling, which other rules recognize.
+/// The goal-side counterpart of [`signed_strict_parts`]: a strict signed
+/// goal `left < right`, written `<` or as its mirror `right > left`.
 fn goal_exact_less_than_parts(
     goal: &Proposition,
 ) -> Option<(WrittenOperand<'_>, WrittenOperand<'_>)> {
@@ -2999,11 +2997,26 @@ fn goal_exact_signed_order_parts(
     let Proposition::ConditionIs(condition, true) = goal else {
         return None;
     };
-    if goal.machine_comparison_kind() != Some((MachineIntegerType::Int32, relation, true)) {
+    // One match on the root: the written relation, or its mirror over
+    // swapped operands (`b >= a` is `a <= b`).
+    let (format, written, [left, right]) = comparison_operands(condition)?;
+    if format != MachineIntegerType::Int32 {
         return None;
     }
-    let (_, _, [left, right]) = comparison_operands(condition)?;
-    Some((left, right))
+    let mirror = match relation {
+        CompareRelation::LessThan => CompareRelation::GreaterThan,
+        CompareRelation::LessEqual => CompareRelation::GreaterEqual,
+        CompareRelation::GreaterThan => CompareRelation::LessThan,
+        CompareRelation::GreaterEqual => CompareRelation::LessEqual,
+        CompareRelation::Equal => CompareRelation::Equal,
+    };
+    if written == relation {
+        Some((left, right))
+    } else if written == mirror {
+        Some((right, left))
+    } else {
+        None
+    }
 }
 
 fn increment_base(term: WrittenOperand<'_>) -> Option<WrittenOperand<'_>> {
@@ -3366,37 +3379,6 @@ fn plan_explicit_not_strict_implies_greater_equal(
     None
 }
 
-fn plan_explicit_greater_equal_transitive(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (goal_last, goal_first) =
-        goal_exact_signed_order_parts(goal, CompareRelation::GreaterEqual)?;
-    for (first_kernel, first_surface) in premise_pairs {
-        let Some((first, middle)) = signed_nonstrict_parts(first_kernel) else {
-            continue;
-        };
-        if first != goal_first {
-            continue;
-        }
-        for (second_kernel, second_surface) in premise_pairs {
-            let Some((second_middle, last)) = signed_nonstrict_parts(second_kernel) else {
-                continue;
-            };
-            if second_middle != middle || last != goal_last {
-                continue;
-            }
-            surface_nonstrict_parts(first_surface)?;
-            surface_nonstrict_parts(second_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                second_surface.clone(),
-                first_surface.clone(),
-            ])]);
-        }
-    }
-    None
-}
-
 pub(super) fn plan_explicit_negated_strict_successor_bound(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
@@ -3422,38 +3404,6 @@ pub(super) fn plan_explicit_negated_strict_successor_bound(
         };
         surface_strict_parts(inner)?;
         return Some(vec![ProofTactic::ArithmeticUsing(vec![surface.clone()])]);
-    }
-    None
-}
-
-pub(super) fn plan_explicit_increment_greater_equal_lower_bound(
-    goal: &Proposition,
-    premise_pairs: &[(Proposition, SyntaxProposition)],
-) -> Option<Vec<ProofTactic>> {
-    let (incremented, goal_lower) =
-        goal_exact_signed_order_parts(goal, CompareRelation::GreaterEqual)?;
-    let base = increment_base(incremented)?;
-    for (lower_kernel, lower_surface) in premise_pairs {
-        let Some((premise_lower, lower_base)) = signed_nonstrict_parts(lower_kernel) else {
-            continue;
-        };
-        if premise_lower != goal_lower || lower_base != base {
-            continue;
-        }
-        surface_nonstrict_parts(lower_surface)?;
-        for (upper_kernel, upper_surface) in premise_pairs {
-            let Some((upper_base, _)) = signed_strict_parts(upper_kernel) else {
-                continue;
-            };
-            if upper_base != base {
-                continue;
-            }
-            surface_strict_parts(upper_surface)?;
-            return Some(vec![ProofTactic::ArithmeticUsing(vec![
-                lower_surface.clone(),
-                upper_surface.clone(),
-            ])]);
-        }
     }
     None
 }
@@ -4448,8 +4398,7 @@ pub(super) fn plan_explicit_increment_lower_bound(
     goal: &Proposition,
     premise_pairs: &[(Proposition, SyntaxProposition)],
 ) -> Option<Vec<ProofTactic>> {
-    // A greater-equal goal form belongs to
-    // `plan_explicit_increment_greater_equal_lower_bound`.
+    // Reads `lower <= x + 1` in either spelling (`x + 1 >= lower`).
     let (goal_lower, incremented) = goal_exact_less_equal_parts(goal)?;
     let base = increment_base(incremented)?;
 
@@ -4599,7 +4548,10 @@ mod shared_goal_spelling_tests {
             exports
         );
         assert!(!goal.root().unwrap().has_cached_machine_leaf());
-        assert!(goal_exact_less_than_parts(&proposition).is_none());
+        // The goal readers once kept the written direction, leaving `>` goals
+        // to separate per-spelling planners; they now read either spelling,
+        // as `signed_strict_parts` does.
+        assert_eq!(goal_exact_less_than_parts(&proposition).unwrap().0, &bound);
         assert_eq!(signed_strict_parts(&proposition).unwrap().0, &bound);
         let nonstrict = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
@@ -4637,5 +4589,54 @@ mod shared_goal_spelling_tests {
         );
 
         assert!(!goal.root().unwrap().has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn goal_order_readers_accept_the_mirrored_relation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (value, bound) = (
+            OldMachineTerm::var(Variable(991_721)),
+            OldMachineTerm::var(Variable(991_722)),
+        );
+        let goal = |relation, operands: [&OldMachineTerm; 2]| {
+            Proposition::condition_is(
+                raw_machine_comparison(
+                    MachineIntegerType::Int32,
+                    relation,
+                    operands[0],
+                    operands[1],
+                ),
+                true,
+            )
+        };
+        let read = |parts: Option<(WrittenOperand<'_>, WrittenOperand<'_>)>| {
+            parts.is_some_and(|(left, right)| left == &value && right == &bound)
+        };
+        // `value <= bound` and `bound >= value` are one nonstrict goal.
+        for written in [
+            goal(CompareRelation::LessEqual, [&value, &bound]),
+            goal(CompareRelation::GreaterEqual, [&bound, &value]),
+        ] {
+            assert!(read(goal_exact_less_equal_parts(&written)));
+            assert!(goal_exact_less_than_parts(&written).is_none());
+        }
+        for written in [
+            goal(CompareRelation::LessThan, [&value, &bound]),
+            goal(CompareRelation::GreaterThan, [&bound, &value]),
+        ] {
+            assert!(read(goal_exact_less_than_parts(&written)));
+            assert!(goal_exact_less_equal_parts(&written).is_none());
+        }
+        // A false goal states the opposite order and is not read.
+        let refuted = Proposition::condition_is(
+            raw_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                &bound,
+                &value,
+            ),
+            false,
+        );
+        assert!(goal_exact_less_equal_parts(&refuted).is_none());
     }
 }

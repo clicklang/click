@@ -20,10 +20,13 @@ pub(super) use casts::{cast_narrowing, cast_signedness, cast_widening};
 /// Retained identity shortcuts must preserve that refusal without exporting
 /// arguments merely to discover the unsupported root.
 pub(super) fn call_cast_refused(value: &SpecValue, target: ProgramType) -> bool {
-    matches!(value, SpecValue::Shared(root)
-        if matches!(root.node(), KernelTermNode::Call { .. })
-            && matches!(value.program_type(), ProgramType::Int128 | ProgramType::UInt128)
-            && MachineIntegerType::from_program_type(target).is_some())
+    MachineIntegerType::from_program_type(target).is_some()
+        && matches!(
+            value.machine(),
+            Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, MachineOperandView::Shared(root)))
+                if matches!(root.node(), KernelTermNode::Call { .. })
+                    || matches!(root.node().written_word_slot(), Some(crate::kernel::WrittenWordSlot::MixedCall(_)))
+        )
 }
 
 pub(super) struct PreparedExpression {
@@ -136,7 +139,13 @@ pub(super) fn apply_values(
         return wide::apply(operator, a, left, b, right, budget);
     }
     let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
-    Some(apply(format, operator, left, right, budget))
+    Some(apply(
+        format,
+        operator,
+        left,
+        right,
+        SpecDivision::of(budget),
+    ))
 }
 
 /// C's usual arithmetic conversions over written machine operands. Each source
@@ -298,7 +307,7 @@ pub(super) fn prepare(
             Prepared::Binary(format, op) => {
                 let right = values.pop().unwrap();
                 let left = values.pop().unwrap();
-                let result = apply(format, op, left, right, budget);
+                let result = apply(format, op, left, right, SpecDivision::of(budget));
                 obligations.extend(result.obligations);
                 values.push(result.value);
             }
@@ -309,6 +318,25 @@ pub(super) fn prepare(
         .map(|value| PreparedExpression { value, obligations }))
 }
 
+/// Evaluate a boxed signed word using the same logical domain as a shared result.
+pub(in crate::kernel) fn logical_int64_binary(
+    op: MachineBinaryOp,
+    division: SpecDivision,
+    left: &ProgramValue,
+    right: &ProgramValue,
+) -> Option<(RetainedInt64, Vec<ProofObligation>)> {
+    let (format, [left, right]) = promoted_machine_operands(
+        left.written_integer_operand()?,
+        right.written_integer_operand()?,
+    )?;
+    debug_assert_eq!(format, MachineIntegerType::Int64);
+    let result = apply(format, op, left, right, division);
+    Some((
+        RetainedInt64::from_operator_result(result.value).ok()?,
+        result.obligations,
+    ))
+}
+
 /// Construct one result and its domain from already evaluated operands. Both
 /// eager preparation and deferred path evaluation use this operation.
 pub(super) fn apply(
@@ -316,7 +344,7 @@ pub(super) fn apply(
     op: MachineBinaryOp,
     left: KernelTerm,
     right: KernelTerm,
-    budget: &SpecEvaluation<'_>,
+    division: SpecDivision,
 ) -> PreparedExpression {
     let mut obligations = Vec::new();
     let left_view = MachineOperandView::Shared(&left);
@@ -355,7 +383,7 @@ pub(super) fn apply(
             ));
         }
     } else if matches!(op, MachineBinaryOp::Divide | MachineBinaryOp::Remainder) {
-        if SpecDivision::of(budget) == SpecDivision::CDefined {
+        if division == SpecDivision::CDefined {
             let zero =
                 crate::kernel::machine_integer::range::constant_word(format, &0.into()).unwrap();
             domain.push(Proposition::condition_is(
@@ -430,35 +458,8 @@ fn logical_binary_with_right_format(
     right: KernelTerm,
     right_format: MachineIntegerType,
 ) -> KernelTerm {
-    if let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
-        (left.node(), right.node())
-    {
-        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
-        if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
-            if let Some(bits) = a.logical_result(format, op, b) {
-                return KernelTerm::machine_word(format, bits);
-            }
-        } else if [a, b]
-            .iter()
-            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
-        {
-            if format.format().bits() == 64 {
-                return KernelTerm::checked_wide_literal_binary(
-                    format,
-                    op,
-                    (&left, a),
-                    (&right, b),
-                );
-            }
-            if format.format().bits() == 32 {
-                return KernelTerm::checked_word32_literal_binary(
-                    format,
-                    op,
-                    (&left, a),
-                    (&right, b),
-                );
-            }
-        }
+    if let Some(folded) = KernelTerm::literal_machine_binary(format, op, &left, &right) {
+        return folded;
     }
     let operand = |carrier: MachineIntegerType, root: KernelTerm| {
         if carrier.format().bits() == 32
@@ -479,9 +480,13 @@ fn logical_binary_with_right_format(
 #[cfg(test)]
 fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
     match format {
-        MachineIntegerType::Int32 => ProgramValue::Int32(value),
-        MachineIntegerType::Int64 => ProgramValue::Int64(value),
-        MachineIntegerType::UInt32 => ProgramValue::UInt32(value),
+        MachineIntegerType::Int32 => crate::kernel::int32(value),
+        MachineIntegerType::Int64 => {
+            ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
+        }
+        MachineIntegerType::UInt32 => {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value))
+        }
         MachineIntegerType::UInt64 => {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
         }
@@ -682,9 +687,9 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::Int32 {
-                    ProgramValue::Int32(bits)
+                    crate::kernel::int32(bits)
                 } else {
-                    ProgramValue::Int64(bits)
+                    ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
                 }
             };
             let constant = |n: i64| {
@@ -878,7 +883,7 @@ mod tests {
     #[test]
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
-            Box::new(SpecExpression::value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(990005)),
             )))
         };
@@ -906,7 +911,7 @@ mod tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::UInt32 {
-                    ProgramValue::UInt32(bits)
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits))
                 } else {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
                 }
@@ -1084,7 +1089,7 @@ mod tests {
     #[test]
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
-            Box::new(SpecExpression::value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(990002)),
             )))
         };

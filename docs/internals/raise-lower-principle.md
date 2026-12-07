@@ -226,17 +226,26 @@ Review frontend and lowering changes against these checks.
   and each integer a memory cell came to hold by the point that recorded it there
   (`cell_points`, filled from the cells each memory changed). The structural
   raiser writes `at(point, ...)` from these indexes for a value no nearer
-  state names. A resource instance, or a model-field value, that the state
-  being read no longer holds is named by the mint that introduced it, never
-  by the first recorded state that held it: `old(...)` for a contract-entry
-  mint, and otherwise `at(P, ...)` at the narrowest recorded transition that
+  state names. A model-field value whose instance the state being read no
+  longer holds is first read through the binder that names that instance:
+  a binder keeps naming its value after an unfold, a consuming call or a
+  fold that takes it as a child, and a bare field read in a proof clause
+  reads the retired instance by identity
+  (`ExecutionState::retired_resource_instance`). A
+  value no binder names any more, and a resource instance, is named by the
+  mint that introduced it, never by the first recorded state that held it:
+  `old(...)` for a contract-entry mint, and otherwise `at(P, ...)` at the
+  narrowest recorded transition that
   made the mint (`RecordedStates::mint_transitions`, keyed by the mint and
   ranked innermost in any recording order; `minted_point` and
   `introduced_instance_point` look it up in one step and confirm the state
   there holds this very value). The instance is spelled by the binder that
   names it in the proof scope recorded at that point. An instance no mint
   introduced (one an `unfold`, `fold` or `let` bound) has no such point and is
-  refused once its binder no longer names it. A read names its version point, so it is raised at the
+  refused once its binder no longer names it. A value a tactic or lemma
+  application minted (`ModelMint::proof_step_callee`) has no program point
+  either: program points name only target-language locations, so it is
+  refused once its binder is rebound. A read names its version point, so it is raised at the
   recorded point with that point's name (`RecordedStates::point_naming_read`),
   in one lookup.
   The raiser never tries recorded states, nearby memories or candidate
@@ -623,6 +632,12 @@ Lowering never folds a comparison of two literals.
   states (`design/pointer-subobject-bounds.md`, Phase B). A `AddressEqual`
   between two pointer values of different provenance has no Surface form yet:
   `p == q` lowers to `PointerEqual` for them, and the round trip refuses.
+- An Integer comparison that lowering spells as a native comparison
+  (`to_integer(u) > 126` at `uint8`) keeps its written orientation: it lowers
+  to `u > 126`, the term `u > 126` lowers to, not to `126 < u`. The native
+  reading that rewriting and planning take of such a comparison
+  (`structural_native_comparison_of_integer_observation`) has the same
+  orientation, and the planners' goal readers accept either spelling.
 - A comparison of two `bool` literals, `true == false`, retains a
   `BoolEqual` of the two constants.
 - A comparison of same-width floating-point literals retains its operator,

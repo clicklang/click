@@ -49,7 +49,7 @@ fn concrete_inline_loops_still_unroll_and_restore_the_call_context_on_error() {
         let paths = call(int32(count), &mut budget).unwrap();
         assert!(matches!(paths.as_slice(), [FunctionPath {
                 outcome: FunctionOutcome::Return { value, .. }, ..
-            }] if matches!(value.native().as_ref(), ProgramValue::Int32(bits) if bits.as_const() == Some(0))));
+            }] if matches!(value.native().as_ref(), ProgramValue::Int32(bits) if bits.operand_view().word32_constant() == Some(0))));
         assert!(budget.inline_call_name.is_none());
     }
     let mut budget = ExecutionBudget::new();

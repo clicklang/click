@@ -333,8 +333,8 @@ mod tests {
         match width {
             1 => crate::kernel::uint8(seed & 0xff),
             2 => crate::kernel::int16(seed & 0x7fff),
-            4 => ProgramValue::Int32(OldMachineTerm::constant(seed)),
-            8 => ProgramValue::Int64(OldMachineTerm::int64_constant(i64::from(seed))),
+            4 => crate::kernel::int32(OldMachineTerm::constant(seed)),
+            8 => ProgramValue::int64_literal(i64::from(seed)),
             16 => match crate::kernel::program_expression::uint128_literal(
                 (1u128 << 127) | u128::from(seed),
             ) {
@@ -486,8 +486,8 @@ mod tests {
         let anchor = AddressOffset::scale_int32(variable(900), 4);
         let shifted =
             |shift: i64| AddressOffset::add(anchor.clone(), AddressOffset::constant(shift));
-        let int32 = |value: u32| ProgramValue::Int32(OldMachineTerm::constant(value));
-        let int64 = |value: i64| ProgramValue::Int64(OldMachineTerm::int64_constant(value));
+        let int32 = |value: u32| crate::kernel::int32(OldMachineTerm::constant(value));
+        let int64 = |value: i64| ProgramValue::int64_literal(value);
         // Far cells on both sides, which every later store skips.
         let far = [(shifted(-64), int32(90)), (shifted(64), int32(91))];
 

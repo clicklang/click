@@ -4944,7 +4944,9 @@ fn c_unary_c_form(
     operand: impl FnOnce() -> Option<ProgramExpression>,
 ) -> Option<ProgramExpression> {
     match op {
-        CUnaryOp::FunctionAddress(key) => Some(ProgramExpression::FunctionAddress(key.clone())),
+        CUnaryOp::FunctionAddress { key, signature } => {
+            Some(crate::surface::c_unary::function_address(key, *signature))
+        }
         op => Some(op.apply(operand()?)),
     }
 }
@@ -4983,7 +4985,7 @@ pub(in crate::surface) fn contract_expression_as_program_expression_resolving_fi
             Some(ProgramExpression::value(if value <= i32::MAX as u64 {
                 int32(value as u32)
             } else if value <= i64::MAX as u64 {
-                ProgramValue::Int64(OldMachineTerm::int64_constant(value as i64))
+                ProgramValue::int64_literal(value as i64)
             } else {
                 return Some(crate::kernel::program_expression::uint64_literal(value));
             }))

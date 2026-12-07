@@ -14390,15 +14390,18 @@ impl ResourceFact {
         use std::borrow::Cow;
         let (base, arguments) = self.allocation_fields()?;
         if let Some(slot) = arguments.retained_program_slot(1)
-            && slot.program_type() == ProgramType::UInt64
+            && matches!(
+                slot.program_type(),
+                ProgramType::Int32 | ProgramType::UInt64
+            )
         {
-            return Some((base, Cow::Borrowed(slot.legacy_uint64_word()?)));
+            return Some((base, Cow::Borrowed(slot.legacy_retained_word()?)));
         }
         let ResourceFieldValue::Program(bytes) = arguments.get(1)? else {
             return None;
         };
         let word = match bytes {
-            ProgramValue::Int32(word) => Cow::Borrowed(word),
+            ProgramValue::Int32(word) => Cow::Owned(word.export_written_word()?),
             ProgramValue::UInt64(word) => Cow::Owned(word.export_written_word()?),
             _ => return None,
         };
@@ -14951,7 +14954,7 @@ mod support_removal_tests {
                 ResourceFieldType::Program(ProgramType::Int32),
             )])
             .unwrap(),
-            vec![ProgramValue::Int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
         )
         .unwrap();
         let parent = ResourceFact::own(Resource::Instance(instance.clone()));
@@ -15054,7 +15057,7 @@ mod support_removal_tests {
             .store(short_pointer.clone(), int16(0))
             .store(
                 wide_pointer.clone(),
-                ProgramValue::Float64(OldMachineTerm::uint64_constant(0)),
+                crate::kernel::float64(OldMachineTerm::uint64_constant(0)),
             );
         let short_load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
