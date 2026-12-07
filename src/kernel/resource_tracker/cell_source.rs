@@ -1046,7 +1046,7 @@ mod separated_range_frame_tests {
         let before = crate::kernel::intern_memory_ref(&initial);
         let after = crate::kernel::intern_memory(initial.store(
             data.offset_by_elements(actual_index, 4),
-            ProgramValue::Int32(1u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
         ));
         (
             Address::loaded_value(&before, &field),
@@ -1075,12 +1075,10 @@ mod separated_range_frame_tests {
                 "without {missing:?}"
             );
         }
-        let partial = crate::kernel::intern_memory(
-            memory
-                .memory()
-                .clone()
-                .store(field.offset_by_bytes(4), ProgramValue::Int32(2u32.into())),
-        );
+        let partial = crate::kernel::intern_memory(memory.memory().clone().store(
+            field.offset_by_bytes(4),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(2u32.into())),
+        ));
         let overwritten = Address::loaded_value(&partial, &field);
         assert!(
             !crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(

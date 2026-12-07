@@ -103,7 +103,7 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
         let before = SymbolicMemory::new();
         let execution = before.with_block("local:raw-read", 8).store(
             SymbolicMemory::local_pointer("raw-read"),
-            ProgramValue::Int32(0u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
         );
         let load = |memory: &SymbolicMemory| {
             OldMachineTerm::read_named(
@@ -115,7 +115,7 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
         let backing = owner.with_offset(AddressOffset::scale_int32(load(&execution), 4));
         let after = execution.clone().store(
             backing.offset_by_int32_elements(var(88)),
-            ProgramValue::Int32(7u32.into()),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
         let selected = owner.with_offset(AddressOffset::scale_int32(load(&after), 4));
         let mut graph = EqualityGraph::default();

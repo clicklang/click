@@ -16,7 +16,7 @@ fn int32(id: u64) -> OldMachineTerm {
 fn application(id: u64) -> SharedPureApplication {
     SharedPureApplication::intern(
         "bytes_of".into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Int32(int32(id)))],
+        vec![PureFunctionArgument::Value(crate::kernel::int32(int32(id)))],
     )
 }
 
@@ -24,7 +24,7 @@ fn call(result_type: ProgramType, id: u64) -> SpecExpression {
     SpecExpression::PureFunctionApplication {
         name: "bytes_of".into(),
         arguments: vec![SpecPureFunctionArgument::Value(SpecExpression::value(
-            ProgramValue::Int32(int32(id)),
+            crate::kernel::int32(int32(id)),
         ))],
         result_type,
         pointer_result: None,
@@ -102,7 +102,7 @@ fn count_observations_keep_each_producers_argument_descriptor() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
     let word = int32(967_005);
-    let boxed = PureFunctionArgument::Value(ProgramValue::Int32(word.clone()));
+    let boxed = PureFunctionArgument::Value(crate::kernel::int32(word.clone()));
     let retained = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
         MachineIntegerType::Int32,
         word,

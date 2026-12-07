@@ -14,7 +14,7 @@ fn local_variable_spelling_work_does_not_grow_with_declared_slots() {
             scalar(
                 state,
                 &format!("noise_{index:04}"),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
             )
         });
         let (name, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -34,7 +34,7 @@ fn names_holding_a_count_visit_only_its_written_application() {
     let call = |index| {
         SharedPureApplication::intern(
             "held_bytes".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::constant(index),
             ))],
         )
@@ -103,7 +103,7 @@ fn local_name_index_borrows_the_shape_of_an_observed_fold() {
         let state = (0..size).fold(ExecutionState::new(), |state, index| {
             state.with_local(
                 format!("unrelated_{index}"),
-                ProgramValue::Int32(OldMachineTerm::constant(index)),
+                crate::kernel::int32(OldMachineTerm::constant(index)),
             )
         });
         let (fingerprint, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -157,7 +157,7 @@ fn local_variable_spelling_does_not_traverse_unrelated_symbolic_values_or_heap_r
         let nested = (0..depth).fold(OldMachineTerm::var(variable), |term, _| {
             binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
         });
-        let state = scalar(ExecutionState::new(), "noise", ProgramValue::Int32(nested));
+        let state = scalar(ExecutionState::new(), "noise", crate::kernel::int32(nested));
         let base = Address::new("unrelated-heap".into(), AddressOffset::constant(0));
         let memory = state.memory().clone().with_seeded_cells(
             base,

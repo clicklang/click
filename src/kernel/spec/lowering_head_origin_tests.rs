@@ -4,7 +4,7 @@ use super::*;
 /// resolves every bound occurrence to the binder's variable; the kernel
 /// never binds a quantifier by its source spelling.
 fn bound(variable: Variable) -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(variable)))
+    SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(variable)))
 }
 
 fn positive(expression: SpecExpression) -> SpecProposition {

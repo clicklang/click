@@ -1331,7 +1331,7 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
                 )));
                 post = post.with_local(
                     format!("unrelated_{index}"),
-                    ProgramValue::Int32(OldMachineTerm::constant(index)),
+                    crate::kernel::int32(OldMachineTerm::constant(index)),
                 );
             }
             frame.synchronize_memory_equalities(&facts);

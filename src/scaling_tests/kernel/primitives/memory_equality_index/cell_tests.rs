@@ -1623,7 +1623,7 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         for i in 0..size {
             memory = memory.store(
                 Address::new(AddressBase::Heap(i), AddressOffset::constant(0)),
-                ProgramValue::Int32(1u32.into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1u32.into())),
             );
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
@@ -1738,7 +1738,7 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
         };
         let unrelated = Address::new(AddressBase::Temporary(989_810), AddressOffset::constant(0));
         let first = crate::kernel::intern_memory(
-            SymbolicMemory::new().store(unrelated.clone(), ProgramValue::UInt32(1u32.into())),
+            SymbolicMemory::new().store(unrelated.clone(), crate::kernel::uint32(1u32)),
         );
         let first_state = crate::kernel::ExecutionState::new()
             .with_memory(first.memory().clone())
@@ -1747,7 +1747,7 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
             first_state
                 .memory()
                 .clone()
-                .store(unrelated, ProgramValue::UInt32(2u32.into())),
+                .store(unrelated, crate::kernel::uint32(2u32)),
         );
         let first_point = first_state.program_point();
         let later_point = later_state.program_point();

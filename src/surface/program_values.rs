@@ -181,7 +181,7 @@ mod tests {
             ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
             ProgramValue::Float32(OldMachineTerm::uint32_constant(0x7fc00123)),
             ProgramValue::Float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
-            ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
+            crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
                 name: "retained_argument".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
             }),
@@ -209,13 +209,15 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(996939));
         let call = |argument| {
-            ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-                name: "retained_call_identity".into(),
-                arguments: vec![argument],
-            })
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "retained_call_identity".into(),
+                    arguments: vec![argument],
+                },
+            ))
         };
         let a = call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         )));
         let b = call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),

@@ -962,7 +962,7 @@ mod tests {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8));
         let written = start.clone().with_memory(start.memory().clone().store(
             slot.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         ));
         let point = written.program_point();
         let exact = point.clone().for_exact_read();
@@ -1263,11 +1263,13 @@ mod tests {
             );
             assert_eq!(
                 M::UInt32.value_from_term(word.clone()),
-                Some(ProgramValue::UInt32(formatted.clone()))
+                Some(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(formatted.clone())
+                ))
             );
             assert_eq!(
                 M::Int32.value_from_term(formatted.clone()),
-                Some(ProgramValue::Int32(word.clone()))
+                Some(crate::kernel::int32(word.clone()))
             );
         }
         // A narrow constant is a native constant of its own width, and a

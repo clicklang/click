@@ -1056,8 +1056,8 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
         ),
     ];
     let arguments = vec![
-        ProgramExpression::value(ProgramValue::Int32(x.clone())),
-        ProgramExpression::value(ProgramValue::Int32(y.clone())),
+        ProgramExpression::value(crate::kernel::int32(x.clone())),
+        ProgramExpression::value(crate::kernel::int32(y.clone())),
     ];
     let message = super::proof::describe_condition_search_miss(
         &goal,

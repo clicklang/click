@@ -642,10 +642,10 @@ pub(crate) fn symbolic_call_result(program_type: ProgramType, variable: Variable
         }
         ProgramType::Int8 => MachineIntegerType::Int8.symbolic_value(variable),
         ProgramType::Int16 => MachineIntegerType::Int16.symbolic_value(variable),
-        ProgramType::Int32 => ProgramValue::Int32(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => MachineIntegerType::Int32.symbolic_value(variable),
         ProgramType::UInt8 => MachineIntegerType::UInt8.symbolic_value(variable),
         ProgramType::UInt16 => MachineIntegerType::UInt16.symbolic_value(variable),
-        ProgramType::UInt32 => ProgramValue::UInt32(OldMachineTerm::var(variable)),
+        ProgramType::UInt32 => MachineIntegerType::UInt32.symbolic_value(variable),
         ProgramType::Int64 => MachineIntegerType::Int64.symbolic_value(variable),
         ProgramType::UInt64 => MachineIntegerType::UInt64.symbolic_value(variable),
         ProgramType::Int128 => MachineIntegerType::Int128.symbolic_value(variable),
@@ -1774,7 +1774,7 @@ mod pointer_argument_tests {
         .unwrap();
         assert_eq!(caller.locals.get("received").unwrap().shared(), Some(&root));
         // Changed-type coercion uses the existing native conversion result.
-        let converted = ProgramValue::Int32(OldMachineTerm::bool_literal_word(
+        let converted = crate::kernel::int32(OldMachineTerm::bool_literal_word(
             MachineIntegerType::Int32,
             true,
         ));

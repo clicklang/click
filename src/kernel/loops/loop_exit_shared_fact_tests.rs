@@ -36,12 +36,12 @@ fn kept(exits: &[LoopExitFacts]) -> Vec<Proposition> {
 
 #[test]
 fn merged_exit_equations_are_private_to_otherwise() {
-    let fresh = ProgramValue::Int32(OldMachineTerm::var(Variable(100)));
+    let fresh = crate::kernel::int32(OldMachineTerm::var(Variable(100)));
     let make = |value: u32, guard: i64| {
         let mut restatement = LoopExitRestatement::default();
         restatement.pin(
             &fresh,
-            &ProgramValue::Int32(OldMachineTerm::constant(value)),
+            &crate::kernel::int32(OldMachineTerm::constant(value)),
         );
         restatement.restate(
             vec![ExecutionPureFact::new(fact(1, guard))].into(),

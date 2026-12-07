@@ -960,10 +960,10 @@ fn pure_theorem_parameter_values_with_generic_pointers(
                     MachineIntegerType::Int16.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Int32 => {
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::Int32.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::UInt32 => {
-                    ProgramValue::UInt32(OldMachineTerm::var(Variable(index as u64)))
+                    MachineIntegerType::UInt32.symbolic_value(Variable(index as u64))
                 }
                 InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned) => {
                     MachineIntegerType::UInt8.symbolic_value(Variable(index as u64))
@@ -1516,8 +1516,8 @@ fn verify_theorem_ensure(
         .parameters()
         .iter()
         .map(|parameter| match context.values.get(parameter.name()) {
-            Some(ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))) => {
-                Some(*variable.variable())
+            Some(value @ ProgramValue::Int32(_)) => {
+                crate::kernel::single_variable_of_program_value(value)
             }
             _ => None,
         })
@@ -2373,7 +2373,10 @@ fn verify_kernel_standard_theorem_axiom(
     {
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
-            Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
+            Some(ProgramValue::Int32(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int32, word))
+                .ok_or_else(|| ClickError::new("elements index has no written int32 word")),
             Some(ProgramValue::Int64(value)) => value
                 .export_written_word()
                 .map(|word| (MachineIntegerType::Int64, word))
@@ -2419,7 +2422,10 @@ fn verify_kernel_standard_theorem_axiom(
     ) {
         let parameter = |index: usize| match context.values.get(theorem.parameters()[index].name())
         {
-            Some(ProgramValue::Int32(value)) => Ok((MachineIntegerType::Int32, value.clone())),
+            Some(ProgramValue::Int32(value)) => value
+                .export_written_word()
+                .map(|word| (MachineIntegerType::Int32, word))
+                .ok_or_else(|| ClickError::new("interval bound has no written int32 word")),
             Some(ProgramValue::UInt64(value)) => value
                 .export_written_word()
                 .map(|word| (MachineIntegerType::UInt64, word))
@@ -2601,7 +2607,12 @@ fn verify_kernel_standard_theorem_axiom(
         let uint32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::UInt32(term)) => Ok(term.clone()),
+                Some(ProgramValue::UInt32(term)) => term.export_written_word().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` kernel parameter `{}` has no written uint32 word",
+                        parameter.name()
+                    ))
+                }),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be uint32",
                     parameter.name()
@@ -2644,7 +2655,12 @@ fn verify_kernel_standard_theorem_axiom(
         let int32_parameter = |index: usize| {
             let parameter = &theorem.parameters()[index];
             match context.values.get(parameter.name()) {
-                Some(ProgramValue::Int32(term)) => Ok(term.clone()),
+                Some(ProgramValue::Int32(term)) => term.export_written_word().ok_or_else(|| {
+                    ClickError::new(format!(
+                        "`{claim_label}` kernel parameter `{}` has no written int32 word",
+                        parameter.name()
+                    ))
+                }),
                 _ => Err(ClickError::new(format!(
                     "`{claim_label}` kernel parameter `{}` must be int32",
                     parameter.name()
@@ -4924,12 +4940,8 @@ fn constant_expression(value: i128, ty: Option<ConstantType>) -> Option<SyntaxTe
         Some(ConstantType::UInt8) => crate::kernel::uint8(OldMachineTerm::constant(u32::from(
             u8::try_from(value).ok()?,
         ))),
-        Some(ConstantType::Int32) => {
-            ProgramValue::Int32(OldMachineTerm::constant(i32::try_from(value).ok()? as u32))
-        }
-        Some(ConstantType::UInt32) => {
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(u32::try_from(value).ok()?))
-        }
+        Some(ConstantType::Int32) => crate::kernel::int32(i32::try_from(value).ok()? as u32),
+        Some(ConstantType::UInt32) => crate::kernel::uint32(u32::try_from(value).ok()?),
         Some(ConstantType::Int64) => ProgramValue::int64_literal(i64::try_from(value).ok()?),
         Some(ConstantType::UInt64) => {
             return Some(SyntaxTerm::ProgramExpression(

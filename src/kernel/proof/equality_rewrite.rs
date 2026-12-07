@@ -1715,14 +1715,18 @@ fn rewrite_atomic_proposition_by_exact_equality(
             ProgramValue::Int16(term) => {
                 ProgramValue::Int16(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::Int32(term) => ProgramValue::Int32(rewrite_term(term)),
+            ProgramValue::Int32(term) => {
+                ProgramValue::Int32(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::UInt8(term) => {
                 ProgramValue::UInt8(rewrite_retained_integer(term, rewrite_shared))
             }
             ProgramValue::UInt16(term) => {
                 ProgramValue::UInt16(rewrite_retained_integer(term, rewrite_shared))
             }
-            ProgramValue::UInt32(term) => ProgramValue::UInt32(rewrite_term(term)),
+            ProgramValue::UInt32(term) => {
+                ProgramValue::UInt32(rewrite_retained_integer(term, rewrite_shared))
+            }
             ProgramValue::Int64(term) => {
                 ProgramValue::Int64(rewrite_retained_word64(term, rewrite_shared))
             }
@@ -2693,10 +2697,14 @@ fn rewrite_atomic_proposition_by_exact_equality(
                                 ));
                             }
                             PureFunctionArgument::Value(ProgramValue::Int32(value)) => {
-                                ProgramValue::Int32(rewrite_leaf(value))
+                                ProgramValue::Int32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::UInt32(value)) => {
-                                ProgramValue::UInt32(rewrite_leaf(value))
+                                ProgramValue::UInt32(rewrite_retained_integer(value, |word| {
+                                    rewrite_pointer_index(word, from, to)
+                                }))
                             }
                             PureFunctionArgument::Value(ProgramValue::Int64(value)) => {
                                 ProgramValue::Int64(rewrite_retained_word64(value, |word| {
@@ -3163,9 +3171,10 @@ mod tests {
                 8,
             ),
         ] {
-            let memory = intern_memory(
-                SymbolicMemory::new().store(to.clone(), ProgramValue::Int32(7u32.into())),
-            );
+            let memory = intern_memory(SymbolicMemory::new().store(
+                to.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+            ));
             let point = ProgramPoint::at(&memory).for_exact_read();
             let load =
                 crate::kernel::eval::scalar_read_for_exact_cell_at(&point, &from, kind, bytes);
@@ -3320,12 +3329,12 @@ mod tests {
             let from = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
             let to = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
             let store = |state: &crate::kernel::ExecutionState, cell: Address| {
-                state.clone().with_memory(
-                    state
-                        .memory()
-                        .clone()
-                        .store(cell, ProgramValue::Int32(1u32.into())),
-                )
+                state.clone().with_memory(state.memory().clone().store(
+                    cell,
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        1u32.into(),
+                    )),
+                ))
             };
             let low = store(&crate::kernel::ExecutionState::new(), to.clone());
             let high = store(&low, to.offset_by_bytes(4));
@@ -3478,9 +3487,10 @@ mod tests {
         let _session = VerificationSession::enter();
         let from = Address::symbolic(Variable(998_960));
         let to = Address::symbolic(Variable(998_961));
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new().store(to.clone(), ProgramValue::Int32(7u32.into())),
-        );
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
+            to.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        ));
         let read = |address: &Address| {
             let load = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
@@ -4871,7 +4881,7 @@ mod tests {
                 if wide {
                     ProgramValue::uint64_literal(7)
                 } else {
-                    ProgramValue::Int32(OldMachineTerm::constant(7))
+                    crate::kernel::int32(OldMachineTerm::constant(7))
                 },
             );
             let kind = if wide {
@@ -5185,11 +5195,11 @@ mod tests {
             .with_block("rewrite-presentation", 4)
             .store(
                 pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(42)),
+                crate::kernel::int32(OldMachineTerm::constant(42)),
             );
         let changed = memory.clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(43)),
+            crate::kernel::int32(OldMachineTerm::constant(43)),
         );
         let load = |memory| {
             OldMachineTerm::read_named(
@@ -5285,7 +5295,7 @@ mod tests {
             variable(free),
             OldMachineTerm::ClickFunctionApplication {
                 name: "f".to_string(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(variable(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(variable(
                     bound,
                 )))],
             },

@@ -121,7 +121,9 @@ fn byte_stores_complete_declared_uint32_and_preserve_byte_observations() {
     );
     assert_eq!(
         memory.known_value(&word(0)),
-        Some(ProgramValue::UInt32(0xFFEE_8011u32.into()))
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(0xFFEE_8011u32.into())
+        ))
     );
     assert_eq!(memory.cells.len(), 1);
     for (offset, byte) in [(0, 0x11), (1, 0x80), (2, 0xEE), (3, 0xFF)] {
@@ -133,7 +135,9 @@ fn byte_stores_complete_declared_uint32_and_preserve_byte_observations() {
     memory = store_byte(memory, 1, crate::kernel::uint8(7u32), ByteOrder::Little);
     assert_eq!(
         memory.known_value(&word(0)),
-        Some(ProgramValue::UInt32(0xFFEE_0711u32.into()))
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(0xFFEE_0711u32.into())
+        ))
     );
 }
 
@@ -180,7 +184,9 @@ fn byte_assembly_refuses_untyped_other_types_missing_bytes_and_other_orders() {
         assemble(
             &typed,
             &word(3),
-            &ProgramValue::UInt32(2u32.into()),
+            &ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                2u32.into()
+            )),
             Some(ByteOrder::Little)
         )
         .is_none()
@@ -202,7 +208,12 @@ fn is_load_type_mismatch(outcome: &ExpressionOutcome) -> bool {
 
 #[test]
 fn byte_loads_read_each_little_endian_byte_of_a_constant_uint32_cell() {
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(0x4433_2211.into()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0x4433_2211.into(),
+        )),
+    );
     for (offset, expected) in [(0, 0x11), (1, 0x22), (2, 0x33), (3, 0x44)] {
         assert_eq!(
             load_byte(&memory, offset, ProgramType::UInt8, Some(ByteOrder::Little)),
@@ -233,7 +244,12 @@ fn byte_loads_read_each_little_endian_byte_of_constant_64_bit_cells() {
 #[test]
 fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     let value = OldMachineTerm::var(Variable(7301));
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(value.clone()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            value.clone(),
+        )),
+    );
     assert_eq!(
         load_byte(&memory, 2, ProgramType::UInt8, Some(ByteOrder::Little)),
         // A byte view is the byte's native `uint8` term.
@@ -275,7 +291,9 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
     // The same extraction folds to the byte once the value is known.
     let cell = ContainingIntegerCell {
         pointer: word(0),
-        value: ProgramValue::UInt32(0xA1B2_C3D4.into()),
+        value: ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0xA1B2_C3D4.into(),
+        )),
         byte: 1,
     };
     assert_eq!(
@@ -289,7 +307,12 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
 
 #[test]
 fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(0x0000_7F80.into()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0x0000_7F80.into(),
+        )),
+    );
     assert_eq!(
         load_byte(&memory, 0, ProgramType::Int8, Some(ByteOrder::Little)),
         ExpressionOutcome::Value(crate::kernel::int8(0xFFFF_FF80))
@@ -300,7 +323,9 @@ fn signed_byte_loads_sign_extend_a_constant_byte_and_refuse_a_symbolic_one() {
     );
     let symbolic = SymbolicMemory::new().store(
         word(0),
-        ProgramValue::UInt32(OldMachineTerm::var(Variable(7303))),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::var(Variable(7303)),
+        )),
     );
     assert!(is_load_type_mismatch(&load_byte(
         &symbolic,
@@ -318,7 +343,12 @@ fn byte_stores_update_the_containing_uint32_cell_in_place() {
         (2, 0x44AB_2211),
         (3, 0xAB33_2211),
     ] {
-        let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(0x4433_2211.into()));
+        let memory = SymbolicMemory::new().store(
+            word(0),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                0x4433_2211.into(),
+            )),
+        );
         let after = store_byte(
             memory,
             offset,
@@ -327,7 +357,11 @@ fn byte_stores_update_the_containing_uint32_cell_in_place() {
         );
         assert_eq!(
             after.known_value(&word(0)),
-            Some(ProgramValue::UInt32(OldMachineTerm::constant(expected))),
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(
+                    expected
+                ))
+            )),
             "byte {offset}"
         );
         // The updated cell is the only description of this storage.
@@ -363,27 +397,39 @@ fn byte_stores_update_the_containing_uint64_cell_in_place() {
 #[test]
 fn byte_stores_into_a_symbolic_uint32_cell_keep_the_other_bytes() {
     let value = OldMachineTerm::var(Variable(7304));
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(value.clone()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            value.clone(),
+        )),
+    );
     let after = store_byte(memory, 1, crate::kernel::uint8(0x5Au32), ByteOrder::Little);
     assert_eq!(
         after.known_value(&word(0)),
-        Some(ProgramValue::UInt32(binary_node!(
-            Int32,
-            BitwiseOr,
-            binary_node!(
+        Some(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(binary_node!(
                 Int32,
-                BitwiseAnd,
-                value,
-                OldMachineTerm::constant(0xFFFF_00FF),
-            ),
-            OldMachineTerm::constant(0x5A00),
-        )))
+                BitwiseOr,
+                binary_node!(
+                    Int32,
+                    BitwiseAnd,
+                    value,
+                    OldMachineTerm::constant(0xFFFF_00FF),
+                ),
+                OldMachineTerm::constant(0x5A00),
+            ))
+        ))
     );
 }
 
 #[test]
 fn big_endian_and_uninstalled_byte_orders_have_no_byte_view() {
-    let memory = SymbolicMemory::new().store(word(0), ProgramValue::UInt32(0x4433_2211.into()));
+    let memory = SymbolicMemory::new().store(
+        word(0),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            0x4433_2211.into(),
+        )),
+    );
     for byte_order in [Some(ByteOrder::Big), None] {
         assert!(is_load_type_mismatch(&load_byte(
             &memory,
@@ -574,7 +620,9 @@ fn character_loads_read_a_one_byte_cell_of_the_other_signedness_as_its_bits() {
         (ProgramType::Int32, crate::kernel::int16(1)),
         (
             ProgramType::UInt64,
-            ProgramValue::UInt32(OldMachineTerm::constant(1)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(1),
+            )),
         ),
         (ProgramType::UInt16, crate::kernel::int8(1)),
     ] {
@@ -612,12 +660,14 @@ fn integer_loads_read_a_cell_of_the_other_signedness_as_its_bits() {
     for word in [0u32, 1, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF] {
         let bits = OldMachineTerm::constant(word);
         assert_eq!(
-            ProgramType::UInt32.read_cell(&ProgramValue::Int32(bits.clone())),
+            ProgramType::UInt32.read_cell(&crate::kernel::int32(bits.clone())),
             Some(uint32(bits.clone()))
         );
         assert_eq!(
-            ProgramType::Int32.read_cell(&ProgramValue::UInt32(bits.clone())),
-            Some(ProgramValue::Int32(bits))
+            ProgramType::Int32.read_cell(&ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(bits.clone())
+            )),
+            Some(crate::kernel::int32(bits))
         );
     }
     for word in [

@@ -447,8 +447,8 @@ fn closed_order_lowering_ignores_unrelated_state_and_facts() {
                 let word =
                     crate::kernel::machine_integer::range::constant_word(format, &n).unwrap();
                 SpecExpression::value(match format {
-                    MachineIntegerType::Int32 => ProgramValue::Int32(word),
-                    MachineIntegerType::UInt32 => ProgramValue::UInt32(word),
+                    MachineIntegerType::Int32 => crate::kernel::int32(word),
+                    MachineIntegerType::UInt32 => crate::kernel::uint32(word),
                     MachineIntegerType::Int64 => {
                         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word))
                     }

@@ -316,7 +316,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let (left, right) = terms();
             let wrap = |word| match format {
-                MachineIntegerType::Int32 => ProgramValue::Int32(word),
+                MachineIntegerType::Int32 => crate::kernel::int32(word),
                 _ => ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(word)),
             };
             for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {

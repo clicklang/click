@@ -100,7 +100,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let native = SharedPureApplication::intern(
         "f".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-            OldMachineTerm::var(Variable(995800)),
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995800))),
         ))],
     );
     let retained = SharedPureApplication::intern(
@@ -234,7 +234,7 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
             arguments: words,
         };
         let arguments = vec![
-            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Value(crate::kernel::int32(word)),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
         let application = SharedPureApplication::intern("mixed_caller".into(), arguments.clone());
@@ -369,12 +369,12 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let pointer = Address::symbolic(Variable(995802));
     let before = crate::kernel::intern_memory(SymbolicMemory::new());
     let after = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(7u32.into())),
+        SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into()))),
     );
     let calls = [before, after].map(|memory| {
         SharedPureApplication::intern(
             "read_arg".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),
                     Box::new(pointer.clone()),
@@ -386,7 +386,7 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
     let roots = calls
         .map(|call| KernelTermImport::default().machine_call(MachineIntegerType::Int32, &call));
     assert_ne!(roots[0], roots[1]);
-    let args = [1u32, 2].map(|x| PureFunctionArgument::Value(ProgramValue::Int32(x.into())));
+    let args = [1u32, 2].map(|x| PureFunctionArgument::Value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(x.into()))));
     let a = SharedPureApplication::intern("ordered".into(), args.to_vec());
     let b = SharedPureApplication::intern("ordered".into(), args.into_iter().rev().collect());
     assert_ne!(
@@ -417,7 +417,7 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
         let application = SharedPureApplication::intern(
             "numeric_call".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                OldMachineTerm::var(Variable(995820)),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995820))),
             ))],
         );
         let root = KernelTermImport::default().machine_call(format, &application);
@@ -449,7 +449,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         );
         let application = SharedPureApplication::intern(
             "native_then_shared".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(argument))],
+            vec![PureFunctionArgument::Value(crate::kernel::int32(argument))],
         );
         let imported = KernelTermImport::default().machine_call(format, &application);
         if warm {

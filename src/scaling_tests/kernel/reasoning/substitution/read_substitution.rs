@@ -85,7 +85,10 @@ fn rewrite_scaled_read(depth: usize, unrelated: usize) -> usize {
     let memory = unrelated_cells
         .iter()
         .fold(SymbolicMemory::new(), |memory, at| {
-            memory.store(at.clone(), ProgramValue::Int32(OldMachineTerm::var(binder)))
+            memory.store(
+                at.clone(),
+                crate::kernel::int32(OldMachineTerm::var(binder)),
+            )
         });
     let point = ProgramPoint::starting_at(&memory).for_exact_read();
     let read = crate::kernel::eval::select_exact_scalar_cell(&point, &source, LoadKind::Int32, 8)
@@ -175,7 +178,7 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
         wrote_target
             .memory()
             .clone()
-            .store(other, ProgramValue::Int32(OldMachineTerm::var(binder))),
+            .store(other, crate::kernel::int32(OldMachineTerm::var(binder))),
     );
     let point = saw_sibling.program_point().for_exact_read();
     assert_eq!(

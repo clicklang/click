@@ -16,8 +16,8 @@ pub(crate) fn prove_uint32_from_le_bytes(
     let view = SpecProposition::MemoryLoadable {
         point: SpecPoint::Current,
         base: base.clone(),
-        start: SpecExpression::value(ProgramValue::Int32(0u32.into())),
-        end: SpecExpression::value(ProgramValue::Int32(1u32.into())),
+        start: SpecExpression::value(crate::kernel::int32(0u32)),
+        end: SpecExpression::value(crate::kernel::int32(1u32)),
         element_width: 4,
     };
     let endian = Proposition::Predicate {
@@ -62,7 +62,7 @@ pub(crate) fn prove_uint32_from_le_bytes(
                 point: SpecPoint::Current,
                 pointer: Box::new(SpecExpression::PointerOffset {
                     pointer: Box::new(bytes.clone()),
-                    elements: Box::new(SpecExpression::value(ProgramValue::Int32(index.into()))),
+                    elements: Box::new(SpecExpression::value(crate::kernel::int32(index))),
                     byte_width: 1,
                 }),
                 value_type: ProgramType::UInt8,
@@ -77,9 +77,7 @@ pub(crate) fn prove_uint32_from_le_bytes(
             Box::new(packed),
             Box::new(SpecExpression::ShiftLeft(
                 Box::new(byte(index)),
-                Box::new(SpecExpression::value(ProgramValue::UInt32(
-                    (index * 8).into(),
-                ))),
+                Box::new(SpecExpression::value(crate::kernel::uint32(index * 8))),
             )),
         );
     }

@@ -5298,7 +5298,7 @@ mod guided_condition_instantiation_tests {
             algebraic_type: ty,
             node: AlgebraicTermNode::Constructor {
                 variant: "Node".into(),
-                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(variable(
+                fields: vec![AlgebraicValue::Program(crate::kernel::int32(variable(
                     998_103,
                 )))],
             },

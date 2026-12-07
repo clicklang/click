@@ -37,12 +37,18 @@ fn compact_scalar_arrays_copy_uniform_values_without_expanding_storage_or_work()
         );
         assert_eq!(
             memory.load(&pointer("local:array-target", i64::from(count - 1) * 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345))))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                    912_345
+                )))
+            ))
         );
         assert!(memory.has_initialized_bytes_at(&pointer("local:array-target", 0), count * 4));
         let mutated = memory.clone().store(
             pointer("local:array-source", 0),
-            ProgramValue::UInt32(99u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                99u32.into(),
+            )),
         );
         assert_eq!(
             mutated.load(&pointer("local:array-target", 0)),
@@ -106,13 +112,13 @@ fn scalar_array_copy_after_call_captures_unknown_initialized_values_compactly() 
             ));
             assert_ne!(
                 held,
-                ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(
+                ExpressionOutcome::Value(crate::kernel::uint32(OldMachineTerm::var(Variable(
                     912_345
                 )),))
             );
             let changed = copied.clone().store(
                 pointer("local:array-source", i64::from(index) * 4),
-                ProgramValue::UInt32(99u32.into()),
+                crate::kernel::uint32(99u32),
             );
             assert_eq!(changed.load(&at), held);
         }
@@ -139,17 +145,23 @@ fn compact_array_regions_copy_and_overwrite_preserve_neighbors_and_scale() {
                 .with_block(target.base.clone(), bytes + 8)
                 .store(
                     pointer("local:region-target", 0),
-                    ProgramValue::UInt32(11u32.into()),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        11u32.into(),
+                    )),
                 )
                 .store(
                     pointer("local:region-target", i64::from(bytes) + 4),
-                    ProgramValue::UInt32(17u32.into()),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        17u32.into(),
+                    )),
                 )
                 .write_scalar_array_region(
                     &source,
                     ProgramType::UInt32,
                     count,
-                    ProgramValue::UInt32(7u32.into()),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        7u32.into(),
+                    )),
                     false,
                     false,
                     &context,
@@ -159,7 +171,9 @@ fn compact_array_regions_copy_and_overwrite_preserve_neighbors_and_scale() {
                     &target,
                     ProgramType::UInt32,
                     count,
-                    ProgramValue::UInt32(99u32.into()),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        99u32.into(),
+                    )),
                     false,
                     false,
                     &context,
@@ -185,16 +199,25 @@ fn compact_array_regions_copy_and_overwrite_preserve_neighbors_and_scale() {
         ] {
             assert_eq!(
                 memory.load(&pointer("local:region-target", offset)),
-                ExpressionOutcome::Value(ProgramValue::UInt32(value.into()))
+                ExpressionOutcome::Value(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(value.into())
+                ))
             );
         }
         assert_eq!(memory.cells.concrete().len(), 2);
         assert_eq!(memory.cells.runs_in_block(&target.base).count(), 1);
         assert!(memory.has_initialized_bytes_at(&target, bytes));
-        let mutated = memory.store(source, ProgramValue::UInt32(101u32.into()));
+        let mutated = memory.store(
+            source,
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                101u32.into(),
+            )),
+        );
         assert_eq!(
             mutated.load(&target),
-            ExpressionOutcome::Value(ProgramValue::UInt32(7u32.into()))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
+            ))
         );
         samples.push(work);
     }
@@ -211,10 +234,14 @@ fn scalar_array_states_preserve_sparse_lanes_without_length_work() {
         let _session = crate::kernel::VerificationSession::enter();
         let source = pointer("local:array-source", 0);
         let target = pointer("local:array-target", 0);
-        let lane = ProgramValue::UInt32(OldMachineTerm::var(Variable(912_346)));
+        let lane = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::var(Variable(912_346)),
+        ));
         let memory = seeded(count).store(source.clone(), lane.clone()).store(
             pointer("local:array-source", i64::from(count - 1) * 4),
-            ProgramValue::UInt32(17u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                17u32.into(),
+            )),
         );
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
             memory
@@ -232,18 +259,31 @@ fn scalar_array_states_preserve_sparse_lanes_without_length_work() {
         assert_eq!(copied.load(&target), ExpressionOutcome::Value(lane.clone()));
         assert_eq!(
             copied.load(&pointer("local:array-target", i64::from(count - 1) * 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(17u32.into()))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(17u32.into())
+            ))
         );
         let changed = copied
-            .store(source.clone(), ProgramValue::UInt32(99u32.into()))
+            .store(
+                source.clone(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    99u32.into(),
+                )),
+            )
             .store(
                 pointer("local:array-target", 4),
-                ProgramValue::UInt32(18u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    18u32.into(),
+                )),
             );
         assert_eq!(changed.load(&target), ExpressionOutcome::Value(lane));
         assert_eq!(
             changed.load(&pointer("local:array-source", 4)),
-            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(912_345))))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                    912_345
+                )))
+            ))
         );
         samples.push((count, work));
     }
@@ -268,17 +308,26 @@ fn scalar_array_state_region_does_not_scan_unrelated_sibling_cells() {
                 &source,
                 ProgramType::UInt32,
                 4,
-                ProgramValue::UInt32(7u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    7u32.into(),
+                )),
                 false,
                 false,
                 &PureFactContext::new(),
             )
             .unwrap()
-            .store(source.clone(), ProgramValue::UInt32(9u32.into()));
+            .store(
+                source.clone(),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    9u32.into(),
+                )),
+            );
         for index in 0..siblings {
             memory = memory.store(
                 pointer("local:siblings", i64::from(index + 5) * 4),
-                ProgramValue::UInt32(11u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    11u32.into(),
+                )),
             );
         }
         // The copy reads its source where it runs, a point held before it.
@@ -299,7 +348,9 @@ fn scalar_array_state_region_does_not_scan_unrelated_sibling_cells() {
         });
         assert_eq!(
             copied.load(&target),
-            ExpressionOutcome::Value(ProgramValue::UInt32(9u32.into()))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(9u32.into())
+            ))
         );
         samples.push((siblings, work));
     }

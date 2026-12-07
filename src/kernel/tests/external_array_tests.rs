@@ -23,10 +23,12 @@ fn copy(memory: SymbolicMemory, target: &Address, source: &Address, count: u32) 
 fn typed_load(memory: &SymbolicMemory, pointer: &Address) -> ProgramValue {
     match memory.load(pointer) {
         ExpressionOutcome::Value(value) => value,
-        _ => ProgramValue::UInt32(crate::kernel::eval::canonical_form_of_load(
-            crate::kernel::intern_memory(memory.clone()),
-            pointer.clone(),
-            crate::kernel::primitives::LoadKind::UInt32,
+        _ => ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            crate::kernel::eval::canonical_form_of_load(
+                crate::kernel::intern_memory(memory.clone()),
+                pointer.clone(),
+                crate::kernel::primitives::LoadKind::UInt32,
+            ),
         )),
     }
 }
@@ -42,7 +44,9 @@ fn external_array_read_is_not_a_reserved_variable_occurrence() {
     };
     // A legacy alias for a read is not an occurrence in the copied bytes.
     // Substitution must not turn that alias into a write to the array.
-    let variable = crate::kernel::load_variable_for_term(&read).unwrap().0;
+    let variable = crate::kernel::load_variable_for_term(&read.export_written_word().unwrap())
+        .unwrap()
+        .0;
     let previous = typed_load(&memory, &target);
     let following = typed_load(&memory, &target.offset_by_bytes(8));
     let (changed, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -71,7 +75,10 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
         (source.offset_by_bytes(1), SymbolicMemory::new()),
         (
             source.clone(),
-            SymbolicMemory::new().store(source.clone(), ProgramValue::Int32(1.into())),
+            SymbolicMemory::new().store(
+                source.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(1.into())),
+            ),
         ),
         (
             Address::new("local:uninitialized".into(), AddressOffset::constant(0)),
@@ -103,7 +110,9 @@ fn external_array_states_reject_invalid_storage_and_preserve_empty_semantics() {
                 &target,
                 ProgramType::UInt32,
                 0,
-                ProgramValue::UInt32(1u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    1u32.into()
+                )),
                 true,
                 false,
                 &context

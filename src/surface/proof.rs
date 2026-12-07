@@ -272,7 +272,7 @@ mod certificate_tests {
         let mut surface = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("value".to_string()),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(0),
             ))),
         };

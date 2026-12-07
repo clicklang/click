@@ -47,7 +47,7 @@ fn focused_execute_handles_deep_branches_on_a_two_megabyte_stack() {
                     let environment = ExecutionEnvironment::new();
                     let arguments = (0..depth)
                         .map(|i| {
-                            ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(
+                            ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(
                                 Variable(771_000 + i as u64),
                             )))
                         })

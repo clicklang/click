@@ -801,7 +801,7 @@ fn narrow_integer(
             // A retained narrow value supplies its selected operand at that boundary.
             let term = match operand {
                 MachineOperandView::Old(term) => std::borrow::Cow::Borrowed(term),
-                MachineOperandView::Shared(_) if source.format().bits() < 32 => {
+                MachineOperandView::Shared(_) if source.format().bits() <= 32 => {
                     operand.try_written_predicate_operand().ok()?
                 }
                 MachineOperandView::Shared(_) => return None,
@@ -1348,7 +1348,8 @@ pub(in crate::kernel) fn coerce_program_null_pointer_constant(
     }
     match (target_type, value) {
         (target_type, ProgramValue::Int32(literal_word))
-            if let Some(0) = literal_word.written_word32_bits()
+            if let Some(0) =
+                MachineOperandView::Shared(literal_word.operand_root()).written_word32_bits()
                 && target_type.is_pointer() =>
         {
             Some(ProgramValue::typed_pointer(Address::null(), target_type))
@@ -2362,7 +2363,7 @@ pub(super) fn evaluate_cast_value_paths(
                         | ProgramValue::UInt8(_)
                         | ProgramValue::UInt16(_)) => {
                             promote_program_path_value(value, MachineIntegerType::Int32)
-                                .map(ProgramValue::Int32)
+                                .map(crate::kernel::int32)
                                 .ok_or(RuntimeError::TypeMismatch)
                         }
                         value => cast_program_value_to_type_with_integer_origin(
@@ -2387,7 +2388,7 @@ pub(super) fn evaluate_cast_value_paths(
                     // produced, in both orders for an unsigned type, so the
                     // widened word needs no fact of its own.
                     promote_program_path_value(value, MachineIntegerType::UInt32)
-                        .map(ProgramValue::UInt32)
+                        .map(crate::kernel::uint32)
                         .ok_or(RuntimeError::TypeMismatch)
                 } else {
                     cast_program_value_to_type_with_integer_origin(
@@ -4557,7 +4558,7 @@ pub(in crate::kernel) fn stored_condition_as_program_int32_paths(
         }],
         // A Rust `Bool` value (decision D5) is the condition, as its cast.
         None if ConditionValueScope::is_active() => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(ProgramValue::Int32(
+            outcome: ExpressionOutcome::Value(crate::kernel::int32(
                 OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::Int32,
                     if negated {
@@ -5317,7 +5318,11 @@ mod packed_word_contract_tests {
                 word.clone(),
                 MachineIntegerType::UInt32
             ),
-            Some(ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)))
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    1
+                ))
+            ))
         );
         assert_eq!(
             crate::kernel::machine_integer::conversion::convert_value(
@@ -5409,7 +5414,7 @@ mod packed_word_contract_tests {
         };
         let tagged = value_of(super::super::operators::apply_program_bitwise_binary(
             word,
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
             ExecutionFacts::new(),
             Vec::new(),
             &context,
@@ -5427,7 +5432,7 @@ mod packed_word_contract_tests {
         );
         let cleared = value_of(super::super::operators::apply_program_bitwise_binary(
             tagged,
-            ProgramValue::Int32(OldMachineTerm::constant(!1)),
+            crate::kernel::int32(OldMachineTerm::constant(!1)),
             ExecutionFacts::new(),
             Vec::new(),
             &context,

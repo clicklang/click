@@ -284,7 +284,7 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
             .unwrap()
         });
         assert!(
-            matches!(&paths[0].outcome, StatementOutcome::Return { value, .. } if *value.native() == ProgramValue::UInt32(OldMachineTerm::uint32_constant(7)))
+            matches!(&paths[0].outcome, StatementOutcome::Return { value, .. } if *value.native() == ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(7))))
         );
         measurements.push(work);
     }

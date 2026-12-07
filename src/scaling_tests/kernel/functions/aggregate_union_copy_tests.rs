@@ -97,7 +97,9 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
                 &source,
                 ProgramType::UInt32,
                 count,
-                ProgramValue::UInt32(7u32.into()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    7u32.into(),
+                )),
                 false,
                 false,
                 &PureFactContext::new(),
@@ -115,15 +117,21 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         let last = destination.offset_by_bytes((count - 1) * 4);
         assert_eq!(
             copied.known_value(&last),
-            Some(ProgramValue::UInt32(7u32.into()))
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
+            ))
         );
         let changed = copied.store(
             source.offset_by_bytes((count - 1) * 4),
-            ProgramValue::UInt32(9u32.into()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                9u32.into(),
+            )),
         );
         assert_eq!(
             changed.known_value(&last),
-            Some(ProgramValue::UInt32(7u32.into()))
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
+            ))
         );
         samples.push(work);
         // An unplaced store invalidates the compact source run and its
@@ -141,7 +149,9 @@ fn unsigned_aggregate_array_copies_preserve_values_and_scale() {
         assert!(forgotten.has_initialized_bytes_at(&source, count * 4));
         assert_eq!(
             forgotten.known_value(&last),
-            Some(ProgramValue::UInt32(7u32.into()))
+            Some(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(7u32.into())
+            ))
         );
         samples.push(work);
         let (unknown, work) = crate::instrumentation::measure_deterministic_work(|| {

@@ -15,7 +15,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let visible = OldMachineTerm::var(Variable(8_179_800));
-    let state = ExecutionState::new().with_local("visible", ProgramValue::Int32(visible.clone()));
+    let state = ExecutionState::new().with_local("visible", crate::kernel::int32(visible.clone()));
     let equal_zero = |term| {
         Proposition::condition_is(
             raw_machine_comparison(
@@ -911,7 +911,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         ))),
     );
     let arguments = vec![
-        ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(60_002)))),
+        ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(60_002)))),
         ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
     ];
     let function_environment = ExecutionEnvironment::new();
@@ -975,7 +975,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         for path in paths {
             assert!(matches!(path.outcome(),
                 FunctionOutcome::Return { value, .. }
-                    if matches!(value.native().as_ref(), ProgramValue::Int32(OldMachineTerm::MemoryLoad(_, at, crate::kernel::LoadKind::Int32)) if **at == pointer)));
+                    if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.operand_view().written_read_point().is_some_and(|(_, at, kind)| at == pointer && kind == crate::kernel::LoadKind::Int32))));
         }
         let execution = joined.execution().expect("joined execution should remain");
         (
@@ -1139,7 +1139,7 @@ fn state_premise_raising_does_no_per_state_work() {
                 },
                 ExecutionState::new().with_local(
                     "x",
-                    ProgramValue::Int32(OldMachineTerm::var(Variable(8_179_000 + index as u64))),
+                    crate::kernel::int32(OldMachineTerm::var(Variable(8_179_000 + index as u64))),
                 ),
             );
         }
@@ -1555,8 +1555,8 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
         }
         let state = ExecutionState::new()
             .with_memory(memory.memory().clone())
-            .with_local("first", ProgramValue::Int32(reads[0].clone()))
-            .with_local("second", ProgramValue::Int32(reads[1].clone()));
+            .with_local("first", crate::kernel::int32(reads[0].clone()))
+            .with_local("second", crate::kernel::int32(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -1674,8 +1674,8 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
     let theorems = TheoremEnvironment::new(&[]);
     let before = OldMachineTerm::var(Variable(8_179_500));
     let now = OldMachineTerm::var(Variable(8_179_501));
-    let entry = ExecutionState::new().with_local("value", ProgramValue::Int32(before.clone()));
-    let state = ExecutionState::new().with_local("value", ProgramValue::Int32(now.clone()));
+    let entry = ExecutionState::new().with_local("value", crate::kernel::int32(before.clone()));
+    let state = ExecutionState::new().with_local("value", crate::kernel::int32(now.clone()));
     let equal_zero = |value| {
         Proposition::condition_is(
             raw_machine_comparison(
@@ -1771,19 +1771,23 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         )
         .with_local(
             "now",
-            ProgramValue::UInt32(OldMachineTerm::var(Variable(8_179_510))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(8_179_510)),
+            )),
         );
     let state = entry
         .clone()
-        .with_memory(
-            entry
-                .memory()
-                .clone()
-                .store(pointer, ProgramValue::UInt32(OldMachineTerm::constant(5))),
-        )
+        .with_memory(entry.memory().clone().store(
+            pointer,
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(5),
+            )),
+        ))
         .with_local(
             "now",
-            ProgramValue::UInt32(OldMachineTerm::var(Variable(8_179_511))),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::var(Variable(8_179_511)),
+            )),
         );
     let fixture = crate::surface::parse("theorem mixed(p: uint32*, now: uint32) { requires now == old(p[0]) % 7u32; ensures true; }").unwrap();
     let surface = fixture.theorem_definitions()[0].requires[0]
@@ -1879,7 +1883,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 OldMachineTerm::var(Variable(8_179_600 + index as u64,)),
                 OldMachineTerm::constant(7),
             );
-            memory = memory.store(pointer.clone(), ProgramValue::UInt32(stored.clone()));
+            memory = memory.store(pointer.clone(), crate::kernel::uint32(stored.clone()));
             let load = OldMachineTerm::read_named(
                 crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                 Box::new(pointer),
@@ -1946,8 +1950,8 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         ));
         let state = ExecutionState::new()
             .with_memory(memory.clone())
-            .with_local("first", ProgramValue::Int32(reads[0].clone()))
-            .with_local("second", ProgramValue::Int32(reads[1].clone()));
+            .with_local("first", crate::kernel::int32(reads[0].clone()))
+            .with_local("second", crate::kernel::int32(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
         for index in 0..8 {
             retained_states.insert(
@@ -2041,7 +2045,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         };
         let recorded_state = state
             .clone()
-            .with_local("second", ProgramValue::Int32(stored.clone()));
+            .with_local("second", crate::kernel::int32(stored.clone()));
         let mut recorded_surfaces = SurfacePropositionMap::default();
         recorded_surfaces
             .record_lowering(&alias_surface, &facts[0])
@@ -2197,7 +2201,14 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             values: words
                 .iter()
                 .enumerate()
-                .map(|(index, word)| (format!("offset{index}"), ProgramValue::UInt32(word.clone())))
+                .map(|(index, word)| {
+                    (
+                        format!("offset{index}"),
+                        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                            word.clone(),
+                        )),
+                    )
+                })
                 .collect(),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -2399,7 +2410,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
             state = state
                 .with_local(
                     format!("alias_{index:04}"),
-                    ProgramValue::Int32(term.clone()),
+                    crate::kernel::int32(term.clone()),
                 )
                 .with_local(format!("unrelated_{index:04}"), int32(index));
         }
@@ -2539,7 +2550,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let variable = OldMachineTerm::var(Variable(8_180_000));
-    let state = ExecutionState::new().with_local("x", ProgramValue::Int32(variable.clone()));
+    let state = ExecutionState::new().with_local("x", crate::kernel::int32(variable.clone()));
     let retained_states = RecordedStates::new();
     let surfaces = SurfacePropositionMap::default();
     let bound = |variable: OldMachineTerm, limit| {
@@ -2637,7 +2648,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     let definitions = SpecDefinitions::new(&predicates, &functions);
     let theorem_definitions = proof_theorem_definitions(&file).unwrap();
     let theorems = TheoremEnvironment::new(&theorem_definitions);
-    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(8_900_000)));
+    let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_900_000)));
     let state = ExecutionState::new().with_local("x", value.clone());
     let arguments = vec![ProgramExpression::value(value)];
     let binding = ParameterBinding::new(parsed.parameters(), &arguments);
@@ -2752,7 +2763,7 @@ fn generated_application_presents_bare_without_preparing_it_again() {
     let definitions = SpecDefinitions::new(&predicates, &functions);
     let theorem_definitions = proof_theorem_definitions(&file).unwrap();
     let theorems = TheoremEnvironment::new(&theorem_definitions);
-    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(8_910_000)));
+    let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_910_000)));
     let state = ExecutionState::new().with_local("x", value.clone());
     let arguments = vec![ProgramExpression::value(value)];
     let binding = ParameterBinding::new(parsed.parameters(), &arguments);
@@ -2865,7 +2876,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let theorems = TheoremEnvironment::new(file.theorem_definitions());
         // Distinct operands keep each size cold even when interner keys
         // retain an earlier operand until their bounded cleanup reaches it.
-        let value = ProgramValue::Int32(OldMachineTerm::var(Variable(8_900_000 + size as u64)));
+        let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_900_000 + size as u64)));
         let state = ExecutionState::new().with_local("x", value.clone());
         let arguments = vec![ProgramExpression::value(value)];
         let binding = ParameterBinding::new(parsed.parameters(), &arguments);
@@ -2957,9 +2968,18 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
         .written(observe(result.clone()), observe(conditional));
     let fact = Proposition::condition_is(condition.clone(), true);
     let state = ExecutionState::new()
-        .with_local("a", ProgramValue::UInt32(a))
-        .with_local("b", ProgramValue::UInt32(b))
-        .with_local("chosen", ProgramValue::UInt32(result));
+        .with_local(
+            "a",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(a)),
+        )
+        .with_local(
+            "b",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(b)),
+        )
+        .with_local(
+            "chosen",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(result)),
+        );
     let entry = state.clone();
     let surfaces = SurfacePropositionMap::default();
     let facts = [fact.clone()];

@@ -231,7 +231,7 @@ impl IntegerLiteral {
                 .map_err(|_| "integer literal does not fit a native integer".to_string())?;
             if negative {
                 if magnitude <= 1 << 31 {
-                    ProgramValue::Int32(OldMachineTerm::constant(
+                    crate::kernel::int32(OldMachineTerm::constant(
                         0u32.wrapping_sub(magnitude as u32),
                     ))
                 } else if magnitude <= 1 << 63 {
@@ -240,7 +240,7 @@ impl IntegerLiteral {
                     return Err("negative integer literal does not fit i64".into());
                 }
             } else if magnitude <= i32::MAX as u64 {
-                ProgramValue::Int32(OldMachineTerm::constant(magnitude as u32))
+                crate::kernel::int32(OldMachineTerm::constant(magnitude as u32))
             } else if magnitude <= i64::MAX as u64 {
                 ProgramValue::int64_literal(magnitude as i64)
             } else {
@@ -276,12 +276,12 @@ impl IntegerLiteral {
         }
         Ok(match value {
             ProgramValue::Int32(literal_word)
-                if let Some(bits) = literal_word.written_word32_bits() =>
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
             {
                 CExpression::Int32Literal(constant_u32(bits))
             }
             ProgramValue::UInt32(literal_word)
-                if let Some(bits) = literal_word.written_word32_bits() =>
+                if let Some(bits) = literal_word.operand_view().written_word32_bits() =>
             {
                 CExpression::UInt32Literal(constant_u32(bits))
             }

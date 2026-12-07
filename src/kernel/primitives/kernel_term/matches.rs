@@ -667,7 +667,7 @@ mod tests {
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
         valid.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(Variable(999653)),
             ))],
         };
@@ -712,7 +712,7 @@ mod tests {
             &Address::symbolic(Variable(999654)),
             LoadKind::Int32,
         );
-        let bindings = vec![AlgebraicValue::Program(ProgramValue::Int32(
+        let bindings = vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::var(variable),
         ))];
         let scrutinee =

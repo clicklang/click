@@ -47,6 +47,19 @@ pub(super) fn graph_root(
             continue;
         }
         crate::instrumentation::record_deterministic_work(1);
+        if let Some(source) = term
+            .written_machine_slot()
+            .and_then(|slot| slot.written_operand_root())
+            .filter(|source| source.ty() == term.ty() && source.id() != term.id())
+        {
+            if finish {
+                ready.insert(term.id(), ready[&source.id()].clone());
+            } else {
+                pending.push((term, true));
+                pending.push((source, false));
+            }
+            continue;
+        }
         let children: &[KernelTerm] = match term.node() {
             Node::MachineBinary { arguments, .. } => arguments,
             Node::MachineUnary { operand, .. } | Node::MachineCast { operand, .. } => {

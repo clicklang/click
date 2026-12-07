@@ -65,7 +65,7 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
 #[test]
 fn widening_producer_keeps_other_boundaries_outside_its_slice() {
     let _session = VerificationSession::enter();
-    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995431))));
+    let native = SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995431))));
     let converted = shared_machine::cast_widening(&native, ProgramType::Int64).unwrap();
     let expected = crate::kernel::machine_integer::conversion::convert_value(
         native.into_native(),

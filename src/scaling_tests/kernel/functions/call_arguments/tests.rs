@@ -65,7 +65,7 @@ fn pointer_return_handoffs_retain_prepared_dags_without_export() {
         for n in 0..unrelated {
             state.locals.set_typed(
                 format!("other_{n}"),
-                ProgramValue::Int32(OldMachineTerm::constant(n)),
+                crate::kernel::int32(OldMachineTerm::constant(n)),
                 ProgramType::Int32,
             );
         }

@@ -679,7 +679,11 @@ fn field_pointer_bases(
                 // pointer-width load of the field: the pointer it names is
                 // that read.
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
-                    let Some(pointer) = Address::loaded(&value) else {
+                    let Some(pointer) = value
+                        .export_written_word()
+                        .as_ref()
+                        .and_then(Address::loaded)
+                    else {
                         continue;
                     };
                     let ProgramValue::Pointer(loaded) =
@@ -1888,8 +1892,8 @@ pub(in crate::surface) fn synthesize_surface_value(
             raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
         }
 
-        ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
-            synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            raise_written_word(operand?, parameter_binding, state, &BTreeMap::new())
         }
         _ => None,
     }
@@ -7115,7 +7119,9 @@ fn synthesize_unsigned_comparison(
     // can hold the same bits, and its name would make the comparison signed.
     let operand = |term: &OldMachineTerm| match term.as_const() {
         Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(term.clone()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                term.clone(),
+            )),
         ))),
         None => state
             .locals()
@@ -7230,14 +7236,13 @@ fn synthesize_surface_resource_argument(
             state,
             bound_variables,
         ),
-        A::Program(ProgramValue::Int32(value) | ProgramValue::UInt32(value)) => {
-            synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)
-        }
         A::Program(
             value @ (ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)
             | ProgramValue::UInt16(_)
+            | ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)),
         ) => {
@@ -8088,8 +8093,8 @@ fn pointer_at_byte_offset(base: ProgramExpression, byte_offset: i64) -> SyntaxTe
     let carrier_offset = |base: ProgramExpression| {
         SyntaxTerm::ProgramExpression(ProgramExpression::Add(
             Box::new(base),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
-                OldMachineTerm::constant((byte_offset / 4) as u32),
+            Box::new(ProgramExpression::value(crate::kernel::int32(
+                (byte_offset / 4) as u32,
             ))),
         ))
     };
@@ -8315,10 +8320,15 @@ fn synthesize_parameter_field_pointer_value(
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
                 // Struct pointer fields are represented in contract memory
                 // by their pointer-width scalar offset.
-                ExpressionOutcome::Value(ProgramValue::Int32(value)) => AddressOffset::scale_int32(
-                    value,
-                    i64::from(value_type.pointee_type()?.byte_width()),
-                ),
+                ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
+                    let Some(word) = value.export_written_word() else {
+                        continue;
+                    };
+                    AddressOffset::scale_int32(
+                        word,
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    )
+                }
                 _ => continue,
             };
             if !crate::kernel::offsets_have_same_canonical_form(&loaded_offset, term) {
@@ -8357,10 +8367,15 @@ fn synthesize_parameter_field_pointer_value(
             let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
             let loaded_offset = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
-                ExpressionOutcome::Value(ProgramValue::Int32(value)) => AddressOffset::scale_int32(
-                    value,
-                    i64::from(value_type.pointee_type()?.byte_width()),
-                ),
+                ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
+                    let Some(word) = value.export_written_word() else {
+                        continue;
+                    };
+                    AddressOffset::scale_int32(
+                        word,
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    )
+                }
                 _ => continue,
             };
             if !crate::kernel::offsets_have_same_canonical_form(&loaded_offset, term) {
@@ -9387,7 +9402,7 @@ fn synthesize_surface_bitvector_unaudited(
         Some((crate::kernel::MachineIntegerType::Int32, _))
     ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Int32(term.clone()),
+            crate::kernel::int32(term.clone()),
         )));
     }
     // A `uint32` constant keeps its format, so an operator over it spells
@@ -9397,7 +9412,9 @@ fn synthesize_surface_bitvector_unaudited(
         Some((crate::kernel::MachineIntegerType::UInt32, _))
     ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(term.clone()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                term.clone(),
+            )),
         )));
     }
     if let Some(named) =
@@ -10336,10 +10353,9 @@ fn synthesize_legacy_call_argument(
         // A word argument's term carries its own width; the candidate's
         // round trip confirms the call lowers it at the parameter's type.
         crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(value) | ProgramValue::UInt32(value),
-        ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
-        crate::kernel::PureFunctionArgument::Value(
-            value @ (ProgramValue::Int64(_)
+            value @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
             | ProgramValue::Int128(_)
             | ProgramValue::UInt128(_)),
@@ -11359,7 +11375,7 @@ fn named_element_pointer(
                         && count <= i32::MAX as u32 =>
                 {
                     let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        ProgramValue::Int32(OldMachineTerm::constant(count)),
+                        crate::kernel::int32(count),
                     ));
                     return Some(sum(inner_pointer()?, count));
                 }

@@ -562,7 +562,7 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let call = SharedPureApplication::intern(
             "slice".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(999985)),
             ))],
         );

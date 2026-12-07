@@ -281,7 +281,7 @@ fn promote_program_bool_scalar_operands(
     }
     // Rule C1: the promoted `Bool` is its cast to `int32`.
     let promote = |value| match value {
-        ProgramValue::Bool(bits) => ProgramValue::Int32(OldMachineTerm::bool_word_as(
+        ProgramValue::Bool(bits) => int32(OldMachineTerm::bool_word_as(
             MachineIntegerType::Int32,
             &bits,
         )),
@@ -521,10 +521,10 @@ fn retained_match_pointer_add_operands<'a>(
 pub(super) fn fold_program_int32_constant_increment(mut path: ExpressionPath) -> ExpressionPath {
     if let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &path.outcome
         && let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, operands)) =
-            MachineOperandView::from(word).binary()
+            MachineOperandView::Shared(word.operand_root()).binary()
         && let Some((inner, sum)) = combined_int32_increment(operands)
     {
-        path.outcome = ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::add(
+        path.outcome = ExpressionOutcome::Value(int32(OldMachineTerm::add(
             inner.written_predicate_operand().into_owned(),
             OldMachineTerm::constant(sum),
         )));
@@ -2054,19 +2054,25 @@ pub(in crate::kernel) fn apply_program_bitwise_not(
             facts,
             obligations,
         }],
-        ProgramValue::UInt32(value) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(uint32(OldMachineTerm::bitwise_not_at(
-                crate::kernel::MachineIntegerType::UInt32,
-                value,
-            ))),
-            facts,
-            obligations,
-        }],
-        ProgramValue::Int32(value) => vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bitwise_not(value))),
-            facts,
-            obligations,
-        }],
+        value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_)) => {
+            let Some((format, operand)) = value.written_integer_operand() else {
+                unreachable!("ordinary 32-bit word");
+            };
+            let Ok(word) = operand.try_written_predicate_operand() else {
+                return vec![program_type_mismatch_expression_path(facts, obligations)];
+            };
+            let word = OldMachineTerm::bitwise_not_at(format, word.into_owned());
+            let value = if format == MachineIntegerType::Int32 {
+                int32(word)
+            } else {
+                uint32(word)
+            };
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(value),
+                facts,
+                obligations,
+            }]
+        }
         narrow @ (ProgramValue::Int8(_)
         | ProgramValue::Int16(_)
         | ProgramValue::UInt8(_)
@@ -3024,7 +3030,12 @@ pub(in crate::kernel) fn apply_program_subtract(
             };
             let pointer = gnu_void_arithmetic_operand(pointer);
             let (offset, unsigned) = match right {
-                ProgramValue::UInt32(value) => (OldMachineTerm::uint64_from_32(value), true),
+                ProgramValue::UInt32(value) => {
+                    let Some(word) = value.export_written_word() else {
+                        return vec![program_type_mismatch_expression_path(facts, obligations)];
+                    };
+                    (OldMachineTerm::uint64_from_32(word), true)
+                }
                 ProgramValue::Int64(value) => (
                     MachineOperandView::Shared(value.operand_root())
                         .written_predicate_operand()
@@ -3183,7 +3194,11 @@ pub(in crate::kernel) fn pointer_index_term(
             false,
             false,
         )),
-        ProgramValue::UInt32(value) => Some((OldMachineTerm::uint64_from_32(value), true, true)),
+        ProgramValue::UInt32(value) => Some((
+            OldMachineTerm::uint64_from_32(value.export_written_word()?),
+            true,
+            true,
+        )),
 
         ProgramValue::Int64(value) => Some((
             MachineOperandView::Shared(value.operand_root())
@@ -4933,8 +4948,8 @@ fn promote_program_shift_count(value: ProgramValue) -> Option<(OldMachineTerm, b
             false,
             false,
         )),
-        ProgramValue::UInt32(value) => Some((value, true, false)),
-        ProgramValue::Int32(value) => Some((value, false, false)),
+        ProgramValue::UInt32(value) => Some((value.export_written_word()?, true, false)),
+        ProgramValue::Int32(value) => Some((value.export_written_word()?, false, false)),
         // C promotes a narrow count to `int32` first: its widening.
         narrow @ (ProgramValue::UInt8(_)
         | ProgramValue::Int8(_)
@@ -5077,23 +5092,21 @@ pub(in crate::kernel) fn apply_program_shift_left(
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
             match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => ProgramValue::Int32(word),
+                Some(word) => int32(word),
                 None => return vec![program_type_mismatch_expression_path(facts, obligations)],
             }
         }
         left => left,
     };
-    match left.numeric_value().clone() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(_)
-        | ProgramValue::Int8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_) => {
-            unreachable!("a narrow shifted operand is promoted above")
-        }
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => unreachable!("retained wide shift"),
-        ProgramValue::UInt32(left) => apply_program_int32_with_valid_shift_count(
+    let Some((format, operand)) = left.written_integer_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let Ok(left) = operand.try_written_predicate_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let left = left.into_owned();
+    match format {
+        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5111,7 +5124,7 @@ pub(in crate::kernel) fn apply_program_shift_left(
                 }]
             },
         ),
-        ProgramValue::Int32(left) => apply_program_int32_with_valid_shift_count(
+        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5121,15 +5134,7 @@ pub(in crate::kernel) fn apply_program_shift_left(
             right_is_64_bit,
             apply_program_int32_shift_left_valid_count,
         ),
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => {
-            vec![program_type_mismatch_expression_path(facts, obligations)]
-        }
+        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
 
@@ -5187,23 +5192,21 @@ pub(in crate::kernel) fn apply_program_shift_right(
         | ProgramValue::UInt8(_)
         | ProgramValue::UInt16(_)) => {
             match promote_program_path_value(narrow, MachineIntegerType::Int32) {
-                Some(word) => ProgramValue::Int32(word),
+                Some(word) => int32(word),
                 None => return vec![program_type_mismatch_expression_path(facts, obligations)],
             }
         }
         left => left,
     };
-    match left.numeric_value().clone() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(_)
-        | ProgramValue::Int8(_)
-        | ProgramValue::Int16(_)
-        | ProgramValue::UInt8(_)
-        | ProgramValue::UInt16(_) => {
-            unreachable!("a narrow shifted operand is promoted above")
-        }
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => unreachable!("retained wide shift"),
-        ProgramValue::UInt32(left) => apply_program_int32_with_valid_shift_count(
+    let Some((format, operand)) = left.written_integer_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let Ok(left) = operand.try_written_predicate_operand() else {
+        return vec![program_type_mismatch_expression_path(facts, obligations)];
+    };
+    let left = left.into_owned();
+    match format {
+        MachineIntegerType::UInt32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5221,7 +5224,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
                 }]
             },
         ),
-        ProgramValue::Int32(left) => apply_program_int32_with_valid_shift_count(
+        MachineIntegerType::Int32 => apply_program_int32_with_valid_shift_count(
             left,
             right,
             facts,
@@ -5239,15 +5242,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
                 }]
             },
         ),
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => {
-            vec![program_type_mismatch_expression_path(facts, obligations)]
-        }
+        _ => vec![program_type_mismatch_expression_path(facts, obligations)],
     }
 }
 
@@ -5303,8 +5298,7 @@ fn shift_operands_with_retained_count(
     )
 }
 
-/// The 32-bit fields still need their native outer word. A retained signed
-/// result keeps the typed producer, including its checked count.
+/// Admit the checked shift result at the shifted operand's written width.
 fn written_mixed_shift_result(
     format: MachineIntegerType,
     result: KernelTerm,
@@ -5314,13 +5308,15 @@ fn written_mixed_shift_result(
             .ok()
             .map(ProgramValue::Int64);
     }
-    let word = result
-        .written_operator()
-        .or_else(|| result.written_machine_atom())?;
-    Some(match format {
-        MachineIntegerType::Int32 => ProgramValue::Int32(word),
-        MachineIntegerType::UInt32 => uint32(word),
-        _ => unreachable!("mixed shift result carrier"),
+    ProgramValue::from_word32_root(&result).or_else(|| {
+        let word = result
+            .written_operator()
+            .or_else(|| result.written_machine_atom())?;
+        Some(match format {
+            MachineIntegerType::Int32 => int32(word),
+            MachineIntegerType::UInt32 => uint32(word),
+            _ => unreachable!("mixed shift result carrier"),
+        })
     })
 }
 
@@ -5454,7 +5450,7 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         RetainedUInt64::from_operator_result(KernelTerm::machine_word(T::UInt64, 1 << 32)).unwrap();
     // C makes an explicit numeric projection of a complete integer word.
     let big = ProgramValue::UInt64(big).complete_word(Address::symbolic(Variable(997_648)));
-    let left = ProgramValue::Int32(OldMachineTerm::constant(1));
+    let left = crate::kernel::int32(OldMachineTerm::constant(1));
     let outcome = apply_program_shift_left(
         left.clone(),
         big.clone(),
@@ -6273,7 +6269,7 @@ pub(super) fn apply_program_equality(
         }
         (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits))
         | (ProgramValue::Int32(bits), ProgramValue::Pointer(pointer))
-            if bits.as_const() == Some(0) =>
+            if MachineOperandView::Shared(bits.operand_root()).written_word32() == Some(0) =>
         {
             condition_as_program_int32_paths_valued(
                 pointer_is_null_condition(pointer.into_pointer()),
@@ -6358,12 +6354,10 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
                     && let Some(condition) = retained_program_nonzero_test(&value) =>
             {
                 paths.push(ExpressionPath {
-                    outcome: ExpressionOutcome::Value(ProgramValue::Int32(
-                        OldMachineTerm::bool_cast_stored(
-                            MachineIntegerType::Int32,
-                            condition.negated(),
-                        ),
-                    )),
+                    outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::Int32,
+                        condition.negated(),
+                    ))),
                     facts: path.facts,
                     obligations: path.obligations,
                 });
@@ -6461,7 +6455,7 @@ fn connective_bool_value_paths(
         import.stored_condition(&right_condition),
     );
     Ok(Some(vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::bool_cast_stored(
+        outcome: ExpressionOutcome::Value(int32(OldMachineTerm::bool_cast_stored(
             MachineIntegerType::Int32,
             crate::kernel::StoredConditionTerm::from_root(combined).expect("Boolean connective"),
         ))),

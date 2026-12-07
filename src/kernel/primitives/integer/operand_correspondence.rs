@@ -854,7 +854,7 @@ mod tests {
         let before = SymbolicMemory::new();
         let after = before.clone().store(
             Address::symbolic(Variable(1_008_016)),
-            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
+            crate::kernel::int32(OldMachineTerm::constant(7)),
         );
         let reads = [before, after].map(|memory| {
             let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));
@@ -964,7 +964,7 @@ mod tests {
             scrutinee.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
                 fields: vec![
-                    AlgebraicValue::Program(ProgramValue::Int32(nested)),
+                    AlgebraicValue::Program(crate::kernel::int32(nested)),
                     AlgebraicValue::Program(
                         MachineIntegerType::Int128
                             .value_from_term(variable(1))
@@ -983,7 +983,7 @@ mod tests {
                     arm(
                         "Arm",
                         vec![
-                            AlgebraicValue::Program(ProgramValue::Int32(variable(3))),
+                            AlgebraicValue::Program(crate::kernel::int32(variable(3))),
                             AlgebraicValue::Program(
                                 MachineIntegerType::Int128
                                     .value_from_term(variable(4))

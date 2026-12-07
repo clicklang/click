@@ -101,7 +101,7 @@ fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
     let before = SharedMachineIntegerTerm::intern(
         MachineIntegerType::UInt32,
         inner(PureFunctionArgument::Value(ProgramValue::UInt32(
-            argument.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(argument.clone()),
         ))),
     );
     let after = SharedMachineIntegerTerm::intern(

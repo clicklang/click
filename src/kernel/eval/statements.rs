@@ -282,12 +282,13 @@ fn indexed_store_bounds(
     else {
         return None;
     };
+    let index = MachineOperandView::Shared(index.operand_root());
     let address = base.address();
     if address.base != AddressBase::ExternalArgument
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || index.as_const().is_some()
+        || index.word32_constant().is_some()
     {
         return None;
     }
@@ -301,6 +302,7 @@ fn indexed_store_bounds(
     {
         return None;
     }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
     Some([
         Proposition::condition_is(
             StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
@@ -2580,8 +2582,16 @@ fn allocation_size_value(
                 false,
             ))
         }
-        ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(term, false, false)),
-        ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
+        ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(
+            term.export_written_word()?,
+            false,
+            false,
+        )),
+        ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(
+            term.export_written_word()?,
+            true,
+            true,
+        )),
         ref value @ ProgramValue::Int64(ref term) => Some(
             match exact_signed_size_value(
                 MachineOperandView::Shared(term.operand_root()),
@@ -5464,7 +5474,7 @@ fn execute_execution_statement_leaf_paths(
             };
             let possible_values = Proposition::Or(equals(0), equals(1));
             let mut next = state.clone();
-            next.set_step_result(*step, ProgramValue::Int32(value));
+            next.set_step_result(*step, crate::kernel::int32(value));
             vec![StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(next)),
                 vec![ExecutionPureFact::certified(possible_values)].into(),
@@ -6253,7 +6263,7 @@ fn execute_program_switch_dispatch_paths(
         let ExpressionOutcome::Value(ProgramValue::Int32(result)) = outcome else {
             unreachable!("switch case conditions produce promoted int32 values");
         };
-        if result.as_const() == Some(1) {
+        if MachineOperandView::Shared(result.operand_root()).word32_constant() == Some(1) {
             paths.extend(execute_program_switch_suffix_paths(
                 state,
                 cases,

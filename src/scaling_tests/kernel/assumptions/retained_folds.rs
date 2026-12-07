@@ -11,7 +11,7 @@ fn common_fold_read_dependencies_visit_shared_bodies_once_and_recheck_states() {
         let pointer = Address::symbolic(Variable(972000));
         let later = current.clone().store(
             pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
         );
         let read = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,

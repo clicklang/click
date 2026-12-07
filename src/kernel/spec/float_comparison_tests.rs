@@ -40,7 +40,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
             };
             assert_eq!(
                 path.value.native().as_ref(),
-                &ProgramValue::Int32(OldMachineTerm::constant(expected))
+                &crate::kernel::int32(OldMachineTerm::constant(expected))
             );
         }
     }
@@ -95,7 +95,9 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
         let source = OldMachineTerm::ClickFunctionApplication {
             name: "classification_operand".into(),
             arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
-                OldMachineTerm::uint32_constant(17),
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    17,
+                )),
             ))],
         };
         let condition = lower(source.clone(), true);

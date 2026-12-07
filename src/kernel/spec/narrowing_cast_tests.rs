@@ -65,7 +65,7 @@ fn retained_narrowing_casts_match_native_terms_at_every_supported_width() {
 #[test]
 fn narrowing_producer_keeps_other_boundaries_outside_its_slice() {
     let _session = VerificationSession::enter();
-    let native = SpecValue::Native(ProgramValue::Int32(OldMachineTerm::var(Variable(995441))));
+    let native = SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995441))));
     let converted = shared_machine::cast_narrowing(&native, ProgramType::Int8).unwrap();
     let expected = crate::kernel::machine_integer::conversion::convert_value(
         native.into_native(),

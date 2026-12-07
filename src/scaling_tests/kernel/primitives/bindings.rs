@@ -48,25 +48,23 @@ fn reference_carrier_lookups_ignore_unrelated_and_shadowed_bindings() {
             carriers.push(carrier);
         }
         let branch = locals.clone();
-        let (_, work) =
+        let absent = BindingName::reference_carrier(BindingName::Local(LocalBindingId::new(
+            owner.clone(),
+            false,
+            size,
+            Some("x".into()),
+        )));
+        let ((first, last, missing), work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(
-                    locals.get(&carriers[0]).unwrap().native().as_ref(),
-                    &int32(0)
-                );
-                assert_eq!(
-                    locals
-                        .get(carriers.last().unwrap())
-                        .unwrap()
-                        .native()
-                        .as_ref(),
-                    &int32(size - 1)
-                );
-                let absent = BindingName::reference_carrier(BindingName::Local(
-                    LocalBindingId::new(owner.clone(), false, size, Some("x".into())),
-                ));
-                assert!(locals.get(&absent).is_none());
+                (
+                    locals.get(&carriers[0]),
+                    locals.get(carriers.last().unwrap()),
+                    locals.get(&absent),
+                )
             });
+        assert_eq!(first.unwrap().native().as_ref(), &int32(0));
+        assert_eq!(last.unwrap().native().as_ref(), &int32(size - 1));
+        assert!(missing.is_none());
         lookup_costs.push(work);
         locals.set(carriers[0].clone(), int32(7));
         assert_eq!(

@@ -1562,6 +1562,15 @@ impl KernelTerm {
             .0
             .machine_constant
             .get_or_init(|| {
+                if let Some(producer) = self.written_machine_slot() {
+                    return producer
+                        .written_operand_root()?
+                        .machine_constant_reading()
+                        .cloned();
+                }
+                if self.has_retained_machine_call_input() {
+                    return None;
+                }
                 let word = self
                     .retained_machine_input()
                     .or_else(|| self.written_machine_input())?;
@@ -2258,7 +2267,10 @@ impl KernelTerm {
         let carrier = match application.argument_slot(index).expect("written call slot") {
             ApplicationArgumentView::Scalar(producer)
                 if producer.is_pointer_integer()
-                    || producer.program_type() == ProgramType::UInt64 =>
+                    || matches!(
+                        producer.program_type(),
+                        ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+                    ) =>
             {
                 let ty = KernelType::Program(producer.program_type());
                 return Self::intern(ty, KernelTermNode::CallArgument(slot));
@@ -2479,6 +2491,8 @@ impl KernelTermImport {
             PureFunctionArgument::Value(ProgramValue::UInt8(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int16(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt16(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::Int32(word)) => word.operand_root().clone(),
+            PureFunctionArgument::Value(ProgramValue::UInt32(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::Int128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(ProgramValue::UInt128(word)) => word.operand_root().clone(),
             PureFunctionArgument::Value(value) => match value {
@@ -2799,7 +2813,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let value = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "opaque_argument".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Box::new(Address::symbolic(Variable(87654328))),
@@ -3035,7 +3049,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "closed_arguments".into(),
             vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+                PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
                 PureFunctionArgument::Integer(IntegerTerm::constant(0.into()).into()),
             ],
         );
@@ -3150,8 +3164,9 @@ mod tests {
 
     #[test]
     fn checker_bridge_preserves_calls_and_machine_types() {
-        let input =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(Variable(70))));
+        let input = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(70))),
+        ));
         let call = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
             "foo".into(),
             vec![input],
@@ -3408,7 +3423,16 @@ impl KernelTermExport {
         {
             return Ok(PureFunctionArgument::Value(ProgramValue::Int64(value)));
         }
-        if let Some(value) = ProgramValue::from_wide_root(term) {
+        if matches!(
+            term.ty(),
+            KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
+        ) && let Some(argument) = term.written_argument()
+        {
+            return Ok(argument.clone());
+        }
+        if let Some(value) =
+            ProgramValue::from_word32_root(term).or_else(|| ProgramValue::from_wide_root(term))
+        {
             return Ok(PureFunctionArgument::Value(value));
         }
         if let KernelTermNode::WrittenMachine(input) = term.node() {

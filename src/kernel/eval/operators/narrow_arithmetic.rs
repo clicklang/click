@@ -37,7 +37,7 @@ pub(in crate::kernel) fn narrow_operand(
         }
         ProgramValue::Int32(literal_word)
             if let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
-                &literal_word.written_literal_bits() =>
+                &MachineOperandView::Shared(literal_word.operand_root()).written_literal_bits() =>
         {
             let value = num_bigint::BigInt::from(constant_u32(*bits) as i32);
             let (low, high) = format.format().bounds();
@@ -131,7 +131,9 @@ pub(in crate::kernel) fn apply_rust_narrow_signed_division(
             .value_from_term(conversion::convert_term(
                 MachineIntegerType::Int32,
                 format,
-                term.clone(),
+                MachineOperandView::Shared(term.operand_root())
+                    .written_predicate_operand()
+                    .into_owned(),
             ))
             .expect("checked narrow division carrier");
         path.facts.extend(

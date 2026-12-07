@@ -2105,7 +2105,7 @@ mod condition_premise_tests {
         let pointer = Address::new("cell".into(), AddressOffset::scaled_int32_node(term(40), 4));
         let memory = SymbolicMemory::new().with_block("cell", 64).store(
             Address::new("cell".into(), AddressOffset::constant(0)),
-            ProgramValue::Int32(term(70)),
+            crate::kernel::int32(term(70)),
         );
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(intern_memory(memory))),

@@ -52,7 +52,7 @@ pub(super) fn recursive_output(
                 "finite_list".into(),
                 vec![
                     ProgramValue::pointer(pointer),
-                    ProgramValue::Int32(remaining),
+                    crate::kernel::int32(remaining),
                 ],
             ),
             ReturnOwnershipOrigin::Description,

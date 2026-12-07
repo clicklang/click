@@ -480,11 +480,13 @@ fn logical_binary_with_right_format(
 #[cfg(test)]
 fn wrap(format: MachineIntegerType, value: OldMachineTerm) -> ProgramValue {
     match format {
-        MachineIntegerType::Int32 => ProgramValue::Int32(value),
+        MachineIntegerType::Int32 => crate::kernel::int32(value),
         MachineIntegerType::Int64 => {
             ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(value))
         }
-        MachineIntegerType::UInt32 => ProgramValue::UInt32(value),
+        MachineIntegerType::UInt32 => {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(value))
+        }
         MachineIntegerType::UInt64 => {
             ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(value))
         }
@@ -685,7 +687,7 @@ mod tests {
         for format in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::Int32 {
-                    ProgramValue::Int32(bits)
+                    crate::kernel::int32(bits)
                 } else {
                     ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(bits))
                 }
@@ -881,7 +883,7 @@ mod tests {
     #[test]
     fn shared_signed_domains_retain_held_resource_metadata() {
         let operand = || {
-            Box::new(SpecExpression::value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(990005)),
             )))
         };
@@ -909,7 +911,7 @@ mod tests {
         for format in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             let wrap = |bits| {
                 if format == MachineIntegerType::UInt32 {
-                    ProgramValue::UInt32(bits)
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(bits))
                 } else {
                     ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(bits))
                 }
@@ -1087,7 +1089,7 @@ mod tests {
     #[test]
     fn partial_and_deferred_arithmetic_keeps_its_obligations() {
         let signed = || {
-            Box::new(SpecExpression::value(ProgramValue::Int32(
+            Box::new(SpecExpression::value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(990002)),
             )))
         };

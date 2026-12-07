@@ -39,7 +39,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             declaration_bindings: BTreeMap::new(),
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
-            values: ProgramValueBindings::from([("x".into(), ProgramValue::Int32(value))]),
+            values: ProgramValueBindings::from([("x".into(), crate::kernel::int32(value))]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
             surface_requirements: surfaces,
@@ -173,9 +173,9 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             integer_values: PersistentBinderMap::default(),
             point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
             values: ProgramValueBindings::from([
-                ("k".into(), ProgramValue::Int32(k)),
-                ("j".into(), ProgramValue::Int32(j)),
-                ("y".into(), ProgramValue::Int32(y)),
+                ("k".into(), crate::kernel::int32(k)),
+                ("j".into(), crate::kernel::int32(j)),
+                ("y".into(), crate::kernel::int32(y)),
             ]),
             array_refs: BTreeMap::new(),
             requires: facts.clone(),
@@ -283,9 +283,10 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(995941));
         let before = SymbolicMemory::new();
-        let after = before
-            .clone()
-            .store(pointer.clone(), ProgramValue::Int32(7u32.into()));
+        let after = before.clone().store(
+            pointer.clone(),
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
+        );
         let goal = |memory, format| {
             let application = SharedPureApplication::intern(
                 "read_length".into(),

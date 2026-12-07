@@ -176,7 +176,7 @@ fn region_footprint_refuses_unrecorded_memory_changes() {
     let before = ExecutionState::new();
     let after = before.clone().with_memory(before.memory().clone().store(
         crate::kernel::Address::symbolic(Variable(8_390_200)),
-        ProgramValue::Int32(7u32.into()),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
     ));
     let mut retained_states = RecordedStates::new();
     retained_states.insert(
