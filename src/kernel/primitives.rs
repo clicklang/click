@@ -8814,6 +8814,12 @@ pub enum ExecutionLimit {
     /// written word of a `match` is carried only at `uint64`, so the widened
     /// `int32` match has no carrier yet.
     WidenedMatchOperand,
+    /// An `int64` reading of an unsigned 64-bit word compared natively whose
+    /// operands contain a memory read with no registered load,
+    /// `w == ((w + (load<uint8>(p) as int32 - 48) as uint64) as int64)`: the
+    /// `int64` carrier admits a read only once checked execution registers
+    /// it, so the reading has no carrier yet.
+    MemoryReadInSignedWideReading,
     /// A conjunction whose right side owes evaluation domains read under
     /// more than [`GUARDED_CONJUNCTION_LIMIT`] earlier conjuncts. Each such
     /// domain carries its whole guard, so a longer chain is refused rather
@@ -8915,6 +8921,9 @@ impl ExecutionLimit {
             }
             Self::WidenedMatchOperand => {
                 "a `match` widened inside a 64-bit operation".to_string()
+            }
+            Self::MemoryReadInSignedWideReading => {
+                "a memory read inside an `int64` reading of an unsigned word".to_string()
             }
             Self::GuardedConjunctionTooLong => format!(
                 "a conjunction guarding evaluation domains by more than {GUARDED_CONJUNCTION_LIMIT} conjuncts"

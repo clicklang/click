@@ -3512,6 +3512,10 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         ExecutionLimit::WidenedMatchOperand => {
             "a `match` widened inside a 64-bit operation is not supported yet".to_string()
         }
+        ExecutionLimit::MemoryReadInSignedWideReading => {
+            "a memory read inside an `int64` reading of an unsigned word is not supported yet"
+                .to_string()
+        }
         ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
             "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
         }
