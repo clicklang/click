@@ -1451,7 +1451,7 @@ pub(in crate::surface) fn synthesize_surface_proposition(
     state: &ExecutionState,
 ) -> Option<SyntaxProposition> {
     let _scope = SurfaceSynthesisScope::enter();
-    synthesize_surface_proposition_with_guard_fallback(
+    synthesize_surface_proposition_with_bound_variables(
         proposition,
         parameter_binding,
         state,
@@ -1906,7 +1906,7 @@ pub(in crate::surface) fn synthesize_surface_proposition_with_bound_variable_nam
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let _scope = SurfaceSynthesisScope::enter();
-    synthesize_surface_proposition_with_guard_fallback(
+    synthesize_surface_proposition_with_bound_variables(
         proposition,
         parameter_binding,
         state,
@@ -1937,7 +1937,7 @@ pub(in crate::surface::proof) fn synthesize_source_projection_proposition_with_b
             Err(()) => return None,
         }
     }
-    synthesize_surface_proposition_with_guard_fallback(
+    synthesize_surface_proposition_with_bound_variables(
         proposition,
         parameter_binding,
         state,
@@ -1960,33 +1960,6 @@ pub(in crate::surface) fn synthesize_surface_proposition_with_names(
         state,
         names,
     )
-}
-
-fn synthesize_surface_proposition_with_guard_fallback(
-    proposition: &Proposition,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<SyntaxProposition> {
-    let literal = synthesize_surface_proposition_with_bound_variables(
-        proposition,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?;
-    // A proposition body passed with external binder names does not carry
-    // enough context to validate a rebuilt Surface candidate independently.
-    // The complete quantified proposition still takes the ordinary literal
-    // path in that case; this keeps the fallback conservative.
-    if !bound_variables.is_empty() {
-        return Some(literal);
-    }
-    let Some(candidate) = omit_leading_definedness_spellings(proposition, &literal) else {
-        return Some(literal);
-    };
-    synthesized_surface_matches_proposition(&candidate, proposition, parameter_binding, state)
-        .then_some(candidate)
-        .or(Some(literal))
 }
 
 #[inline(never)]
@@ -2067,96 +2040,10 @@ fn synthesize_surface_proposition_with_bound_variables_unaudited(
     }
 }
 
-/// Whether a kernel conjunction's leading child is the explicit
-/// definedness fact generated for a signed C `int32` addition.  The
-/// proposition shape, rather than a surface spelling heuristic, identifies
-/// the only guard this synthesis fallback may omit.
-fn is_leading_add_definedness_guard(proposition: &Proposition) -> bool {
-    matches!(
-        crate::kernel::proof::arithmetic_special::signed_definedness_query(proposition),
-        Some((crate::kernel::SignedDefinedWidth::Int32, _, false))
-    )
-}
-
-/// Remove only leading Surface spellings of kernel add-definedness guards.
-/// The walk follows a quantified wrapper once and strips a contiguous prefix
-/// of `And` children, rebuilding each wrapper once on the way back. It does
-/// not inspect facts or infer a guard from a convenient-looking expression;
-/// the caller validates the one resulting candidate against the complete
-/// kernel proposition.
-fn omit_leading_definedness_spellings(
-    proposition: &Proposition,
-    surface: &SyntaxProposition,
-) -> Option<SyntaxProposition> {
-    match (proposition, surface) {
-        (
-            Proposition::ForAll { body, .. },
-            SyntaxProposition::ForAll {
-                body: surface_body, ..
-            },
-        ) => {
-            let body = omit_leading_definedness_spellings(body, surface_body)?;
-            let SyntaxProposition::ForAll {
-                click_type, name, ..
-            } = surface
-            else {
-                unreachable!("surface universal matched above");
-            };
-            Some(SyntaxProposition::ForAll {
-                click_type: click_type.clone(),
-                name: name.clone(),
-                written_name: None,
-                body: Box::new(body),
-            })
-        }
-        (
-            Proposition::Exists { body, .. },
-            SyntaxProposition::Exists {
-                body: surface_body, ..
-            },
-        ) => {
-            let body = omit_leading_definedness_spellings(body, surface_body)?;
-            let SyntaxProposition::Exists {
-                click_type, name, ..
-            } = surface
-            else {
-                unreachable!("surface existential matched above");
-            };
-            Some(SyntaxProposition::Exists {
-                click_type: click_type.clone(),
-                name: name.clone(),
-                written_name: None,
-                body: Box::new(body),
-            })
-        }
-        (Proposition::And(_, _), SyntaxProposition::And(_, _)) => {
-            let mut proposition = proposition;
-            let mut surface = surface;
-            let mut omitted = false;
-            while let Proposition::And(left, right) = proposition {
-                if !is_leading_add_definedness_guard(left)
-                    || !matches!(surface, SyntaxProposition::And(..))
-                {
-                    break;
-                }
-                let SyntaxProposition::And(_, surface_right) = surface else {
-                    unreachable!("surface conjunction matched above");
-                };
-                proposition = right;
-                surface = surface_right;
-                omitted = true;
-            }
-            omitted.then(|| surface.clone())
-        }
-        _ => None,
-    }
-}
-
-/// Re-lower one candidate through the ordinary fixed-state path and require
-/// the complete proposition to retain its shared alpha/load identity.  This
-/// is intentionally a small, context-free validation used only for the
-/// arithmetic guard fallback; callers with state- or proof-local context
-/// still perform their own authoritative re-lowering.
+/// Re-lower a spelling through the ordinary fixed-state path and require
+/// the complete proposition to retain its shared alpha/load identity: a
+/// context-free round-trip check for tests.
+#[cfg(test)]
 fn synthesized_surface_matches_proposition(
     candidate: &SyntaxProposition,
     proposition: &Proposition,
