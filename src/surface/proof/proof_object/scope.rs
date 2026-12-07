@@ -517,9 +517,7 @@ impl<'a> ProofScope<'a> {
         let body = if let Some(assertions) = ensuring {
             advanced.join_focused_execution_if_interface(record, assertions)?
         } else {
-            advanced
-                .join_focused_execution_if_terminal(record)?
-                .finish_execution_split(if record.is_cases() { "cases" } else { "if" })?
+            advanced.join_focused_execution_if_terminal(record)?
         };
         let Some(parent) = body.node.parent.as_ref() else {
             return Err(self

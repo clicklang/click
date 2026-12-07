@@ -4305,7 +4305,6 @@ pub(super) fn finish_ordered_proof<'a>(
             BTreeMap::<usize, Vec<(usize, Vec<ProofTactic>, (usize, usize))>>::new();
 
         let mut batch_implicit_closure = BTreeMap::new();
-        let mut outcome_tactic_paths = BTreeMap::new();
         let mut batch_captures = proof_execution
             .presentation
             .expansion
@@ -4715,39 +4714,6 @@ pub(super) fn finish_ordered_proof<'a>(
                             path_index,
                         )?
                     } {
-                        // Deferred return checks preserve source occurrences.
-                        // A terminal path may carry its own tactics, but a
-                        // written tactic shared by two paths needs a join.
-                        if execution.path_count() > 1
-                            && deferred.source_index
-                                < crate::surface::proof::SYNTHETIC_SOURCE_INDEX_BASE
-                            && deferred.tactic_index
-                                < crate::surface::proof::SYNTHETIC_SOURCE_INDEX_BASE
-                            && !matches!(
-                                deferred.tactic,
-                                PostExecutionTactic::CloseOpen { .. }
-                                    | PostExecutionTactic::Ensuring(_)
-                                    | PostExecutionTactic::ImplicitSolve
-                            )
-                            && !outcome_proof
-                                .as_ref()
-                                .and_then(Proof::focused_outcome_data)
-                                .is_some_and(|outcome| {
-                                    outcome.checked_haves.get(&deferred.source_index).is_some()
-                                })
-                        {
-                            let first_path = outcome_tactic_paths
-                                .entry(deferred.source_index)
-                                .or_insert(path_index);
-                            if *first_path != path_index {
-                                return Err(required_outcome(&outcome_proof)?
-                                    .clone()
-                                    .at_source_tactic(deferred.source_index)
-                                    .step_error(
-                                        "this tactic reaches more than one function outcome. Prove each outcome inside its own arm",
-                                    ));
-                            }
-                        }
                         let post_execution_index = post_execution_count;
                         post_execution_count += 1;
                         visits_selected_capture |= path_capture.is_some_and(|capture| {
