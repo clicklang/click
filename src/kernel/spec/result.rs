@@ -1506,7 +1506,6 @@ mod condition_output_tests {
                     let written = operator.written(left.clone().into(), right.clone().into());
                     let expected = crate::kernel::machine_integer::comparison::structural_native_comparison_of_integer_observation(written.producer_view(), true)
                         .filter(|(field, _)| field.producer_view().constant().is_none())
-                        .map(|spelling| crate::kernel::machine_integer::comparison::in_written_orientation(operator, spelling))
                         .unwrap_or((written, true));
                     let exports = KernelTermExport::integer_export_count();
                     let actual = retained_integer_comparison(

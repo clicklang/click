@@ -13282,6 +13282,45 @@ fn deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
     verify_click_theorems(&expanded).expect("expanded predecessor theorem should check");
 }
 
+/// The predecessor rule reads its goal in either written orientation: a goal
+/// written `to_integer(bound) >= to_integer(value - 1)` lowers in that
+/// orientation and expands to the same theorem application as its `<=` mirror.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_42")]
+fn deduce_expands_a_mirrored_predecessor_upper_bound_to_the_same_theorem() {
+    for goal in [
+        "to_integer(value - 1) <= to_integer(bound)",
+        "to_integer(bound) >= to_integer(value - 1)",
+    ] {
+        let click_source = format!(
+            r#"
+        theorem predecessor_keeps_upper_bound(value: int32, bound: int32) {{
+            requires 0 <= value;
+            requires value <= bound;
+            ensures {goal} by {{
+                deduce(
+                    0 <= value,
+                    value <= bound
+                );
+            }}
+        }}
+    "#
+        );
+        let offset = click_source.find("deduce").unwrap();
+        let position = expansion::position_at_offset(&click_source, offset);
+        let expanded =
+            expand_c_tactic_source_at(&click_source, &[], position.line, position.column)
+                .unwrap_or_else(|error| panic!("{goal}: {error:?}"));
+        assert!(
+            expanded.contains(
+                "apply(click::integer::int32_nonnegative_predecessor_upper_bound(value, bound));"
+            ),
+            "{goal}: {expanded}"
+        );
+        verify_click_theorems(&expanded).expect("expanded predecessor theorem should check");
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
@@ -29928,6 +29967,7 @@ test_batches! {
     ],
     expansion_batch_42: [
         deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_a_mirrored_predecessor_upper_bound_to_the_same_theorem,
     ],
     expansion_batch_43: [
         deduce_retains_equal_one_predecessor_zero_path,
