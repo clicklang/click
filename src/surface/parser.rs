@@ -13269,7 +13269,12 @@ impl Parser {
         let mut tactics = Vec::new();
         let mut starts = Vec::new();
         while self.peek() != Some(&Token::RBrace) {
-            let start = self.positions[self.position].clone();
+            let Some(start) = self.positions.get(self.position).cloned() else {
+                return Err(self.error_at(
+                    open,
+                    "expected `}` to close this proof block, got end of input",
+                ));
+            };
             starts.push(start.clone());
             let tactic = self.parse_proof_tactic()?;
             if matches!(tactic, ProofTactic::Finish)
@@ -20791,6 +20796,27 @@ fn struct_byte_base(base: ProgramExpression) -> ProgramExpression {
 mod tactic_classification_tests {
     use super::*;
     use crate::surface::proof_certificate::certificate_step_class;
+
+    /// A proof block the file ends inside is a syntax error at its `{`,
+    /// for each block form, not a read past the last token.
+    #[test]
+    fn a_proof_block_cut_off_by_the_end_of_input_names_its_opening_brace() {
+        for source in [
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    step();\n",
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    if true {\n",
+            "verifying \"r.c\";\nint f() {\n    ensures true;\n} by {\n    have true by {\n",
+        ] {
+            let error = super::parse_file_items(source).unwrap_err();
+            assert_eq!(error.kind(), ClickErrorKind::Syntax, "{source}");
+            assert!(
+                error
+                    .message()
+                    .contains("expected `}` to close this proof block, got end of input"),
+                "{}",
+                error.message()
+            );
+        }
+    }
 
     #[test]
     fn logical_bindings_use_let_and_round_trip() {
