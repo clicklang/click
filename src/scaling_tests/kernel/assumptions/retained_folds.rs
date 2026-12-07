@@ -130,8 +130,9 @@ fn imported_scalar_fold_dependencies_use_the_written_carrier_and_read_point() {
         Box::new(address.clone()),
         LoadKind::Int8,
     );
-    let root = KernelTermImport::default()
-        .argument(&PureFunctionArgument::Value(ProgramValue::Bool(read)));
+    let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+        ProgramValue::from_written_bool(read),
+    ));
     assert!(matches!(root.node(), KernelTermNode::ImportedScalar(_)));
     let exports = KernelTermExport::machine_export_count();
     for size in [16, 64, 256] {

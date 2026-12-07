@@ -1172,12 +1172,12 @@ mod tests {
             typed_reads::record_at(
                 &footprint.before_point,
                 &address,
-                &ProgramValue::Bool(before.clone()),
+                &ProgramValue::from_written_bool(before.clone()),
             );
             typed_reads::record_at(
                 &footprint.after_point,
                 &address,
-                &ProgramValue::Bool(word.clone()),
+                &ProgramValue::from_written_bool(word.clone()),
             );
             let kind = ReadType::Boolean;
             let Some(Proposition::ConditionIs(condition, true)) =

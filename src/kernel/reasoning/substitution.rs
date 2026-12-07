@@ -10195,7 +10195,7 @@ mod integer_match_substitution_scope_tests {
         let source = Variable(9040);
         let replacement = Variable(9041);
         let carriers = [
-            ProgramValue::Bool(OldMachineTerm::var(replacement)),
+            ProgramValue::from_written_bool(OldMachineTerm::var(replacement)),
             ProgramValue::Int8(crate::kernel::RetainedInt8::from_written_word(
                 OldMachineTerm::var(replacement),
             )),

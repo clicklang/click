@@ -11194,7 +11194,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            native_boolean_conditional(proposition, &yes, &no)
+            native_boolean_conditional(proposition, yes.old_form(), no.old_form())
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;

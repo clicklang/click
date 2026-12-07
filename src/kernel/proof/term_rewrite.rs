@@ -13053,14 +13053,15 @@ mod tests {
             )
             .negated();
             [
-                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    StoredConditionTerm::variable(variable),
-                ))),
-                AlgebraicValue::Program(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                    MachineIntegerType::UInt8,
-                    c_bool,
-                ))),
+                AlgebraicValue::Program(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(
+                        MachineIntegerType::UInt8,
+                        StoredConditionTerm::variable(variable),
+                    ),
+                )),
+                AlgebraicValue::Program(ProgramValue::from_written_bool(
+                    OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, c_bool),
+                )),
                 AlgebraicValue::Program(ProgramValue::Parameter(Box::new(AlgebraicTerm {
                     algebraic_type: parameter.algebraic_type(),
                     node: AlgebraicTermNode::Variable(variable),

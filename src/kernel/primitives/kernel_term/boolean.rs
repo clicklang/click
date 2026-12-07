@@ -1333,12 +1333,13 @@ mod tests {
                 );
             }
             assert_eq!(facts.stored_value(&query), Some(false));
-            let Some(ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })) =
-                term.boolean_value()
-            else {
+            let Some(ProgramValue::Bool(word)) = term.boolean_value() else {
                 panic!("expected the comparison as a Boolean word");
             };
-            assert_eq!(value.root(), Some(&term));
+            assert_eq!(
+                word.cast_operand().map(|(_, condition)| condition),
+                Some(&term)
+            );
 
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 source,

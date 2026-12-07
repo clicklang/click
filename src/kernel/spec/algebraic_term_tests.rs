@@ -370,7 +370,7 @@ fn symbolic_scalar_matches_retain_float_and_boolean_arm_producers() {
             crate::kernel::float64(OldMachineTerm::uint64_constant(0x7ff8_0000_0000_1234)),
         ],
         [
-            ProgramValue::Bool(OldMachineTerm::var(variable)),
+            ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
             bool_call.boolean_value().unwrap(),
         ],
     ] {

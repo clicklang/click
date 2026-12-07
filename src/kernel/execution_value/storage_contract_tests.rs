@@ -1660,7 +1660,7 @@ fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
 #[test]
 fn program_bool_storage_keys_use_the_written_call_slots() {
     let _session = VerificationSession::enter();
-    let value = ProgramValue::Bool(OldMachineTerm::PureFunctionApplication {
+    let value = ProgramValue::from_written_bool(OldMachineTerm::PureFunctionApplication {
         name: "boolean_storage_input".into(),
         arguments: vec![
             OldMachineTerm::var(Variable(998697)),
@@ -1704,7 +1704,7 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
             crate::kernel::StoredConditionTerm::variable(Variable(998602)),
         ),
     ] {
-        values.push(ProgramValue::Bool(word));
+        values.push(ProgramValue::from_written_bool(word));
     }
     for bits in [0, 0x80000000, 0x7fc00001, 0x7fc00002] {
         values.push(crate::kernel::float32(OldMachineTerm::uint32_constant(
@@ -2029,13 +2029,15 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
             panic!("expected a symbolic machine conditional");
         };
         assert_eq!(&arguments[0], root);
-        let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-            value, ..
-        })) = KernelTermExport::default().argument(root).unwrap()
+        let PureFunctionArgument::Value(ProgramValue::Bool(word)) =
+            KernelTermExport::default().argument(root).unwrap()
         else {
             panic!("expected a symbolic Boolean argument");
         };
-        assert_eq!(value.root(), Some(root));
+        assert_eq!(
+            word.cast_operand().map(|(_, condition)| condition),
+            Some(root)
+        );
     }
 }
 
@@ -2060,14 +2062,13 @@ fn boolean_address_predicate_owners_keep_the_root_after_rendering() {
                 panic!("expected a Boolean argument");
             };
             for value in [local.native_payload().unwrap(), memory.native(), &argument] {
-                let ProgramValue::Bool(OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::UInt8,
-                    value,
-                }) = value
-                else {
+                let ProgramValue::Bool(word) = value else {
                     panic!("expected a C Boolean");
                 };
-                assert_eq!(value.root(), Some(&root));
+                assert_eq!(
+                    word.cast_operand(),
+                    Some((MachineIntegerType::UInt8, &root))
+                );
             }
             root.downgrade()
         };
@@ -2104,14 +2105,13 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
                 panic!("Boolean argument");
             };
             for value in [local.native_payload().unwrap(), memory.native(), &argument] {
-                let ProgramValue::Bool(OldMachineTerm::BoolCast {
-                    to: MachineIntegerType::UInt8,
-                    value,
-                }) = value
-                else {
+                let ProgramValue::Bool(word) = value else {
                     panic!("byte-sized Boolean word");
                 };
-                assert_eq!(value.root(), Some(&root));
+                assert_eq!(
+                    word.cast_operand(),
+                    Some((MachineIntegerType::UInt8, &root))
+                );
             }
 
             assert_eq!(root.has_cached_machine_leaf(), warm);
@@ -2251,7 +2251,7 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
             vec![AlgebraicValue::Integer(IntegerTerm::Variable(Variable(
                 998733,
             )))],
-            vec![AlgebraicValue::Program(ProgramValue::Bool(
+            vec![AlgebraicValue::Program(ProgramValue::from_written_bool(
                 OldMachineTerm::var(Variable(998734)),
             ))],
         ] {

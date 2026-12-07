@@ -2101,7 +2101,7 @@ mod tests {
             ),
             None
         );
-        let boolean = ProgramValue::Bool(OldMachineTerm::BoolCast {
+        let boolean = ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
             value: StoredConditionTerm::variable(variable),
         });

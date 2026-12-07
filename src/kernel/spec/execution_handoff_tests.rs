@@ -349,7 +349,7 @@ fn boolean_lowering_preserves_logical_roots_and_exact_c_carriers() {
                         ..
                     }
             );
-        let value = ProgramValue::Bool(word);
+        let value = ProgramValue::from_written_bool(word);
         let mut expressions = vec![SpecExpression::value(value.clone())];
         if valid_c_value {
             expressions.push(SpecExpression::ProgramExpression(ProgramExpression::value(
@@ -883,7 +883,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(IntegerTerm::Variable(
             Variable(999964),
         ))),
-        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Bool(
+        SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ))),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::Pointer(
@@ -958,13 +958,16 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         );
         let old = evaluate(true);
         if result_type == ProgramType::Bool {
-            let SpecValue::Native(ProgramValue::Bool(OldMachineTerm::BoolCast { value, .. })) =
-                &old.value
-            else {
+            let SpecValue::Native(ProgramValue::Bool(word)) = &old.value else {
                 panic!("expected a native Boolean result word");
             };
-            let _root = value.root().expect("retained call in the native result");
-            assert_eq!(value.producer_view().call_name(), Some("mixed_roots"));
+            let (_, root) = word
+                .cast_operand()
+                .expect("retained call in the native result");
+            assert_eq!(
+                crate::kernel::BooleanOperandView::Shared(root).call_name(),
+                Some("mixed_roots")
+            );
         }
         assert_eq!(actual.facts, old.facts);
         assert_eq!(actual.obligations, old.obligations);
@@ -976,7 +979,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
     for value in [
         ProgramValue::Void,
         ProgramValue::Pointer(pointer),
-        ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+        ProgramValue::from_written_bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
     ] {
         let arguments = vec![SpecCallArgument::Native(PureFunctionArgument::Value(
             value.clone(),

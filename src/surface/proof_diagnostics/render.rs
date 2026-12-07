@@ -4128,7 +4128,7 @@ mod tests {
             value: StoredConditionTerm::variable(Variable(985_407)),
         };
         for word in [read.clone(), matched(read), matched(condition)] {
-            let written = ProgramValue::Bool(word);
+            let written = ProgramValue::from_written_bool(word);
             let root =
                 KernelTermImport::default().argument(&PureFunctionArgument::Value(written.clone()));
             let retained = StoredProgramValue::from(ExecutionValue::Shared(root.clone()));

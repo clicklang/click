@@ -17,7 +17,7 @@ fn native_spec_conditional_retains_boolean_calls_in_guard_and_arms() {
     .unwrap() else {
         panic!("Boolean result")
     };
-    let result = word.bool_cast_operand().unwrap().root().unwrap();
+    let result = word.cast_operand().unwrap().1;
     assert_eq!(
         result.children(),
         &[calls[0].clone(), calls[2].clone(), calls[1].clone()]

@@ -1062,10 +1062,9 @@ mod tests {
     fn imported_scalar_call_arguments_compare_through_borrowed_carriers() {
         let _session = VerificationSession::enter();
         let word = |bits| {
-            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
-                bits,
-            )))
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::literal_word(MachineIntegerType::UInt8, bits),
+            ))
         };
         let native = word(2);
         let imported = crate::kernel::KernelTermImport::default().argument(&native);
@@ -1681,10 +1680,9 @@ mod tests {
             ),
         ] {
             let root = condition.kernel_operand();
-            let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
-                MachineIntegerType::UInt8,
-                condition,
-            )));
+            let native = A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(MachineIntegerType::UInt8, condition),
+            ));
             cases.push((root, native));
         }
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(999983));
@@ -1703,12 +1701,13 @@ mod tests {
         ));
         cases.push((
             KernelTerm::variable(KernelType::Program(ProgramType::Bool), Variable(999983)),
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(999983)))),
+            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
+                Variable(999983),
+            ))),
         ));
-        let raw = A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-            MachineIntegerType::UInt8,
-            2,
-        )));
+        let raw = A::Value(ProgramValue::from_written_bool(
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+        ));
         cases.push((
             crate::kernel::KernelTermImport::default().argument(&raw),
             raw,
@@ -2291,12 +2290,15 @@ mod float_call_tests {
     fn float_calls_keep_native_certification_admission_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         for argument in [
-            A::Value(ProgramValue::Bool(OldMachineTerm::var(Variable(1008213)))),
-            A::Value(ProgramValue::Bool(OldMachineTerm::literal_word(
-                MachineIntegerType::UInt8,
-                1,
+            A::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
+                Variable(1008213),
             ))),
-            A::Value(ProgramValue::Bool(OldMachineTerm::uint32_constant(1))),
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+            )),
+            A::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::uint32_constant(1),
+            )),
             A::Value(crate::kernel::float32(OldMachineTerm::var(Variable(
                 1008210,
             )))),

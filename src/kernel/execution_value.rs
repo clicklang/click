@@ -1703,15 +1703,17 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!(
-                    word.bool_cast_operand()
-                        .and_then(crate::kernel::StoredConditionTerm::root),
+                    word.cast_operand().map(|(_, condition)| condition),
                     Some(&root)
                 );
             }
             assert_eq!(hash(&cell), hash(&StoredMemoryValue::from(native.clone())));
             for other in [
                 ProgramValue::Void,
-                ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+                ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+                    MachineIntegerType::UInt8,
+                    2,
+                )),
                 native.clone(),
             ] {
                 assert_eq!(
@@ -1734,7 +1736,10 @@ mod tests {
             );
             assert_eq!(memory.known_value(&address), Some(native));
         }
-        let raw = ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2));
+        let raw = ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+            MachineIntegerType::UInt8,
+            2,
+        ));
         let cell = StoredMemoryValue::from(raw.clone());
         assert_eq!(cell.native(), &raw);
         assert!(cell.value().shared().is_none());

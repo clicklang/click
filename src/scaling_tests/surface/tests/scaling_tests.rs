@@ -11029,8 +11029,9 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
             unreachable!()
         };
         let (region, work) = crate::instrumentation::measure_deterministic_work(|| {
-            retained_states
-                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(&first))
+            retained_states.call_result_naming_integer(crate::kernel::MachineOperandView::Old(
+                first.old_form(),
+            ))
         });
         assert_eq!(region, Some(CodeRegionRef::Region(0)));
         assert!(work <= 2, "{size}: lookup {work}");
@@ -11038,7 +11039,9 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
         retained_states.record_call_result(0, Some(value(10000)));
         assert!(
             retained_states
-                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(&first))
+                .call_result_naming_integer(crate::kernel::MachineOperandView::Old(
+                    first.old_form()
+                ))
                 .is_none()
         );
         assert_eq!(

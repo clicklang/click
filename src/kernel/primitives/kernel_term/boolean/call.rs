@@ -167,11 +167,12 @@ mod tests {
         );
         let application = SharedPureApplication::intern("key_inner".into(), vec![]);
         let described = |width| {
-            let word =
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+            let word = PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                OldMachineTerm::bool_cast_stored(
                     width,
                     StoredConditionTerm::from_written_call(&application),
-                )));
+                ),
+            ));
             SharedPureApplication::intern("key_outer".into(), vec![word.clone(), word])
         };
         let written = described(MachineIntegerType::UInt8);
@@ -215,10 +216,9 @@ mod tests {
             );
             let application = outer.boolean_call_application().unwrap();
             let [
-                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
-                    to,
-                    value,
-                })),
+                PureFunctionArgument::Value(ProgramValue::from_written_bool(
+                    OldMachineTerm::BoolCast { to, value },
+                )),
             ] = application.arguments()
             else {
                 panic!("expected a Boolean word argument");

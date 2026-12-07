@@ -178,7 +178,10 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
-            ProgramValue::Bool(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2)),
+            ProgramValue::from_written_bool(OldMachineTerm::literal_word(
+                MachineIntegerType::UInt8,
+                2,
+            )),
             crate::kernel::float32(OldMachineTerm::uint32_constant(0x7fc00123)),
             crate::kernel::float64(OldMachineTerm::uint64_constant(0x8000000000000000)),
             crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {

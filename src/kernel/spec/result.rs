@@ -924,23 +924,32 @@ mod pointer_observation_tests {
         let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
             panic!("expected a C Boolean argument");
         };
-        assert_eq!(word.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            word.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let ProgramValue::Bool(returned) = SpecValue::Shared(call.clone()).into_native() else {
             panic!("expected a C Boolean result");
         };
-        assert_eq!(returned.bool_cast_operand().unwrap().root(), Some(&call));
+        assert_eq!(
+            returned.cast_operand().map(|(_, condition)| condition),
+            Some(&call)
+        );
         let mut import = KernelTermImport::default();
         assert_eq!(import.argument(&argument), call);
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             let machine = KernelTerm::boolean_cast(format, call.clone());
-            let recast = OldMachineTerm::bool_word_as(format, word);
+            let recast = OldMachineTerm::bool_word_as(format, word.old_form());
             assert_eq!(recast.bool_cast_operand().unwrap().root(), Some(&call));
             assert_eq!(machine.machine_conversion_leaf(), Some(&recast));
             assert_eq!(import.machine(format, &recast), machine);
         }
         let replacement = OldMachineTerm::constant(7);
-        let mapped =
-            crate::kernel::reasoning::substitute_bitvector_variable(word, variable, &replacement);
+        let mapped = crate::kernel::reasoning::substitute_bitvector_variable(
+            word.old_form(),
+            variable,
+            &replacement,
+        );
         let root = mapped.bool_cast_operand().unwrap().root().unwrap();
         let expected = KernelTerm::checked_call(
             KernelType::Bool,

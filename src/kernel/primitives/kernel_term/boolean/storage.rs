@@ -424,3 +424,52 @@ mod predicate_key_tests {
         }
     }
 }
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+
+    #[test]
+    fn retained_bool_preserves_written_keys_and_cold_read_selection() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(996_201));
+        let condition = StoredConditionTerm::variable(Variable(996_202));
+        let words = [
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0),
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            OldMachineTerm::constant(2),
+            OldMachineTerm::bool_cast_raw(MachineIntegerType::Int32, condition.clone()),
+            OldMachineTerm::bool_cast_raw(MachineIntegerType::UInt8, condition),
+            OldMachineTerm::read_named(
+                point.clone().for_exact_read(),
+                address.clone(),
+                LoadKind::UInt8,
+            ),
+            OldMachineTerm::read_named(
+                point.for_indexed_cell_read(),
+                address.clone(),
+                LoadKind::UInt8,
+            ),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let retained = words
+            .each_ref()
+            .map(|word| RetainedBool::from_written_word(word.clone()));
+        for (index, (old, value)) in words.iter().zip(&retained).enumerate() {
+            for (other_old, other) in words.iter().zip(&retained) {
+                assert_eq!(value.cmp(other), old.cmp(other_old));
+                assert_eq!(value == other, old == other_old);
+            }
+            assert!(value.compatibility_word.get().is_none());
+            if index >= 5 {
+                let (selected, cell, kind) = value.operand_view().written_read_parts().unwrap();
+                assert_eq!(selected.is_exact_read(), index == 5);
+                assert_eq!(cell, &address);
+                assert_eq!(kind, LoadKind::UInt8);
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
