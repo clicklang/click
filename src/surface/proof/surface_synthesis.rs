@@ -6506,7 +6506,20 @@ fn raise_kernel_term_dispatch(
                     bound_variables,
                 )?
             } else if format.format().bits() < 32 {
-                return None;
+                // A narrow retained library call raises as that call, as a
+                // captured application does: its result type is the
+                // observation's format. Other narrow observations are refused.
+                let call = observation.written_mixed_call().or_declined(|| {
+                    format!("observation {format:?}: narrow and not a retained call")
+                })?;
+                synthesize_surface_call_with_inputs(
+                    call.name(),
+                    0..call.arity(),
+                    |import, index| call.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),

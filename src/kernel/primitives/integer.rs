@@ -1973,6 +1973,19 @@ impl SharedMachineIntegerTerm {
         Some(call.parts())
     }
 
+    /// The retained library call this observation was written as, when its
+    /// arguments mix retained forms ([`WrittenWordSlot::MixedCall`]).
+    pub(crate) fn written_mixed_call(&self) -> Option<&super::kernel_term::WrittenMixedCall> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. } => match value.as_ref() {
+                WrittenWordSlot::MixedCall(call) => Some(call),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Written(slot)
