@@ -14233,3 +14233,26 @@ fn a_narrow_machine_shift_raises_to_the_rust_shift() {
         ));
     }
 }
+
+/// A proposition too large to open into `bool` conditionals declines with
+/// the reason the conversion gives, so the audit records why it is unraised.
+#[test]
+fn a_bool_value_too_large_to_open_declines_with_its_reason() {
+    let comparison = |value: usize| SyntaxProposition::Comparison {
+        left: SyntaxTerm::IntegerLiteral(value.to_string()),
+        operator: ComparisonOperator::Equal,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    };
+    let proposition = (1..400).fold(comparison(0), |left, value| {
+        SyntaxProposition::Or(Box::new(left), Box::new(comparison(value)))
+    });
+    let (value, reasons) = crate::surface::proof::raise_lower_audit::collecting_reasons(|| {
+        noted_bool_value(proposition)
+    });
+    assert!(value.is_err());
+    assert!(
+        reasons
+            .starts_with("bool value: a proposition used as a `bool` value opens into more than"),
+        "{reasons}"
+    );
+}

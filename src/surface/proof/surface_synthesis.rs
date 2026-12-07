@@ -3419,7 +3419,7 @@ fn synthesize_surface_bool_unaudited(
         });
     }
     if let Some([left, right]) = view.equality() {
-        return proposition_bool_value(SyntaxProposition::Comparison {
+        return noted_bool_value(SyntaxProposition::Comparison {
             left: operand(left)?,
             operator: ComparisonOperator::Equal,
             right: operand(right)?,
@@ -3466,7 +3466,7 @@ fn synthesize_surface_bool_unaudited(
     {
         return raise_kernel_term(root, parameter_binding, state, bound_variables);
     }
-    proposition_bool_value(synthesize_surface_atomic_proposition(
+    noted_bool_value(synthesize_surface_atomic_proposition(
         &Proposition::condition_is(view.stored_field(), true),
         parameter_binding,
         state,
@@ -5114,7 +5114,7 @@ fn raise_float_expression(
             operator,
             arguments,
             ..
-        } => proposition_bool_value(SyntaxProposition::Comparison {
+        } => noted_bool_value(SyntaxProposition::Comparison {
             left: recurse(&arguments[0])?,
             operator: surface_float_comparison_operator(*operator),
             right: recurse(&arguments[1])?,
@@ -5124,7 +5124,7 @@ fn raise_float_expression(
             classification,
             operand,
             ..
-        } => proposition_bool_value(SyntaxProposition::FloatClassification {
+        } => noted_bool_value(SyntaxProposition::FloatClassification {
             expression: recurse(operand)?,
             classification: surface_float_classification(*classification),
         })
@@ -5335,7 +5335,7 @@ fn raise_pointer_comparison(
                 });
                 return None;
             }
-            return proposition_bool_value(SyntaxProposition::Comparison {
+            return noted_bool_value(SyntaxProposition::Comparison {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
@@ -5346,7 +5346,7 @@ fn raise_pointer_comparison(
         Node::AddressOffsetEqual { arguments } => crate::kernel::PointerEquality::Offset(arguments),
         _ => return None,
     };
-    proposition_bool_value(synthesize_pointer_equality_proposition(
+    noted_bool_value(synthesize_pointer_equality_proposition(
         pair,
         ComparisonOperator::Equal,
         parameter_binding,
@@ -5371,13 +5371,21 @@ fn synthesize_overflow_proposition(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::Int64
     ) {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            format!("overflow: no spelling for an overflow fact at {format:?}")
+        });
         return None;
     }
     let operation = match operation {
         OverflowOperation::Add => SyntaxTerm::Add,
         OverflowOperation::Subtract => SyntaxTerm::Subtract,
         OverflowOperation::Multiply => SyntaxTerm::Multiply,
-        _ => return None,
+        other => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                format!("overflow: no spelling for an overflow fact of {other:?}")
+            });
+            return None;
+        }
     };
     let raise = |operand| raise_written_word(operand, parameter_binding, state, bound_variables);
     let [left, right] = arguments;
@@ -5404,7 +5412,7 @@ fn synthesize_written_overflow_bool(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
     use crate::kernel::MachineOperandView;
-    proposition_bool_value(synthesize_overflow_proposition(
+    noted_bool_value(synthesize_overflow_proposition(
         format,
         operation,
         operands.map(MachineOperandView::written_input_view),
@@ -5436,7 +5444,7 @@ fn raise_shared_overflow(
         state,
         bound_variables,
     )?;
-    proposition_bool_value(proposition).ok()
+    noted_bool_value(proposition).ok()
 }
 
 // Read spelling keeps the native boundary's selection order and state
@@ -6228,7 +6236,7 @@ fn raise_kernel_term_dispatch(
             state,
             bound_variables,
         )?,
-        Node::BoolEqual { arguments } => proposition_bool_value(SyntaxProposition::Comparison {
+        Node::BoolEqual { arguments } => noted_bool_value(SyntaxProposition::Comparison {
             left: recurse(&arguments[0])?,
             operator: ComparisonOperator::Equal,
             right: recurse(&arguments[1])?,
@@ -6239,7 +6247,7 @@ fn raise_kernel_term_dispatch(
             arguments,
         } => {
             use crate::kernel::IntegerComparisonOperator as C;
-            proposition_bool_value(SyntaxProposition::Comparison {
+            noted_bool_value(SyntaxProposition::Comparison {
                 left: integer_typed_expression(recurse(&arguments[0])?),
                 operator: match operator {
                     C::Equal => ComparisonOperator::Equal,
@@ -6329,14 +6337,14 @@ fn raise_kernel_term_dispatch(
                                 raise_kernel_term(term, parameter_binding, state, bound_variables)
                             }
                         });
-                return proposition_bool_value(SyntaxProposition::Comparison {
+                return noted_bool_value(SyntaxProposition::Comparison {
                     left: left?,
                     operator: ComparisonOperator::Equal,
                     right: right?,
                 })
                 .ok();
             }
-            proposition_bool_value(SyntaxProposition::Comparison {
+            noted_bool_value(SyntaxProposition::Comparison {
                 left: operand(&arguments[0])?,
                 operator: match relation {
                     CompareRelation::Equal => ComparisonOperator::Equal,
@@ -6351,14 +6359,12 @@ fn raise_kernel_term_dispatch(
         }
         // Offset spelling still uses its existing address context at the
         // explicit Surface boundary; no new standalone offset syntax.
-        Node::AlgebraicEqual { arguments } => {
-            proposition_bool_value(SyntaxProposition::Comparison {
-                left: recurse(&arguments[0])?,
-                operator: ComparisonOperator::Equal,
-                right: recurse(&arguments[1])?,
-            })
-            .ok()?
-        }
+        Node::AlgebraicEqual { arguments } => noted_bool_value(SyntaxProposition::Comparison {
+            left: recurse(&arguments[0])?,
+            operator: ComparisonOperator::Equal,
+            right: recurse(&arguments[1])?,
+        })
+        .ok()?,
         Node::BoolOverflow {
             format,
             operation,
@@ -13550,5 +13556,13 @@ fn prepared_parameter_object(slot: &Address) -> Option<SyntaxTerm> {
             region,
             name: parameter,
         })
+    })
+}
+
+/// A proposition as a `bool` value ([`crate::surface::proposition_bool_value`]). When it is
+/// too large to open into conditionals, the raise declines with that reason.
+fn noted_bool_value(proposition: SyntaxProposition) -> Result<SyntaxTerm, String> {
+    crate::surface::proposition_bool_value(proposition).inspect_err(|reason| {
+        crate::surface::proof::raise_lower_audit::note_reason(|| format!("bool value: {reason}"));
     })
 }
