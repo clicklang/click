@@ -19605,9 +19605,9 @@ impl Parser {
             ));
         };
         if depth == 0 {
-            return Err(self.error(
-                "`shadowed(0, name)` is `name` itself; `k` counts bindings back from 1",
-            ));
+            return Err(
+                self.error("`shadowed(0, name)` is `name` itself; `k` counts bindings back from 1")
+            );
         }
         self.position += 1;
         self.expect(Token::Comma)?;
@@ -19623,7 +19623,9 @@ impl Parser {
             return Err(self.unknown_instance(&owner, "resource instance"));
         };
         if self.peek() != Some(&Token::Dot) {
-            return Err(self.error("`shadowed(k, name)` is read by a field: `shadowed(k, name).field`"));
+            return Err(
+                self.error("`shadowed(k, name)` is read by a field: `shadowed(k, name).field`")
+            );
         }
         self.position += 1;
         let field = self.expect_ident("resource field name")?;

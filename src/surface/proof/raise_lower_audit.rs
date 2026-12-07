@@ -1649,9 +1649,8 @@ void caller(struct node* child, int32* slot) {
     /// keeps its identity across the `owns` hand-backs.
     #[test]
     fn a_value_a_tactic_hand_back_replaced_is_raised_as_shadowed() {
-        let text = include_str!(
-            "../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md"
-        );
+        let text =
+            include_str!("../../../mdtests/a_tactic_hand_back_keeps_the_value_it_replaced.md");
         let fixture = crate::cli::parse_mdtest(
             std::path::Path::new("a_tactic_hand_back_keeps_the_value_it_replaced.md"),
             text,
@@ -1685,7 +1684,10 @@ void caller(struct node* child, int32* slot) {
                 "{expected}: {rows:#?}"
             );
         }
-        assert!(rows.iter().all(|(outcome, _)| outcome == "same"), "{rows:#?}");
+        assert!(
+            rows.iter().all(|(outcome, _)| outcome == "same"),
+            "{rows:#?}"
+        );
     }
 
     /// Once the body copies a by-value parameter, its name denotes the

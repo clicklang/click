@@ -7167,7 +7167,12 @@ impl AnnotationLowerer<'_> {
             .fields()
             .get(access.field_index)
             .map(crate::kernel::ResourceFieldValue::into_native)
-            .ok_or_else(|| format!("`shadowed({depth}, {owner})` has no field `{}`", access.field))
+            .ok_or_else(|| {
+                format!(
+                    "`shadowed({depth}, {owner})` has no field `{}`",
+                    access.field
+                )
+            })
     }
 
     /// The value a bare `X.f` in a fixed-state proof clause reads when the
