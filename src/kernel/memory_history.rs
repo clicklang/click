@@ -4519,45 +4519,80 @@ pub(crate) fn wide_loads_have_same_canonical_value(
 /// Check a wide read against its recorded value under explicitly selected
 /// premises. The typed memory walk must preserve the complete eight-byte
 /// access across every effect; it cannot infer a value from a partial store.
-pub(crate) fn wide_read_has_recorded_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+pub(crate) fn wide_read_has_recorded_value<'a>(
+    left: impl Into<MachineOperandView<'a>>,
+    right: impl Into<MachineOperandView<'a>>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_read_for_variable(variable)
+    let operands = [left.into(), right.into()];
+    let compatibility = operands.map(|operand| {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let plain_word = matches!(
+            root.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        );
+        let selected_read = operand
+            .written_read_parts()
+            .is_some_and(|(point, _, _)| point.read_version_id().is_some());
+        let atom = matches!(
+            root.node(),
+            KernelTermNode::Variable(_)
+                | KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::IntegerAddress { .. }
+        );
+        // Other expressions can hide a legacy head (for example, a captured
+        // call argument). Keep the existing projection for those producers.
+        (!(plain_word && (selected_read || atom))).then(|| operand.written_predicate_operand())
+    });
+    let [left, right] = std::array::from_fn(|i| {
+        compatibility[i]
+            .as_deref()
+            .map_or(operands[i], MachineOperandView::Old)
+    });
+    let written_read = |operand| match operand {
+        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
+            WrittenMachineRead::from_word(word.clone()).ok()
         }
-        OldMachineTerm::MemoryLoad(..) => crate::kernel::eval::scalar_read_observation(
-            crate::kernel::MachineOperandView::Old(term),
-        )
-        .map(|read| {
+        MachineOperandView::Old(_) => None,
+        MachineOperandView::Shared(root) => {
+            let (point, pointer, kind) = operand.written_read_parts()?;
+            let stored = StoredMachineTerm::from_root(root.clone())?;
+            if let Some((_, read)) = stored.exact_written_read() {
+                return Some(read.clone());
+            }
+            Some(crate::kernel::KernelMemoryRead::at(point.clone(), pointer).written_read(kind))
+        }
+    };
+    let origin = |operand: MachineOperandView<'_>| {
+        if let Some(variable) = operand.variable() {
+            return crate::kernel::eval::registered_load_origin_read_for_variable(variable);
+        }
+        let read = crate::kernel::eval::scalar_read_observation(operand)?;
+        Some(
             read.origin
                 .unwrap_or(read.point)
-                .symbolic_scalar_read_descriptor(&read.pointer, read.kind)
-        }),
-        _ => None,
+                .symbolic_scalar_read_descriptor(&read.pointer, read.kind),
+        )
     };
+    let left_read = written_read(left);
+    let right_read = written_read(right);
     let left_origin = origin(left);
     let right_origin = origin(right);
     // A load identity can occur in several model arms. A producer records
     // the complete load expression it just named, independently of the name's
     // first live origin. Check those selected observations, then retain the
     // original route for facts whose earlier origin is the useful one.
-    let latest = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::latest_wide_load_read(variable)
+    let latest = |operand: MachineOperandView<'_>, read| {
+        if let Some(variable) = operand.variable() {
+            return crate::kernel::eval::latest_wide_load_read(variable);
         }
-        OldMachineTerm::MemoryLoad(..) => {
-            let read = WrittenMachineRead::from_word(term.clone()).ok()?;
-            crate::kernel::eval::latest_scalar_read_observation(&read).or(Some(read))
-        }
-        _ => None,
+        let read = read?;
+        crate::kernel::eval::latest_scalar_read_observation(&read).or(Some(read))
     };
-    let latest_left = latest(left);
-    let latest_right = latest(right);
+    let latest_left = latest(left, left_read);
+    let latest_right = latest(right, right_read);
     if (latest_left
         .as_ref()
         .is_some_and(|load| Some(load) != left_origin.as_ref())
@@ -4584,8 +4619,8 @@ pub(crate) fn wide_read_has_recorded_value(
 }
 
 fn wide_read_observations_have_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     left_origin: Option<&WrittenMachineRead>,
     right_origin: Option<&WrittenMachineRead>,
     assumptions: &PureFactContext,
@@ -4620,7 +4655,8 @@ fn wide_read_observations_have_value(
     {
         return true;
     }
-    let stored_value_matches = |read: Option<&WrittenMachineRead>, other: &OldMachineTerm| {
+    let stored_value_matches = |read: Option<&WrittenMachineRead>,
+                                other: MachineOperandView<'_>| {
         let Some(read) = read else {
             return false;
         };
@@ -4650,7 +4686,7 @@ fn wide_read_observations_have_value(
                 let query = StoredConditionTerm::written_read_equality(
                     MachineIntegerType::Int64,
                     read,
-                    MachineOperandView::Old(other),
+                    other,
                 );
                 diagnostics.push(ReadResolutionDiagnostic {
                     query,
@@ -4658,7 +4694,15 @@ fn wide_read_observations_have_value(
                     version: version.map(|version| version.seen_memory()),
                     reason,
                     recovered: value,
-                    expected: StoredMachineTerm::new(MachineIntegerType::UInt64, other.clone()),
+                    expected: match other {
+                        MachineOperandView::Old(word) => {
+                            StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone())
+                        }
+                        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
+                            root.with_machine_observation_type(MachineIntegerType::UInt64),
+                        )
+                        .expect("admitted wide machine operand"),
+                    },
                     equal,
                 });
             }
@@ -7733,6 +7777,27 @@ mod opaque_pointer_frame_tests {
                 .expect("explicit UInt64 address projection"),
             ),
         );
+        let shared_read =
+            crate::kernel::KernelMemoryRead::at(state.program_point().for_exact_read(), &field)
+                .scalar_operand(MachineIntegerType::Int64, LoadKind::Bits64);
+        let shared_wanted = KernelTerm::written_machine_operand(MachineIntegerType::Int64, &wanted);
+        let left = MachineOperandView::Shared(&shared_read);
+        let right = MachineOperandView::Shared(&shared_wanted);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(wide_read_has_recorded_value(left, right, &context));
+        assert!(wide_read_has_recorded_value(right, left, &context));
+        let (proved, diagnostics) = capture_read_resolutions(|| {
+            wide_read_has_recorded_value(left, right, &PureFactContext::new())
+        });
+        assert!(!proved);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].expected,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, wanted.clone()),
+        );
+        assert!(!shared_read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
         let read = crate::kernel::OldMachineTerm::read_named(
             state.program_point(),
             field,
