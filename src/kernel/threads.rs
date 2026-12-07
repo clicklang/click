@@ -54,6 +54,10 @@ pub(super) struct WorkerCompletion {
     effects: Vec<MemoryRange>,
     facts: crate::kernel::ExecutionFacts,
     mutex_ledger: Option<super::mutexes::MutexLedger>,
+    /// The worker post state's mints. Its protected instances in
+    /// `mutex_ledger` hold model fields those mints drew, so the creator
+    /// that installs the ledger adopts the log with it.
+    mint_log: crate::kernel::MintLog,
     creation: Option<WorkerCreation>,
 }
 
@@ -106,6 +110,7 @@ impl WorkerCompletion {
             effects,
             facts,
             mutex_ledger,
+            mint_log: post_state.mint_log().clone(),
             creation,
         }
     }
@@ -377,10 +382,14 @@ impl PendingThreadCreate {
             }
             // The success memory is the create's other outcome: continue from
             // the point it was made at, through the steps replayed since.
+            // The visible path made every mint this one holds, the worker's
+            // among them; a bare point state carries none, so keep its log.
+            let mints = selected.mint_log().clone();
             selected.set_memory_continuing(
                 &ExecutionState::at_point(&self.storage.success_point),
                 memory,
             );
+            selected.carry_mint_log(&mints);
             if let Some(name) = selected
                 .locals
                 .slots
@@ -1007,6 +1016,7 @@ impl PreparedThreadCreate<'_> {
                 Some(creation.parent_after_create.clone());
         }
         next.parent.mutex_ledger = self.completion.mutex_ledger.clone();
+        next.parent.carry_mint_log(&self.completion.mint_log);
         next.parent.named_mutex_authorities = self.retained_names;
         let before_borrows = self.parent.parent.borrow_ledger().expect("parent ledger");
         let after_borrows = next.parent.borrow_ledger().expect("spawn ledger").clone();

@@ -12812,6 +12812,20 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
                 "{size}: lookup {comparisons} > {bound}"
             );
         }
+        // A creator adopts a worker's log that continues its own in constant
+        // work, and with it the origins of what the worker minted; a log
+        // from a sibling path is not adopted.
+        let mut worker = state.clone();
+        worker.record_mint(Some(MintId::for_test(997_000)), [origin(997_001)]);
+        let mut creator = state.clone();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            creator.carry_mint_log(worker.mint_log());
+        });
+        assert!(work <= 2, "{size}: adopting a worker log {work}");
+        assert!(creator.model_field_origin(Variable(997_001)).is_some());
+        let mut unrelated = sibling.clone();
+        unrelated.carry_mint_log(worker.mint_log());
+        assert!(unrelated.model_field_origin(Variable(997_001)).is_none());
         // A later mint that draws an earlier variable again replaces its
         // origin in the same constant work as recording a new one.
         let mut redrawn = state.clone();

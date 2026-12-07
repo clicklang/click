@@ -1105,6 +1105,23 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A created worker's contract re-mints the protected resource it locks;
+    /// the creator adopts the worker's mints with the mutex ledger, so after
+    /// `pthread_mutex_destroy` hands the resource back its field raises by
+    /// name instead of as an unnamed variable.
+    #[test]
+    fn a_protected_field_minted_by_a_created_worker_raises_by_name() {
+        let records = round_trip_records(
+            "authority_mutex_locked_workers.md",
+            include_str!("../../../mdtests/authority_mutex_locked_workers.md"),
+        );
+        let unraised = records
+            .iter()
+            .filter(|fields| fields[0] == "unraised")
+            .collect::<Vec<_>>();
+        assert!(unraised.is_empty(), "{unraised:#?}");
+    }
+
     /// A region that makes no transition enters and exits at one point,
     /// recorded under its exit; its footprint still raises as
     /// `region(2).footprint`.
