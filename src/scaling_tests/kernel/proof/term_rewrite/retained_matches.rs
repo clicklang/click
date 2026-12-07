@@ -90,7 +90,7 @@ fn common_match_reduction_retains_shared_machine_body() {
             KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
         scrutinee.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::var(Variable(991924)),
             ))],
         };

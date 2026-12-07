@@ -212,7 +212,7 @@ mod tests {
             ])),
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: "Arm".into(),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
                     OldMachineTerm::var(Variable(2)),
                 ))],
                 binding_names: Default::default(),

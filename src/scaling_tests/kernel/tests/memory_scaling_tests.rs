@@ -21,7 +21,9 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
             let beside = scaling_cell("local:compact-symbolic-store", 0);
             let after = source.offset_by_bytes(count * 4);
             let separate = scaling_cell("local:compact-symbolic-separate", 0);
-            let value = ProgramValue::UInt32(7u32.into());
+            let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                7u32.into(),
+            ));
             let memory = SymbolicMemory::new()
                 .with_block(source.base.clone(), (count + 2) * 4)
                 .with_block(separate.base.clone(), 4)
@@ -119,7 +121,9 @@ fn whole_and_partial_stores_into_compact_arrays_visit_live_intervals() {
                     &source,
                     ProgramType::UInt32,
                     count,
-                    ProgramValue::UInt32(7u32.into()),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        7u32.into(),
+                    )),
                     false,
                     false,
                     &PureFactContext::new(),
@@ -153,7 +157,9 @@ fn scaling_cell(block: &str, index: usize) -> Address {
 }
 
 fn scaling_value(index: usize) -> ProgramValue {
-    ProgramValue::UInt32(OldMachineTerm::constant(index as u32))
+    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+        OldMachineTerm::constant(index as u32),
+    ))
 }
 
 /// A memory holding one cell in each of `count` unrelated blocks.
@@ -440,7 +446,12 @@ fn with_initialized_allocation(
         .resolve_pending_heap_allocation(&pending, true)
         .expect("the pending allocation resolves");
     assert_eq!(base, heap_cell(identity, 0));
-    memory.store(base, ProgramValue::UInt32(OldMachineTerm::constant(value)))
+    memory.store(
+        base,
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::constant(value),
+        )),
+    )
 }
 
 /// `unrelated` live allocations, each holding one initialized cell, and the
@@ -488,7 +499,9 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
                 heap_cell(TARGET_HEAP, 4),
                 ProgramType::UInt32Pointer,
             )),
-            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
+            )),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -602,7 +615,7 @@ fn one_store_into_a_64_bit_heap_block_is_logarithmic_in_unrelated_64_bit_allocat
                     crate::kernel::RetainedUInt64::from_test_word(index.clone()),
                 ))),
             ),
-            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(crate::kernel::uint32(OldMachineTerm::constant(9))),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -707,7 +720,9 @@ fn one_field_store_into_a_64_bit_struct_array_block_is_logarithmic_in_unrelated_
                 pointer: Box::new(element),
                 bytes: 4.into(),
             },
-            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
+            )),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -750,7 +765,9 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
         let mut memory = memory_with_unrelated_allocations(size);
         for index in 0..size {
             let cell = heap_cell(index as u64 + 1, 0);
-            let value = ProgramValue::UInt32(OldMachineTerm::constant(index as u32));
+            let value = ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::constant(index as u32),
+            ));
             memory = memory.with_heap_effective_type(&cell, 4, Some(INT), &value);
         }
         let resources =
@@ -769,7 +786,9 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
         let store = ProgramStatement::TypedStore {
             access_class: Some(INT),
             pointer: pointer.clone(),
-            value: ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::constant(9))),
+            value: ProgramExpression::value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(9)),
+            )),
             value_type: ProgramType::UInt32,
             volatile: false,
             pointee_constant: false,
@@ -907,7 +926,9 @@ fn one_heap_load_is_logarithmic_in_unrelated_allocations() {
                 .expect("the claim registers")
                 .store(
                     heap_cell(TARGET_HEAP, 0),
-                    ProgramValue::UInt32(OldMachineTerm::constant(7)),
+                    ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::constant(7),
+                    )),
                 )
         };
         let _session = crate::kernel::VerificationSession::enter();
@@ -932,7 +953,9 @@ fn one_heap_load_is_logarithmic_in_unrelated_allocations() {
         assert_eq!(paths.len(), 1);
         assert_eq!(
             paths[0].outcome,
-            ExpressionOutcome::Value(ProgramValue::UInt32(OldMachineTerm::constant(7)))
+            ExpressionOutcome::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(7))
+            ))
         );
         known.push((size, work));
         let (paths, work) = load(8);
@@ -1470,7 +1493,7 @@ fn kept_call_havoc_work(residual: ResourceContext) -> (usize, usize) {
     );
     let memory = SymbolicMemory::new().store(
         external_field(KEPT_MEMBER, 8),
-        ProgramValue::Int32(OldMachineTerm::constant(5)),
+        crate::kernel::int32(OldMachineTerm::constant(5)),
     );
     // The callee's footprint shares the parameters' block, so the
     // separation rule cannot keep the cell on its own.
@@ -1591,7 +1614,10 @@ fn a_call_rechecks_cached_members_after_ownership_withdrawal_or_width_change() {
     let pointer = external_object(KEPT_MEMBER);
     let owned = ResourceFact::own_memory(external_range(KEPT_MEMBER, 0, 1));
     let full = ResourceContext::new().unchecked_with_fact(owned.clone());
-    let memory = SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(5.into()));
+    let memory = SymbolicMemory::new().store(
+        pointer.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(5.into())),
+    );
     let assumptions = PureFactContext::new();
     memory.prepare_parameter_store_partition(&full, &assumptions);
     // Re-admission must classify a formerly unowned cached cell too.
@@ -2917,7 +2943,7 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
             &start,
             start.memory().clone().store(
                 field.offset_by_bytes(count * 8 + 16),
-                ProgramValue::Int32(7u32.into()),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
             ),
         );
         // The seed reads the original source, not its immediate parent.
@@ -2974,7 +3000,12 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
             assert!(
                 !crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
                     &before,
-                    &read_after(ProgramValue::Int32(9u32.into()), address),
+                    &read_after(
+                        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                            9u32.into()
+                        )),
+                        address
+                    ),
                     &context,
                 ),
                 "overwriting either pointer half invalidates the frame"
@@ -3026,11 +3057,18 @@ fn cold_pointer_frame_refusals_do_not_scan_history() {
             if let Some(offset) = overwrite {
                 memory = memory.store(
                     field.offset_by_bytes(offset),
-                    ProgramValue::Int32(9u32.into()),
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        9u32.into(),
+                    )),
                 );
             }
             for index in 0..size {
-                memory = memory.store(write.clone(), ProgramValue::Int32(index.into()));
+                memory = memory.store(
+                    write.clone(),
+                    ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                        index.into(),
+                    )),
+                );
             }
             let current = crate::kernel::intern_memory(memory);
             let facts = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
@@ -3727,7 +3765,7 @@ fn kept_call_read_equality_work_from(
     let start = if viewed {
         let named = before.memory().clone().materialize_named_cell(
             external_field(UNCACHED_MEMBER + 1, 0),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         );
         let start = before
             .clone()

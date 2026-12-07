@@ -6,7 +6,7 @@ const ACCUMULATOR: Variable = Variable(72_202);
 const ITEM: Variable = Variable(72_203);
 
 fn int32(term: OldMachineTerm) -> SpecExpression {
-    SpecExpression::value(ProgramValue::Int32(term))
+    SpecExpression::value(crate::kernel::int32(term))
 }
 
 fn predecessor_of_hi() -> SpecExpression {

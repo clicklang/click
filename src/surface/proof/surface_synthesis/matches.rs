@@ -53,6 +53,9 @@ fn shared_declaration_variable(term: &KernelTerm) -> Option<(BindingCarrier, Var
     crate::instrumentation::record_deterministic_work(1);
     let term = match term.node() {
         N::ProgramParameter { operand } => operand,
+        // An observed pointer binder keeps the pointer it observes: the
+        // binder variable is read from that retained producer.
+        N::ObservedPointer(observed) => return shared_declaration_variable(observed.source()),
         _ => term,
     };
     if let N::Variable(variable) = term.node() {
@@ -266,12 +269,12 @@ mod tests {
             })
         };
         let mut values = vec![
-            ProgramValue::Int32(word.clone()),
+            crate::kernel::int32(word.clone()),
             crate::kernel::MachineIntegerType::Int128.symbolic_value(variable),
             ProgramValue::Float32(word.clone()),
             ProgramValue::Bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
-            ProgramValue::Int32(OldMachineTerm::constant(0)),
+            crate::kernel::int32(OldMachineTerm::constant(0)),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for zero in [
@@ -353,7 +356,7 @@ mod tests {
             ),
             (
                 AlgebraicValueType::Program(ProgramType::Int32),
-                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(variable))),
             ),
             (
                 AlgebraicValueType::Program(ProgramType::UInt64),
@@ -468,7 +471,7 @@ mod tests {
             panic!()
         };
         let scrutinee = import.argument(&PureFunctionArgument::algebraic(scrutinee));
-        let c = import.argument(&PureFunctionArgument::Value(ProgramValue::Int32(
+        let c = import.argument(&PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::var(id),
         )));
         let integer = import.integer(&IntegerTerm::Variable(id).into());

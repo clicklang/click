@@ -4589,7 +4589,7 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
             let (instance, mut definition, _) = instance_memory_fixture();
             let endpoint = OldMachineTerm::var(Variable(989_980));
             let shifted = |n| OldMachineTerm::add(endpoint.clone(), OldMachineTerm::constant(n));
-            let bound = |n| ProgramExpression::value(ProgramValue::Int32(shifted(n)));
+            let bound = |n| ProgramExpression::value(crate::kernel::int32(shifted(n)));
             definition.contains = vec![ResourceSpec::owned_memory(MemorySegment {
                 base: crate::kernel::program_expression::variable("p"),
                 start: bound(0),

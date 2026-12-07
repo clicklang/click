@@ -396,7 +396,7 @@ fn stored_int32_union_member(read: &OldMachineTerm) -> Option<OldMachineTerm> {
     else {
         return None;
     };
-    Some(value.clone())
+    value.export_written_word()
 }
 
 /// A native comparison can read a literal already stored at its exact
@@ -2393,7 +2393,7 @@ mod tests {
             let mut memory = empty.clone().store_union(
                 destination.clone(),
                 ProgramType::Int32,
-                ProgramValue::Int32(copied.clone()),
+                crate::kernel::int32(copied.clone()),
             );
             for i in 0..count {
                 let other = Address::new(

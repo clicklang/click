@@ -79,8 +79,9 @@ pub(super) fn execution_shift_left(
         },
     };
     let (count_format, count) = match written.map(ProgramValue::numeric_value) {
-        Some(ProgramValue::Int32(count)) => (MachineIntegerType::Int32, count.into()),
-        Some(ProgramValue::UInt32(count)) => (MachineIntegerType::UInt32, count.into()),
+        Some(value @ (ProgramValue::Int32(_) | ProgramValue::UInt32(_))) => {
+            value.written_integer_operand()?
+        }
         Some(_) => return None,
         None => count.machine()?,
     };

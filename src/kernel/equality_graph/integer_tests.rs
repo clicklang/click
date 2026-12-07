@@ -132,13 +132,13 @@ fn integer_observations_keep_machine_types_and_read_states() {
     assert!(!graph.are_integer_equal(&signed, &unsigned));
     let p = Address::symbolic(Variable(920_132));
     let before = intern_memory(
-        SymbolicMemory::new().store(p.clone(), ProgramValue::Int32(OldMachineTerm::constant(7))),
+        SymbolicMemory::new().store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
     );
     let after = intern_memory(
         before
             .memory()
             .clone()
-            .store(p.clone(), ProgramValue::Int32(OldMachineTerm::constant(9))),
+            .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(9))),
     );
     let read = |memory| {
         I::from_machine(

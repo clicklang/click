@@ -279,6 +279,51 @@ impl KernelTerm {
         Self::machine_binary_shared(format, op, operands)
     }
 
+    /// The operation on two written literals that lowering builds: their
+    /// value when both are constants at `format`, or the checking
+    /// constructor for two words of the operator's width. `None` keeps the
+    /// written operation. Every builder of a machine operation over literals
+    /// calls this, so a rebuilt term lowers back unchanged.
+    pub(in crate::kernel) fn literal_machine_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        left: &Self,
+        right: &Self,
+    ) -> Option<Self> {
+        let (KernelTermNode::MachineLiteral(a), KernelTermNode::MachineLiteral(b)) =
+            (left.node(), right.node())
+        else {
+            return None;
+        };
+        let word_count = op.is_shift() && matches!(b.written_bits().0.format().bits(), 32 | 64);
+        if a.constant_at(format).is_some() && (b.constant_at(format).is_some() || word_count) {
+            return a
+                .logical_result(format, op, b)
+                .map(|bits| Self::machine_word(format, bits));
+        }
+        if ![a, b]
+            .iter()
+            .all(|literal| matches!(literal.written_bits().0.format().bits(), 32 | 64))
+        {
+            return None;
+        }
+        match format.format().bits() {
+            64 => Some(Self::checked_wide_literal_binary(
+                format,
+                op,
+                (left, a),
+                (right, b),
+            )),
+            32 => Some(Self::checked_word32_literal_binary(
+                format,
+                op,
+                (left, a),
+                (right, b),
+            )),
+            _ => None,
+        }
+    }
+
     /// Wide shifts accept a literal count at either word width.
     pub(super) fn literal_shift_count(&self) -> Option<u32> {
         self.machine_literal()?.shift_count()
@@ -286,11 +331,18 @@ impl KernelTerm {
 
     /// Read only literal roots, including a selected native compatibility input.
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
-        if let Some(producer) = self.written_machine_slot()
-            && producer.program_type() == ProgramType::UInt64
-        {
-            let operand = producer.retained_uint64_operand()?;
-            return MachineOperandView::Shared(&operand).written_literal();
+        if let Some(producer) = self.written_machine_slot() {
+            if producer.program_type() == ProgramType::UInt64 {
+                let operand = producer.retained_uint64_operand()?;
+                return MachineOperandView::Shared(&operand).written_literal();
+            }
+            if matches!(
+                producer.program_type(),
+                ProgramType::Int32 | ProgramType::UInt32
+            ) {
+                return MachineOperandView::Shared(producer.written_operand_root()?)
+                    .written_literal();
+            }
         }
         match self.node() {
             KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
@@ -338,10 +390,12 @@ impl KernelTerm {
             MachineIntegerType::from_program_type(input.carrier())?;
             return Some(input.value());
         }
-        if self
-            .written_machine_slot()
-            .is_some_and(|value| value.program_type() == ProgramType::UInt64)
-        {
+        if self.written_machine_slot().is_some_and(|value| {
+            matches!(
+                value.program_type(),
+                ProgramType::Int32 | ProgramType::UInt32 | ProgramType::UInt64
+            )
+        }) {
             return None;
         }
         let PureFunctionArgument::Value(value) = self.written_argument()? else {
@@ -1000,6 +1054,14 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             // may reduce explicitly, but its unreduced spelling stays symbolic.
             None
         }
+        node if node.written_word_slots().is_some()
+            || matches!(
+                node.written_word_slot(),
+                Some(WrittenWordSlot::MixedCall(_))
+            ) =>
+        {
+            None
+        }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             // Read the selected native leaf once, on introduction. Shared
             // parents reuse this metadata, including a literal-conditioned
@@ -1154,8 +1216,12 @@ pub(in crate::kernel) fn wrap_exact(
         MachineIntegerType::UInt16 => {
             ProgramValue::UInt16(crate::kernel::RetainedUInt16::from_written_word(term))
         }
-        MachineIntegerType::Int32 => ProgramValue::Int32(term),
-        MachineIntegerType::UInt32 => ProgramValue::UInt32(term),
+        MachineIntegerType::Int32 => {
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(term))
+        }
+        MachineIntegerType::UInt32 => {
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(term))
+        }
         MachineIntegerType::Int64 => {
             ProgramValue::Int64(super::super::RetainedInt64::from_exact_word(term)?)
         }
@@ -1509,7 +1575,7 @@ mod word_call_tests {
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
         let slice = SharedPureApplication::intern(
             "slice".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
                 source.clone(),
             ))],
         );
@@ -1814,13 +1880,14 @@ mod tests {
         }
         // The result's unsigned type does not retag a sign-free word node,
         // or change the exact constant representation used by its operand.
-        let source =
-            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::written_binary(
+        let source = PureFunctionArgument::Value(ProgramValue::UInt32(
+            crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::written_binary(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Add,
                 OldMachineTerm::constant(1),
                 OldMachineTerm::uint32_constant(1),
-            )));
+            )),
+        ));
         let term = KernelTermImport::default().argument(&source);
         assert_ne!(term.children()[0], term.children()[1]);
         assert_eq!(KernelTermExport::default().argument(&term).unwrap(), source);

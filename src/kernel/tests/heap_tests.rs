@@ -281,7 +281,7 @@ fn naming_an_uninitialized_heap_cell_does_not_initialize_it() {
         crate::kernel::LoadKind::Int32,
     );
     let named =
-        allocated.with_memory(memory.materialize_named_cell(address, ProgramValue::Int32(name)));
+        allocated.with_memory(memory.materialize_named_cell(address, crate::kernel::int32(name)));
     let read = evaluate_program_expression_paths(
         &named,
         &crate::kernel::program_expression::index(
@@ -323,7 +323,7 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
     );
     let named = havoc
         .clone()
-        .materialize_named_cell(address.clone(), ProgramValue::Int32(name));
+        .materialize_named_cell(address.clone(), crate::kernel::int32(name));
     assert!(named.has_known_cell_at(&address));
     assert_eq!(named.heap.initialized, havoc.heap.initialized);
 }
@@ -388,7 +388,7 @@ fn zeroed_heap_allocation_reads_zero_until_a_store() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(0)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))
     ));
 
     let stored = execute_execution_statement_paths(
@@ -423,7 +423,7 @@ fn zeroed_heap_allocation_reads_zero_until_a_store() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(7)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7))
     ));
 }
 
@@ -444,7 +444,7 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            let cell = ProgramValue::Int32(OldMachineTerm::read_named(
+            let cell = crate::kernel::int32(OldMachineTerm::read_named(
                 point,
                 lookup.clone(),
                 LoadKind::Int32,
@@ -471,11 +471,13 @@ fn pending_reallocation_keeps_each_branch_copied_read() {
                 .pending_reallocations
                 .get(&destination)
                 .expect("selected pending reallocation");
-            let ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, _, _)) =
-                pending.copied_cells[0].1.native()
-            else {
+            let ProgramValue::Int32(word) = pending.copied_cells[0].1.native() else {
                 panic!("copied read");
             };
+            let (point, _, _) = word
+                .operand_view()
+                .written_read_parts()
+                .expect("copied read");
             assert_eq!(point.is_exact_read(), exact);
         }
     }
@@ -597,7 +599,7 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
         [ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int32(value)),
             ..
-        }] if *value == OldMachineTerm::constant(0)
+        }] if value.operand_view().written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 0))
     ));
 
     let tail_read = evaluate_program_expression_paths(
@@ -971,9 +973,10 @@ fn scoped_call_borrows_end_before_free() {
         .memory()
         .clone()
         .with_initialized_object(pointer.address(), 4);
-    let state = state
-        .with_memory(memory)
-        .with_local("observed", ProgramValue::Int32(0u32.into()));
+    let state = state.with_memory(memory).with_local(
+        "observed",
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+    );
     let helper = program_function(
         ProgramType::Int32,
         "read_borrow",
@@ -1717,7 +1720,7 @@ fn nullable_owner_contract(
                 "allocation".to_string(),
                 vec![
                     crate::kernel::program_expression::variable("item"),
-                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(4))),
+                    ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(4))),
                 ],
                 vec![ProgramType::Int32Pointer, ProgramType::Int32],
             ),
@@ -1799,7 +1802,10 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
 
     let null = ProgramValue::pointer(Address::null());
     let null_state = ExecutionState::new()
-        .with_local("result", ProgramValue::Int32(0u32.into()))
+        .with_local(
+            "result",
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+        )
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite("owned_item".to_string(), vec![null]),
@@ -1827,7 +1833,10 @@ fn guarded_opaque_call_footprints_skip_only_inactive_segments() {
 
     let nonnull = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let nonnull_state = ExecutionState::new()
-        .with_local("result", ProgramValue::Int32(0u32.into()))
+        .with_local(
+            "result",
+            ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(0u32.into())),
+        )
         .with_population_creation_tracking()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
             ResourceFact::own_composite(
@@ -2275,7 +2284,10 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     };
     assert!(path.obligations.is_empty());
     let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-        StoredConditionTerm::int32_equal(value.clone(), OldMachineTerm::constant(7)),
+        StoredConditionTerm::int32_equal(
+            value.export_written_word().unwrap(),
+            OldMachineTerm::constant(7),
+        ),
         true,
     ));
     assert!(!assumptions.proves_memory_read_defined(
@@ -2515,7 +2527,7 @@ fn naming_an_uninitialized_local_cell_does_not_initialize_it() {
         address.clone(),
         crate::kernel::LoadKind::Int32,
     );
-    let named = memory.materialize_named_cell(address.clone(), ProgramValue::Int32(name));
+    let named = memory.materialize_named_cell(address.clone(), crate::kernel::int32(name));
     let state = ExecutionState::new()
         .with_memory(named)
         .with_local("p", ProgramValue::pointer(address));

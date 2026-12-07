@@ -42,15 +42,17 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
     let word = OldMachineTerm::var(Variable(10993602));
     let call = |argument| {
         AlgebraicValue::Program(ProgramValue::UInt32(
-            OldMachineTerm::ClickFunctionApplication {
-                name: "argument_input".into(),
-                arguments: vec![argument],
-            },
+            crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "argument_input".into(),
+                    arguments: vec![argument],
+                },
+            ),
         ))
     };
     let inputs = vec![
         call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         ))),
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),

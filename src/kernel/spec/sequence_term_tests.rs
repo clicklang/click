@@ -117,14 +117,16 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(10993402));
     let call = |argument| {
-        ProgramValue::UInt32(OldMachineTerm::ClickFunctionApplication {
-            name: "sequence_input".into(),
-            arguments: vec![argument],
-        })
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+            OldMachineTerm::ClickFunctionApplication {
+                name: "sequence_input".into(),
+                arguments: vec![argument],
+            },
+        ))
     };
     let inputs = vec![
         call(PureFunctionArgument::Value(ProgramValue::UInt32(
-            word.clone(),
+            crate::kernel::RetainedUInt32::from_written_word(word.clone()),
         ))),
         call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
@@ -204,7 +206,10 @@ fn sequence_substitution_and_collection_keep_shared_producers() {
     let native = Term::Sequence(SequenceTerm {
         element_type: Some(ProgramType::UInt32),
         node: std::sync::Arc::new(SequenceTermNode::Literal(
-            vec![ProgramValue::UInt32(OldMachineTerm::var(variable))].into(),
+            vec![ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(variable)),
+            )]
+            .into(),
         )),
     });
     assert_eq!(

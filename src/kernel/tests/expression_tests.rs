@@ -86,7 +86,8 @@ fn logical_and_of_two_call_carriers_retains_both_operands() {
     let ExpressionOutcome::Value(ProgramValue::Int32(word)) = &paths[0].outcome else {
         panic!("expected one logical word");
     };
-    let guard = word.bool_cast_operand().unwrap().root().unwrap();
+    let written = word.export_written_word().unwrap();
+    let guard = written.bool_cast_operand().unwrap().root().unwrap();
     assert_eq!(
         guard.children(),
         &[
@@ -227,7 +228,7 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
             .unwrap();
             assert_eq!(
                 modular,
-                ProgramValue::Int32(OldMachineTerm::uint32_from_64(value.clone()))
+                crate::kernel::int32(OldMachineTerm::uint32_from_64(value.clone()))
             );
             assert!(obligations.is_empty());
             let result = crate::kernel::eval::coerce_program_value_to_type_as(
@@ -559,7 +560,7 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
                 crate::kernel::program_expression::float32_literal(0x4070_0000),
                 ProgramType::Int32,
             ),
-            ProgramValue::Int32(OldMachineTerm::constant(3)),
+            crate::kernel::int32(OldMachineTerm::constant(3)),
         ),
         (
             crate::kernel::program_expression::cast(
@@ -573,7 +574,9 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
                 crate::kernel::program_expression::float64_literal(0x8000_0000_0000_0000),
                 ProgramType::UInt32,
             ),
-            ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(0),
+            )),
         ),
     ];
     for (expression, expected) in valid {
@@ -1175,7 +1178,7 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
             crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
             crate::kernel::program_expression::int32_literal(2),
         )),
-        ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::constant(1)))
+        ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::constant(1)))
     );
 }
 
@@ -1248,9 +1251,8 @@ fn symbolic_float_conversions_remain_typed_and_float_to_integer_is_guarded() {
     assert_eq!(paths.len(), 1);
     assert!(matches!(
         paths[0].outcome,
-        ExpressionOutcome::Value(ProgramValue::Int32(
-            OldMachineTerm::PureFunctionApplication { .. }
-        ))
+        ExpressionOutcome::Value(ProgramValue::Int32(ref word))
+            if matches!(word.export_written_word(), Some(OldMachineTerm::PureFunctionApplication { .. }))
     ));
     // The ordered range bounds establish finiteness as well as representability.
     assert_eq!(paths[0].obligations.len(), 2);
@@ -1474,7 +1476,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         (ProgramValue::int64_literal(1), ProgramType::Int64)
                     } else {
                         (
-                            ProgramValue::Int32(OldMachineTerm::constant(1)),
+                            crate::kernel::int32(OldMachineTerm::constant(1)),
                             ProgramType::Int32,
                         )
                     };
@@ -2075,7 +2077,7 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
         program_value_comparison_proposition(
             &ProgramValue::pointer(left),
             ComparisonOperator::LessThan,
-            &ProgramValue::Int32(OldMachineTerm::constant(0)),
+            &crate::kernel::int32(OldMachineTerm::constant(0)),
         ),
         None,
     );
@@ -4216,7 +4218,7 @@ fn signed_byte_narrowing_checks_each_bound_and_unsigned_inputs() {
         let word = match &input {
             ProgramValue::Int32(literal_word)
                 if let Some((crate::kernel::MachineIntegerType::Int32, word)) =
-                    &literal_word.written_literal_bits() =>
+                    &literal_word.operand_view().written_literal_bits() =>
             {
                 constant_u32(*word)
             }
@@ -4405,7 +4407,7 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
     );
     let changed = memory.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
     );
     let changed_load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(changed))),
@@ -4510,7 +4512,7 @@ fn exact_signed_mirror_normalization_checks_state_address_and_selected_premise()
     );
     let changed = memory.clone().store(
         pointer.clone(),
-        ProgramValue::Int32(OldMachineTerm::constant(0)),
+        crate::kernel::int32(OldMachineTerm::constant(0)),
     );
     for (retained_state, address) in [
         (changed, pointer.clone()),
@@ -4730,7 +4732,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             crate::kernel::program_expression::int64_literal(i64::MAX),
             ProgramType::Int32
         )),
-        ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)))
+        ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::constant(u32::MAX)))
     );
     assert!(
         prove_program_expression_evaluation(
@@ -4754,7 +4756,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
 #[test]
 fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
     for (index, source) in [
-        ProgramValue::Int32(OldMachineTerm::var(Variable(983_101))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(983_101))),
         crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
             OldMachineTerm::var(Variable(983_103)),
@@ -5109,8 +5111,8 @@ fn array_index_conversion_is_independent_of_bounds() {
         ProgramType::Int32Pointer,
     );
     for index in [
-        ProgramValue::Int32(i.clone()),
-        ProgramValue::UInt32(i.clone()),
+        crate::kernel::int32(i.clone()),
+        ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(i.clone())),
         ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(i.clone())),
     ] {
         let expression = SpecExpression::PointerOffset {
@@ -5178,23 +5180,29 @@ fn index_observation_follows_machine_arithmetic() {
     let leaf = |value| SpecExpression::ProgramExpression(ProgramExpression::value(value));
     for (index, bytes) in [
         (
-            leaf(ProgramValue::Int32(OldMachineTerm::constant(u32::MAX))),
+            leaf(crate::kernel::int32(OldMachineTerm::constant(u32::MAX))),
             -4,
         ),
         (
-            leaf(ProgramValue::UInt32(OldMachineTerm::uint32_constant(
-                u32::MAX,
-            ))),
+            leaf(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::uint32_constant(
+                    u32::MAX,
+                )),
+            )),
             4 * i64::from(u32::MAX),
         ),
         (
             SpecExpression::Add(
-                Box::new(leaf(ProgramValue::UInt32(OldMachineTerm::uint32_constant(
-                    u32::MAX,
-                )))),
-                Box::new(leaf(ProgramValue::UInt32(OldMachineTerm::uint32_constant(
-                    1,
-                )))),
+                Box::new(leaf(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(u32::MAX),
+                    ),
+                ))),
+                Box::new(leaf(ProgramValue::UInt32(
+                    crate::kernel::RetainedUInt32::from_written_word(
+                        OldMachineTerm::uint32_constant(1),
+                    ),
+                ))),
             ),
             0,
         ),
@@ -5357,8 +5365,12 @@ fn unsigned_division_reports_its_domain_even_when_already_known() {
                 crate::kernel::eval::apply_program_divide
             };
             let paths = apply(
-                ProgramValue::UInt32(left.clone()),
-                ProgramValue::UInt32(right.clone()),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    left.clone(),
+                )),
+                ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                    right.clone(),
+                )),
                 vec![].into(),
                 vec![],
                 &assumptions,

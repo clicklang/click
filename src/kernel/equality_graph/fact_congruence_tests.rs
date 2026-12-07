@@ -12,7 +12,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
     }
 }
 fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
-    PureFunctionArgument::Value(ProgramValue::Int32(term))
+    PureFunctionArgument::Value(crate::kernel::int32(term))
 }
 fn eq(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
     Proposition::condition_is(StoredConditionTerm::int32_equal(a, b), true)
@@ -148,7 +148,7 @@ fn pure_application_arguments_keep_states_types_and_argument_order() {
     let memory = SymbolicMemory::new().with_block("p", 4).with_block("q", 4);
     let changed = memory
         .clone()
-        .store(pointer("p"), ProgramValue::Int32(var(34)));
+        .store(pointer("p"), crate::kernel::int32(var(34)));
     let f = |memory: &SymbolicMemory, p, ty| call("f", vec![array(memory, p, ty)]);
     let held = eq(f(&memory, pointer("p"), ProgramType::Int32), var(30));
     let context = PureFactContext::new()

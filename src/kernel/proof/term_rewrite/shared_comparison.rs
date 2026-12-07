@@ -495,6 +495,14 @@ impl TermRewrite<'_> {
                     {
                         // The comparison may read an unsigned operation as a signed word.
                         folded.checking_machine_cast(*operation_format, format)
+                    } else if let Some(folded) = KernelTerm::literal_machine_binary(
+                        *operation_format,
+                        *operator,
+                        &left,
+                        &right,
+                    ) {
+                        // Lowering folds an operation on two written literals.
+                        folded
                     } else {
                         // The native 32-bit operators restyle only 32-bit literals.
                         // A differently sized shift count keeps its original producer.
@@ -1251,7 +1259,7 @@ fn comparison_read_fixture(value: OldMachineTerm) -> (Variable, Variable) {
     let memory = crate::kernel::intern_memory(
         SymbolicMemory::new()
             .with_block("opaque-comparison", 64)
-            .store(pointer(index.clone()), ProgramValue::Int32(value)),
+            .store(pointer(index.clone()), crate::kernel::int32(value)),
     );
     let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
     let written = OldMachineTerm::written_binary(
@@ -2478,7 +2486,7 @@ mod call_tests {
             OldMachineTerm::ClickFunctionApplication {
                 name: "observed_value_descriptor".into(),
                 arguments: vec![
-                    PureFunctionArgument::Value(ProgramValue::Int32(word)),
+                    PureFunctionArgument::Value(crate::kernel::int32(word)),
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
                 ],
             },
@@ -2517,12 +2525,12 @@ mod call_tests {
         assert_eq!(result.name(), application.name());
         assert_eq!(result.arity(), 2);
         assert_eq!(result.argument(1), application.argument(1));
-        let PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::AlgebraicMatch {
-            arms,
-            ..
-        })) = result.argument(0)
-        else {
+        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = result.argument(0) else {
             panic!("the rewritten match keeps its written argument carrier");
+        };
+        let written = word.export_written_word();
+        let Some(OldMachineTerm::AlgebraicMatch { arms, .. }) = written.as_ref() else {
+            panic!("written match");
         };
         assert_eq!(arms[0].body, to);
     }
@@ -2581,7 +2589,7 @@ mod call_tests {
         };
         let application = SharedPureApplication::intern(
             "binder_call".into(),
-            vec![PureFunctionArgument::Value(ProgramValue::Int32(fold))],
+            vec![PureFunctionArgument::Value(crate::kernel::int32(fold))],
         );
         let root =
             KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
@@ -2600,12 +2608,12 @@ mod call_tests {
         let OldMachineTerm::ClickFunctionApplication { arguments, .. } = actual else {
             panic!()
         };
-        let PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::RangeFold {
-            accumulator,
-            ..
-        })) = &arguments[0]
-        else {
+        let PureFunctionArgument::Value(ProgramValue::Int32(word)) = &arguments[0] else {
             panic!()
+        };
+        let written = word.export_written_word();
+        let Some(OldMachineTerm::RangeFold { accumulator, .. }) = written.as_ref() else {
+            panic!("written fold");
         };
         assert_ne!(*accumulator, Variable(995891));
     }

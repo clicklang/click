@@ -1894,7 +1894,7 @@ fn records_checked_surface_forms_for_lowered_propositions() {
     let surface = SyntaxProposition::And(Box::new(left.clone()), Box::new(right.clone()));
     let values = ProgramValueBindings::from([(
         "x".to_string(),
-        ProgramValue::Int32(OldMachineTerm::var(Variable(42))),
+        crate::kernel::int32(OldMachineTerm::var(Variable(42))),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -1955,7 +1955,7 @@ fn surface_synthesis_qualifies_a_c_local_named_result() {
         ),
         true,
     );
-    let state = ExecutionState::new().with_local("result", ProgramValue::Int32(local));
+    let state = ExecutionState::new().with_local("result", crate::kernel::int32(local));
 
     let surface = synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
         .expect("the local comparison should have a surface form");
@@ -5516,7 +5516,7 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
     for (ty, one, operator, authored) in [
         (
             "int32",
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
+            crate::kernel::int32(OldMachineTerm::constant(1)),
             "-",
             "to_integer(hi - 1) < to_integer(hi)",
         ),
@@ -5574,8 +5574,8 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
     let original =
         Proposition::condition_is(less_equal(OldMachineTerm::constant(0), difference), true);
     let state = ExecutionState::new()
-        .with_local("hi", ProgramValue::Int32(hi.clone()))
-        .with_local("lo", ProgramValue::Int32(lo.clone()));
+        .with_local("hi", crate::kernel::int32(hi.clone()))
+        .with_local("lo", crate::kernel::int32(lo.clone()));
     let surface =
         synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
     let printed = printing::source_click_proposition(&surface);
@@ -5599,8 +5599,8 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
     }
     let facts = crate::surface::verification::assumptions_from_propositions(&bounds);
     let values = ProgramValueBindings::from([
-        ("hi".to_string(), ProgramValue::Int32(hi)),
-        ("lo".to_string(), ProgramValue::Int32(lo)),
+        ("hi".to_string(), crate::kernel::int32(hi)),
+        ("lo".to_string(), crate::kernel::int32(lo)),
     ]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -5818,7 +5818,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
             pointee_volatile: false,
             constant: false,
             pointee_constant: false,
-            initializer: Some(ProgramExpression::value(ProgramValue::Int32(
+            initializer: Some(ProgramExpression::value(crate::kernel::int32(
                 OldMachineTerm::constant(7),
             ))),
             zero_fill: None,
@@ -5853,7 +5853,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
         .unwrap();
     let values = ProgramValueBindings::from([(
         "i".to_string(),
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);

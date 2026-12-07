@@ -2127,12 +2127,14 @@ impl CreationEvents {
                 // A read of a stored cell is the index stored there (the
                 // read-over-write authority), as the index was when the
                 // member was created.
-                let value = crate::kernel::read_over_write_value(value).unwrap_or(value.clone());
-                AlgebraicValue::Program(ProgramValue::Int32(
-                    value
-                        .as_const()
+                let Some(word) = value.export_written_word() else {
+                    return AlgebraicValue::Program(ProgramValue::Int32(value.clone()));
+                };
+                let word = crate::kernel::read_over_write_value(&word).unwrap_or(word);
+                AlgebraicValue::Program(crate::kernel::int32(
+                    word.as_const()
                         .map(OldMachineTerm::constant)
-                        .unwrap_or(value),
+                        .unwrap_or(word),
                 ))
             }
             other => other.clone(),
@@ -2146,7 +2148,9 @@ impl CreationEvents {
                     || pointer.address().base.is_local_block()
             }
             crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(value)) => {
-                value.as_const().is_some()
+                crate::kernel::MachineOperandView::Shared(value.operand_root())
+                    .word32_constant()
+                    .is_some()
             }
             _ => false,
         }) && description.arguments().iter().all(|value| match value {
@@ -2677,7 +2681,7 @@ impl CreationEvents {
             named_counts.insert(exact.clone(), change);
         }
         let unresolved = description.arguments().iter().skip(1).any(|value| {
-            !matches!(value, crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(value)) if value.as_const().is_some())
+            !matches!(value, crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(value)) if crate::kernel::MachineOperandView::Shared(value.operand_root()).word32_constant().is_some())
         });
         let named_ambiguous = import.named_ambiguous
             || import

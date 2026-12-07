@@ -120,7 +120,7 @@ fn exact_index_normalization_rewrites_shared_read_dags_without_exports() {
         let stored = OldMachineTerm::var(Variable(1018970));
         let memory = SymbolicMemory::new()
             .with_block("exact-scaling", 4)
-            .store(pointer.clone(), ProgramValue::Int32(stored.clone()));
+            .store(pointer.clone(), crate::kernel::int32(stored.clone()));
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
             pointer,

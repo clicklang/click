@@ -350,6 +350,10 @@ impl ProgramStorageKey {
     pub(super) fn hash_memory<H: Hasher>(&self, state: &mut H) {
         match self {
             Self::Void => isize::from(self.rank()).hash(state),
+            Self::Scalar(ProgramType::Int32 | ProgramType::UInt32, key) => {
+                isize::from(self.rank()).hash(state);
+                key.hash_word32_operand(state);
+            }
             Self::Scalar(ty, key)
                 if MachineIntegerType::from_program_type(*ty).is_some()
                     && let Some(atom) = key.atom() =>

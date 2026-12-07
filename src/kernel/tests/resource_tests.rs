@@ -94,7 +94,7 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
     // No condition names `a`: the owner's loaded base must remain a
     // candidate because the memory edge itself resolves it to `a`.
     let slot = Address::symbolic(Variable(989_799));
-    let retained_state = SymbolicMemory::new().store(slot.clone(), ProgramValue::Int32(a.clone()));
+    let retained_state = SymbolicMemory::new().store(slot.clone(), crate::kernel::int32(a.clone()));
     let loaded = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(retained_state))),
         Box::new(slot),
@@ -4415,7 +4415,7 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
         arm_selection_constructor(
             &ty,
             "Filled",
-            vec![AlgebraicValue::Program(ProgramValue::Int32(
+            vec![AlgebraicValue::Program(crate::kernel::int32(
                 OldMachineTerm::constant(value),
             ))],
         )
@@ -4455,7 +4455,7 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
     let witness = arm_selection_constructor(
         &ty,
         "Filled",
-        vec![AlgebraicValue::Program(ProgramValue::Int32(
+        vec![AlgebraicValue::Program(crate::kernel::int32(
             OldMachineTerm::var(Variable(77)),
         ))],
     );

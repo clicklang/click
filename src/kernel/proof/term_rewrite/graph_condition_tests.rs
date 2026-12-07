@@ -265,7 +265,7 @@ fn check_binder_bodies(scalar: bool) {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
-    let binding = AlgebraicValue::Program(ProgramValue::Int32(OldMachineTerm::var(Variable(51))));
+    let binding = AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(51))));
     let machine_match = OldMachineTerm::AlgebraicMatch {
         scrutinee: Box::new(scrutinee.clone()),
         arms: vec![AlgebraicBitvectorMatchArm {
@@ -555,7 +555,7 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         let mut constructor = scrutinee.clone();
         constructor.node = AlgebraicTermNode::Constructor {
             variant: "Arm".into(),
-            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(field))],
+            fields: vec![AlgebraicValue::Program(crate::kernel::int32(field))],
         };
         StoredConditionTerm::algebraic_equal(&scrutinee, &constructor)
     };

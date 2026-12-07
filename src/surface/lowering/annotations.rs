@@ -6397,7 +6397,7 @@ impl AnnotationLowerer<'_> {
         let item_carrier = if wide {
             crate::kernel::MachineIntegerType::UInt64.symbolic_value(variable)
         } else {
-            ProgramValue::Int32(OldMachineTerm::var(variable))
+            crate::kernel::MachineIntegerType::Int32.symbolic_value(variable)
         };
         let item_value = SpecExpression::value(item_carrier.clone());
         let mut body_environment = environment.clone();
@@ -7667,7 +7667,7 @@ impl AnnotationLowerer<'_> {
                     SpecExpression::value(if unsigned64 {
                         crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
                     } else {
-                        ProgramValue::Int32(item_term)
+                        crate::kernel::int32(item_term)
                     }),
                 );
                 let body = self.lower_contract_integer_to_spec(body, &body_environment)?;
@@ -8081,7 +8081,7 @@ impl AnnotationLowerer<'_> {
                     "an arbitrary Integer literal requires Integer context".to_string()
                 })?;
                 let value = if value <= i32::MAX as u64 {
-                    ProgramValue::Int32(OldMachineTerm::constant(value as u32))
+                    crate::kernel::int32(OldMachineTerm::constant(value as u32))
                 } else if value <= i64::MAX as u64 {
                     ProgramValue::int64_literal(value as i64)
                 } else {
@@ -12034,7 +12034,7 @@ mod integer_source_quantifier_tests {
             .with_block(heap_pointer.base.clone(), 4)
             .store(
                 heap_pointer,
-                ProgramValue::Int32(OldMachineTerm::var(unrelated_heap_variable)),
+                crate::kernel::int32(OldMachineTerm::var(unrelated_heap_variable)),
             );
         let captured_array = SpecIntegerExpression::PureFunctionApplication {
             name: "captured_array_value".to_string(),

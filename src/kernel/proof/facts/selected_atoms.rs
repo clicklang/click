@@ -428,7 +428,7 @@ mod tests {
             item: Variable(1005392),
             body: Box::new(OldMachineTerm::ClickFunctionApplication {
                 name: "opaque_body".into(),
-                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(1005393)),
                 ))],
             }),
@@ -449,7 +449,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "ordinary_opaque_call".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(1005394)),
             ))],
         };

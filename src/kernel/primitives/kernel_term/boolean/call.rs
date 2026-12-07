@@ -412,7 +412,7 @@ mod tests {
                     PureFunctionArgument::Value(ProgramValue::UInt16(
                         crate::kernel::RetainedUInt16::from_written_word(read.clone()),
                     )),
-                    PureFunctionArgument::Value(ProgramValue::Int32(sibling)),
+                    PureFunctionArgument::Value(crate::kernel::int32(sibling)),
                 ],
             );
             let exports = KernelTermExport::machine_export_count();

@@ -5,7 +5,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
     let theorems = TheoremEnvironment::new(&[]);
     let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
     let value = OldMachineTerm::var(Variable(987_123));
-    let values = ProgramValueBindings::from([("n".into(), ProgramValue::Int32(value))]);
+    let values = ProgramValueBindings::from([("n".into(), crate::kernel::int32(value))]);
     let source = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("n".into())),
         operator: ComparisonOperator::GreaterEqual,

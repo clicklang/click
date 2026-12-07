@@ -13,7 +13,7 @@ const FORMATS: [MachineIntegerType; 8] = [
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern(
         name.into(),
-        vec![PureFunctionArgument::Value(ProgramValue::Int32(
+        vec![PureFunctionArgument::Value(crate::kernel::int32(
             OldMachineTerm::var(Variable(995810)),
         ))],
     );
@@ -376,7 +376,7 @@ fn produced_paths_at(
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(995830))));
+    let input = SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(995830))));
     for format in FORMATS
         .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
@@ -465,17 +465,15 @@ fn actual_call_native_handoff_retains_nested_call_arguments() {
     let SpecValue::Shared(root) = &paths[0].value else {
         panic!()
     };
+    let root = root.clone();
     let child = root.children()[0].clone();
     let exports = KernelTermExport::machine_export_count();
     let native = paths.pop().unwrap().value.into_native();
-    let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication { arguments, .. }) = native
-    else {
-        panic!()
+    let ProgramValue::Int32(word) = native else {
+        panic!("retained signed call result");
     };
-    let [PureFunctionArgument::SharedMachine(value)] = arguments.as_slice() else {
-        panic!("handoff materialized the argument")
-    };
-    assert_eq!(value.shared_operand(), Some(&child));
+    assert_eq!(word.operand_root().id(), root.id());
+    assert_eq!(word.operand_root().children()[0].id(), child.id());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
@@ -483,7 +481,7 @@ fn actual_call_native_handoff_retains_nested_call_arguments() {
 fn actual_call_arithmetic_keeps_native_values_and_definedness() {
     let _session = VerificationSession::enter();
     let call = call_expression(MachineIntegerType::Int32, vec![]);
-    let one = SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1)));
+    let one = SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1)));
     for expression in [
         SpecExpression::Add(Box::new(call.clone()), Box::new(one.clone())),
         SpecExpression::Divide(Box::new(one.clone()), Box::new(call.clone())),
@@ -789,7 +787,7 @@ fn boolean_cell_and_comparisons_preserve_a_call_carrier() {
         assert_eq!(repeated.len(), 1);
         assert_eq!(repeated[0].is_true, path.is_true);
     }
-    let wide = ProgramValue::Int32(OldMachineTerm::bool_word_as(
+    let wide = crate::kernel::int32(OldMachineTerm::bool_word_as(
         MachineIntegerType::Int32,
         match &value {
             ProgramValue::Bool(word) => word,
@@ -863,7 +861,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
             true,
         ))),
         SpecValue::Shared(KernelTerm::boolean_literal(false)),
-        SpecValue::Native(ProgramValue::Int32(OldMachineTerm::constant(1))),
+        SpecValue::Native(crate::kernel::int32(OldMachineTerm::constant(1))),
     ] {
         for op in [
             ComparisonOperator::Equal,

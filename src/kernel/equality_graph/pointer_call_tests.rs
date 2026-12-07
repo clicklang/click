@@ -11,7 +11,7 @@ fn word(id: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(id))
 }
 fn argument(id: u64) -> PureFunctionArgument {
-    PureFunctionArgument::Value(ProgramValue::Int32(word(id)))
+    PureFunctionArgument::Value(crate::kernel::int32(word(id)))
 }
 fn pointer_argument(p: Address) -> PureFunctionArgument {
     PureFunctionArgument::Value(ProgramValue::Pointer(Pointer::new(
@@ -66,7 +66,7 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
     let memory = SymbolicMemory::new().with_block(p.base.clone(), 4);
     let changed = memory
         .clone()
-        .store(p.clone(), ProgramValue::Int32(word(32)));
+        .store(p.clone(), crate::kernel::int32(word(32)));
     let array = |memory: &SymbolicMemory, pointer, element_type| PureFunctionArgument::ArrayRef {
         point: Some(crate::kernel::ProgramPoint::of_memory(memory)),
         pointer: ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Int32Pointer)),
@@ -103,7 +103,9 @@ fn pointer_calls_keep_sorts_order_states_and_noninjectivity() {
         &call("typed", vec![argument(33)]),
         &call(
             "typed",
-            vec![PureFunctionArgument::Value(ProgramValue::UInt32(word(33)))]
+            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(word(33))
+            ))]
         )
     ));
     assert!(!graph.are_equal(&a, &call("pair", vec![argument(33)])));

@@ -19484,7 +19484,7 @@ impl Parser {
             Some(Token::UInt64Number(value)) => Ok(CExpression::UInt64Literal(value)),
             Some(Token::CharLiteral(value)) => Ok(
                 match self.character_constant_value(value)? {
-                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
+                    ProgramValue::Int32(literal_word) if let Some(bits) = literal_word.operand_view().written_word32_bits() => CExpression::Int32Literal(constant_u32(bits)),
                     _ => CExpression::UInt8Literal(value),
                 },
             ),
@@ -19933,7 +19933,7 @@ impl Parser {
             Some(syntax::PlainChar::Unsigned) => {
                 Ok(crate::kernel::uint8(u32::from(byte)))
             }
-            Some(plain @ syntax::PlainChar::Signed) => Ok(ProgramValue::Int32(OldMachineTerm::constant(
+            Some(plain @ syntax::PlainChar::Signed) => Ok(crate::kernel::int32(OldMachineTerm::constant(
                 plain.character_value(byte) as i32 as u32,
             ))),
             None => Err(self.error(format!(

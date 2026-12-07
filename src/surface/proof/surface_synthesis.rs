@@ -679,7 +679,11 @@ fn field_pointer_bases(
                 // pointer-width load of the field: the pointer it names is
                 // that read.
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
-                    let Some(pointer) = Address::loaded(&value) else {
+                    let Some(pointer) = value
+                        .export_written_word()
+                        .as_ref()
+                        .and_then(Address::loaded)
+                    else {
                         continue;
                     };
                     let ProgramValue::Pointer(loaded) =
@@ -1888,8 +1892,8 @@ pub(in crate::surface) fn synthesize_surface_value(
             raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
         }
 
-        ProgramValue::Int32(term) | ProgramValue::UInt32(term) => {
-            synthesize_surface_bitvector(term, parameter_binding, state, &BTreeMap::new())
+        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
+            raise_written_word(operand?, parameter_binding, state, &BTreeMap::new())
         }
         _ => None,
     }
@@ -3529,6 +3533,26 @@ fn raise_narrow_literal_comparison(
     })
 }
 
+/// Notes why a raise route declined, for the raise-lower audit, and passes
+/// the result on: an `unraised` record then names the route and its cause
+/// instead of the bare proposition kind. A cause noted beneath the route
+/// takes precedence ([`note_decline`]); the reason is built only while the
+/// audit raises a fact.
+///
+/// [`note_decline`]: crate::surface::proof::raise_lower_audit::note_decline
+trait OrDeclined<T> {
+    fn or_declined(self, reason: impl FnOnce() -> String) -> Option<T>;
+}
+
+impl<T> OrDeclined<T> for Option<T> {
+    fn or_declined(self, reason: impl FnOnce() -> String) -> Option<T> {
+        if self.is_none() {
+            crate::surface::proof::raise_lower_audit::note_decline(reason);
+        }
+        self
+    }
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -3745,15 +3769,14 @@ fn synthesize_surface_atomic_proposition(
         // pointer equality rewrote does not.
         if crate::kernel::is_object_type_predicate_name(name) {
             let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
-                return None;
+                return None
+                    .or_declined(|| format!("predicate {name}: is_a takes one program value"));
             };
-            let pointer = argument.pointer()?;
-            let Some(class) = crate::kernel::object_type_predicate_class(name) else {
-                crate::surface::proof::raise_lower_audit::note_reason(|| {
-                    format!("is_a: `{name}` names no class `is_a<T>` can write")
-                });
-                return None;
-            };
+            let pointer = argument
+                .pointer()
+                .or_declined(|| format!("predicate {name}: is_a argument is not a pointer"))?;
+            let class = crate::kernel::object_type_predicate_class(name)
+                .or_declined(|| format!("predicate {name}: names no class is_a<T> can write"))?;
             return Some(SyntaxProposition::IsA {
                 class,
                 pointer: synthesize_surface_pointer_expression(
@@ -3772,18 +3795,33 @@ fn synthesize_surface_atomic_proposition(
         while index < kernel_arguments.len() {
             match &kernel_arguments[index] {
                 Term::ArrayReadPoint(point) => {
-                    let Term::ProgramValue(value) = kernel_arguments.get(index + 1)? else {
-                        return None;
+                    let Some(Term::ProgramValue(value)) = kernel_arguments.get(index + 1) else {
+                        return None.or_declined(|| {
+                            format!(
+                                "predicate {name}: argument {index} is a read point \
+                                 without a program value after it"
+                            )
+                        });
                     };
-                    let pointer = value.pointer()?;
-                    call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
-                        raise_predicate_pointer_argument(
-                            pointer,
-                            parameter_binding,
-                            selected,
-                            bound_variables,
-                        )
-                    })?);
+                    let pointer = value.pointer().or_declined(|| {
+                        format!("predicate {name}: argument {index}'s value is not a pointer")
+                    })?;
+                    call_arguments.push(
+                        synthesize_at_read_origin(point, state, |selected| {
+                            raise_predicate_pointer_argument(
+                                pointer,
+                                parameter_binding,
+                                selected,
+                                bound_variables,
+                            )
+                        })
+                        .or_declined(|| {
+                            format!(
+                                "predicate {name}: argument {index}'s pointer is unspelled \
+                                 at its read point"
+                            )
+                        })?,
+                    );
                     index += 2;
                 }
                 Term::ProgramValue(value) => {
@@ -3793,37 +3831,71 @@ fn synthesize_surface_atomic_proposition(
                             parameter_binding,
                             state,
                             bound_variables,
-                        )?
+                        )
+                        .or_declined(|| {
+                            format!("predicate {name}: argument {index}'s pointer is unspelled")
+                        })?
                     } else {
-                        MachineIntegerType::from_program_type(value.program_type())?;
+                        MachineIntegerType::from_program_type(value.program_type()).or_declined(
+                            || {
+                                format!(
+                                    "predicate {name}: argument {index} is a {:?}, \
+                                     not a pointer or machine integer",
+                                    value.program_type()
+                                )
+                            },
+                        )?;
                         if let Some(root) = value.producer_root() {
-                            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
+                            raise_kernel_term(&root, parameter_binding, state, bound_variables)
+                                .or_declined(|| {
+                                    format!(
+                                        "predicate {name}: argument {index}'s value is unspelled"
+                                    )
+                                })?
                         } else {
-                            let (_, MachineOperandView::Old(word)) =
-                                value.value().written_machine()?
+                            let Some((_, MachineOperandView::Old(word))) =
+                                value.value().written_machine()
                             else {
-                                return None;
+                                return None.or_declined(|| {
+                                    format!(
+                                        "predicate {name}: argument {index} has no written \
+                                         machine word"
+                                    )
+                                });
                             };
                             synthesize_surface_bitvector(
                                 word,
                                 parameter_binding,
                                 state,
                                 bound_variables,
-                            )?
+                            )
+                            .or_declined(|| {
+                                format!("predicate {name}: argument {index}'s word is unspelled")
+                            })?
                         }
                     };
                     call_arguments.push(expression);
                     index += 1;
                 }
-                _ => return None,
+                other => {
+                    return None.or_declined(|| {
+                        format!(
+                            "predicate {name}: argument {index} is a {}",
+                            crate::surface::proof::raise_lower_audit::term_head("term", other)
+                        )
+                    });
+                }
             }
         }
         // A generic predicate's instance is spelled by its source name, as a
         // generic function call is: Surface has no explicit type arguments,
         // and the arguments infer them again.
         return Some(SyntaxProposition::PredicateCall {
-            name: generic_instance_source_name(crate::kernel::predicate_source_name(name)?)
-                .to_string(),
+            name: generic_instance_source_name(
+                crate::kernel::predicate_source_name(name)
+                    .or_declined(|| format!("predicate {name}: no source name"))?,
+            )
+            .to_string(),
             arguments: call_arguments,
         });
     }
@@ -4158,7 +4230,15 @@ fn synthesize_surface_atomic_proposition(
             SyntaxProposition::Not(Box::new(literal))
         });
     }
-    let (format, relation, operands @ [left, right], _) = machine_comparison?;
+    let (format, relation, operands @ [left, right], _) = machine_comparison.or_declined(|| {
+        format!(
+            "condition {}: no raise route",
+            crate::surface::proof::raise_lower_audit::term_head(
+                "node",
+                condition.operand_view().root().node()
+            )
+        )
+    })?;
     let operator = match relation {
         CompareRelation::Equal => ComparisonOperator::Equal,
         CompareRelation::LessThan => ComparisonOperator::LessThan,
@@ -4254,7 +4334,9 @@ fn synthesize_surface_atomic_proposition(
         )
     };
     if !direct_format {
-        return None;
+        return None.or_declined(|| {
+            format!("comparison: no direct spelling of a {format:?} {relation:?}")
+        });
     }
     // An `int32` order reads its operands' words as `int32`. An operand
     // spelled in `uint32` (a `uint32` local or parameter whose word a sign
@@ -4492,7 +4574,14 @@ fn synthesize_surface_atomic_proposition(
     } else {
         (operand(left), operand(right))
     };
-    let (mut surface_left, mut surface_right) = (surface_left?, surface_right?);
+    let (mut surface_left, mut surface_right) = (
+        surface_left.or_declined(|| {
+            format!("comparison {format:?} {relation:?}: left operand is unspelled")
+        })?,
+        surface_right.or_declined(|| {
+            format!("comparison {format:?} {relation:?}: right operand is unspelled")
+        })?,
+    );
     if observed.get() {
         for expression in [&mut surface_left, &mut surface_right] {
             if !is_integer_observation(expression) {
@@ -6417,7 +6506,20 @@ fn raise_kernel_term_dispatch(
                     bound_variables,
                 )?
             } else if format.format().bits() < 32 {
-                return None;
+                // A narrow retained library call raises as that call, as a
+                // captured application does: its result type is the
+                // observation's format. Other narrow observations are refused.
+                let call = observation.written_mixed_call().or_declined(|| {
+                    format!("observation {format:?}: narrow and not a retained call")
+                })?;
+                synthesize_surface_call_with_inputs(
+                    call.name(),
+                    0..call.arity(),
+                    |import, index| call.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),
@@ -7013,7 +7115,9 @@ fn synthesize_unsigned_comparison(
     // can hold the same bits, and its name would make the comparison signed.
     let operand = |term: &OldMachineTerm| match term.as_const() {
         Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(term.clone()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                term.clone(),
+            )),
         ))),
         None => state
             .locals()
@@ -7128,14 +7232,13 @@ fn synthesize_surface_resource_argument(
             state,
             bound_variables,
         ),
-        A::Program(ProgramValue::Int32(value) | ProgramValue::UInt32(value)) => {
-            synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)
-        }
         A::Program(
             value @ (ProgramValue::Int8(_)
             | ProgramValue::UInt8(_)
             | ProgramValue::Int16(_)
             | ProgramValue::UInt16(_)
+            | ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
             | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)),
         ) => {
@@ -7986,8 +8089,8 @@ fn pointer_at_byte_offset(base: ProgramExpression, byte_offset: i64) -> SyntaxTe
     let carrier_offset = |base: ProgramExpression| {
         SyntaxTerm::ProgramExpression(ProgramExpression::Add(
             Box::new(base),
-            Box::new(ProgramExpression::value(ProgramValue::Int32(
-                OldMachineTerm::constant((byte_offset / 4) as u32),
+            Box::new(ProgramExpression::value(crate::kernel::int32(
+                (byte_offset / 4) as u32,
             ))),
         ))
     };
@@ -8213,10 +8316,15 @@ fn synthesize_parameter_field_pointer_value(
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
                 // Struct pointer fields are represented in contract memory
                 // by their pointer-width scalar offset.
-                ExpressionOutcome::Value(ProgramValue::Int32(value)) => AddressOffset::scale_int32(
-                    value,
-                    i64::from(value_type.pointee_type()?.byte_width()),
-                ),
+                ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
+                    let Some(word) = value.export_written_word() else {
+                        continue;
+                    };
+                    AddressOffset::scale_int32(
+                        word,
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    )
+                }
                 _ => continue,
             };
             if !crate::kernel::offsets_have_same_canonical_form(&loaded_offset, term) {
@@ -8255,10 +8363,15 @@ fn synthesize_parameter_field_pointer_value(
             let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
             let loaded_offset = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
-                ExpressionOutcome::Value(ProgramValue::Int32(value)) => AddressOffset::scale_int32(
-                    value,
-                    i64::from(value_type.pointee_type()?.byte_width()),
-                ),
+                ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
+                    let Some(word) = value.export_written_word() else {
+                        continue;
+                    };
+                    AddressOffset::scale_int32(
+                        word,
+                        i64::from(value_type.pointee_type()?.byte_width()),
+                    )
+                }
                 _ => continue,
             };
             if !crate::kernel::offsets_have_same_canonical_form(&loaded_offset, term) {
@@ -9285,7 +9398,7 @@ fn synthesize_surface_bitvector_unaudited(
         Some((crate::kernel::MachineIntegerType::Int32, _))
     ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::Int32(term.clone()),
+            crate::kernel::int32(term.clone()),
         )));
     }
     // A `uint32` constant keeps its format, so an operator over it spells
@@ -9295,7 +9408,9 @@ fn synthesize_surface_bitvector_unaudited(
         Some((crate::kernel::MachineIntegerType::UInt32, _))
     ) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(term.clone()),
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                term.clone(),
+            )),
         )));
     }
     if let Some(named) =
@@ -10139,7 +10254,23 @@ fn synthesize_at_program_point(
     let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
         let points = slot.as_ref()?;
-        let (selector, state) = points.point_naming_read(point)?;
+        let Some((selector, state)) = points.point_naming_read(point) else {
+            // Name which of the lookup's three steps missed: two indexed
+            // lookups, made only while the audit collects reasons.
+            crate::surface::proof::raise_lower_audit::note_decline(|| {
+                match point.id().and_then(|id| points.point_name(id)) {
+                    None => "point read: its version point has no name",
+                    Some(selector) if points.get_exact(selector).is_none() => {
+                        "point read: its named point has no recorded state"
+                    }
+                    Some(_) => {
+                        "point read: the recorded state at its point selects another version"
+                    }
+                }
+                .to_string()
+            });
+            return None;
+        };
         Some((selector.clone(), state.clone()))
     })?;
     Some(SyntaxTerm::At {
@@ -10176,11 +10307,13 @@ fn synthesize_at_memory(
     {
         return Some(SyntaxTerm::Old(Box::new(raise(&entry)?)));
     }
-    let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_memory(memory)?;
-        Some((selector.clone(), recorded.clone()))
-    })?;
+    let (selector, recorded) = SYNTHESIS_RECORDED_POINTS
+        .with(|slot| {
+            let slot = slot.borrow();
+            let (selector, recorded) = slot.as_ref()?.point_reading_memory(memory)?;
+            Some((selector.clone(), recorded.clone()))
+        })
+        .or_declined(|| "memory read: no recorded point holds its memory".to_string())?;
     Some(SyntaxTerm::At {
         selector,
         expression: Box::new(raise(&recorded)?),
@@ -10216,10 +10349,9 @@ fn synthesize_legacy_call_argument(
         // A word argument's term carries its own width; the candidate's
         // round trip confirms the call lowers it at the parameter's type.
         crate::kernel::PureFunctionArgument::Value(
-            ProgramValue::Int32(value) | ProgramValue::UInt32(value),
-        ) => synthesize_surface_bitvector(value, parameter_binding, state, bound_variables)?,
-        crate::kernel::PureFunctionArgument::Value(
-            value @ (ProgramValue::Int64(_)
+            value @ (ProgramValue::Int32(_)
+            | ProgramValue::UInt32(_)
+            | ProgramValue::Int64(_)
             | ProgramValue::UInt64(_)
             | ProgramValue::Int128(_)
             | ProgramValue::UInt128(_)),
@@ -11239,7 +11371,7 @@ fn named_element_pointer(
                         && count <= i32::MAX as u32 =>
                 {
                     let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        ProgramValue::Int32(OldMachineTerm::constant(count)),
+                        crate::kernel::int32(count),
                     ));
                     return Some(sum(inner_pointer()?, count));
                 }

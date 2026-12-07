@@ -990,12 +990,12 @@ mod tests {
                 graph.decide_word_equality_views(shared.operand_view(), V::Old(&lower)),
                 Some(true)
             );
-            let changed = intern_memory(
-                memory
-                    .memory()
-                    .clone()
-                    .store(address.clone(), ProgramValue::Int32(17u32.into())),
-            );
+            let changed = intern_memory(memory.memory().clone().store(
+                address.clone(),
+                ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+                    17u32.into(),
+                )),
+            ));
             let other = OldMachineTerm::read_named(
                 crate::kernel::ProgramPoint::at(&changed),
                 Box::new(address.clone()),

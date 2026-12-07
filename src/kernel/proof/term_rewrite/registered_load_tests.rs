@@ -337,9 +337,12 @@ fn named_read_replacement_reaches_a_shared_integer_observation() {
 fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::symbolic(Variable(3_219_020));
-    let memory = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(37u32.into())),
-    );
+    let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
+        address.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            37u32.into(),
+        )),
+    ));
     let relation = |term: OldMachineTerm| {
         let parent = Resource::Composite {
             name: "storage".into(),
@@ -350,7 +353,7 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
         };
         let child = Resource::Composite {
             name: "allocation".into(),
-            arguments: vec![AlgebraicValue::Program(ProgramValue::Int32(term))].into(),
+            arguments: vec![AlgebraicValue::Program(crate::kernel::int32(term))].into(),
         };
         Proposition::ResourceContains {
             parent: Box::new(parent),
@@ -371,9 +374,12 @@ fn resource_comparison_forms_reach_structural_scalar_read_arguments() {
         crate::kernel::eval::comparison_form(&other_address),
         Some(expected.clone())
     );
-    let other_memory = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(address.clone(), ProgramValue::Int32(38u32.into())),
-    );
+    let other_memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
+        address.clone(),
+        ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(
+            38u32.into(),
+        )),
+    ));
     assert_ne!(
         crate::kernel::eval::comparison_form(&relation(read(
             ProgramPoint::at(&other_memory),

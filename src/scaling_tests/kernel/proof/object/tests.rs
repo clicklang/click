@@ -104,9 +104,9 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
     let checks = [0, 1].map(|value| {
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value))),
+                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(value))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value))),
             },
             None,
             None,
@@ -268,9 +268,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
     let checks = vec![
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
             },
             None,
             None,
@@ -353,9 +353,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         );
         let changed_checks = vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(ProgramValue::Int32(OldMachineTerm::constant(1))),
+                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
             },
             None,
             None,
@@ -706,7 +706,7 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
                 )],
             ))),
         };
-        let field = |value| AlgebraicValue::Program(ProgramValue::Int32(value));
+        let field = |value| AlgebraicValue::Program(crate::kernel::int32(value));
         let constructor = |last| {
             let mut fields = vec![field(OldMachineTerm::constant(0)); count - 1];
             fields.push(field(last));
@@ -1297,12 +1297,10 @@ fn known_quantified_identity_uses_selected_keys() {
                 name: "quantified_identity".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(binder))))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(index)))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::constant(index))).into(),
                     ),
                 ],
             },
@@ -1377,12 +1375,10 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                 name: "selected_body".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(binder))))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(value)))
-                            .into(),
+                        (crate::kernel::int32(OldMachineTerm::constant(value))).into(),
                     ),
                 ],
             },
@@ -1720,7 +1716,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     let _session = crate::kernel::VerificationSession::enter();
     let payload = OldMachineTerm::var(Variable(986_001));
     let binding = OldMachineTerm::var(Variable(986_002));
-    let field = |term| AlgebraicValue::Program(ProgramValue::Int32(term));
+    let field = |term| AlgebraicValue::Program(crate::kernel::int32(term));
     let mut scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
     scrutinee.node = AlgebraicTermNode::Constructor {

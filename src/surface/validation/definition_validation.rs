@@ -2303,7 +2303,7 @@ fn quantified_index_interval(
 fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
     let value = match binder_type.interface_type()? {
         InterfaceType::UInt8 => crate::kernel::uint8(0),
-        InterfaceType::UInt32 => ProgramValue::UInt32(OldMachineTerm::uint32_constant(0)),
+        InterfaceType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(0)),
         InterfaceType::UInt64(_) => {
             return Some(crate::kernel::program_expression::uint64_literal(0));
         }
@@ -2982,7 +2982,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: None,
@@ -2996,7 +2996,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),
@@ -3692,8 +3692,8 @@ mod read_authority_tests {
                 true,
             ));
         let values = ProgramValueBindings::from([
-            ("index".to_string(), ProgramValue::Int32(index_value)),
-            ("bound".to_string(), ProgramValue::Int32(bound_value)),
+            ("index".to_string(), crate::kernel::int32(index_value)),
+            ("bound".to_string(), crate::kernel::int32(bound_value)),
         ]);
         let result = analysis(&read(base, index), &[clause], &assumptions, &values);
         assert!(

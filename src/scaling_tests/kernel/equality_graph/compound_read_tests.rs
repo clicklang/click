@@ -24,7 +24,7 @@ fn compound_read_query_ignores_cached_expression_size() {
                 for _ in 0..size {
                     cached = sum(M::Int32, cached, number(M::Int32, 1));
                 }
-                ProgramValue::Int32(cached).into()
+                crate::kernel::int32(cached).into()
             };
             let memory = intern_memory(SymbolicMemory::new().store_retained(slot.clone(), value));
             let read = OldMachineTerm::read_named(

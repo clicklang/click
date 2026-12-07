@@ -190,7 +190,7 @@ mod tests {
     }
 
     fn int(value: u32) -> ProgramValue {
-        ProgramValue::Int32(super::super::OldMachineTerm::constant(value))
+        crate::kernel::int32(super::super::OldMachineTerm::constant(value))
     }
 
     const INT: CAccessClass = CAccessClass::Scalar(CScalarClass::Int);

@@ -54,7 +54,7 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let arguments = [
-            PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+            PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
             PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 word,
