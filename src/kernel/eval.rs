@@ -148,12 +148,14 @@ pub(crate) use memory_loads::load_variable_for_cell;
 #[cfg(test)]
 pub(crate) use memory_loads::load_variable_for_cell_with_origin;
 pub(crate) use memory_loads::load_variable_for_exact_cell;
+#[cfg(test)]
 pub(crate) use memory_loads::load_variable_for_term;
 pub(crate) use memory_loads::loaded_pointer_predates_block;
 pub(crate) use memory_loads::loaded_pointer_stored_address;
 pub(in crate::kernel) use memory_loads::mint_load_variable_at;
 #[cfg(test)]
 pub(crate) use memory_loads::mixed_read_names;
+pub(in crate::kernel) use memory_loads::name_written_load;
 pub(in crate::kernel) use memory_loads::observed_scalar_read_width;
 pub(crate) use memory_loads::offsets_have_same_canonical_form;
 #[cfg(test)]
@@ -161,6 +163,8 @@ pub(crate) use memory_loads::proposition_mentions_scalar_read;
 #[cfg(test)]
 pub(crate) use memory_loads::read_access_width;
 pub(crate) use memory_loads::read_over_write_execution_value;
+#[cfg(test)]
+pub(crate) use memory_loads::read_over_write_value;
 #[cfg(test)]
 pub(crate) use memory_loads::record_load_variable_defining_fact;
 pub(in crate::kernel) use memory_loads::record_read_access_width;
@@ -191,7 +195,7 @@ pub(crate) use memory_loads::{
 };
 pub(crate) use memory_loads::{
     arithmetic_comparison_form, comparison_form, comparison_identity_of_exact_read,
-    holds_by_read_over_write, literal_form, read_over_write_value,
+    holds_by_read_over_write, literal_form,
 };
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,

@@ -6519,31 +6519,17 @@ fn transport_framed_atomic_pointer(
         // Transport that identity using the same checked load-frame rule as
         // scalar load variables. Ordinary symbolic pointers have no producer
         // metadata and stay unchanged.
-        match transport_framed_atomic_bitvector(
-            &OldMachineTerm::var(*variable),
+        AddressBase::Symbolic(transport_framed_load_variable(
+            *variable,
             after,
             assumptions,
-        )? {
-            OldMachineTerm::RetainedVariable(variable) => {
-                AddressBase::Symbolic(*variable.variable())
-            }
-            _ => return None,
-        }
+        )?)
     } else if let AddressBase::PureFunctionApplication(application) = &pointer.base
         && let Some((MachineIntegerType::UInt64, read)) = application
             .integer_address_operand()
             .and_then(RetainedProgramValue::written_machine_read)
     {
-        let (point, source, kind) = read.written_read_parts();
-        let (target, unchanged) =
-            framed_atomic_read_target(point, source, kind, after, assumptions, |target| {
-                checked_selected_load_equality(read.clone(), target.written_read(kind))
-            })?;
-        let read = if unchanged {
-            target.written_read(kind)
-        } else {
-            read.clone()
-        };
+        let read = transport_framed_read(read, after, assumptions)?;
         Address::from_registered_word_address(RetainedUInt64::from_read(read).ok()?)
             .base
             .clone()
@@ -6658,6 +6644,44 @@ fn framed_atomic_read_target(
     Some((cell, unchanged))
 }
 
+fn transport_framed_read(
+    read: &WrittenMachineRead,
+    after: &ProgramPoint,
+    assumptions: Option<(&PureFactContext, bool)>,
+) -> Option<WrittenMachineRead> {
+    let (point, address, kind) = read.written_read_parts();
+    let (target, unchanged) =
+        framed_atomic_read_target(point, address, kind, after, assumptions, |target| {
+            checked_selected_load_equality(read.clone(), target.written_read(kind))
+        })?;
+    Some(if unchanged {
+        target.written_read(kind)
+    } else {
+        read.clone()
+    })
+}
+
+fn transport_framed_load_variable(
+    variable: Variable,
+    after: &ProgramPoint,
+    assumptions: Option<(&PureFactContext, bool)>,
+) -> Option<Variable> {
+    if crate::kernel::assumptions::reasoning_interrupted() {
+        return None;
+    }
+    // Use the live origin the frame can traverse. A canonical name may
+    // have been shared across different selections of the same read.
+    let Some(read) = crate::kernel::eval::registered_load_origin_read_for_variable(&variable)
+    else {
+        return Some(variable);
+    };
+    let transported = transport_framed_read(&read, after, assumptions)?;
+    if transported == read {
+        return Some(variable);
+    }
+    Some(crate::kernel::eval::name_written_load(&transported).0)
+}
+
 fn transport_framed_atomic_bitvector(
     term: &OldMachineTerm,
     after: &ProgramPoint,
@@ -6666,50 +6690,21 @@ fn transport_framed_atomic_bitvector(
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
-    if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
-        let (cell, unchanged) =
-            framed_atomic_read_target(memory, pointer, *kind, after, assumptions, |target| {
-                let read = WrittenMachineRead::from_word(term.clone()).expect("written load");
-                checked_selected_load_equality(read, target.written_read(*kind))
-            })?;
-        return Some(if unchanged {
-            cell.written_scalar(*kind)
-        } else {
-            term.clone()
-        });
+    if matches!(term, OldMachineTerm::MemoryLoad(..)) {
+        let read = WrittenMachineRead::from_word(term.clone()).expect("written load");
+        return transport_framed_read(&read, after, assumptions).map(WrittenMachineRead::into_word);
     }
     Some(match term {
         OldMachineTerm::SharedLeaf(_) => term.clone(),
         OldMachineTerm::RetainedLiteral(_) => term.clone(),
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            // A load variable transports as the load it represents:
-            // when frame evidence rewrites that load to the post-effect
-            // state, the fact is rewritten with the post-point load
-            // variable. Content-addressed construction gives the same variable
-            // to any later lowering at that state. A defining equation
-            // in the ambient assumptions carries the mint-time form,
-            // whose live state the frame checks can actually relate to
-            // `after`; the registry's canonicalized form is the
-            // fallback.
-            // The registry's origin is the first live state the variable
-            // was minted from: DAG-connected and cell-comparable to `after`,
-            // which is what the frame checks below relate.
-            let named_load =
-                crate::kernel::eval::registered_load_origin_term_for_variable(variable);
-            if let Some(load) = named_load {
-                let transported = transport_framed_atomic_bitvector(&load, after, assumptions)?;
-                if transported != load
-                    && let Some((renamed, _)) =
-                        crate::kernel::eval::load_variable_for_term(&transported)
-                {
-                    OldMachineTerm::var(renamed)
-                } else {
-                    term.clone()
-                }
-            } else {
+            let source = *variable.variable();
+            let renamed = transport_framed_load_variable(source, after, assumptions)?;
+            if renamed == source {
                 term.clone()
+            } else {
+                OldMachineTerm::var(renamed)
             }
         }
         OldMachineTerm::If {
