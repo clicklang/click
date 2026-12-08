@@ -511,12 +511,25 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     if root.plain_word_depth().is_some() {
         return Some(root.clone());
     }
-    if !matches!(
-        root.node(),
-        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
-    ) {
-        return None;
+    fn children(term: &KernelTerm) -> Option<&[KernelTerm]> {
+        match term.node() {
+            KernelTermNode::MachineBinary { arguments, .. } => Some(arguments),
+            KernelTermNode::MachineUnary { operand, .. } => Some(std::slice::from_ref(operand)),
+            KernelTermNode::MachineCast {
+                encoding, operand, ..
+            } if *encoding != MachineCastSpelling::Generic => Some(std::slice::from_ref(operand)),
+            KernelTermNode::MachineIf { arguments } => {
+                let guard = BooleanOperandView::Shared(&arguments[0]);
+                (guard.is_bool_value_form()
+                    || guard.is_integer_comparison()
+                    || matches!(arguments[0].node(), KernelTermNode::BoolLiteral(_)))
+                .then_some(&arguments[1..])
+            }
+            _ => None,
+        }
     }
+
+    children(root)?;
 
     // Check the complete fragment before performing any read queries. A mixed
     // tree uses the compatibility walk with its original memo and work charges.
@@ -548,21 +561,22 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     continue;
                 }
                 pending.push(Step::Ready(term));
-                match term.node() {
-                    KernelTermNode::MachineBinary { arguments, .. } => {
-                        pending.extend(arguments.iter().rev().map(Step::Visit));
-                    }
-                    KernelTermNode::MachineUnary { operand, .. } => {
-                        pending.push(Step::Visit(operand));
-                    }
-                    _ => return None,
-                }
+                pending.extend(children(term)?.iter().rev().map(Step::Visit));
             }
             Step::Visit(_) => {}
             Step::Ready(term) => order.push((term, None)),
         }
     }
 
+    let constant_in32 = |term: &KernelTerm, format| {
+        let view = MachineOperandView::Shared(term);
+        match view.written_literal_bits() {
+            Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits)) => {
+                KernelTerm::machine_word(format, bits)
+            }
+            _ => term.clone(),
+        }
+    };
     let mut results = std::collections::HashMap::<u64, KernelTerm>::new();
     for (term, read) in order {
         crate::instrumentation::record_deterministic_work(1);
@@ -594,16 +608,21 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     operator,
                     arguments,
                 } => {
-                    let [left, right] = arguments.each_ref().map(|child| &results[&child.id()]);
-                    if left == &arguments[0] && right == &arguments[1] {
+                    let rebuilt = arguments.each_ref().map(|child| {
+                        let child = &results[&child.id()];
+                        if matches!(
+                            format,
+                            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                        ) {
+                            constant_in32(child, *format)
+                        } else {
+                            child.clone()
+                        }
+                    });
+                    if &rebuilt == arguments {
                         term.clone()
                     } else {
-                        KernelTerm::machine_binary_shared_as(
-                            carrier,
-                            *format,
-                            *operator,
-                            [left.clone(), right.clone()],
-                        )
+                        KernelTerm::machine_binary_shared_as(carrier, *format, *operator, rebuilt)
                     }
                 }
                 KernelTermNode::MachineUnary {
@@ -612,14 +631,60 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     operand,
                 } => {
                     let child = &results[&operand.id()];
-                    if child == operand {
+                    let child = if matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                    ) {
+                        constant_in32(child, MachineIntegerType::Int32)
+                    } else {
+                        child.clone()
+                    };
+                    if &child == operand {
                         term.clone()
                     } else {
-                        KernelTerm::machine_unary_shared(*format, *operator, child.clone())
+                        KernelTerm::machine_unary_shared(*format, *operator, child)
                             .with_machine_observation_type(carrier)
                     }
                 }
-                _ => unreachable!("only retained arithmetic has a rebuild step"),
+                KernelTermNode::MachineCast {
+                    encoding,
+                    source,
+                    destination,
+                    operand,
+                } => {
+                    let child = &results[&operand.id()];
+                    let child = if matches!(
+                        encoding,
+                        MachineCastSpelling::Int64From32
+                            | MachineCastSpelling::UInt64From32
+                            | MachineCastSpelling::Int64FromUInt32
+                            | MachineCastSpelling::UInt64FromInt32
+                    ) {
+                        constant_in32(child, MachineIntegerType::Int32)
+                    } else {
+                        child.clone()
+                    };
+                    if &child == operand {
+                        term.clone()
+                    } else {
+                        KernelTerm::machine_cast_shared(*encoding, *source, *destination, child)
+                            .with_machine_observation_type(carrier)
+                    }
+                }
+                KernelTermNode::MachineIf {
+                    arguments: [guard, yes, no],
+                } => {
+                    let [left, right] = [yes, no].map(|arm| &results[&arm.id()]);
+                    if left == yes && right == no {
+                        term.clone()
+                    } else {
+                        KernelTerm::machine_if_shared(
+                            carrier,
+                            [guard.clone(), left.clone(), right.clone()],
+                        )
+                    }
+                }
+                _ => unreachable!("only checked expressions have a rebuild step"),
             }
         };
         results.insert(term.id(), rebuilt);
@@ -5140,6 +5205,60 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
         KernelTermExport::condition_machine_operand(&selected).unwrap(),
         crate::kernel::canonical_term(&written)
     );
+}
+
+#[test]
+fn retained_casts_and_conditionals_keep_the_legacy_written_operands() {
+    use crate::kernel::{ExecutionState, KernelMemoryRead, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let narrow = MachineIntegerType::UInt32;
+    let wide = MachineIntegerType::Int64;
+    let kind = LoadKind::of_type(narrow.program_type()).unwrap();
+    let cell = SymbolicMemory::global_pointer("canonical-cast");
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("global:canonical-cast", 8))
+        .begin_function_entry_memory();
+    let stored = entry.clone().with_memory(entry.memory().clone().store(
+        cell.clone(),
+        ProgramValue::UInt32(RetainedUInt32::literal(u32::MAX.into())),
+    ));
+    let read =
+        KernelMemoryRead::at(stored.program_point().for_exact_read(), &cell).written_read(kind);
+    let read = KernelTerm::from_owned_machine_read(narrow, read);
+    let cast = KernelTerm::machine_cast_shared(
+        MachineCastSpelling::Int64FromUInt32,
+        narrow,
+        wide,
+        read.clone(),
+    );
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(985_184));
+    let conditional = KernelTerm::machine_if_shared(
+        wide,
+        [guard.clone(), cast, KernelTerm::machine_word(wide, 1)],
+    );
+    let sum = KernelTerm::machine_binary_shared(
+        narrow,
+        MachineBinaryOp::Add,
+        [read, KernelTerm::int32_literal(3)],
+    );
+    for input in [&conditional, &sum] {
+        let written = KernelTermExport::condition_machine_operand(input).unwrap();
+        let structural = canonicalize_retained_arithmetic(input, structural_arithmetic_read)
+            .expect("retained structural operand");
+        let selected = canonicalize_retained_arithmetic(input, |read, _| {
+            crate::kernel::eval::canonical_selected_read_value(read)
+        })
+        .expect("retained selected operand");
+        assert_eq!(
+            KernelTermExport::condition_machine_operand(&structural).unwrap(),
+            canonicalize_atomic_loads_deep(&written)
+        );
+        assert_eq!(
+            KernelTermExport::condition_machine_operand(&selected).unwrap(),
+            crate::kernel::canonical_term(&written)
+        );
+    }
 }
 
 #[test]
