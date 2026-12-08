@@ -1114,24 +1114,25 @@ pub(in crate::kernel) fn uint64_element_count_from_bytes(
 /// (`uint64_allocation_size_bytes_are_exact` in `eval/statements.rs`), so that
 /// `n * k` did not wrap; never for an arbitrary `uint64` term.
 pub(in crate::kernel) fn uint64_size_in_elements(
-    size: &OldMachineTerm,
+    size: crate::kernel::MachineOperandView<'_>,
     bytes: u64,
-) -> (&OldMachineTerm, OldMachineTerm) {
-    if let binary_term!(UInt64, Multiply, left, right) = size {
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (_, Some(width)) if width > 0 => {
-                return (left, OldMachineTerm::uint64_constant(bytes.div_ceil(width)));
-            }
-            (Some(width), _) if width > 0 => {
-                return (
-                    right,
-                    OldMachineTerm::uint64_constant(bytes.div_ceil(width)),
-                );
-            }
+) -> (crate::kernel::MachineOperandView<'_>, u64) {
+    if let Some((
+        crate::kernel::MachineIntegerType::UInt64,
+        crate::kernel::MachineBinaryOp::Multiply,
+        [left, right],
+    )) = size.binary()
+    {
+        match (
+            left.written_unsigned64_constant(),
+            right.written_unsigned64_constant(),
+        ) {
+            (_, Some(width)) if width > 0 => return (left, bytes.div_ceil(width)),
+            (Some(width), _) if width > 0 => return (right, bytes.div_ceil(width)),
             _ => {}
         }
     }
-    (size, OldMachineTerm::uint64_constant(bytes))
+    (size, bytes)
 }
 
 /// A byte offset `index * stride + field` into an array of `stride`-byte

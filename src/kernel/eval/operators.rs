@@ -4087,11 +4087,16 @@ fn wide_element_block_bounds(
     };
     if let OffsetView::Constant(bytes) = offset.view() {
         let bytes = u64::try_from(bytes).ok()?;
-        let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size.bytes(), bytes);
-        return Some(vec![guard(StoredConditionTerm::uint64_less_equal(
-            bound,
-            count.clone(),
-        ))]);
+        let (count, bound) =
+            crate::kernel::reasoning::uint64_size_in_elements(size.byte_operand(), bytes);
+        let bound = KernelTerm::machine_word(MachineIntegerType::UInt64, bound.into());
+        return Some(vec![guard(
+            StoredConditionTerm::written_unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                MachineOperandView::Shared(&bound),
+                count,
+            ),
+        )]);
     }
     if matches!(offset.view(), OffsetView::Int32Scaled { .. }) {
         // A bare 32-bit index keeps its own rule.

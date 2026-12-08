@@ -2451,7 +2451,9 @@ impl RequestedAllocationSize {
     /// `bytes <= self`, compared in the size's format and signedness.
     fn at_least(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
-            (AllocationSizeKind::UInt64, _) => uint64_size_at_least(&self.term, u64::from(bytes)),
+            (AllocationSizeKind::UInt64, _) => {
+                uint64_size_at_least((&self.term).into(), u64::from(bytes))
+            }
             (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::constant(bytes),
                 self.term.clone(),
@@ -2467,9 +2469,16 @@ impl RequestedAllocationSize {
     fn less_than(&self, bytes: u32) -> StoredConditionTerm {
         match (self.kind, self.unsigned) {
             (AllocationSizeKind::UInt64, _) => {
-                let (count, bound) =
-                    crate::kernel::reasoning::uint64_size_in_elements(&self.term, u64::from(bytes));
-                StoredConditionTerm::uint64_less_than(count.clone(), bound)
+                let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(
+                    (&self.term).into(),
+                    u64::from(bytes),
+                );
+                let bound = KernelTerm::machine_word(MachineIntegerType::UInt64, bound.into());
+                StoredConditionTerm::written_unsigned_word64_order_views(
+                    CompareRelation::LessThan,
+                    count,
+                    MachineOperandView::Shared(&bound),
+                )
             }
             (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
                 self.term.clone(),
@@ -2487,9 +2496,14 @@ impl RequestedAllocationSize {
 /// with a constant `k` is exact ([`uint64_allocation_size_bytes_are_exact`]), so
 /// the comparison is `ceil(bytes / k) <= n` over its element count, which
 /// the facts about `n` decide where the wrapping product would not.
-fn uint64_size_at_least(size: &OldMachineTerm, bytes: u64) -> StoredConditionTerm {
+fn uint64_size_at_least(size: MachineOperandView<'_>, bytes: u64) -> StoredConditionTerm {
     let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(size, bytes);
-    StoredConditionTerm::uint64_less_equal(bound, count.clone())
+    let bound = KernelTerm::machine_word(MachineIntegerType::UInt64, bound.into());
+    StoredConditionTerm::written_unsigned_word64_order_views(
+        CompareRelation::LessEqual,
+        MachineOperandView::Shared(&bound),
+        count,
+    )
 }
 
 /// The constant zeroed prefix of a reallocated block: the smaller of the old
@@ -2503,7 +2517,7 @@ fn realloc_zeroed_prefix(
 ) -> Option<u32> {
     let old_constant = match old_prefix.kind() {
         AllocationSizeKind::Int32 => old_prefix.bytes().as_const().map(u64::from),
-        AllocationSizeKind::UInt64 => old_prefix.bytes().uint64_as_const(),
+        AllocationSizeKind::UInt64 => old_prefix.byte_operand().written_unsigned64_constant(),
     };
     let prefix = match (old_constant, new_size.constant_bytes()) {
         (Some(old), Some(new)) => old.min(new),
@@ -2521,7 +2535,7 @@ fn realloc_zeroed_prefix(
                     old_prefix.bytes().clone(),
                 ),
                 AllocationSizeKind::UInt64 => {
-                    uint64_size_at_least(old_prefix.bytes(), u64::from(new))
+                    uint64_size_at_least(old_prefix.byte_operand(), u64::from(new))
                 }
             };
             (assumptions.decide_boolean_operand(shrinks.producer_view()) == Some(true))
