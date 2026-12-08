@@ -297,6 +297,11 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             let { after: after } = step(__rb_change_child, { before: d, saved: saved });
             unfold(saved);
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
         Context::Left(id, above, pc, sibling, up) => {
             unfold(ctx_identity(Context::Left(id, above, pc, sibling, up)));

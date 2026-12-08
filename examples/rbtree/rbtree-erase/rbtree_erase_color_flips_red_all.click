@@ -741,6 +741,11 @@ struct rb_root* root, int32 color) {
             have linked.above == outer_frame.above;
             let { updated: after } = attach_erase_links(new, parent, root, { links: linked, frame: outer_frame });
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
         Context::Left(id, above, pc, sibling, up) => {
             unfold(ctx_identity(Context::Left(id, above, pc, sibling, up)));
@@ -904,14 +909,6 @@ theorem aligned_parent_color_bit(p: void*, color: Color) {
 theorem aligned_or_black_tag(p: void*) {
     requires aligned(p, 8);
     ensures (address(p) | 1) == address(p) + 1 by deduce(aligned(p, 8));
-}
-
-theorem aligned_parent_black_tag(p: void*) {
-    requires aligned(p, 8);
-    ensures integer::uint64_wrapping_add(address(p), 1u64) == address(p) + 1 by {
-        unfold(integer::uint64_wrapping_add(address(p), 1u64));
-        deduce(aligned(p, 8));
-    }
 }
 
 theorem ctx_parent_word_from_color(ctx: Context, parent: struct rb_node*, word: uint64, color: Color) {
@@ -1578,13 +1575,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         rewrite(parent->__rb_parent_color, id->__rb_parent_color);
                                                         rewrite(at(red_flip, parent->__rb_parent_color), at(red_flip, id->__rb_parent_color)); close();
                                                     }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(address(above), 1u64) by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close();
-                                                    }
-                                                    apply(aligned_parent_black_tag(above));
                                                     have parent->__rb_parent_color == address(above) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(address(above), 1u64)); close();
+                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above));
+                                                        deduce(aligned(above, 8));
                                                     }
                                                     have (parent->__rb_parent_color & 1) == 1 by { rewrite(parent->__rb_parent_color, address(above) + 1); deduce(aligned(above, 8)); }
                                                     have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
@@ -2585,6 +2580,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zl);
+                                                            have (tmp1->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp1->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
                                                             have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
@@ -2624,6 +2624,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zr);
+                                                            have (tmp2->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp2->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp2->rb_left == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_left) by close();
                                                             have tmp2->rb_right == at(statement(1).statement(1).statement(14).statement(1).entry, tmp2->rb_right) by close();
@@ -2679,13 +2684,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
                                                         unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64)); close();
                                                     }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(address(sid), 1u64) by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(sid)); close();
-                                                    }
-                                                    apply(aligned_parent_black_tag(sid));
                                                     have parent->__rb_parent_color == address(sid) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(address(sid), 1u64)); close();
+                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(sid));
+                                                        deduce(aligned(sid, 8));
                                                     }
                                                     have (parent->__rb_parent_color & 1) == 1 by { rewrite(parent->__rb_parent_color, address(sid) + 1); deduce(aligned(sid, 8)); }
                                                     have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
@@ -2729,6 +2732,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, crm, clm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, crm, clm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, crm, clm));
                                                             let { right: cl, left: cr } = unfold(zl);
+                                                            have (tmp1->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp1->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp1->rb_left == at(statement(1).statement(1).statement(14).entry, tmp1->rb_left) by close();
                                                             have tmp1->rb_right == at(statement(1).statement(1).statement(14).entry, tmp1->rb_right) by close();
@@ -3475,13 +3483,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                         rewrite(parent->__rb_parent_color, id->__rb_parent_color);
                                                         rewrite(at(red_flip, parent->__rb_parent_color), at(red_flip, id->__rb_parent_color)); close();
                                                     }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(address(above), 1u64) by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close();
-                                                    }
-                                                    apply(aligned_parent_black_tag(above));
                                                     have parent->__rb_parent_color == address(above) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(address(above), 1u64)); close();
+                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above));
+                                                        deduce(aligned(above, 8));
                                                     }
                                                     have (parent->__rb_parent_color & 1) == 1 by { rewrite(parent->__rb_parent_color, address(above) + 1); deduce(aligned(above, 8)); }
                                                     have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
@@ -4462,6 +4468,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zr);
+                                                            have (tmp1->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp1->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
                                                             have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
@@ -4500,6 +4511,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zlm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zl);
+                                                            have (tmp2->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp2->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp2->rb_left == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_left) by close();
                                                             have tmp2->rb_right == at(statement(1).statement(1).statement(2).statement(1).entry, tmp2->rb_right) by close();
@@ -4555,13 +4571,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have parent->__rb_parent_color == integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64) by {
                                                         unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64)); close();
                                                     }
-                                                    have parent->__rb_parent_color == integer::uint64_wrapping_add(address(sid), 1u64) by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
-                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(sid)); close();
-                                                    }
-                                                    apply(aligned_parent_black_tag(sid));
                                                     have parent->__rb_parent_color == address(sid) + 1 by {
-                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(address(sid), 1u64)); close();
+                                                        rewrite(parent->__rb_parent_color, integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        unfold(integer::uint64_wrapping_add(at(red_flip, parent->__rb_parent_color), 1u64));
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(sid));
+                                                        deduce(aligned(sid, 8));
                                                     }
                                                     have (parent->__rb_parent_color & 1) == 1 by { rewrite(parent->__rb_parent_color, address(sid) + 1); deduce(aligned(sid, 8)); }
                                                     have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
@@ -4605,6 +4619,11 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have rb_root_black(RbTree::Node(cid, cp, cc, clm, crm)) == 1 by { rewrite(RbTree::Node(cid, cp, cc, clm, crm), zrm); close(); }
                                                             apply(rb_root_black_node_color_bit(cid, cp, cc, clm, crm));
                                                             let { left: cl, right: cr } = unfold(zr);
+                                                            have (tmp1->__rb_parent_color & 1) == 1 by {
+                                                                rewrite((tmp1->__rb_parent_color & 1), color_bit(cc));
+                                                                rewrite(color_bit(cc), 1);
+                                                                close();
+                                                            }
                                                             step(); // The owned black child's tag satisfies the guard.
                                                             have tmp1->rb_left == at(statement(1).statement(1).statement(2).entry, tmp1->rb_left) by close();
                                                             have tmp1->rb_right == at(statement(1).statement(1).statement(2).entry, tmp1->rb_right) by close();
