@@ -13072,7 +13072,10 @@ fn wide_memory_range_covers_window(
         return false;
     };
     let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
-        lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
+        lower
+            .try_retain(MachineIntegerType::UInt64)
+            .zip(upper.try_retain(MachineIntegerType::UInt64))
+            .is_some_and(|(lower, upper)| lower == upper)
             || assumptions.decide_boolean_operand(
                 wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
             ) == Some(true)
