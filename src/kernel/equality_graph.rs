@@ -1737,7 +1737,7 @@ impl EqualityGraph {
         if same_graph_operand(operands) {
             return true;
         }
-        with_selected_graph_operands(operands, |views| {
+        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits32, operands, |views| {
             let mut state = self.state.lock().expect("equality graph");
             if let [
                 MachineOperandView::Old(left),
@@ -1961,12 +1961,16 @@ impl EqualityGraph {
                             }
                         }
                         N::MemoryLoad { .. } => {
-                            let OldMachineTerm::MemoryLoad(_, address, _) =
-                                term.machine_read_leaf().expect("read descriptor")
-                            else {
-                                unreachable!("read descriptor")
-                            };
-                            pointers.push(address.as_ref().clone());
+                            if let Some((_, address, _)) = term.borrowed_read_descriptor() {
+                                pointers.push(address.clone());
+                            } else {
+                                let OldMachineTerm::MemoryLoad(_, address, _) =
+                                    term.machine_read_leaf().expect("read descriptor")
+                                else {
+                                    unreachable!("read descriptor")
+                                };
+                                pointers.push(address.as_ref().clone());
+                            }
                         }
                         N::MachineLiteral(_) | N::ThreadHandle(_) => {}
                         // Native pointer discovery treats conditionals, Boolean
@@ -2097,7 +2101,7 @@ impl EqualityGraph {
         operands: [MachineOperandView<'_>; N],
         query: impl FnOnce(&terms::TermClasses, [u64; N]) -> R,
     ) -> R {
-        with_selected_graph_operands(operands, |views| {
+        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits64, operands, |views| {
             let mut state = self.state.lock().expect("equality graph");
             self.register_expression_operands(&mut state, views, [], []);
             let ids = state
@@ -2111,7 +2115,7 @@ impl EqualityGraph {
     /// Files `term` as an endpoint of a recorded true 64-bit equality, so
     /// `wide_equation_endpoints_equal_to` finds it from any equal word.
     pub(in crate::kernel) fn record_wide_equation_endpoint(&self, operand: MachineOperandView<'_>) {
-        with_selected_graph_operands([operand], |views| {
+        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits64, [operand], |views| {
             let mut state = self.state.lock().expect("equality graph");
             self.register_expression_operands(&mut state, views, [], []);
             let [id] = state
@@ -3531,7 +3535,7 @@ impl EqualityGraph {
         &self,
         term: MachineOperandView<'_>,
     ) -> Option<i64> {
-        with_selected_graph_operands([term], |[term]| {
+        with_selected_graph_operands(crate::kernel::CarrierWidth::Bits32, [term], |[term]| {
             let MachineOperandView::Old(term) = term else {
                 return None;
             };
@@ -3564,15 +3568,36 @@ fn same_graph_operand([left, right]: [MachineOperandView<'_>; 2]) -> bool {
     }
 }
 
+/// A word read that already has its comparison point. Exact observations
+/// may still select an indexed cell or call output and stay on that path.
+pub(super) fn named_graph_word_read(
+    width: crate::kernel::CarrierWidth,
+    operand: MachineOperandView<'_>,
+) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    use crate::kernel::CarrierWidth as W;
+    let (point, address, kind) = operand.written_read_parts()?;
+    (!point.is_exact_read()
+        && ((width == W::Bits32 && kind.is_word32())
+            || (width == W::Bits64
+                && LoadKind::of_type(crate::kernel::ProgramType::UInt64) == Some(kind)))
+        && (point.read_version_id().is_some()
+            || crate::kernel::eval::is_selected_scalar_read(point, address, kind)))
+    .then_some((point, address, kind))
+}
+
 /// Select raw read identities before locking the graph. Shared operators
 /// keep their roots, including in a mixed native/shared query.
 fn with_selected_graph_operands<const N: usize, R>(
+    width: crate::kernel::CarrierWidth,
     operands: [MachineOperandView<'_>; N],
     query: impl FnOnce([MachineOperandView<'_>; N]) -> R,
 ) -> R {
     with_graph_machine_operands(operands, |operands| {
         let selected = operands.map(|operand| match operand {
             MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
+            MachineOperandView::Shared(_) if named_graph_word_read(width, operand).is_some() => {
+                None
+            }
             MachineOperandView::Shared(_) => operand
                 .literal()
                 .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
@@ -3632,6 +3657,53 @@ fn prepare_machine_equality_input(
         return crate::kernel::canonical_term(term);
     }
     crate::kernel::eval::select_graph_scalar_reads(term, may_have_pointer)
+}
+
+#[test]
+fn retained_indexed_word_queries_share_native_graph_classes_cold() {
+    use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineIntegerType as T};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = crate::kernel::SymbolicMemory::new();
+    let point = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+    let cell = Address::symbolic(Variable(896_432));
+    let sibling = Address::symbolic(Variable(896_433));
+    let graph = EqualityGraph::default();
+    for (format, kind) in [
+        (T::Int32, LoadKind::Int32),
+        (
+            T::UInt64,
+            LoadKind::of_type(crate::kernel::ProgramType::UInt64).unwrap(),
+        ),
+    ] {
+        let native = KernelMemoryRead::at(point.clone(), &cell).written_scalar(kind);
+        let read = KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, kind);
+        let other = KernelMemoryRead::at(point.clone(), &sibling).scalar_operand(format, kind);
+        let knows = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            if format == T::Int32 {
+                graph.are_int32_equal(left, right)
+            } else {
+                graph.are_uint64_equal(left, right)
+            }
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(knows((&native).into(), MachineOperandView::Shared(&read)));
+        assert!(
+            crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                format,
+                (&native).into(),
+                MachineOperandView::Shared(&read),
+                &crate::kernel::PureFactContext::new(),
+            )
+        );
+        assert!(!knows(
+            MachineOperandView::Shared(&read),
+            MachineOperandView::Shared(&other)
+        ));
+        assert!(!read.has_cached_machine_leaf());
+        assert!(!other.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }
 
 #[cfg(test)]
