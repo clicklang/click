@@ -4481,16 +4481,7 @@ impl PureFactContext {
         if self.bitvector_terms_equal_for_transport_views(left, right) {
             return true;
         }
-        // Only selected load leaves cross the state machinery's native boundary.
-        let source = |v: MachineOperandView<'_>| {
-            v.read_source().map(|s| s.into_owned()).or_else(|| {
-                v.variable()
-                    .and_then(crate::kernel::eval::registered_load_origin_term_for_variable)
-            })
-        };
-        if let (Some(a), Some(b)) = (source(left), source(right))
-            && memory_load_terms_equal_for_fact_transport(&a, &b, self)
-        {
+        if memory_operand_reads_equal_for_fact_transport(left, right, self) {
             return true;
         }
         match (left.binary(), right.binary()) {

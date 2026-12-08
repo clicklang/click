@@ -6023,9 +6023,7 @@ pub(crate) fn registered_load_bytes_for_variable(variable: &Variable) -> Option<
 pub(crate) fn registered_load_origin_for_variable(
     variable: &Variable,
 ) -> Option<(SharedMemory, Address)> {
-    let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::var(*variable),
-    ))?;
+    let read = read_observations::for_variable(variable)?;
     Some((read.origin?.seen_memory(), read.pointer))
 }
 
@@ -6033,9 +6031,7 @@ pub(crate) fn registered_load_origin_for_variable(
 pub(crate) fn registered_load_origin_point_for_variable(
     variable: &Variable,
 ) -> Option<(ProgramPoint, Address)> {
-    let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::var(*variable),
-    ))?;
+    let read = read_observations::for_variable(variable)?;
     Some((read.origin?, read.pointer))
 }
 
@@ -6050,9 +6046,7 @@ pub(crate) fn registered_load_origin_term_for_variable(
 pub(in crate::kernel) fn registered_load_origin_read_for_variable(
     variable: &Variable,
 ) -> Option<WrittenMachineRead> {
-    let read = scalar_read_observation(crate::kernel::MachineOperandView::Old(
-        &OldMachineTerm::var(*variable),
-    ))?;
+    let read = read_observations::for_variable(variable)?;
     Some(crate::kernel::KernelMemoryRead::at(read.origin?, &read.pointer).written_read(read.kind))
 }
 

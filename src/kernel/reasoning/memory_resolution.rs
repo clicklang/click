@@ -2604,19 +2604,42 @@ pub(in crate::kernel) fn memories_proven_equal_for_memory_resolution(
             })
 }
 
-pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+/// Transport a fact using the producer's selected point and written cell.
+/// A non-borrowable producer still uses the existing written read lookup.
+pub(in crate::kernel) fn memory_operand_reads_equal_for_fact_transport(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (Some(left_load), Some(right_load)) = (
-        crate::kernel::eval::viewed_as_written_read(left),
-        crate::kernel::eval::viewed_as_written_read(right),
-    ) else {
-        return false;
+    with_fact_transport_read(left, |left| {
+        with_fact_transport_read(right, |right| {
+            memory_read_parts_equal_for_fact_transport(left, right, assumptions)
+        })
+    })
+}
+
+fn with_fact_transport_read(
+    operand: MachineOperandView<'_>,
+    check: impl FnOnce(crate::kernel::memory_history::AtomicReadParts<'_>) -> bool,
+) -> bool {
+    if let Some(parts) = operand.borrowed_written_read_parts() {
+        return check(parts);
+    }
+    let read = if let Some(word) = operand.read_source() {
+        crate::kernel::eval::viewed_as_written_read(&word)
+    } else {
+        operand
+            .variable()
+            .and_then(crate::kernel::eval::registered_load_origin_read_for_variable)
     };
-    let (left_memory, left_pointer, left_kind) = left_load.written_read_parts();
-    let (right_memory, right_pointer, right_kind) = right_load.written_read_parts();
+    read.is_some_and(|read| check(read.written_read_parts()))
+}
+
+fn memory_read_parts_equal_for_fact_transport(
+    (left_memory, left_pointer, left_kind): crate::kernel::memory_history::AtomicReadParts<'_>,
+    (right_memory, right_pointer, right_kind): crate::kernel::memory_history::AtomicReadParts<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
     left_kind == right_kind
         && (pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
             || left_pointer.base == right_pointer.base
@@ -2629,6 +2652,36 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
             read_pair_access_width(left_memory, right_memory, left_pointer, left_kind),
             assumptions,
         )
+}
+
+#[test]
+fn fact_transport_keeps_selected_read_descriptors_cold() {
+    use crate::kernel::{KernelMemoryRead, KernelTermExport, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let cell = Address::symbolic(Variable(896_316));
+    let other = Address::symbolic(Variable(896_317));
+    let signed = KernelMemoryRead::at(point.clone(), &cell)
+        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+    let wrong_kind = KernelMemoryRead::at(point.clone(), &cell)
+        .scalar_operand(MachineIntegerType::UInt32, LoadKind::UInt32);
+    let unrelated = KernelMemoryRead::at(point, &other)
+        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
+    let assumptions = PureFactContext::new();
+    let before = KernelTermExport::machine_export_count();
+    for (right, expected) in [(&signed, true), (&wrong_kind, false), (&unrelated, false)] {
+        assert_eq!(
+            memory_operand_reads_equal_for_fact_transport(
+                MachineOperandView::Shared(&signed),
+                MachineOperandView::Shared(right),
+                &assumptions,
+            ),
+            expected,
+        );
+        assert!(!right.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
 }
 
 /// Structural state equality needs positive evidence that the selected
