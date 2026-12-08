@@ -571,20 +571,28 @@ impl PureFactContext {
         let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            _,
+            [left, right],
         )) = condition.producer_view().comparison()
         else {
             return false;
         };
+        let atomic = crate::kernel::api::borrowed_atomic_load_equality(left, right);
+        if atomic == Some(true) {
+            return true;
+        }
         let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
             return false;
         };
-        // Query the memory DAG first. Deep canonicalization can discard stores the
-        // terms no longer record, so equality by that route also needs the history check.
-        crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
-            || crate::kernel::api::canonicalize_atomic_loads(left)
-                == crate::kernel::api::canonicalize_atomic_loads(right)
-                && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
+        // Deep canonicalization can discard stores the terms no longer record,
+        // so equality by that route also needs the history check.
+        atomic.unwrap_or_else(|| {
+            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                left.into(),
+                right.into(),
+            )
+        }) || crate::kernel::api::canonicalize_atomic_loads(left)
+            == crate::kernel::api::canonicalize_atomic_loads(right)
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
     fn proves_atomic_without_search_in(&self, proposition: &Proposition, premises: bool) -> bool {
@@ -1165,6 +1173,18 @@ impl SelectedFacts<'_> {
             );
         }
         let epoch_before = INCOMPLETE_REASONING_EPOCH.with(Cell::get);
+        let needs_written_memory_operands =
+            match crate::kernel::api::borrowed_memory_dag_evidence(proposition) {
+                Some(Some(evidence)) if evidence.is_fully_typed() => {
+                    let result = Some(AtomicPropositionDerivationEvidence::MemoryDag(Box::new(
+                        evidence,
+                    )));
+                    remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
+                    return (result, premises_id);
+                }
+                Some(_) => false,
+                None => true,
+            };
         let written_machine = match proposition {
             Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
             _ => None,
@@ -1177,11 +1197,14 @@ impl SelectedFacts<'_> {
             // always been the same question. Only this arm was narrower than
             // the question, which left a 64-bit load equality neither proved
             // nor refuted by the recorded history.
-            _ if let Some((
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [left, right],
-            )) = written_machine =>
+            _ if needs_written_memory_operands
+                && let Some((
+                    MachineIntegerType::Int32
+                    | MachineIntegerType::UInt32
+                    | MachineIntegerType::Int64,
+                    CompareRelation::Equal,
+                    [left, right],
+                )) = written_machine =>
             {
                 crate::kernel::api::atomic_memory_load_equality_evidence(left, right)
                     .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
@@ -1774,19 +1797,7 @@ impl SelectedFacts<'_> {
                 proved.then_some(AtomicPropositionDerivationEvidence::Legacy)
             });
         if result.is_some() || INCOMPLETE_REASONING_EPOCH.with(Cell::get) == epoch_before {
-            ATOMIC_DERIVATION_MEMO.with(|memo| {
-                let mut memo = memo.borrow_mut();
-                if memo.len() >= ASSUMPTIONS_MEMO_ID_LIMIT {
-                    memo.clear();
-                }
-                let entries = memo
-                    .entry(atomic_derivation_memo_key(premises_id, extended_rules))
-                    .or_default();
-                if entries.len() >= DECIDE_MEMO_LIMIT {
-                    entries.clear();
-                }
-                entries.insert(proposition.clone(), result.clone());
-            });
+            remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
         }
         (result, premises_id)
     }
@@ -5071,6 +5082,62 @@ mod constant_prefix_certificate_tests {
     }
 }
 
+#[derive(Default)]
+pub(super) struct AtomicDerivationMemoEntries {
+    written: std::collections::HashMap<Proposition, Option<AtomicPropositionDerivationEvidence>>,
+    read_equalities: std::collections::HashMap<
+        crate::kernel::KernelTerm,
+        Option<AtomicPropositionDerivationEvidence>,
+    >,
+}
+
+impl AtomicDerivationMemoEntries {
+    fn get(
+        &self,
+        proposition: &Proposition,
+    ) -> Option<&Option<AtomicPropositionDerivationEvidence>> {
+        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
+            self.read_equalities.get(root)
+        } else {
+            self.written.get(proposition)
+        }
+    }
+
+    fn insert(
+        &mut self,
+        proposition: &Proposition,
+        result: Option<AtomicPropositionDerivationEvidence>,
+    ) {
+        if self.written.len() + self.read_equalities.len() >= DECIDE_MEMO_LIMIT {
+            self.written.clear();
+            self.read_equalities.clear();
+        }
+        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
+            self.read_equalities.insert(root.clone(), result);
+        } else {
+            self.written.insert(proposition.clone(), result);
+        }
+    }
+}
+
+fn remember_atomic_derivation(
+    premises_id: u64,
+    extended_rules: bool,
+    proposition: &Proposition,
+    result: &Option<AtomicPropositionDerivationEvidence>,
+) {
+    ATOMIC_DERIVATION_MEMO.with(|memo| {
+        let mut memo = memo.borrow_mut();
+        if memo.len() >= ASSUMPTIONS_MEMO_ID_LIMIT {
+            memo.clear();
+        }
+        let entries = memo
+            .entry(atomic_derivation_memo_key(premises_id, extended_rules))
+            .or_default();
+        entries.insert(proposition, result.clone());
+    });
+}
+
 /// The atomic derivation memo's key. The derivation matches order-path
 /// terms through memory derivations only while the extended DAG bridging is
 /// active (`order_paths.rs`), and the DAG modes are scoped so that answers
@@ -5096,7 +5163,7 @@ pub(crate) fn atomic_derivation_is_memoized(
     ATOMIC_DERIVATION_MEMO.with(|memo| {
         memo.borrow()
             .get(&atomic_derivation_memo_key(premises_id, extended_rules))
-            .is_some_and(|entries| entries.contains_key(proposition))
+            .is_some_and(|entries| entries.get(proposition).is_some())
     })
 }
 

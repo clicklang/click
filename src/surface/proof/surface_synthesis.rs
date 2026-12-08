@@ -9707,10 +9707,12 @@ fn synthesize_surface_bitvector_unaudited(
             }
             // Address-only names are valid only after selecting this read's
             // epoch. A qualified object or owned field names current memory
-            // unless the entry/recorded route above supplies Old or At.
-            if *kind == crate::kernel::LoadKind::Int32
+            // unless the entry/recorded route above supplies Old or At. An
+            // owned field is read at the load's own scalar type (`int64` for
+            // a 64-bit read, whose `uint64` field is tried below).
+            if let Some(value_type) = kind.scalar_read_type()
                 && let Some(field) =
-                    synthesize_owned_field_at_address(kernel_pointer, ProgramType::Int32, state)
+                    synthesize_owned_field_at_address(kernel_pointer, value_type, state)
             {
                 return Some(field);
             }
@@ -11064,10 +11066,12 @@ fn synthesize_owned_field_at_address(
     };
     let slot = state.locals().aggregate_object_pointer(&name)?;
     let layout = state.locals().aggregate_layout(&name)?;
-    let field = layout.fields().iter().find(|field| {
+    let Some(field) = layout.fields().iter().find(|field| {
         place_names_read_at(value_type, field.program_type())
             && slot.offset_by_layout(field.offset()) == *address
-    })?;
+    }) else {
+        return synthesize_owned_array_field_element(address, value_type, &name, slot, layout);
+    };
     // The field's declaration spells the read; for a typed read it is
     // `value_type` itself.
     let value_type = field.program_type();
@@ -11092,6 +11096,102 @@ fn synthesize_owned_field_at_address(
             source: Default::default(),
         },
         offset_bytes: field.offset(),
+    })
+}
+
+/// `local.field[i]`: a read of element `i` of a one-dimensional scalar-array
+/// member of an aggregate local, spelled as the source writes it. The owner
+/// is the block's retained binding; the member is the one field whose bytes
+/// in the local's declared layout contain the read, and `i` is the read's
+/// distance into it in the member's declared element width. The read and the
+/// object both sit at constant offsets in the local's block; a symbolic index
+/// is not raised here.
+fn synthesize_owned_array_field_element(
+    address: &Address,
+    value_type: ProgramType,
+    name: &crate::kernel::BindingName,
+    slot: &Address,
+    layout: &crate::kernel::AggregateLayout,
+) -> Option<SyntaxTerm> {
+    use crate::surface::proof::raise_lower_audit::note_reason;
+    if is_materialized_address(address) || address.base != slot.base {
+        return None;
+    }
+    let (OffsetView::Constant(read), OffsetView::Constant(object)) =
+        (address.offset.view(), slot.offset.view())
+    else {
+        return None;
+    };
+    let into_object = read.checked_sub(object)?;
+    let mut containing = layout.fields().iter().filter(|field| {
+        matches!(field.offset(), crate::kernel::LayoutOffset::Bytes(start)
+            if (i64::from(start)..i64::from(start) + i64::from(field.program_type().byte_width()))
+                .contains(&into_object))
+    });
+    let (Some(field), None) = (containing.next(), containing.next()) else {
+        note_reason(|| "owned member element: no single member holds the read".into());
+        return None;
+    };
+    let crate::kernel::LayoutOffset::Bytes(start) = field.offset() else {
+        return None;
+    };
+    let array_type = field.program_type();
+    let Some(element_type) = array_type
+        .array_element_type()
+        .filter(|element| field.array_shape().is_none() && *element == value_type)
+    else {
+        note_reason(|| {
+            "owned member element: the member is not a scalar array of the read's type".into()
+        });
+        return None;
+    };
+    let width = i64::from(element_type.byte_width());
+    let into_field = into_object - i64::from(start);
+    if width == 0 || into_field % width != 0 {
+        note_reason(|| "owned member element: the read is not element-aligned".into());
+        return None;
+    }
+    let index = u32::try_from(into_field / width).ok()?;
+    let base = ProgramExpression::Variable(surface_local_name(name));
+    let member = SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(SyntaxTerm::ProgramExpression(base.clone())),
+        field: field.name().to_string(),
+        field_type: None,
+        // The parser's member address: the field's place narrowed to the
+        // member.
+        lowered: ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::Subobject {
+                pointer: Box::new(owner_field_pointer(&base, field.offset())),
+                width: array_type.byte_width(),
+            }),
+            value_type: array_type,
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        },
+        offset_bytes: field.offset(),
+    };
+    // A subscript of the member, carrying its declared length as a parsed
+    // `b.m[i]` does.
+    let length = u32::try_from(i64::from(array_type.byte_width()) / width).ok()?;
+    let subscript = ProgramExpression::value(int32(index));
+    let SyntaxTerm::Field { lowered, .. } = &member else {
+        unreachable!("the member was built as a field read")
+    };
+    let lowered = ProgramExpression::Index(
+        Box::new(lowered.clone()),
+        Box::new(crate::surface::parser::flatten_array_indices(
+            vec![subscript.clone()],
+            &[length],
+        )),
+    );
+    Some(SyntaxTerm::ArrayIndex {
+        base: Box::new(member),
+        indexes: vec![SyntaxTerm::ProgramExpression(subscript)],
+        dimensions: vec![length],
+        lowered,
     })
 }
 

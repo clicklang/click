@@ -3,7 +3,7 @@ use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 use crate::kernel::{ExecutionFactSource, ExecutionValue, RetainedProgramValue, StoredMemoryValue};
 
 use std::collections::BTreeSet;
@@ -1753,17 +1753,12 @@ impl AtomicMemoryLoadEqualityEvidence {
         // at one address. How many bytes each read takes comes from the load
         // registry on both the construction and the checking side, not from
         // the goal's carrier.
-        let Proposition::ConditionIs(condition, true) = proposition else {
+        let Some(operands) = memory_dag_equality_operands(proposition) else {
             return false;
         };
-        let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            operands,
-        )) = condition.producer_view().comparison()
-        else {
-            return false;
-        };
+        if let Some([left, right]) = borrowed_atomic_read_pair(operands) {
+            return self.checks_read_parts(left, right);
+        }
         let [left, right] =
             operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
         let [Some(left), Some(right)] = [left.as_ref(), right.as_ref()]
@@ -1796,6 +1791,44 @@ impl AtomicMemoryLoadEqualityEvidence {
                 Self::ShownValue => false,
             }
     }
+}
+
+fn memory_dag_equality_operands(proposition: &Proposition) -> Option<[MachineOperandView<'_>; 2]> {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+        CompareRelation::Equal,
+        operands,
+    ) = condition.producer_view().comparison()?
+    else {
+        return None;
+    };
+    Some(operands)
+}
+
+/// Reuse the predicate's exact root as the memo key only when both operands
+/// lend named reads. Hashing the legacy predicate would first construct its
+/// native load operands, even on a memo hit.
+pub(super) fn borrowed_memory_dag_goal_root(
+    proposition: &Proposition,
+) -> Option<&crate::kernel::KernelTerm> {
+    borrowed_atomic_read_pair(memory_dag_equality_operands(proposition)?)?;
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    condition.root()
+}
+
+/// A missing outer result means the operands still need their written
+/// compatibility form. A missing inner result means the touch index found
+/// no evidence for this pair of already-selected reads.
+pub(super) fn borrowed_memory_dag_evidence(
+    proposition: &Proposition,
+) -> Option<Option<AtomicMemoryLoadEqualityEvidence>> {
+    let [left, right] = borrowed_atomic_read_pair(memory_dag_equality_operands(proposition)?)?;
+    Some(atomic_memory_load_equality_parts(left, right))
 }
 
 /// Whether the version the index names for a read at `point` is the state
@@ -3043,10 +3076,174 @@ pub(super) fn typed_read_has_same_memory_source(
 /// DAG answer (the value comes off a derivation edge, compared structurally),
 /// so it stays inside the exact-facts-plus-edges determinism boundary.
 pub(crate) fn atomic_loads_equal_along_memory_derivations(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> bool {
-    atomic_memory_load_equality_evidence(left, right).is_some()
+    let left_word;
+    let left = if let Some(read) = borrowed_named_atomic_read(left) {
+        read
+    } else {
+        left_word = left.read_source();
+        let Some(read) = left_word
+            .as_deref()
+            .and_then(|word| MachineOperandView::Old(word).read_point())
+        else {
+            return false;
+        };
+        read
+    };
+    let right_word;
+    let right = if let Some(read) = borrowed_named_atomic_read(right) {
+        read
+    } else {
+        right_word = right.read_source();
+        let Some(read) = right_word
+            .as_deref()
+            .and_then(|word| MachineOperandView::Old(word).read_point())
+        else {
+            return false;
+        };
+        read
+    };
+    atomic_memory_load_equality_parts(left, right).is_some()
+}
+
+/// Compare already-selected written reads without registering or constructing
+/// a compatibility load. An unselected read still needs the existing path
+/// which selects its version before asking the touch index.
+pub(crate) fn borrowed_atomic_load_equality(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Option<bool> {
+    let [left, right] = borrowed_atomic_read_pair([left, right])?;
+    Some(atomic_memory_load_equality_parts(left, right).is_some())
+}
+
+type AtomicReadParts<'a> = (&'a ProgramPoint, &'a Address, LoadKind);
+
+fn borrowed_atomic_read_pair(
+    [left, right]: [MachineOperandView<'_>; 2],
+) -> Option<[AtomicReadParts<'_>; 2]> {
+    Some([
+        borrowed_named_atomic_read(left)?,
+        borrowed_named_atomic_read(right)?,
+    ])
+}
+
+fn borrowed_named_atomic_read(operand: MachineOperandView<'_>) -> Option<AtomicReadParts<'_>> {
+    let read = operand.borrowed_written_read_parts()?;
+    read.0.read_version_id()?;
+    Some(read)
+}
+
+#[test]
+fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
+    use crate::kernel::{
+        ExecutionState, KernelTerm, KernelTermExport, KernelType, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(
+        "local:borrowed-atomic-reads".into(),
+        AddressOffset::constant(0),
+    );
+    // An unrecorded word32 read conservatively covers a pointer-width span.
+    let adjacent = cell.offset_by_bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let overlapping = cell.offset_by_bytes(4);
+    let value = |n| crate::kernel::int32(OldMachineTerm::constant(n));
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("local:borrowed-atomic-reads", 32))
+        .begin_function_entry_memory();
+    let write = |state: &ExecutionState, address, n| {
+        state
+            .clone()
+            .with_memory(state.memory().clone().store(address, value(n)))
+    };
+    let initial = write(&entry, cell.clone(), 21);
+    let partial = write(&initial, overlapping, 7);
+    let untouched = write(&initial, adjacent.clone(), 7);
+    let overwritten = write(&untouched, cell.clone(), 42);
+    let initial = initial.program_point().for_exact_read();
+    let untouched = untouched.program_point().for_exact_read();
+    let overwritten = overwritten.program_point().for_exact_read();
+    let format = MachineIntegerType::Int32;
+    let typed =
+        |point, address, kind| KernelMemoryRead::at(point, address).scalar_operand(format, kind);
+    let read = typed(initial.clone(), &cell, LoadKind::Int32);
+    let kept = typed(untouched.clone(), &cell, LoadKind::Int32);
+    let changed = typed(overwritten.clone(), &cell, LoadKind::Int32);
+    let partial = typed(
+        partial.program_point().for_exact_read(),
+        &cell,
+        LoadKind::Int32,
+    );
+    let neighbour = typed(untouched, &adjacent, LoadKind::Int32);
+    let other_kind = typed(initial.clone(), &cell, LoadKind::UInt32);
+    let symbolic = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(895025));
+    let expected_read =
+        OldMachineTerm::read_named(initial, Box::new(cell.clone()), LoadKind::Int32);
+    let expected_changed = OldMachineTerm::read_named(overwritten, Box::new(cell), LoadKind::Int32);
+    let exports = KernelTermExport::machine_export_count();
+    let source = MachineOperandView::Shared(&read);
+    let compatible = MachineOperandView::Old(&expected_read);
+
+    assert_eq!(
+        borrowed_atomic_load_equality(source, MachineOperandView::Shared(&kept)),
+        Some(true)
+    );
+    assert!(atomic_loads_equal_along_memory_derivations(
+        compatible,
+        MachineOperandView::Shared(&kept)
+    ));
+    for different in [&changed, &partial, &neighbour, &other_kind] {
+        assert_eq!(
+            borrowed_atomic_load_equality(source, MachineOperandView::Shared(different)),
+            Some(false)
+        );
+    }
+    assert!(atomic_memory_load_equality_evidence(&expected_read, &expected_changed).is_none());
+    assert_eq!(
+        borrowed_atomic_load_equality(source, MachineOperandView::Shared(&symbolic)),
+        None
+    );
+    assert!(!atomic_loads_equal_along_memory_derivations(
+        source,
+        MachineOperandView::Shared(&symbolic)
+    ));
+
+    // Produce and replay an equality certificate from the same cold
+    // operands, then refuse to replay it with a changed version or polarity.
+    let equality = |right: &KernelTerm| {
+        StoredConditionTerm::signed_word32_comparison_views(
+            CompareRelation::Equal,
+            source,
+            MachineOperandView::Shared(right),
+        )
+    };
+    let field = equality(&kept);
+    let goal = Proposition::condition_is(field.clone(), true);
+    let context = crate::kernel::assumptions::SelectedFacts::from_propositions(&[]);
+    let (Some(crate::kernel::AtomicPropositionDerivationEvidence::MemoryDag(evidence)), id) =
+        context.proves_atomic_for_derivation_with_id(&goal, false)
+    else {
+        panic!("expected a recorded read equality certificate");
+    };
+    assert!(evidence.checks(&goal));
+    assert!(!evidence.checks(&Proposition::condition_is(equality(&partial), true)));
+    assert!(!evidence.checks(&Proposition::condition_is(field.clone(), false)));
+    let (Some(crate::kernel::AtomicPropositionDerivationEvidence::MemoryDag(memoized)), same_id) =
+        context.proves_atomic_for_derivation_with_id(&goal, false)
+    else {
+        panic!("expected the memoized read equality certificate");
+    };
+    assert_eq!(same_id, id);
+    assert_eq!(memoized, evidence);
+    assert!(field.root().unwrap().cached_predicate_operands().is_none());
+
+    for term in [&read, &kept, &changed, &partial, &neighbour, &other_kind] {
+        assert!(!term.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Evidence-producing form of

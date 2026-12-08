@@ -15,17 +15,7 @@ enum Word64Equality {
 }
 
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
-    use MachineOperandView as V;
-    masked.pointer_alignment(|word| {
-        let native = match word {
-            V::Old(native) => native,
-            V::Shared(root) => root.machine_conversion_leaf()?,
-        };
-        match native {
-            OldMachineTerm::IntegerAddress(pointer, _) => Some(pointer.as_ref()),
-            _ => None,
-        }
-    })
+    masked.pointer_alignment(MachineOperandView::written_integer_address)
 }
 
 pub(in crate::kernel) fn word64_alignment(
