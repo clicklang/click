@@ -2124,21 +2124,55 @@ impl CreationEvents {
                 AlgebraicValue::Program(ProgramValue::pointer(address))
             }
             AlgebraicValue::Program(ProgramValue::Int32(value)) => {
-                // A read of a stored cell is the index stored there (the
-                // read-over-write authority), as the index was when the
-                // member was created.
-                let Some(word) = value.export_written_word() else {
-                    return AlgebraicValue::Program(ProgramValue::Int32(value.clone()));
-                };
-                let word = crate::kernel::read_over_write_value(&word).unwrap_or(word);
-                AlgebraicValue::Program(crate::kernel::int32(
-                    word.as_const()
-                        .map(OldMachineTerm::constant)
-                        .unwrap_or(word),
-                ))
+                AlgebraicValue::Program(ProgramValue::Int32(Self::exact_count_index(value)))
             }
             other => other.clone(),
         })
+    }
+
+    fn exact_count_index(value: &crate::kernel::RetainedInt32) -> crate::kernel::RetainedInt32 {
+        use crate::kernel::{KernelTermExport, RetainedInt32};
+
+        let normalize_word = |word: OldMachineTerm| {
+            RetainedInt32::from_written_word(
+                word.as_const()
+                    .map(OldMachineTerm::constant)
+                    .unwrap_or(word),
+            )
+        };
+        let input = MachineOperandView::Shared(value.operand_root());
+        // An exact stored read contributes its value at the time the member
+        // was created, while unresolved reads keep their selected spelling.
+        if let Some(resolved) =
+            crate::kernel::eval::with_read_over_write_operand(input, |operand| {
+                if let Some(bits) = operand.written_word32() {
+                    return Some(RetainedInt32::literal(bits.into()));
+                }
+                match operand {
+                    MachineOperandView::Old(word) => Some(normalize_word(word.clone())),
+                    MachineOperandView::Shared(root) => {
+                        if operand.read_kind().is_some()
+                            && let Some(read) = RetainedInt32::from_exact_root(root)
+                        {
+                            return Some(read);
+                        }
+                        KernelTermExport::machine(root).ok().map(normalize_word)
+                    }
+                }
+            })
+        {
+            return resolved;
+        }
+        if let Some(bits) = input.written_word32() {
+            return RetainedInt32::literal(bits.into());
+        }
+        if input.read_kind().is_some() {
+            return value.clone();
+        }
+        value
+            .export_written_word()
+            .map(normalize_word)
+            .unwrap_or_else(|| value.clone())
     }
 
     fn has_concrete_indices(description: &ResourceDescription) -> bool {
@@ -3840,6 +3874,36 @@ impl CreationEvents {
             ..self.successor()
         })))
     }
+}
+
+#[test]
+fn population_index_readback_keeps_the_selected_input_cold() {
+    use crate::kernel::{
+        Address, KernelMemoryRead, KernelTermExport, LoadKind, ProgramPoint, RetainedInt32,
+        SymbolicMemory, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let slot = Address::symbolic(Variable(899_243));
+    let unrelated = Address::symbolic(Variable(899_244));
+    let literal = RetainedInt32::literal(7);
+    let memory =
+        SymbolicMemory::new().store_retained(slot.clone(), literal.operand_root().clone().into());
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let read = |address| {
+        RetainedInt32::from_read(
+            KernelMemoryRead::at(point.clone(), address).written_read(LoadKind::Int32),
+        )
+        .expect("selected registered Int32 word")
+    };
+    let stored = read(&slot);
+    let unknown = read(&unrelated);
+    let before = KernelTermExport::machine_export_count();
+    assert_eq!(CreationEvents::exact_count_index(&stored), literal);
+    assert_eq!(CreationEvents::exact_count_index(&unknown), unknown);
+    assert!(!stored.operand_root().has_cached_native_argument());
+    assert!(!unknown.operand_root().has_cached_native_argument());
+    assert_eq!(KernelTermExport::machine_export_count(), before);
 }
 
 #[cfg(test)]

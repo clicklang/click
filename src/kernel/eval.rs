@@ -162,6 +162,8 @@ pub(crate) use memory_loads::proposition_mentions_scalar_read;
 pub(crate) use memory_loads::read_access_width;
 pub(crate) use memory_loads::read_over_write_execution_value;
 #[cfg(test)]
+pub(crate) use memory_loads::read_over_write_value;
+#[cfg(test)]
 pub(crate) use memory_loads::record_load_variable_defining_fact;
 pub(in crate::kernel) use memory_loads::record_read_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
@@ -191,7 +193,7 @@ pub(crate) use memory_loads::{
 };
 pub(crate) use memory_loads::{
     arithmetic_comparison_form, comparison_form, comparison_identity_of_exact_read,
-    holds_by_read_over_write, literal_form, read_over_write_value,
+    holds_by_read_over_write, literal_form,
 };
 pub(in crate::kernel) use memory_loads::{
     cached_symbolic_storage_cell_value, symbolic_storage_cell_value,

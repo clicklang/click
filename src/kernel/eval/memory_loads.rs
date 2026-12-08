@@ -4582,6 +4582,7 @@ pub(crate) fn begin_load_origin_epoch() {
 /// returns when its state records the cell's value at exactly
 /// its address. The read retains its version, so this holds
 /// at every point; it depends on the memory, never on facts.
+#[cfg(test)]
 pub(crate) fn read_over_write_value(term: &OldMachineTerm) -> Option<OldMachineTerm> {
     with_read_over_write_operand(term, |operand| {
         Some(match operand {
