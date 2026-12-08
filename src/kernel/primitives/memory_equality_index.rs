@@ -848,7 +848,7 @@ impl MemoryAccessCandidates {
                 .are_equal(&self.query, &start)
                 .then_some(start)
         } else {
-            if range.wide_bounds().is_some() {
+            if range.has_wide_bounds() {
                 // A narrow alias can share this address while carrying none
                 // of the bounds stated on its native producer's index.
                 // Preserve that index as borrow matching already does; the
@@ -1429,9 +1429,9 @@ impl MemoryFactEntries {
                 // but cannot start a walk outside the requested footprint.
                 if super::resource_algebra::memory_range_covers(&requested, &aligned, &assumptions)
                 {
-                    cursor = if available.wide_bounds().is_some() {
+                    cursor = if available.has_wide_bounds() {
                         Some(aligned.end_pointer())
-                    } else if requested.wide_bounds().is_some()
+                    } else if requested.has_wide_bounds()
                         && let Some((root, _start, end)) =
                             super::resource_algebra::wide_normalization_form(available)
                     {
@@ -1490,7 +1490,7 @@ impl MemoryFactCandidates {
         let fact = self.index.resources.facts.get(&entry)?;
         let available = fact.memory_range()?;
         let mut range = available.clone();
-        range.base = if available.wide_bounds().is_some() {
+        range.base = if available.has_wide_bounds() {
             self.index
                 .graph
                 .pointer_at_base_with_wide_index(available.base(), base)?
@@ -1524,7 +1524,7 @@ impl MemoryFactCandidates {
     ) -> Option<ResourceFact> {
         let range = fact.memory_range()?;
         let available = self.index.resources.facts.get(&entry)?.memory_range()?;
-        let base = if available.wide_bounds().is_some() {
+        let base = if available.has_wide_bounds() {
             self.index
                 .graph
                 .pointer_at_base_with_wide_index(range.base(), available.base())?

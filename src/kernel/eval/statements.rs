@@ -312,7 +312,7 @@ fn indexed_store_bounds(
     let range = owners.next()?.memory_own_range()?;
     if owners.next().is_some()
         || range.base() != address
-        || range.wide_bounds().is_some()
+        || range.has_wide_bounds()
         || range.element_width() != ProgramType::Int32.byte_width()
         || range.start().as_const() != Some(0)
     {

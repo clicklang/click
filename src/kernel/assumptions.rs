@@ -7306,7 +7306,7 @@ impl PureFactContext {
         let Some((left, right)) = proposition.memory_separation() else {
             return;
         };
-        let index = if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+        let index = if left.has_wide_bounds() || right.has_wide_bounds() {
             &mut self.wide_separation_facts_by_block
         } else {
             &mut self.separation_facts_by_block
@@ -10724,7 +10724,7 @@ fn memory_range_contained_by_exact_arithmetic(
     if parent.has_holes() {
         return false;
     }
-    if range.wide_bounds().is_some() || parent.wide_bounds().is_some() {
+    if range.has_wide_bounds() || parent.has_wide_bounds() {
         return assumptions.is_some_and(|assumptions| {
             crate::kernel::primitives::wide_memory_range_covers(parent, range, assumptions)
         });
@@ -10841,7 +10841,7 @@ pub(super) fn memory_range_contained_for_memory_resolution(
     if memory_range_shallowly_contained_with_facts(range, parent, assumptions) {
         return true;
     }
-    if range.wide_bounds().is_some() || parent.wide_bounds().is_some() {
+    if range.has_wide_bounds() || parent.has_wide_bounds() {
         return false;
     }
     if range.element_width() != parent.element_width() {
@@ -11141,7 +11141,7 @@ pub(in crate::kernel) fn pointer_in_memory_range_shallow(
     }
     // A wide range's bounds are 64-bit terms, which nothing decides without
     // a fact context.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return false;
     }
     pointer_in_range_shallow(
@@ -11171,7 +11171,7 @@ pub(in crate::kernel) fn pointer_in_memory_range_shallow_with_facts(
     }
     // A wide range has one membership rule: the pointer addresses a whole
     // element at an unsigned 64-bit index inside the bounds.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return assumptions.pointer_access_in_wide_range(pointer, range.element_width(), range);
     }
     pointer_in_range_shallow(
@@ -11221,7 +11221,7 @@ fn pointer_in_memory_range_for_memory_resolution(
     assumptions: &PureFactContext,
 ) -> bool {
     // A wide range has its one membership rule.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return assumptions.pointer_access_in_wide_range(pointer, range.element_width(), range);
     }
     pointer_in_range_for_memory_resolution(

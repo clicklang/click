@@ -2817,7 +2817,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
     let rewrite_range_bound = |range: &MemoryRange, bound: &OldMachineTerm| {
         // A narrow equality cannot replace the complete value of a native
         // bound, even when both are represented by the same term variant.
-        if range.wide_bounds().is_some() && !full_width_equality {
+        if range.has_wide_bounds() && !full_width_equality {
             bound.clone()
         } else {
             let [left, right] = written_pair();

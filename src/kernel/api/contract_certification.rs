@@ -1873,7 +1873,7 @@ fn program_function_contract_entry_facts(
             );
         }
         // A wide range states the wide liveness fact.
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             assumptions = entry_facts.assume(
                 assumptions,
                 ContractEntryFactOrigin::ClauseLoadable,

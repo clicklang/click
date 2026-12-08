@@ -3404,6 +3404,10 @@ impl MemoryRange {
         (self.start_bound.old_form(), self.end_bound.old_form())
     }
 
+    pub(super) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
+        [&self.start_bound, &self.end_bound]
+    }
+
     pub(crate) fn map_stored_bounds(
         mut self,
         mut rewrite: impl FnMut(&StoredMachineTerm) -> StoredMachineTerm,
@@ -3413,9 +3417,14 @@ impl MemoryRange {
         self
     }
 
+    /// Read the index width without requesting either endpoint.
+    pub(crate) fn has_wide_bounds(&self) -> bool {
+        self.kind() == RangeIndexKind::UInt64
+    }
+
     /// The bounds of a wide range, which no signed 32-bit reader may take.
     pub(crate) fn wide_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        (self.kind == RangeIndexKind::UInt64)
+        self.has_wide_bounds()
             .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
     }
 
@@ -3438,10 +3447,30 @@ impl MemoryRange {
     /// use this bounded, derived view without introducing a second resource
     /// representation. The returned pointer is the first byte of the range;
     /// the second value is its byte length.
+    #[cfg(test)]
     pub(crate) fn byte_footprint(&self) -> (Address, OldMachineTerm) {
         (
             self.start_pointer(),
             memory_range_byte_count(self.start().clone(), self.end().clone(), self.element_width),
+        )
+    }
+
+    /// Read the count only for a signed 32-bit byte footprint.
+    pub(crate) fn constant_byte_count(&self) -> Option<u32> {
+        (self.kind == RangeIndexKind::Int32)
+            .then(|| self.loadable_byte_count().as_const())
+            .flatten()
+    }
+
+    /// Express this signed element range in physical byte coordinates.
+    pub(crate) fn byte_normalized(&self) -> Self {
+        self.assert_int32();
+        Self::from_bound_operands(
+            self.start_pointer(),
+            StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).expect("byte range zero"),
+            self.loadable_byte_count(),
+            1,
+            RangeIndexKind::Int32,
         )
     }
 
@@ -5542,7 +5571,7 @@ mod retained_loadable_count_tests {
             };
             let x = OldMachineTerm::var(Variable(10993700));
             let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
-            let inputs = [
+            let mut inputs = vec![
                 constant(0),
                 constant(1),
                 constant(7),
@@ -5553,6 +5582,9 @@ mod retained_loadable_count_tests {
                 add(x.clone(), constant(1)),
                 add(x.clone(), constant(7)),
             ];
+            if !wide {
+                inputs.push(add(constant(1), constant(7)));
+            }
             for width in [1, 2, 4, 8] {
                 for start in &inputs {
                     for end in &inputs {
@@ -5606,12 +5638,75 @@ mod retained_loadable_count_tests {
                                     || range.end_bound.root().is_some()
                                     || MachineOperandView::from(&expected).written_leaf().is_some();
                                 assert_eq!(actual.root().is_some(), typed);
+                                let expected_constant =
+                                    if wide { None } else { expected.as_const() };
+                                assert_eq!(
+                                    range.constant_byte_count(),
+                                    expected_constant,
+                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
+                                );
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn byte_normalization_keeps_the_symbolic_count_retained() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(10993700);
+        let base = Address::symbolic(Variable(10993701));
+        let end = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable),
+                KernelTerm::int32_literal(7),
+            ],
+        );
+        let range = MemoryRange::from_bound_operands(
+            base.clone(),
+            StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).unwrap(),
+            StoredMachineTerm::from_root(end).unwrap(),
+            4,
+            RangeIndexKind::Int32,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let normalized = range.byte_normalized();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(normalized.base(), &base);
+        assert_eq!(normalized.element_width(), 1);
+        assert_eq!(normalized.constant_start(), Some(0));
+        let (_, bytes) = normalized.retained_bounds();
+        assert!(bytes.root().is_some());
+        let (_, expected) = range.byte_footprint();
+        assert_eq!(bytes.old_form(), &expected);
+    }
+
+    #[test]
+    fn wide_range_kind_does_not_materialize_its_bounds() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let bound =
+            |value| StoredMachineTerm::from_root(KernelTerm::machine_word(format, value)).unwrap();
+        let range = MemoryRange::from_bound_operands(
+            Address::symbolic(Variable(10993702)),
+            bound(1),
+            bound(7),
+            1,
+            RangeIndexKind::UInt64,
+        );
+        let (start, end) = range.retained_bounds();
+        assert!(!start.has_written_output() && !end.has_written_output());
+        assert!(range.has_wide_bounds());
+        assert!(!start.has_written_output() && !end.has_written_output());
+        let (written_start, written_end) = range.wide_bounds().unwrap();
+        assert_eq!(written_start, &OldMachineTerm::uint64_constant(1));
+        assert_eq!(written_end, &OldMachineTerm::uint64_constant(7));
+        assert!(start.has_written_output() && end.has_written_output());
     }
 
     mod scaling_tests {

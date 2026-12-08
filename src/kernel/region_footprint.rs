@@ -6,6 +6,53 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+/// Narrow recorded stores have a signed literal count. Compare that exact
+/// spelling when deciding whether a named footprint already records a store.
+fn written_literal_footprint(range: &MemoryRange) -> Option<(Address, u32)> {
+    use crate::kernel::{MachineIntegerType, RangeIndexKind, WrittenMachineLeaf};
+    if range.kind() != RangeIndexKind::Int32 {
+        return None;
+    }
+    let count = range.loadable_byte_count();
+    let WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits) =
+        count.operand_view().written_leaf()?
+    else {
+        return None;
+    };
+    Some((range.start_pointer(), u32::try_from(bits).ok()?))
+}
+
+#[cfg(test)]
+#[test]
+fn recorded_store_footprint_matches_only_the_same_written_literal() {
+    use crate::kernel::{AccessExtent, VerificationSession};
+    let _session = VerificationSession::enter();
+    let base = Address::symbolic(Variable(102_731));
+    let store = MemoryRange::of_access(&base, AccessExtent::Bytes(12));
+    let named = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 3u32.into(), 4);
+    let unknown = MemoryRange::new_with_element_width(
+        base.clone(),
+        0u32.into(),
+        OldMachineTerm::var(Variable(102_732)),
+        4,
+    );
+    let wide = MemoryRange::new_wide(
+        base.clone(),
+        OldMachineTerm::uint64_constant(0),
+        OldMachineTerm::uint64_constant(12),
+        1,
+    );
+
+    assert_eq!(store.byte_footprint(), named.byte_footprint());
+    assert_eq!(written_literal_footprint(&store), Some((base, 12)));
+    assert_eq!(
+        written_literal_footprint(&store),
+        written_literal_footprint(&named)
+    );
+    assert_eq!(written_literal_footprint(&unknown), None);
+    assert_eq!(written_literal_footprint(&wide), None);
+}
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
@@ -153,15 +200,15 @@ impl RegionFootprint {
             let mut named = std::collections::HashSet::new();
             for (range, _) in writes.ranges.iter().chain(&writes.ended) {
                 crate::instrumentation::record_deterministic_work(1);
-                if range.wide_bounds().is_none() {
-                    named.insert(range.byte_footprint());
+                if let Some(footprint) = written_literal_footprint(range) {
+                    named.insert(footprint);
                 }
                 members.push_back(Resource::Memory(range.clone()));
             }
             for (pointer, extent) in &writes.accesses {
                 crate::instrumentation::record_deterministic_work(1);
                 let store = MemoryRange::of_access(pointer, *extent);
-                if store.wide_bounds().is_some() || !named.contains(&store.byte_footprint()) {
+                if !written_literal_footprint(&store).is_some_and(|key| named.contains(&key)) {
                     members.push_back(Resource::Memory(store));
                 }
             }
@@ -238,8 +285,8 @@ impl RegionFootprint {
                     let consumed_mutex_in_bound_storage = matches!(
                         (&resource_bound, resource),
                         (Some(Resource::Memory(storage)), Resource::MutexLive(identity))
-                            if storage.byte_footprint().0 == *identity.mutex()
-                                && storage.byte_footprint().1.as_const() == Some(40)
+                            if storage.start_pointer() == *identity.mutex()
+                                && storage.constant_byte_count() == Some(40)
                                 && !after.resources().contains_exact_representation(&fact)
                     );
                     extra_effect |= !produced_output
@@ -441,8 +488,7 @@ pub(crate) fn separate_members(
         crate::instrumentation::record_deterministic_work(1);
         let empty = |resource: &Resource| {
             matches!(resource,
-            Resource::Memory(range) if range.wide_bounds().is_none()
-                && range.byte_footprint().1.as_const() == Some(0))
+            Resource::Memory(range) if range.constant_byte_count() == Some(0))
         };
         if empty(left) || empty(right) {
             continue;
@@ -521,18 +567,8 @@ pub(crate) fn byte_resource(resource: &Resource) -> Option<Resource> {
     match resource {
         // A whole symbolic object is already in bytes.
         Resource::Memory(range) if range.symbolic_object().is_some() => Some(resource.clone()),
-        Resource::Memory(range) => {
-            if range.wide_bounds().is_some() {
-                return None;
-            }
-            let (base, bytes) = range.byte_footprint();
-            Some(Resource::Memory(MemoryRange::new_with_element_width(
-                base,
-                0u32.into(),
-                bytes,
-                1,
-            )))
-        }
+        Resource::Memory(range) => (range.kind() == crate::kernel::RangeIndexKind::Int32)
+            .then(|| Resource::Memory(range.byte_normalized())),
         _ => Some(resource.clone()),
     }
 }
