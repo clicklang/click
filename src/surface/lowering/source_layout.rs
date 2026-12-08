@@ -95,6 +95,9 @@ struct SourceExecutionLayoutData {
     /// Static stores to named locals, indexed once in executable preorder.
     assignments: BTreeMap<String, Vec<usize>>,
     reads: Vec<usize>,
+    /// The value types of each reading region's volatile loads, in the
+    /// order the region evaluates them.
+    volatile_read_types: BTreeMap<usize, Vec<ProgramType>>,
     automatic_exits: BTreeMap<usize, Vec<crate::kernel::BindingName>>,
     automatic_abrupt_exits: BTreeMap<usize, Vec<crate::kernel::BindingName>>,
     automatic_continue_exits: BTreeMap<usize, Vec<crate::kernel::BindingName>>,
@@ -297,6 +300,57 @@ pub(in crate::surface) enum SourceStatementKind {
     },
 }
 
+/// The operands `expression` evaluates, in evaluation order, each marked
+/// with whether its value is read (`false` for a place whose address is
+/// taken).
+fn expression_operands(expression: &ProgramExpression) -> Vec<(&ProgramExpression, bool)> {
+    match expression {
+        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+            vec![(pointer, true)]
+        }
+        ProgramExpression::AddressOf(place) | ProgramExpression::CheckedObjectAddress(place) => {
+            vec![(place, false)]
+        }
+        ProgramExpression::Cast { expression, .. }
+        | ProgramExpression::Negate(expression)
+        | ProgramExpression::FloatNegate(expression)
+        | ProgramExpression::FloatClassification { expression, .. }
+        | ProgramExpression::EnumField {
+            value: expression, ..
+        }
+        | ProgramExpression::EnumIs {
+            value: expression, ..
+        }
+        | ProgramExpression::SliceLength(expression)
+        | ProgramExpression::SliceData(expression)
+        | ProgramExpression::Not(expression)
+        | ProgramExpression::BitwiseNot(expression) => vec![(expression, true)],
+        ProgramExpression::EnumConstruct { fields, .. } => {
+            fields.iter().map(|field| (field, true)).collect()
+        }
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. } => vec![(pointer, true)],
+        ProgramExpression::Ternary {
+            condition,
+            then_branch,
+            else_branch,
+        } => vec![
+            (condition.as_ref(), true),
+            (then_branch.as_ref(), true),
+            (else_branch.as_ref(), true),
+        ],
+        crate::kernel::binary_c_expression!(a, b)
+        | ProgramExpression::SliceFromRawParts { data: a, count: b } => {
+            vec![(a.as_ref(), true), (b.as_ref(), true)]
+        }
+        ProgramExpression::StringLiteral(_)
+        | ProgramExpression::Value(_)
+        | ProgramExpression::Variable(_)
+        | ProgramExpression::FunctionAddress(_)
+        | ProgramExpression::StepResult { .. } => Vec::new(),
+    }
+}
+
 // Inspect only expressions owned by this statement, never descendant bodies.
 // Address-of computes an lvalue address without reading its designated cell;
 // nested loads in the pointer/index expressions still count.
@@ -304,62 +358,59 @@ fn expression_reads(expression: &ProgramExpression) -> bool {
     let mut pending = vec![(expression, true)];
     while let Some((expression, value)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        match expression {
-            ProgramExpression::Load(_)
-            | ProgramExpression::TypedLoad { .. }
-            | ProgramExpression::Index(..)
-                if value =>
-            {
-                return true;
-            }
-            ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
-                pending.push((pointer, true))
-            }
-            ProgramExpression::AddressOf(place)
-            | ProgramExpression::CheckedObjectAddress(place) => pending.push((place, false)),
-            ProgramExpression::Cast { expression, .. }
-            | ProgramExpression::Negate(expression)
-            | ProgramExpression::FloatNegate(expression)
-            | ProgramExpression::FloatClassification { expression, .. }
-            | ProgramExpression::EnumField {
-                value: expression, ..
-            }
-            | ProgramExpression::EnumIs {
-                value: expression, ..
-            }
-            | ProgramExpression::SliceLength(expression)
-            | ProgramExpression::SliceData(expression)
-            | ProgramExpression::Not(expression)
-            | ProgramExpression::BitwiseNot(expression) => pending.push((expression, true)),
-            ProgramExpression::EnumConstruct { fields, .. } => {
-                pending.extend(fields.iter().map(|field| (field, true)))
-            }
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. } => pending.push((pointer, true)),
-            ProgramExpression::Ternary {
-                condition,
-                then_branch,
-                else_branch,
-            } => pending.extend([
-                (condition.as_ref(), true),
-                (then_branch.as_ref(), true),
-                (else_branch.as_ref(), true),
-            ]),
-            crate::kernel::binary_c_expression!(a, b)
-            | ProgramExpression::SliceFromRawParts { data: a, count: b } => {
-                pending.extend([(a.as_ref(), true), (b.as_ref(), true)])
-            }
-            ProgramExpression::StringLiteral(_)
-            | ProgramExpression::Value(_)
-            | ProgramExpression::Variable(_)
-            | ProgramExpression::FunctionAddress(_)
-            | ProgramExpression::StepResult { .. } => {}
+        if value
+            && matches!(
+                expression,
+                ProgramExpression::Load(_)
+                    | ProgramExpression::TypedLoad { .. }
+                    | ProgramExpression::Index(..)
+            )
+        {
+            return true;
         }
+        pending.extend(expression_operands(expression));
     }
     false
 }
 
-fn kernel_statement_reads(statement: &ProgramStatement) -> bool {
+/// The value types of the volatile loads `expressions` read, in the order
+/// they are evaluated: the types of a statement's volatile read events,
+/// where every load runs.
+fn volatile_load_types<'e>(
+    expressions: impl IntoIterator<Item = &'e ProgramExpression>,
+) -> Vec<ProgramType> {
+    let mut types = Vec::new();
+    for expression in expressions {
+        // Each operand is visited before the load that reads its value.
+        let mut pending = vec![(expression, true, false)];
+        while let Some((expression, value, operands_visited)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if operands_visited {
+                if let ProgramExpression::TypedLoad {
+                    value_type,
+                    volatile: true,
+                    ..
+                } = expression
+                    && value
+                {
+                    types.push(*value_type);
+                }
+                continue;
+            }
+            pending.push((expression, value, true));
+            pending.extend(
+                expression_operands(expression)
+                    .into_iter()
+                    .rev()
+                    .map(|(operand, value)| (operand, value, false)),
+            );
+        }
+    }
+    types
+}
+
+/// The expressions a kernel statement evaluates, in order.
+fn kernel_statement_expressions(statement: &ProgramStatement) -> Vec<&ProgramExpression> {
     match statement {
         ProgramStatement::Assign { expression, .. }
         | ProgramStatement::StepValue { expression, .. }
@@ -379,36 +430,38 @@ fn kernel_statement_reads(statement: &ProgramStatement) -> bool {
         }
         | ProgramStatement::HeapFree {
             pointer: expression,
-        } => expression_reads(expression),
-        ProgramStatement::Loop { test, .. } => {
-            test.source_condition().is_some_and(expression_reads)
-        }
+        } => vec![expression],
+        ProgramStatement::Loop { test, .. } => test.source_condition().into_iter().collect(),
         ProgramStatement::Call { arguments, .. }
         | ProgramStatement::CallConstruct { arguments, .. }
         | ProgramStatement::CreateClosure {
             captures: arguments,
             ..
         }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(expression_reads),
+        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().collect(),
         ProgramStatement::Store { pointer, value }
-        | ProgramStatement::TypedStore { pointer, value, .. } => {
-            expression_reads(pointer) || expression_reads(value)
-        }
+        | ProgramStatement::TypedStore { pointer, value, .. } => vec![pointer, value],
         ProgramStatement::Update {
             target, operand, ..
-        } => expression_reads(target) || expression_reads(operand),
-        _ => false,
+        } => vec![target, operand],
+        _ => Vec::new(),
     }
 }
 
-fn syntax_statement_reads(statement: &syntax::CStatement) -> bool {
+fn kernel_statement_reads(statement: &ProgramStatement) -> bool {
+    kernel_statement_expressions(statement)
+        .into_iter()
+        .any(expression_reads)
+}
+
+/// The expressions a C statement evaluates, in order, as kernel expressions.
+fn syntax_statement_expressions(statement: &syntax::CStatement) -> Vec<ProgramExpression> {
     use syntax::CStatement as S;
-    let read =
-        |expression: &syntax::CExpression| expression_reads(&expression.to_kernel_expression());
-    match statement {
+    let expressions: Vec<&syntax::CExpression> = match statement {
         S::Declare { zero_fill, .. } => zero_fill
             .iter()
-            .any(|fill| fill.written_elements.iter().any(|(_, value)| read(value))),
+            .flat_map(|fill| fill.written_elements.iter().map(|(_, value)| value))
+            .collect(),
         S::Assign { expression, .. }
         | S::Return(expression, _)
         | S::Assert {
@@ -438,19 +491,23 @@ fn syntax_statement_reads(statement: &syntax::CStatement) -> bool {
         | S::HeapFree {
             pointer: expression,
             ..
-        } => read(expression),
-        S::Call { arguments, .. } | S::CallResult { arguments, .. } => arguments.iter().any(read),
+        } => vec![expression],
+        S::Call { arguments, .. } | S::CallResult { arguments, .. } => arguments.iter().collect(),
         S::Store { pointer, value, .. }
         | S::SequentialStore {
             target: pointer,
             value,
             ..
-        } => read(pointer) || read(value),
+        } => vec![pointer, value],
         S::Update {
             target, operand, ..
-        } => read(target) || read(operand),
-        _ => false,
-    }
+        } => vec![target, operand],
+        _ => Vec::new(),
+    };
+    expressions
+        .into_iter()
+        .map(syntax::CExpression::to_kernel_expression)
+        .collect()
 }
 
 fn record_assignment(
@@ -770,6 +827,12 @@ impl SourceExecutionLayout {
         ) -> Result<usize, ClickError> {
             if kernel_statement_reads(statement) {
                 layout.reads.push(*next_statement_index);
+                let types = volatile_load_types(kernel_statement_expressions(statement));
+                if !types.is_empty() {
+                    layout
+                        .volatile_read_types
+                        .insert(*next_statement_index, types);
+                }
             }
             match statement {
                 ProgramStatement::Seq(statements) => {
@@ -1414,8 +1477,13 @@ impl SourceExecutionLayout {
             {
                 statement = body;
             }
-            if syntax_statement_reads(statement) {
+            let expressions = syntax_statement_expressions(statement);
+            if expressions.iter().any(expression_reads) {
                 layout.reads.push(index);
+                let types = volatile_load_types(&expressions);
+                if !types.is_empty() {
+                    layout.volatile_read_types.insert(index, types);
+                }
             }
             // Only a statement's own site places it among the statements as
             // written; one with no site has no path of its own.
@@ -2249,6 +2317,33 @@ impl SourceExecutionLayout {
                 )
             )
         })
+    }
+
+    /// The type of the volatile read event `event` of region `region`, from
+    /// the program alone: `Ok(None)` when the region has fewer volatile
+    /// loads, and an error when the loads it could be, which a branch of
+    /// the region may skip, differ in type.
+    pub(in crate::surface) fn volatile_read_type(
+        &self,
+        region: usize,
+        event: usize,
+    ) -> Result<Option<ProgramType>, ()> {
+        // The event-th read to run is one of the loads from the event-th on.
+        let Some(candidates) = self
+            .data
+            .volatile_read_types
+            .get(&region)
+            .and_then(|types| types.get(event..))
+            .filter(|candidates| !candidates.is_empty())
+        else {
+            return Ok(None);
+        };
+        let first = candidates[0];
+        candidates
+            .iter()
+            .all(|ty| *ty == first)
+            .then_some(Some(first))
+            .ok_or(())
     }
 
     /// The call region `region` names and the local it assigns its result
@@ -3700,6 +3795,7 @@ mod source_execution_layout_tests {
                 call_results: BTreeMap::new(),
                 call_captures: BTreeMap::new(),
                 pointee_results: BTreeMap::new(),
+                volatile_read_types: BTreeMap::new(),
                 named_calls: None,
                 allocation_regions: BTreeSet::new(),
                 region_paths: BTreeMap::new(),
