@@ -3356,6 +3356,24 @@ impl Elaborator<'_> {
             };
             return SurfaceTerm::Field { read: lowered };
         }
+        // A field read through a region's result that names no record, as
+        // `region_record_read` reads one: the result is refused as lowering
+        // refuses it, and a scalar result has no fields.
+        if region_result_read(&term).is_some()
+            && let SyntaxTerm::Field { base, field, .. } = &term
+        {
+            return match self.native_surface_term((**base).clone(), typing) {
+                SurfaceTerm::RegionResult { ty, .. } if !ty.is_pointer() => SurfaceTerm::Refused {
+                    message: format!(
+                        "cannot read field `{field}` of `{}`: `{}` has no fields",
+                        diagnostics::describe_contract_expression(base),
+                        crate::kernel::program_type_spelling(ty),
+                    ),
+                },
+                refused @ SurfaceTerm::Refused { .. } => refused,
+                _ => unelaborated("field read"),
+            };
+        }
         // Any other field read, as lowering reads it: one through a state
         // reference or `result` reads the field from its typed base; one of
         // a C value with no fields is refused; any other is the read the
