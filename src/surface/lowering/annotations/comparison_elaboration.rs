@@ -411,6 +411,13 @@ impl Elaborator<'_> {
                 declared,
             )
         } else {
+            // Lowering lowers the value as a C value, which refuses a
+            // sequence value.
+            if let Some(message) = native_value_refusal(value) {
+                return Some(SurfaceProposition::Refused {
+                    message: message.to_string(),
+                });
+            }
             let declared = click_type.cloned().or_else(|| {
                 self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
             })?;
@@ -5831,7 +5838,14 @@ impl Elaborator<'_> {
                     name,
                     value: Box::new(bound),
                 },
-                None => unelaborated("`let`"),
+                // Lowering lowers the value as a C value, which refuses a
+                // sequence value.
+                None => match native_value_refusal(&value) {
+                    Some(message) => SurfaceTerm::Refused {
+                        message: message.to_string(),
+                    },
+                    None => unelaborated("`let`"),
+                },
             };
         }
         // A state reference's operand is typed where it is read, in that
