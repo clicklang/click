@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
+#[cfg(test)]
 use crate::kernel::binary_term;
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
@@ -1077,6 +1078,7 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
+#[cfg(test)]
 pub(in crate::kernel) fn uint64_element_count_from_bytes(
     bytes: &OldMachineTerm,
     element_width: u32,
@@ -1139,7 +1141,7 @@ pub(in crate::kernel) fn uint64_element_count_from_byte_operand(
 /// `(size, bytes)`. Then `bytes <= size` iff `ceil(bytes / k) <= n`, and
 /// `size < bytes` iff `n < ceil(bytes / k)`.
 ///
-/// Like [`uint64_element_count_from_bytes`], this is exact only for a heap
+/// Like [`uint64_element_count_from_byte_operand`], this is exact only for a heap
 /// size admitted with `n <= PTRDIFF_MAX / k` decided
 /// (`uint64_allocation_size_bytes_are_exact` in `eval/statements.rs`), so that
 /// `n * k` did not wrap; never for an arbitrary `uint64` term.
