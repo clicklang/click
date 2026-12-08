@@ -122,6 +122,7 @@ pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::canonical_form_of_load;
+pub(in crate::kernel) use memory_loads::canonical_selected_read_value;
 pub(crate) use memory_loads::canonical_term;
 pub(crate) use memory_loads::canonicalized_offset_index_term;
 pub(crate) use memory_loads::check_canonical_at_creation;

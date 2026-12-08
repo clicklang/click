@@ -1200,12 +1200,7 @@ impl CheckedLoadEquality {
         } else if let Some(evidence) = call_evidence {
             CheckedLoadEqualityEvidence::SameCheckedCallEvent(evidence)
         } else if allow_canonical_fallback {
-            let left = left.clone().into_word();
-            let right = right.clone().into_word();
-            if crate::kernel::eval::canonical_term(&left)
-                != crate::kernel::eval::canonical_term(&right)
-                || crate::kernel::reasoning::load_equality_lacks_recorded_evidence(&left, &right)
-            {
+            if !canonical_read_values_equal(&left, &right) {
                 return None;
             }
             CheckedLoadEqualityEvidence::Canonical
@@ -4089,6 +4084,45 @@ pub(in crate::kernel) fn canonicalize_atomic_loads_for_key(
     result
 }
 
+/// Use the existing atomic memo while keeping a read result in its descriptor.
+pub(in crate::kernel) fn canonicalize_atomic_written_read(
+    read: &WrittenMachineRead,
+    key: &CanonicalWordKey,
+    carrier: MachineIntegerType,
+) -> CanonicalReadValue {
+    use crate::instrumentation::{MemoCharge, without_charging};
+
+    if let Some(hit) = atomic_load_memo_hit(key, CanonicalReadValue::from_slot) {
+        return hit;
+    }
+    let ((result, slot), charge) = MemoCharge::compute([], || {
+        crate::instrumentation::measure_operation(
+            "kernel",
+            "canonical form",
+            "canonicalize atomic loads: miss",
+            || {
+                #[cfg(test)]
+                ATOMIC_CANONICALIZATION_TERM_VISITS.with(|visits| visits.set(visits.get() + 1));
+                let (point, address, kind) = read.written_read_parts();
+                if let Some(result) =
+                    canonicalize_root_read(point, address, kind, read.borrowed_identity().0)
+                {
+                    let slot = result.atomic_memo_slot();
+                    (result.retain_read(), slot)
+                } else {
+                    let result = CanonicalReadValue::RetainedRead(carrier, read.clone());
+                    let slot = result.selected_memo_slot();
+                    (result, slot)
+                }
+            },
+        )
+    });
+    without_charging(|| {
+        ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().insert(key.clone(), (slot, charge)));
+    });
+    result
+}
+
 fn atomic_load_memo_hit<T>(
     key: &CanonicalWordKey,
     inspect: impl FnOnce(&crate::kernel::WrittenWordSlot) -> T,
@@ -4311,6 +4345,11 @@ fn canonical_read_key(
         ScalarAtom::Read(load.clone(), kind),
         CanonicalSource::Read(point.clone(), address.clone()),
     )
+}
+
+pub(in crate::kernel) fn canonical_written_read_key(read: &WrittenMachineRead) -> CanonicalWordKey {
+    let (point, address, kind) = read.written_read_parts();
+    canonical_read_key(point, address, kind, read.borrowed_identity().0)
 }
 
 pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalWordInput {
@@ -4663,7 +4702,7 @@ enum AtomicCanonicalizationTask<'a> {
     Record(&'a OldMachineTerm),
 }
 
-enum CanonicalReadValue {
+pub(in crate::kernel) enum CanonicalReadValue {
     Written(OldMachineTerm),
     RetainedRead(MachineIntegerType, WrittenMachineRead),
 }
@@ -4673,6 +4712,62 @@ impl CanonicalReadValue {
         match self {
             Self::Written(word) => word,
             Self::RetainedRead(_, read) => read.into_word(),
+        }
+    }
+
+    pub(in crate::kernel) fn retain_read(self) -> Self {
+        match self {
+            Self::Written(word @ OldMachineTerm::MemoryLoad(_, _, kind)) => {
+                let Some(carrier) = kind.written_integer_format() else {
+                    return Self::Written(word);
+                };
+                Self::RetainedRead(carrier, WrittenMachineRead::from_word(word).expect("read"))
+            }
+            value => value,
+        }
+    }
+
+    pub(in crate::kernel) fn from_slot(slot: &crate::kernel::WrittenWordSlot) -> Self {
+        use crate::kernel::WrittenWordSlot;
+        match slot {
+            WrittenWordSlot::Read(read, _) => {
+                if let Some(carrier) = read.borrowed_identity().1.written_integer_format() {
+                    return Self::RetainedRead(carrier, read.clone());
+                }
+            }
+            WrittenWordSlot::Produced(producer) => {
+                if let Some((carrier, read)) = producer.exact_written_read() {
+                    return Self::RetainedRead(carrier, read.clone());
+                }
+            }
+            _ => {}
+        }
+        Self::Written(slot.written().clone()).retain_read()
+    }
+
+    fn atomic_memo_slot(&self) -> crate::kernel::WrittenWordSlot {
+        match self {
+            Self::Written(word) => word.clone().into(),
+            Self::RetainedRead(carrier, read) => {
+                StoredMachineTerm::from_written_read(*carrier, read.clone()).into()
+            }
+        }
+    }
+
+    pub(in crate::kernel) fn selected_memo_slot(&self) -> crate::kernel::WrittenWordSlot {
+        match self {
+            Self::Written(word) => word.clone().into(),
+            Self::RetainedRead(_, read) => {
+                crate::kernel::WrittenWordSlot::Read(read.clone(), std::sync::OnceLock::new())
+            }
+        }
+    }
+
+    fn same_written_value(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::RetainedRead(_, left), Self::RetainedRead(_, right)) => left == right,
+            (Self::Written(left), Self::Written(right)) => left == right,
+            _ => false,
         }
     }
 
@@ -4812,34 +4907,106 @@ fn canonicalize_root_read(
     }
 }
 
+fn canonical_read_values_equal(left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
+    let (left_point, left_address, left_kind) = left.written_read_parts();
+    let (right_point, right_address, right_kind) = right.written_read_parts();
+    let same_value = match (
+        crate::kernel::eval::canonical_selected_read_value(left),
+        crate::kernel::eval::canonical_selected_read_value(right),
+    ) {
+        (Some(left), Some(right)) => left.same_written_value(&right),
+        _ => {
+            crate::kernel::canonical_term(&left.clone().into_word())
+                == crate::kernel::canonical_term(&right.clone().into_word())
+        }
+    };
+    same_value
+        && left_address == right_address
+        && left_kind == right_kind
+        && !crate::kernel::reasoning::loads_lack_recorded_equality(
+            left_point,
+            right_point,
+            left_address,
+            left_kind,
+        )
+}
+
+#[test]
+fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
+    use crate::kernel::{ExecutionState, KernelMemoryRead, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = SymbolicMemory::global_pointer("canonical-wide-read");
+    let initial = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("global:canonical-wide-read", 16))
+        .begin_function_entry_memory();
+    let word = |n| crate::kernel::uint64(OldMachineTerm::uint64_constant(n)).unwrap();
+    let stored = initial
+        .clone()
+        .with_memory(initial.memory().clone().store(cell.clone(), word(u64::MAX)));
+    let neighbour = stored.clone().with_memory(
+        stored
+            .memory()
+            .clone()
+            .store(cell.offset_by_bytes(8), word(42)),
+    );
+    let overlapping =
+        stored
+            .clone()
+            .with_memory(stored.memory().clone().store_invalidating_with_context(
+                cell.offset_by_bytes(4),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
+                &PureFactContext::new(),
+            ));
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word");
+    let read = |state: &ExecutionState| {
+        KernelMemoryRead::at(state.program_point().for_exact_read(), &cell).written_read(kind)
+    };
+    let origin = read(&stored);
+    let preserved = read(&neighbour);
+    let changed = read(&overlapping);
+    assert!(stored.memory().cells.concrete().get(&cell).is_some());
+    assert!(overlapping.memory().cells.concrete().get(&cell).is_none());
+    let native_origin = origin.clone().into_word();
+    for (read, expected) in [(preserved, true), (changed, false)] {
+        let native_read = read.clone().into_word();
+        let same_native = crate::kernel::canonical_term(&native_origin)
+            == crate::kernel::canonical_term(&native_read)
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
+                &native_origin,
+                &native_read,
+            );
+        assert_eq!(same_native, expected);
+        assert_eq!(canonical_read_values_equal(&origin, &read), expected);
+        assert_eq!(
+            wide_loads_have_same_canonical_value(&native_origin, &native_read),
+            expected,
+        );
+    }
+}
+
 /// Compare only the two named wide reads, retaining their kind and recorded
 /// history. Do not route wide arithmetic through the int32 equality graph.
 pub(crate) fn wide_loads_have_same_canonical_value(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
-    let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
+    let read = |term: &OldMachineTerm| {
+        if let Some(variable) = term.written_variable() {
+            crate::kernel::eval::registered_load_origin_read_for_variable(variable)
+        } else if matches!(term, OldMachineTerm::MemoryLoad(..)) {
+            WrittenMachineRead::from_word(term.clone()).ok()
+        } else {
+            None
         }
-        OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
-        _ => None,
     };
-    let (Some(left), Some(right)) = (origin(left), origin(right)) else {
+    let (Some(left), Some(right)) = (read(left), read(right)) else {
         return false;
     };
-    if !matches!(
-        (&left, &right),
-        (
-            OldMachineTerm::MemoryLoad(_, _, LoadKind::Bits64),
-            OldMachineTerm::MemoryLoad(_, _, LoadKind::Bits64)
-        )
-    ) {
-        return false;
-    }
-    crate::kernel::canonical_term(&left) == crate::kernel::canonical_term(&right)
-        && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(&left, &right)
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word read kind");
+    left.borrowed_identity().1 == kind
+        && right.borrowed_identity().1 == kind
+        && canonical_read_values_equal(&left, &right)
 }
 
 /// Check a wide read against its recorded value under explicitly selected
