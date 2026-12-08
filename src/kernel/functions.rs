@@ -10925,7 +10925,9 @@ fn lent_owned_memory_covers_allocation(
     bytes: &AllocationSize,
     assumptions: &PureFactContext,
 ) -> bool {
-    if let Some(constant) = bytes.int32_bytes().and_then(OldMachineTerm::as_const)
+    if let Some(constant) = bytes
+        .int32_byte_operand()
+        .and_then(MachineOperandView::word32_constant)
         && constant > 0
     {
         return lent.owns_storage_access(base, constant, assumptions);

@@ -1032,30 +1032,41 @@ pub(in crate::kernel) fn element_count_from_bytes(
     bytes: &OldMachineTerm,
     element_width: u32,
 ) -> Option<OldMachineTerm> {
+    if element_width == 1 {
+        return Some(bytes.clone());
+    }
+    use crate::kernel::MachineOperandView as V;
+    let count = element_count_from_byte_operand(V::Old(bytes), element_width)?;
+    Some(V::Shared(&count).written_predicate_operand().into_owned())
+}
+
+/// Read the written 32-bit byte span as elements without rebuilding its word.
+pub(in crate::kernel) fn element_count_from_byte_operand(
+    bytes: crate::kernel::MachineOperandView<'_>,
+    element_width: u32,
+) -> Option<crate::kernel::KernelTerm> {
+    use crate::kernel::{KernelTerm, MachineBinaryOp, MachineIntegerType as T, WrittenMachineLeaf};
     if element_width == 0 {
         return None;
     }
     if element_width == 1 {
-        return Some(bytes.clone());
+        return Some(KernelTerm::written_machine_operand_view(T::Int32, bytes));
     }
-    let element_width = OldMachineTerm::constant(element_width);
-    match bytes {
-        binary_term!(Int32, Multiply, left, right) if right.as_ref() == &element_width => {
-            Some(left.as_ref().clone())
+    if let Some((T::Int32, MachineBinaryOp::Multiply, [left, right])) = bytes.binary() {
+        let width = Some(WrittenMachineLeaf::Literal(
+            T::Int32,
+            u128::from(element_width),
+        ));
+        if right.written_leaf() == width {
+            return Some(KernelTerm::written_machine_operand_view(T::Int32, left));
         }
-        binary_term!(Int32, Multiply, left, right) if left.as_ref() == &element_width => {
-            Some(right.as_ref().clone())
+        if left.written_leaf() == width {
+            return Some(KernelTerm::written_machine_operand_view(T::Int32, right));
         }
-        literal_word
-            if let Some(bytes) = &literal_word.written_word32_bits()
-                && constant_u32(*bytes).is_multiple_of(element_width.as_const()?) =>
-        {
-            Some(OldMachineTerm::constant(
-                constant_u32(*bytes) / element_width.as_const()?,
-            ))
-        }
-        _ => None,
     }
+    let bits = bytes.written_word32()?;
+    bits.is_multiple_of(element_width)
+        .then(|| KernelTerm::int32_literal(bits / element_width))
 }
 
 /// The element count of a 64-bit (`uint64`) byte count: `n` of `n * w` at

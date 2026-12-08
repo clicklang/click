@@ -10042,34 +10042,42 @@ impl AllocationSize {
         }
     }
 
-    /// The byte count as an unsigned 64-bit value: a 32-bit size zero
-    /// extended (it is nonnegative), a 64-bit one as it is.
-    pub(crate) fn uint64_bytes(&self) -> OldMachineTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => {
-                OldMachineTerm::uint64_from_32(self.bytes.old_form().clone())
-            }
-            AllocationSizeKind::UInt64 => self.bytes.old_form().clone(),
+    /// View the admitted byte count in a 64-bit bound. Narrow sizes are
+    /// nonnegative and zero-extend. Wide sizes fit in `PTRDIFF_MAX`.
+    pub(crate) fn wide_byte_operand(&self, format: MachineIntegerType) -> KernelTerm {
+        use MachineIntegerType as T;
+        debug_assert!(matches!(format, T::Int64 | T::UInt64));
+        let source = match self.kind {
+            AllocationSizeKind::Int32 => T::UInt32,
+            AllocationSizeKind::UInt64 => T::UInt64,
+        };
+        let root = if let Some((_, read)) = self.bytes.exact_written_read() {
+            KernelTerm::from_owned_machine_read(source, read.clone())
+        } else {
+            KernelTerm::written_machine_operand_view(source, self.byte_operand())
+        };
+        if source == format {
+            return root;
         }
-    }
-
-    /// The byte count as a signed 64-bit value: a 32-bit size zero
-    /// extended, a 64-bit one reinterpreted (it is at most `PTRDIFF_MAX`).
-    pub(crate) fn int64_bytes(&self) -> OldMachineTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => {
-                OldMachineTerm::int64_from_uint32(self.bytes.old_form().clone())
-            }
-            AllocationSizeKind::UInt64 => {
-                OldMachineTerm::int64_from_uint64_bits(self.bytes.old_form().clone())
-            }
-        }
+        crate::kernel::spec::execution_machine_cast(
+            &crate::kernel::ExecutionValue::Shared(root),
+            format,
+            IntegerCastMode::CConversion,
+        )
+        .unwrap_or_else(|| {
+            let word = crate::kernel::machine_integer::conversion::convert_term(
+                source,
+                format,
+                self.bytes.old_form().clone(),
+            );
+            KernelTerm::owned_written_machine_operand(format, word)
+        })
     }
 
     /// The byte count as a 32-bit word, for a 32-bit size only. A 32-bit
     /// comparison against a 64-bit size has no meaning.
-    pub(crate) fn int32_bytes(&self) -> Option<&OldMachineTerm> {
-        (self.kind == AllocationSizeKind::Int32).then(|| self.bytes.old_form())
+    pub(crate) fn int32_byte_operand(&self) -> Option<MachineOperandView<'_>> {
+        (self.kind == AllocationSizeKind::Int32).then(|| self.byte_operand())
     }
 
     /// Compare an object's minimum byte count with this stored allocation size.
