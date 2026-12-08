@@ -1534,9 +1534,14 @@ mod condition_output_tests {
                 ComparisonOperator::GreaterThan,
                 ComparisonOperator::GreaterEqual,
             ] {
-                let expected =
-                    KernelTerm::float_compare(format, operator, [left.clone(), right.clone()])
-                        .unwrap();
+                let arguments = [left.clone(), right.clone()];
+                let expected = match operator {
+                    ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
+                        KernelTerm::float_identity(format, arguments)
+                    }
+                    _ => KernelTerm::float_compare(format, operator, arguments),
+                }
+                .unwrap();
                 let exports = KernelTermExport::float_export_count();
                 let output = SpecValue::Shared(left.clone())
                     .comparison(operator, &SpecValue::Shared(right.clone()))
@@ -1546,7 +1551,7 @@ mod condition_output_tests {
                     unreachable!();
                 };
                 assert_eq!(condition.root(), Some(&expected));
-                assert!(truth);
+                assert_eq!(truth, operator != ComparisonOperator::NotEqual);
                 assert_eq!(KernelTermExport::float_export_count(), exports);
                 assert!(!left.has_cached_native_argument());
                 assert!(!right.has_cached_native_argument());

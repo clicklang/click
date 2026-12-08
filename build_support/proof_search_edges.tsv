@@ -389,7 +389,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_function_unfo
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	available_surface_fact	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	7
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_solve_closure	1

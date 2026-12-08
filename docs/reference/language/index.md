@@ -1414,13 +1414,15 @@ theorem countdown_is_zero(n: int32) {
     ensures countdown(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             deduce(n <= 0);
         } else {
             have 0 <= to_integer(n - 1);
             have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             rewrite(countdown(n - 1), 0);
             close();
         }
@@ -1441,9 +1443,9 @@ Pure-function calls can be opened explicitly with
 `reveal(function(args))`. This simple operation exposes one defining equation
 at the current proof state. It never recursively expands the resulting call
 tree; a recursive call in the selected body remains opaque until a later
-explicit unfold. Lowering never executes a pure Click function, even when all
+explicit reveal. Lowering never executes a pure Click function, even when all
 of its arguments are concrete: the application remains a typed logical term
-until such an unfold step is requested. Likewise, `match` over an unknown
+until such a reveal step is requested. Likewise, `match` over an unknown
 algebraic value remains one symbolic match term; it does not split C execution
 paths. A match reduces directly only when its scrutinee is already a checked
 constructor. This includes algebraic-valued matches whose scrutinee becomes a
@@ -1459,7 +1461,7 @@ Theorems can be reused by explicit application:
 theorem nonnegative_body(x: int32) {
     requires nonnegative(x);
     ensures x >= 0 by {
-        unfold(nonnegative(x));
+        reveal(nonnegative(x));
         close();
     }
 }
@@ -3720,7 +3722,7 @@ function choose(flag: Bool, x: int32) -> Bool {
 
 theorem three_is_in_range() {
     ensures in_range(3) by {
-        unfold(in_range(3));
+        reveal(in_range(3));
         close();
     }
 }
@@ -4600,7 +4602,7 @@ remain exact. Click does not unfold predicate bodies unless a proof asks for it:
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
 ensures still_sorted: sorted(p, n) by {
-    unfold(sorted(p, n));
+    reveal(sorted(p, n));
 }
 ```
 
@@ -4616,13 +4618,13 @@ loop carry_sorted {
     invariant sorted(old(p), 3);
 
     initialize by {
-        unfold(sorted(old(p), 3));
-        unfold(sorted_range(p, 0, 3));
+        reveal(sorted(old(p), 3));
+        reveal(sorted_range(p, 0, 3));
         ...
     }
     maintain by {
-        unfold(sorted(old(p), 3));
-        unfold(sorted_range(p, 0, 3));
+        reveal(sorted(old(p), 3));
+        reveal(sorted_range(p, 0, 3));
     }
 }
 ```

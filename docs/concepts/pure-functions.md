@@ -202,7 +202,7 @@ the measure minus a positive constant (or as a smaller nonnegative constant)
 under an explicit comparison guard. Lexicographic measures and recursive
 array summaries are not yet supported.
 
-All calls remain symbolic logical applications. An explicit `unfold` exposes
+All calls remain symbolic logical applications. An explicit `reveal` exposes
 one defining equation and preserves the next unknown-depth call as an opaque
 pure-function application, even when the selected call has constructor or
 constant arguments. The same application is structurally equal to itself, but
@@ -221,13 +221,15 @@ theorem countdown_is_zero(n: int32) {
     ensures countdown(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             deduce(n <= 0);
         } else {
             have 0 <= to_integer(n - 1);
             have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             rewrite(countdown(n - 1), 0);
             close();
         }

@@ -7125,6 +7125,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     complete = false;
                     break;
                 };
+                // A reveal keeps this level's goal as written. Substitute its
+                // equation before the closer checks the selected arm.
+                if let Some(equation) = nested
+                    .body()
+                    .checked_facts()
+                    .last()
+                    .and_then(|fact| nested.body().revealed_equation(fact))
+                    && let Some(rewritten) = attempt::candidate_outcome(
+                        nested
+                            .driver()
+                            .apply_step(ProofStep::Rewrite(equation.clone())),
+                    )?
+                {
+                    nested = rewritten;
+                }
                 if !nested.is_complete() {
                     // `close()` decides a level a constructor states; a
                     // `Bool` level's guards are decided by `close()`, which does

@@ -20980,6 +20980,8 @@ mod tactic_classification_tests {
         ),
         ("user-tactic", "name(x, { cell: c });"),
         ("step-until", "step_until(label.entry);"),
+        ("reveal-function", "reveal(f(x));"),
+        ("reveal-predicate", "reveal(predicate(x));"),
         ("unfold-predicate", "unfold(predicate(x));"),
         ("unfold-function", "unfold(f(x));"),
         ("unfold-resource", "unfold(reference(p));"),

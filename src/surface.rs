@@ -8134,6 +8134,16 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "smart",
     },
     PublicTacticForm {
+        id: "reveal-function",
+        syntax: "reveal(f(args))",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "reveal-predicate",
+        syntax: "reveal(P(args))",
+        class: "simple",
+    },
+    PublicTacticForm {
         id: "unfold-predicate",
         syntax: "unfold(predicate(args))",
         class: "simple",

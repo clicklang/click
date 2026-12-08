@@ -8311,7 +8311,7 @@ fn whole_claim_expansion_retains_logical_steps_after_terminal_c_steps() {
         "ensures sorted: sorted(p, 3) by {",
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
-    assert!(expanded.contains("unfold(sorted_range("), "{expanded}");
+    assert!(expanded.contains("reveal(sorted_range("), "{expanded}");
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
         verify_c_sources(&expanded, &sources)
     });
@@ -18733,7 +18733,7 @@ fn outcome_predicate_unfold_evidence_survives_nested_have_expansion() {
     )
     .expect("expand each outcome proof after the branch join");
     assert!(
-        expanded.contains("unfold(permutation::permutation("),
+        expanded.contains("reveal(permutation::permutation("),
         "{expanded}"
     );
     assert!(expanded.contains("intro() {"), "{expanded}");
@@ -20658,7 +20658,7 @@ fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
             .find("step_until(function.exit)")
             .expect("expanded proof should retain its suffix")];
     assert!(
-        expanded_have.contains("unfold(reflexive("),
+        expanded_have.contains("reveal(reflexive("),
         "{expanded_have}"
     );
     assert!(expanded_have.contains("close();"), "{expanded_have}");
@@ -25989,7 +25989,7 @@ fn unfolded_empty_fold_order_rejects_false_comparisons() {
     let false_conclusion = expanded.replacen("0 <= marks(end)", "0 < marks(end)", 1);
     assert_ne!(false_conclusion, expanded);
     verify_c_sources(&false_conclusion, &[]).expect_err("false expanded conclusion accepted");
-    assert!(expanded.contains("unfold(marks(end));"), "{expanded}");
+    assert!(expanded.contains("reveal(marks(end));"), "{expanded}");
 }
 
 // The arithmetic planner's affine sum is constant even though this goal
@@ -32305,7 +32305,7 @@ fn match_arm_can_establish_false_in_its_bridge_at_function_exit() {
     "#;
     let sources = [("id.c", "int id(int x) { return x; }")];
     let expanded = expand_function_proof_source(source, &sources, "id").unwrap();
-    assert!(expanded.contains("unfold(tag_code(Tag::A())"), "{expanded}");
+    assert!(expanded.contains("reveal(tag_code(Tag::A())"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     let reachable = source.replace("requires tag_code(r.model) != 0;", "");
     verify_c_sources(&reachable, &sources).unwrap();
@@ -32478,7 +32478,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
         let source = source.replace("SPLIT", &split);
         let expanded = expand_function_proof_source(&source, &sources, "id")
             .unwrap_or_else(|error| panic!("{}\n{source}", error.report()));
-        assert!(expanded.contains("unfold(tag_code(Tag::A())"), "{expanded}");
+        assert!(expanded.contains("reveal(tag_code(Tag::A())"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
         let reachable = expanded.replace("requires tag_code(r.model) != 0;", "");

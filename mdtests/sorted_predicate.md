@@ -2,7 +2,7 @@
 
 This checks that Click can define and explicitly unfold a general quantified
 `sorted(p, n)` predicate. The predicate is still opaque unless the proof script
-uses `unfold(sorted(p, n))`.
+uses `reveal(sorted(p, n))`.
 
 ```c filename=sorted_predicate.c
 int32 sorted_predicate(int32 p[], int32 n) {

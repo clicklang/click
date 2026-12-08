@@ -1223,6 +1223,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `apply(fact)` | simple | Core | Apply an established implication, proving its antecedents. | [Reference](#fact-application) |
 | `apply(theorem(args))` | simple | Core | Apply a theorem and prove any open prerequisites. | [Reference](#theorem-application) |
 | `reveal(f(args))` | simple | Core | Add one defining equality. | [Reference](#revealing-definitions) |
+| `unfold(function(args))` | simple | Compatibility | Unfold a pure function in the goal. | [Reference](#legacy-unfolding-of-pure-functions) |
 | `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }` | control | Core | Prove each constructor case of an algebraic value. | [Reference](#constructor-matches) |
 | `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Reference](#proposition-reasoning) |
 | `apply(ih(m))` | simple | Core | Apply an induction hypothesis, looking up its premises. | [Reference](#induction-hypothesis-application) |
@@ -1650,12 +1651,12 @@ function fixed(x: Integer) -> Integer { 7 }
 
 theorem lower_bound(x: Integer) {
     requires 0 <= x;
-    ensures fixed(x) >= 7 by { unfold(fixed(x)); close(); }
+    ensures fixed(x) >= 7 by { reveal(fixed(x)); close(); }
 }
 
 theorem equality(x: Integer) {
     requires 0 <= x;
-    ensures fixed(x) == 7 by { unfold(fixed(x)); close(); }
+    ensures fixed(x) == 7 by { reveal(fixed(x)); close(); }
 }
 
 theorem test(value: Integer) {
@@ -1681,7 +1682,7 @@ function shifted(x: Integer) -> Integer { x + 7 }
 
 theorem shifted_bound(x: Integer) {
     requires 0 <= x;
-    ensures 7 <= shifted(x) by { unfold(shifted(x)); close(); }
+    ensures 7 <= shifted(x) by { reveal(shifted(x)); close(); }
 }
 
 theorem use_bound(value: Integer) {
@@ -3403,6 +3404,7 @@ mathematical product.
 | Form | Class | Audience | Purpose | Details |
 | --- | --- | --- | --- | --- |
 | `reveal(P(args))` | simple | Core | Add one defining equivalence. | [Reference](#revealing-definitions) |
+| `unfold(predicate(args))` | simple | Compatibility | Expose a predicate body. | [Reference](#unfolding-predicates) |
 | `unfold(resource(args))` | simple | Core | Open an owned resource instance. | [Reference](#unfolding-resources) |
 | `fold(resource)` | simple | Core | Assemble a composite or create an ordinary token at return. | [Reference](#folding-resources) |
 | `release_view(range)` | simple | Specialized | Give up one directly held produced view. | [Reference](#releasing-a-view) |
