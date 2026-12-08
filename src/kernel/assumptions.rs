@@ -4717,6 +4717,31 @@ impl PureFactContext {
             } else {
                 aliases.without_key(alias)
             };
+            if matches!(alias.base, AddressBase::StringLiteral { .. }) {
+                let literals = self
+                    .equality_graph
+                    .admitted
+                    .string_literal_aliases
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+                let literals = if let Some(source) = &source {
+                    literals.with_inserted(alias.clone(), source.clone())
+                } else {
+                    literals.without_key(alias)
+                };
+                self.equality_graph.admitted.string_literal_aliases = if literals.is_empty() {
+                    self.equality_graph
+                        .admitted
+                        .string_literal_aliases
+                        .without_key(key)
+                } else {
+                    self.equality_graph
+                        .admitted
+                        .string_literal_aliases
+                        .with_inserted(key.clone(), literals)
+                };
+            }
             let filed = !aliases.is_empty();
             self.equality_graph.admitted.address_base_aliases = if filed {
                 self.equality_graph
@@ -5705,6 +5730,8 @@ impl PureFactContext {
         self.equality_graph.admitted.pointer_alignment_facts =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.address_base_aliases =
+            crate::persistent::PersistentMap::default();
+        self.equality_graph.admitted.string_literal_aliases =
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.local_pointer_aliases = Default::default();
         self.equality_graph

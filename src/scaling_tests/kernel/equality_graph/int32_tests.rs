@@ -491,6 +491,76 @@ fn exact_alias_enumeration_ignores_unrelated_sources() {
 }
 
 #[test]
+fn string_literal_alias_lookup_ignores_other_aliases_of_the_pointer_and_unrelated_ones() {
+    let mut previous = None;
+    for size in [1u64, 8, 64] {
+        let _session = VerificationSession::enter();
+        let literal = |ordinal: u32, bytes: &[u8]| {
+            let identity = crate::kernel::StringLiteralId::new("literal_alias_work", ordinal);
+            crate::kernel::SymbolicMemory::string_literal_pointer(&identity, bytes)
+        };
+        let k = literal(0, b"k\0");
+        let m = literal(1, b"M\0");
+        let p = Address::symbolic(Variable(980_000));
+        let missing = Address::symbolic(Variable(980_001));
+        let mut context = PureFactContext::new();
+        for i in 0..size {
+            // Other pointers stated equal to `p`, and unrelated pairs.
+            context = context
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &p.clone(),
+                        &Address::symbolic(Variable(981_000 + i)),
+                    ),
+                    true,
+                )
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &Address::symbolic(Variable(990_000 + 2 * i)),
+                        &Address::symbolic(Variable(990_001 + 2 * i)),
+                    ),
+                    true,
+                );
+        }
+        let filed = StoredConditionTerm::address_equal(&p.clone(), &k.clone());
+        let (context, admission) = crate::instrumentation::measure_deterministic_work(move || {
+            context.assume_condition_field(filed, true)
+        });
+        let ((hit, miss), query) = crate::instrumentation::measure_deterministic_work(|| {
+            (
+                context.equality_graph.unique_string_literal_alias(&p).cloned(),
+                context.equality_graph.unique_string_literal_alias(&missing).cloned(),
+            )
+        });
+        assert_eq!(hit, Some(k.clone()));
+        assert_eq!(miss, None);
+        // Filing the same literal again changes nothing; a second literal
+        // leaves the pointer naming neither.
+        let again = context.clone().assume_condition_field(
+            StoredConditionTerm::address_equal(&k.clone(), &p.clone()),
+            true,
+        );
+        assert_eq!(
+            again.equality_graph.unique_string_literal_alias(&p),
+            Some(&k)
+        );
+        let (ambiguous, refusal) = crate::instrumentation::measure_deterministic_work(|| {
+            let context = context.clone().assume_condition_field(
+                StoredConditionTerm::address_equal(&p.clone(), &m.clone()),
+                true,
+            );
+            context.equality_graph.unique_string_literal_alias(&p).cloned()
+        });
+        assert_eq!(ambiguous, None);
+        let work = (admission, query, refusal);
+        if let Some(previous) = previous {
+            assert_eq!(work, previous, "size={size}");
+        }
+        previous = Some(work);
+    }
+}
+
+#[test]
 fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
     let mut baseline = None;
     for size in [16u64, 64, 256] {
