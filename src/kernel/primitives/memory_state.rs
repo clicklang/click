@@ -30,8 +30,54 @@ enum HavocIdentityTask {
     Pointer(Address),
     PointerOffset(AddressOffset),
     Bitvector(OldMachineTerm),
+    Arithmetic(KernelTerm),
     SharedCondition(KernelTerm),
     LeaveRegisteredLoad(Variable),
+}
+
+impl HavocIdentityTask {
+    fn arithmetic(root: &KernelTerm, written: impl FnOnce() -> OldMachineTerm) -> Self {
+        match root.node() {
+            // Preserve compatibility validation for any arithmetic tree whose
+            // children do not already have a known written machine output.
+            KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::MachineBinary { .. }
+            | KernelTermNode::MachineUnary { .. }
+                if root.has_known_machine_output() =>
+            {
+                Self::Arithmetic(root.clone())
+            }
+            _ => Self::Bitvector(written()),
+        }
+    }
+
+    fn bound(bound: &StoredMachineTerm) -> Self {
+        match bound.operand_view() {
+            MachineOperandView::Shared(root) => Self::arithmetic(root, || bound.old_form().clone()),
+            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
+        }
+    }
+
+    fn predicate(operand: MachineOperandView<'_>) -> Self {
+        match operand {
+            MachineOperandView::Shared(root) => {
+                Self::arithmetic(root, || operand.written_predicate_operand().into_owned())
+            }
+            MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
+        }
+    }
+}
+
+fn write_havoc_literal(identity: &mut String, format: MachineIntegerType, bits: u128) {
+    use MachineIntegerType as M;
+    match format {
+        M::Int32 => write!(identity, "tc{};", constant_u32(bits)),
+        M::UInt32 => write!(identity, "tuc{};", constant_u32(bits)),
+        M::Int64 => write!(identity, "ti64c{};", constant_i64(bits)),
+        M::UInt64 => write!(identity, "tu64c{};", constant_u64(bits)),
+        _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
+    }
+    .expect("writing to a String");
 }
 
 fn write_havoc_call(identity: &mut String, call: &PureApplicationIdentity) {
@@ -203,12 +249,22 @@ fn push_havoc_binary(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) {
+    push_havoc_pair(
+        identity,
+        tasks,
+        tag,
+        [left, right].map(HavocIdentityTask::Bitvector),
+    );
+}
+
+fn push_havoc_pair(
+    identity: &mut String,
+    tasks: &mut Vec<HavocIdentityTask>,
+    tag: &str,
+    operands: [HavocIdentityTask; 2],
+) {
     identity.push_str(tag);
-    identity.push('(');
-    tasks.push(HavocIdentityTask::Text(")"));
-    tasks.push(HavocIdentityTask::Bitvector(right));
-    tasks.push(HavocIdentityTask::Text(","));
-    tasks.push(HavocIdentityTask::Bitvector(left));
+    push_havoc_connective(identity, tasks, "(", operands);
 }
 
 /// Pushes a machine comparison or overflow test: its format, relation or
@@ -217,8 +273,7 @@ fn push_havoc_comparison(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
     op: BitvectorComparisonOp,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
+    operands: [MachineOperandView<'_>; 2],
 ) {
     use CompareRelation as R;
     use MachineIntegerType as Ty;
@@ -260,7 +315,12 @@ fn push_havoc_comparison(
             ""
         }
     };
-    push_havoc_binary(identity, tasks, tag, left, right);
+    push_havoc_pair(
+        identity,
+        tasks,
+        tag,
+        operands.map(HavocIdentityTask::predicate),
+    );
 }
 
 fn havoc_range_identity(range: &MemoryRange) -> String {
@@ -271,9 +331,9 @@ fn havoc_range_identity(range: &MemoryRange) -> String {
     // but encode an exact variable back-edge if a malformed cycle appears.
     // The bounds are encoded as the terms they are. One untyped term can
     // bound a range of either index kind, so the kind is in the tag.
-    let (start, end) = range.bound_terms();
+    let [start, end] = range.stored_bounds();
     write_havoc_identity(
-        String::from(if range.wide_bounds().is_some() {
+        String::from(if range.kind() == RangeIndexKind::UInt64 {
             "wide-range("
         } else {
             "range("
@@ -282,9 +342,9 @@ fn havoc_range_identity(range: &MemoryRange) -> String {
             HavocIdentityTask::Text(")"),
             HavocIdentityTask::Bitvector(OldMachineTerm::constant(range.element_width())),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::Bitvector(end.clone()),
+            HavocIdentityTask::bound(end),
             HavocIdentityTask::Text(","),
-            HavocIdentityTask::Bitvector(start.clone()),
+            HavocIdentityTask::bound(start),
             HavocIdentityTask::Text(","),
             HavocIdentityTask::Pointer(range.base().clone()),
         ],
@@ -374,6 +434,51 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     }
                 }
             }
+            HavocIdentityTask::Arithmetic(root) => {
+                crate::instrumentation::record_deterministic_work(1);
+                match root.node() {
+                    KernelTermNode::MachineLiteral(literal) => {
+                        let (format, bits) = literal.written_bits();
+                        write_havoc_literal(&mut identity, format, bits);
+                    }
+                    KernelTermNode::MachineBinary {
+                        format,
+                        operator,
+                        arguments,
+                    } => {
+                        push_havoc_pair(
+                            &mut identity,
+                            &mut tasks,
+                            havoc_machine_binary_tag(*format, *operator),
+                            arguments.each_ref().map(|child| {
+                                HavocIdentityTask::arithmetic(child, || {
+                                    kernel_term::StoredBinaryOperand::new(child.clone())
+                                        .written()
+                                        .clone()
+                                })
+                            }),
+                        );
+                    }
+                    KernelTermNode::MachineUnary {
+                        format, operand, ..
+                    } => {
+                        let tag = match format {
+                            MachineIntegerType::Int32 => "tbn(",
+                            MachineIntegerType::UInt64 => "tu64bn(",
+                            _ => "ti64bn(",
+                        };
+                        push_havoc_connective(
+                            &mut identity,
+                            &mut tasks,
+                            tag,
+                            [HavocIdentityTask::arithmetic(operand, || {
+                                KernelTermExport::machine(operand).expect("written unary operand")
+                            })],
+                        );
+                    }
+                    _ => unreachable!("arithmetic identity task"),
+                }
+            }
             HavocIdentityTask::Bitvector(term) => {
                 crate::instrumentation::record_deterministic_work(1);
                 match term {
@@ -398,20 +503,12 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     }
 
                     OldMachineTerm::RetainedLiteral(leaf) => {
-                        use crate::kernel::MachineIntegerType as M;
                         let crate::kernel::WrittenMachineLeaf::Literal(format, bits) =
                             leaf.written()
                         else {
                             unreachable!("retained literal")
                         };
-                        match format {
-                            M::Int32 => write!(identity, "tc{};", constant_u32(bits)),
-                            M::UInt32 => write!(identity, "tuc{};", constant_u32(bits)),
-                            M::Int64 => write!(identity, "ti64c{};", constant_i64(bits)),
-                            M::UInt64 => write!(identity, "tu64c{};", constant_u64(bits)),
-                            _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
-                        }
-                        .expect("writing to a String");
+                        write_havoc_literal(&mut identity, format, bits);
                     }
                     OldMachineTerm::RetainedVariable(variable) => {
                         let variable = variable.variable();
@@ -619,9 +716,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         arguments.clone().map(HavocIdentityTask::SharedCondition),
                     );
                 } else if let Some((operator, operands)) = view.machine_predicate() {
-                    let [left, right] =
-                        operands.map(|operand| operand.written_predicate_operand().into_owned());
-                    push_havoc_comparison(&mut identity, &mut tasks, operator, left, right);
+                    push_havoc_comparison(&mut identity, &mut tasks, operator, operands);
                 } else if let Some([left, right]) = view.written_algebraic_equality() {
                     let _ = write!(identity, "aeq({left:?},{right:?});");
                 } else if let Some(condition) = view.float_predicate() {
@@ -771,6 +866,41 @@ mod call_havoc_local_retention_tests {
             );
             assert!(!root.has_cached_native_argument());
         }
+    }
+
+    #[test]
+    fn havoc_machine_guards_keep_arithmetic_operands_cold_and_ordered() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let arithmetic = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [7, 2].map(|bits| KernelTerm::machine_word(format, bits)),
+        );
+        let value = KernelTerm::machine_word(format, 13);
+        let operands = [arithmetic, value];
+        let reversed = [operands[1].clone(), operands[0].clone()];
+        let roots = [
+            KernelTerm::boolean_overflow_raw(format, OverflowOperation::Add, operands.clone()),
+            KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, operands),
+            KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, reversed),
+        ];
+        let exports = KernelTermExport::machine_export_count();
+        let encodings = roots.map(|root| {
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::SharedCondition(root)],
+            )
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(
+            encodings,
+            [
+                "ci64ao(ti64s(ti64c7;,ti64c2;),ti64c13;)",
+                "ci64le(ti64s(ti64c7;,ti64c2;),ti64c13;)",
+                "ci64le(ti64c13;,ti64s(ti64c7;,ti64c2;))",
+            ],
+        );
     }
 
     #[test]
@@ -1256,6 +1386,45 @@ mod havoc_identity_tests {
             nested_term(depth, tail),
             OldMachineTerm::constant(1_024),
         )
+    }
+
+    #[test]
+    fn havoc_bounds_encode_retained_arithmetic_in_written_order_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, kind, expected_tag) in [
+            (MachineIntegerType::Int32, RangeIndexKind::Int32, "ts("),
+            (MachineIntegerType::UInt64, RangeIndexKind::UInt64, "tu64s("),
+        ] {
+            let left = KernelTerm::machine_word(format, 7);
+            let right = KernelTerm::machine_unary_shared(
+                format,
+                MachineUnaryOp::BitwiseNot,
+                KernelTerm::machine_word(format, 2),
+            );
+            let roots = [[left.clone(), right.clone()], [right, left]].map(|operands| {
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, operands)
+            });
+            let ranges = roots.each_ref().map(|root| {
+                MemoryRange::from_bound_operands(
+                    Address::new("havoc-arithmetic".into(), AddressOffset::constant(0)),
+                    StoredMachineTerm::from_root(root.clone()).unwrap(),
+                    StoredMachineTerm::from_root(KernelTerm::machine_word(format, 20)).unwrap(),
+                    4,
+                    kind,
+                )
+            });
+            let before = KernelTermExport::machine_export_count();
+            let identities = ranges.each_ref().map(havoc_range_identity);
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+            assert_ne!(identities[0], identities[1]);
+            for (root, identity) in roots.iter().zip(identities) {
+                let legacy = KernelTermExport::machine(root).unwrap();
+                let expected =
+                    write_havoc_identity(String::new(), vec![HavocIdentityTask::Bitvector(legacy)]);
+                assert!(expected.starts_with(expected_tag));
+                assert!(identity.contains(&expected));
+            }
+        }
     }
 
     #[test]

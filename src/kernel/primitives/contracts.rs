@@ -3404,6 +3404,10 @@ impl MemoryRange {
         (self.start_bound.old_form(), self.end_bound.old_form())
     }
 
+    pub(super) fn stored_bounds(&self) -> [&StoredMachineTerm; 2] {
+        [&self.start_bound, &self.end_bound]
+    }
+
     pub(crate) fn map_stored_bounds(
         mut self,
         mut rewrite: impl FnMut(&StoredMachineTerm) -> StoredMachineTerm,
