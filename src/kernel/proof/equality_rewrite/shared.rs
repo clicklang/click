@@ -47,8 +47,11 @@ fn canonical_literal_operand(format: T, operand: KernelTerm) -> KernelTerm {
                 WordIdentity::UInt32ConstantPeeled,
                 std::panic::Location::caller(),
             );
-            return KernelTerm::int32_literal(crate::kernel::constant_u32(bits))
-                .with_machine_observation_type(format);
+            return KernelTerm::written_machine_literal(
+                T::Int32,
+                u128::from(crate::kernel::constant_u32(bits)),
+            )
+            .with_machine_observation_type(format);
         }
         return operand.with_machine_observation_type(format);
     }
@@ -377,7 +380,7 @@ fn cast(
             return result.with_machine_observation_type(destination);
         }
         let (format, bits) = literal.written_bits();
-        let written = KernelTerm::machine_word(format, bits);
+        let written = KernelTerm::written_machine_literal(format, bits);
         if format == written_destination && matches!(written_destination, T::Int64 | T::UInt64) {
             return written.with_machine_observation_type(destination);
         }
