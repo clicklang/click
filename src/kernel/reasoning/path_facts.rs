@@ -2287,6 +2287,11 @@ pub(in crate::kernel) fn decide_stored_with_facts(
     condition: &StoredConditionTerm,
 ) -> Option<bool> {
     let view = condition.producer_view();
+    // A constant decides itself. Asking the facts would let a contradictory
+    // context prove the opposite truth and discard the real outcome.
+    if let Some(value) = view.constant() {
+        return Some(value);
+    }
     if view.overflow().is_some() {
         return decide_overflow_with_facts(assumptions, facts, condition);
     }
