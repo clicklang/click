@@ -368,11 +368,26 @@ fn cast(
         if let Some(result) = legacy_cast_literal(encoding, source, destination, &literal) {
             return result;
         }
-        // Rewriting can insert a literal with a different written width.
-        // Keep the compatibility constructor for those inputs.
-        let cast = OldMachineTerm::legacy_cast(encoding, Box::new(literal.old_term()));
-        let (operator, value) = cast.as_unary().expect("legacy cast");
-        imported(destination, &operator.build(value.clone()))
+        // Substitution can leave a literal with the destination's spelling
+        // or a width the legacy constructor deliberately leaves under a cast.
+        let (written_source, written_destination) = encoding.legacy_formats().expect("legacy cast");
+        if let Some(result) =
+            legacy_cast_literal(encoding, written_source, written_destination, &literal)
+        {
+            return result.with_machine_observation_type(destination);
+        }
+        let (format, bits) = literal.written_bits();
+        let written = KernelTerm::machine_word(format, bits);
+        if format == written_destination && matches!(written_destination, T::Int64 | T::UInt64) {
+            return written.with_machine_observation_type(destination);
+        }
+        KernelTerm::machine_cast_shared(
+            encoding,
+            written_source,
+            written_destination,
+            written.with_machine_observation_type(written_source),
+        )
+        .with_machine_observation_type(destination)
     } else {
         operand.checking_legacy_machine_conversion(source, destination)
     }
@@ -1886,6 +1901,38 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found, imported(T::Int32, &expected));
+    }
+
+    #[test]
+    fn legacy_cast_rewrite_keeps_mixed_width_literal_spelling() {
+        let _session = VerificationSession::enter();
+        for encoding in [
+            MachineCastSpelling::Int64From32,
+            MachineCastSpelling::UInt64From32,
+            MachineCastSpelling::Int64FromUInt32,
+            MachineCastSpelling::UInt64FromInt32,
+            MachineCastSpelling::UInt32From64,
+            MachineCastSpelling::UInt64FromInt64,
+        ] {
+            let (source, destination) = encoding.legacy_formats().expect("legacy cast");
+            for format in crate::kernel::machine_integer::FORMATS {
+                let bits = format.format().mask();
+                for bits in [0, 1, bits] {
+                    let input = KernelTerm::machine_word(format, bits);
+                    let value = KernelTermExport::machine(&input).expect("native literal");
+                    let raw = OldMachineTerm::legacy_cast(encoding, Box::new(value));
+                    let (operator, operand) = raw.as_unary().expect("native cast");
+                    let expected = imported(destination, &operator.build(operand.clone()));
+                    let count = KernelTermExport::machine_export_count();
+                    assert_eq!(
+                        cast(encoding, source, destination, input),
+                        expected,
+                        "{encoding:?} with {format:?} bits {bits:#x}",
+                    );
+                    assert_eq!(KernelTermExport::machine_export_count(), count);
+                }
+            }
+        }
     }
 
     #[test]
