@@ -638,13 +638,11 @@ pub(in crate::kernel) fn apply_program_add(
         | (tag, ProgramValue::PointerInteger(record))
             if !matches!(tag, ProgramValue::PointerInteger(_)) =>
         {
-            promote_program_path_value(tag.clone(), MachineIntegerType::UInt64)
+            super::pointer_tags::tag_word(tag)
                 .and_then(|bits| {
-                    bits.uint64_as_const().or_else(|| {
-                        super::pointer_tags::tag_bound(crate::kernel::MachineOperandView::Old(
-                            &bits,
-                        ))
-                    })
+                    let bits = MachineOperandView::Shared(&bits);
+                    bits.uint64_constant()
+                        .or_else(|| super::pointer_tags::tag_bound(bits))
                 })
                 .filter(|tag| *tag > 0 && *tag < 8)
                 .and_then(|tag| {
@@ -654,14 +652,11 @@ pub(in crate::kernel) fn apply_program_add(
                         unchecked,
                     } = &mut retained.kind
                     {
-                        let word = promote_program_path_value(
-                            record.numeric.as_ref().clone(),
-                            MachineIntegerType::UInt64,
-                        )?;
+                        let word = super::pointer_tags::tag_word(record.numeric.as_ref())?;
                         let mask = (tag + 1).next_power_of_two() - 1;
                         if !word_low_bits_clear_by_construction(&word, mask) {
                             unchecked.push(WordTagCheck {
-                                term: word,
+                                operand: word,
                                 mask,
                                 kind: WordTagCheckKind::CarryFree,
                             });
@@ -1857,19 +1852,31 @@ pub(in crate::kernel) fn apply_program_remainder(
     }
 }
 
-fn low_bits_clear_condition(word: &OldMachineTerm, mask: u64) -> StoredConditionTerm {
-    StoredConditionTerm::uint64_equal(
-        OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(mask)),
-        OldMachineTerm::uint64_constant(0),
-    )
-}
-
 /// Whether `word & mask` is zero by construction, without any fact. Evaluation
 /// uses this to decide a representation; facts never may.
-fn word_low_bits_clear_by_construction(word: &OldMachineTerm, mask: u64) -> bool {
-    low_bits_clear_condition(word, mask)
-        .producer_view()
-        .constant()
+fn word_low_bits_clear_by_construction(word: &KernelTerm, mask: u64) -> bool {
+    if mask == 0 {
+        return true;
+    }
+    let operand = MachineOperandView::Shared(word);
+    if let Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, bits)) =
+        operand.written_leaf()
+    {
+        return (bits as u64) & mask == 0;
+    }
+    if operand.variable().is_some() || operand.written_read_parts().is_some() {
+        return false;
+    }
+    // The remaining shapes use the same fact-free constructor as before.
+    StoredConditionTerm::uint64_equal(
+        OldMachineTerm::uint64_bitwise_and(
+            operand.written_predicate_operand().into_owned(),
+            OldMachineTerm::uint64_constant(mask),
+        ),
+        OldMachineTerm::uint64_constant(0),
+    )
+    .producer_view()
+    .constant()
         == Some(true)
 }
 
@@ -1899,16 +1906,13 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
     }
     let tag_source = |value: &ProgramValue, mask: &ProgramValue| match value {
         ProgramValue::PointerInteger(record) => {
-            let bits = promote_program_path_value(mask.clone(), MachineIntegerType::UInt64);
+            let bits = super::pointer_tags::tag_word(mask);
             // A bound read from the operand's own structure; facts never choose it.
             let bound = bits.as_ref().and_then(|bits| {
-                bits.uint64_as_const().or_else(|| {
+                let bits = MachineOperandView::Shared(bits);
+                bits.uint64_constant().or_else(|| {
                     matches!(operation, BitwiseOperation::Or)
-                        .then(|| {
-                            super::pointer_tags::tag_bound(crate::kernel::MachineOperandView::Old(
-                                bits,
-                            ))
-                        })
+                        .then(|| super::pointer_tags::tag_bound(bits))
                         .flatten()
                 })
             });
@@ -1946,7 +1950,7 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
                         }
                         (BitwiseOperation::Or, Some(mask)) => *changed_bits |= mask,
                         (BitwiseOperation::Or, None) => unchecked.push(WordTagCheck {
-                            term: bits.clone().expect("a supported variable tag has bits"),
+                            operand: bits.expect("a supported variable tag has bits"),
                             mask: !0,
                             kind: WordTagCheckKind::VariableTag,
                         }),
@@ -7241,7 +7245,10 @@ mod word_tag_tests {
                 PointerIntegerKind::Word {
                     changed_bits: tag,
                     unchecked: vec![WordTagCheck {
-                        term: bits.clone(),
+                        operand: KernelTerm::owned_written_machine_operand(
+                            MachineIntegerType::UInt64,
+                            bits.clone()
+                        ),
                         mask,
                         kind: WordTagCheckKind::CarryFree,
                     }],
