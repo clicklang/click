@@ -1367,7 +1367,8 @@ fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
             if crate::kernel::is_load_variable(variable.variable()) =>
         {
             let variable = variable.variable();
-            crate::kernel::registered_load_term_for_variable(variable)
+            crate::kernel::registered_load_read_for_variable(variable)
+                .map(WrittenMachineRead::into_word)
                 .unwrap_or_else(|| bits.clone())
         }
         binary_term!(Bits32 @ format32, Add, left, right) => binary_node!(
@@ -1398,24 +1399,37 @@ fn expand_offset_load_variables_shallow(value: &AddressOffset) -> AddressOffset 
             index: value,
             byte_width,
         } => {
-            let next = crate::kernel::memory_history::map_shared_pointer_index_with_descent(
-                &value,
-                |leaf| Some(expand_load_variables_shallow(leaf)),
-                crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
-                |node| {
-                    matches!(
-                        node.node(),
-                        crate::kernel::KernelTermNode::MachineBinary {
-                            format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                            operator: crate::kernel::MachineBinaryOp::Add
-                                | crate::kernel::MachineBinaryOp::Subtract
-                                | crate::kernel::MachineBinaryOp::Multiply,
-                            ..
-                        }
-                    )
-                },
-            )
-            .unwrap_or_else(|| value.clone());
+            let next =
+                crate::kernel::memory_history::map_shared_pointer_index_with_borrowed_leaves(
+                    &value,
+                    |leaf| Some(expand_load_variables_shallow(leaf)),
+                    |node| {
+                        let expanded = || {
+                            let KernelType::Program(ty) = node.ty() else {
+                                return None;
+                            };
+                            let format = MachineIntegerType::from_program_type(*ty)?;
+                            let name = MachineOperandView::Shared(node).variable()?;
+                            let read = registered_load_read_for_variable(name)?;
+                            Some(KernelTerm::from_owned_machine_read(format, read))
+                        };
+                        expanded().unwrap_or_else(|| node.clone())
+                    },
+                    crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
+                    |node| {
+                        matches!(
+                            node.node(),
+                            crate::kernel::KernelTermNode::MachineBinary {
+                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                                operator: crate::kernel::MachineBinaryOp::Add
+                                    | crate::kernel::MachineBinaryOp::Subtract
+                                    | crate::kernel::MachineBinaryOp::Multiply,
+                                ..
+                            }
+                        )
+                    },
+                )
+                .unwrap_or_else(|| value.clone());
             AddressOffset::int32_scaled(next, byte_width)
         }
         OffsetView::Add(left, right) => AddressOffset::raw_add(
@@ -4638,6 +4652,51 @@ mod wide_range_reader_tests {
 #[cfg(test)]
 mod range_width_state_tests {
     use super::*;
+    #[test]
+    fn separation_offset_expands_the_registered_read_without_exporting_the_index() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(12));
+        let selected = WrittenMachineRead::named(point, Box::new(address), LoadKind::Int32);
+        let (name, registered) = crate::kernel::eval::name_written_load(&selected);
+        let name = KernelTerm::retained_native_machine_operand(format, &OldMachineTerm::var(name));
+        let one = KernelTerm::int32_literal(1);
+        let index = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [name, one.clone()],
+        );
+        let offset = AddressOffset::int32_scaled(
+            SharedMachineIntegerTerm::from_shared(format, index).unwrap(),
+            4,
+        );
+
+        let exports = KernelTerm::machine_export_count();
+        let expanded = expand_offset_load_variables_shallow(&offset);
+        let OffsetView::Int32Scaled {
+            index,
+            byte_width: 4,
+        } = expanded.view()
+        else {
+            panic!("expected a four-byte scaled index");
+        };
+        let KernelTermNode::MachineBinary {
+            operator: MachineBinaryOp::Subtract,
+            arguments: [left, right],
+            ..
+        } = index.shared_operand().unwrap().node()
+        else {
+            panic!("expected the written subtraction");
+        };
+        assert_eq!(right, &one);
+        let read = crate::kernel::written_read_operand(MachineOperandView::Shared(left)).unwrap();
+        assert_eq!(read.identity(), registered.identity());
+        assert_eq!(read.written_read_parts(), registered.written_read_parts());
+        assert!(!left.has_cached_machine_leaf());
+        assert_eq!(KernelTerm::machine_export_count(), exports);
+    }
+
     // One byte misses offset two, while one four-byte word overlaps it.
     #[test]
     fn separation_state_transport_keeps_element_widths() {

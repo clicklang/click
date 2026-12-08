@@ -199,9 +199,12 @@ pub(crate) use eval::record_load_variable_defining_fact;
 pub(crate) use eval::registered_load_bytes_for_variable;
 pub(crate) use eval::registered_load_origin_point_for_variable;
 #[cfg(test)]
+pub(crate) use eval::registered_load_term_for_variable;
+#[cfg(test)]
 pub(crate) use eval::resolve_pending_heap_allocations;
 pub(crate) use eval::resolve_pending_heap_allocations_with;
 pub(crate) use eval::terms_have_same_canonical_form;
+pub(crate) use eval::written_read_operand;
 pub(crate) use eval::{ScalarReadObservation, scalar_read_observation};
 pub(crate) use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
@@ -211,10 +214,7 @@ pub(crate) use eval::{canonical_form_of_load_at, canonical_read_at};
 #[cfg(test)]
 pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
-pub(crate) use eval::{
-    registered_load_kind_for_variable, registered_load_read_for_variable,
-    registered_load_term_for_variable,
-};
+pub(crate) use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
 pub(crate) use functions::ResourceModelArmDecision;
 pub(crate) use functions::ResourceModelArmSelection;
 pub(crate) use functions::ResourceRewriteRefusal;

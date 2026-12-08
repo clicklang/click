@@ -233,22 +233,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let field = base.as_ref().clone();
         let index = index.as_ref().clone();
+        let Some(Proposition::ConditionIs(condition, true)) = search_input.goal() else {
+            return Ok(None);
+        };
         let Some((
             format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
             CompareRelation::Equal,
             [left, right],
-            true,
-        )) = search_input
-            .goal()
-            .and_then(Proposition::written_machine_comparison)
+        )) = condition.producer_view().comparison()
         else {
             return Ok(None);
-        };
-        let load = |term: &OldMachineTerm| match term {
-            OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
-            _ => crate::kernel::MachineOperandView::Old(term)
-                .variable()
-                .and_then(crate::kernel::registered_load_term_for_variable),
         };
         let value_type = format.program_type();
         if field_type.pointee_type() != Some(value_type) {
@@ -257,17 +251,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(kind) = crate::kernel::LoadKind::of_type(value_type) else {
             return Ok(None);
         };
-        let (
-            Some(OldMachineTerm::MemoryLoad(_, current, left_kind)),
-            Some(OldMachineTerm::MemoryLoad(_, saved, right_kind)),
-        ) = (load(left), load(right))
-        else {
+        let (Some(left), Some(right)) = (
+            crate::kernel::written_read_operand(left),
+            crate::kernel::written_read_operand(right),
+        ) else {
             return Ok(None);
         };
-        if current == saved || left_kind != kind || right_kind != kind {
+        let (left_load, left_kind) = left.identity();
+        let (right_load, right_kind) = right.identity();
+        if left_load == right_load || left_kind != kind || right_kind != kind {
             return Ok(None);
         }
         let width = value_type.byte_width();
+        let (_, current, _) = left.written_read_parts();
+        let (_, saved, _) = right.written_read_parts();
         let (Some(current_read), Some(saved_read)) =
             (current.as_loaded_value(), saved.as_loaded_value())
         else {

@@ -141,18 +141,31 @@ pub(in crate::kernel) fn map_index(
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_descent(value, map_leaf, rebuild, |root| {
-        !matches!(root.node(), KernelTermNode::Fold(_))
-    })
+    map_index_with_selected_roots(
+        value,
+        map_leaf,
+        rebuild,
+        |root| !matches!(root.node(), KernelTermNode::Fold(_)),
+        |_| Ok(None),
+    )
 }
 
-pub(in crate::kernel) fn map_index_with_descent(
+pub(in crate::kernel) fn map_index_with_borrowed_leaves(
     value: &SharedMachineIntegerTerm,
-    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    map_legacy: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    map_leaf: impl Fn(&KernelTerm) -> KernelTerm,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_selected_roots(value, map_leaf, rebuild, descend, |_| Ok(None))
+    map_index_with_guard(
+        value,
+        map_legacy,
+        rebuild,
+        &descend,
+        |node| Ok((!descend(node)).then(|| map_leaf(node))),
+        |_| None,
+        &mut HashMap::new(),
+    )
 }
 
 pub(in crate::kernel) fn map_index_with_selected_roots(
@@ -187,7 +200,12 @@ pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
         &map_leaf,
         rebuild,
         descend,
-        map_root,
+        |node| match node.node() {
+            KernelTermNode::Fold(_)
+            | KernelTermNode::Match(_)
+            | KernelTermNode::MemoryLoad { .. } => map_root(node),
+            _ => Ok(None),
+        },
         |condition| {
             let guard = OldMachineTerm::BoolCast {
                 to: MachineIntegerType::UInt8,
@@ -229,11 +247,7 @@ fn map_index_with_guard(
         if results.contains_key(&node.id()) {
             continue;
         }
-        if matches!(
-            node.node(),
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_) | KernelTermNode::MemoryLoad { .. }
-        ) && let Some(mapped) = map_root(node).ok()?
-        {
+        if !finish && let Some(mapped) = map_root(node).ok()? {
             results.insert(node.id(), mapped);
             continue;
         }

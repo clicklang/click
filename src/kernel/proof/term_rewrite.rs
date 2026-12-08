@@ -9268,7 +9268,8 @@ impl<'a> TermRewrite<'a> {
                     return value;
                 }
                 return if self.comparison_arithmetic {
-                    crate::kernel::registered_load_term_for_variable(&rewritten)
+                    crate::kernel::registered_load_read_for_variable(&rewritten)
+                        .map(WrittenMachineRead::into_word)
                         .unwrap_or(OldMachineTerm::var(rewritten))
                 } else {
                     OldMachineTerm::var(rewritten)

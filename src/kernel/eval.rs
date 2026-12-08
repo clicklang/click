@@ -177,12 +177,14 @@ pub(crate) use memory_loads::registered_load_for_variable;
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub(crate) use memory_loads::registered_load_read_for_variable;
 #[cfg(test)]
+pub(crate) use memory_loads::registered_load_term_for_variable;
+#[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(crate) use memory_loads::terms_have_same_canonical_form;
 pub(in crate::kernel) use memory_loads::viewed_as_written_read;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
-pub(in crate::kernel) use memory_loads::written_read_operand;
+pub(crate) use memory_loads::written_read_operand;
 pub(crate) use memory_loads::{LOAD_VARIABLE_RANGE, proposition_mentions_load_variable};
 pub(crate) use memory_loads::{
     LoadRegistryState, begin_load_origin_epoch, capture_load_variable_registry,
@@ -232,7 +234,6 @@ pub(in crate::kernel) use memory_loads::{name_written_load, named_scalar_read_ob
 pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_load};
 pub(crate) use memory_loads::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,
-    registered_load_term_for_variable,
 };
 pub(crate) use memory_loads::{
     registered_load_origin_point_for_variable, registered_load_point_for_variable,

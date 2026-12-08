@@ -6794,7 +6794,7 @@ mod shared_index_transport;
 mod shared_pointer_transport;
 pub(in crate::kernel) use shared_index_transport::{
     index_syntax_equal as pointer_index_syntax_equal, map_index as map_shared_pointer_index,
-    map_index_with_descent as map_shared_pointer_index_with_descent,
+    map_index_with_borrowed_leaves as map_shared_pointer_index_with_borrowed_leaves,
     map_index_with_selected_roots as map_shared_pointer_index_with_selected_roots,
     map_index_with_selected_roots_and_cache as map_shared_machine_substitution_with_cache,
     normalize_exact_index as normalize_exact_machine_operand,
