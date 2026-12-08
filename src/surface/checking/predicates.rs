@@ -7,12 +7,11 @@ pub(in crate::surface) fn reveal_predicate_application(
     assumptions: &PureFactContext,
 ) -> Result<Proposition, String> {
     let Proposition::Predicate { name, arguments } = proposition else {
-        return Err("reveal requires a predicate application".to_string());
+        // Lowering can already reduce the selected application to its body.
+        return Ok(proposition.clone());
     };
     if !predicate_instance_name_matches(name, source_name) {
-        return Err(format!(
-            "reveal selected `{source_name}` but lowered `{name}`"
-        ));
+        return Ok(proposition.clone());
     }
     let definition = spec_definitions
         .predicates

@@ -101,7 +101,7 @@ impl Proof<'_> {
         );
         let mut facts = self.facts().with_kernel_checked_fact(equivalence.clone());
         let mut added = vec![equivalence];
-        if self.facts().contains(&selected) {
+        if self.facts().contains_quantified_identity(&selected) {
             facts = facts.with_kernel_checked_fact(body.clone());
             added.push(body.clone());
         }
