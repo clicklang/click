@@ -93,7 +93,7 @@ pub(super) fn check_stored_elaboration(
 }
 
 impl Elaborator<'_> {
-    fn record_type_inference_failure(&self, message: &str) {
+    pub(super) fn record_type_inference_failure(&self, message: &str) {
         *self.type_inference_failure.borrow_mut() = Some(message.to_string());
     }
 

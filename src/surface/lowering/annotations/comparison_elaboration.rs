@@ -79,6 +79,24 @@ fn volatile_read_event(
     }
 }
 
+/// The operand `term` reads at the function's entry, under `old` or an
+/// `at` of the entry, or `term` itself: lowering reads it there as it
+/// would here, so it refuses the same operand.
+fn at_entry_operand(term: &SyntaxTerm) -> &SyntaxTerm {
+    match term {
+        SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            selector:
+                crate::surface::ProgramPointSelector::ProgramPoint(crate::surface::ProgramPointRef {
+                    region: crate::surface::CodeRegionRef::Function,
+                    kind: crate::surface::ProgramPointKind::Entry,
+                }),
+            expression: inner,
+        } => at_entry_operand(inner),
+        term => term,
+    }
+}
+
 /// Whether `term` is an algebraic constructor or variable, read now or at
 /// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
 fn algebraic_value(term: &SyntaxTerm) -> bool {
@@ -154,6 +172,14 @@ impl Elaborator<'_> {
                         *node = SurfaceProposition::Refused {
                             message: ALGEBRAIC_AS_NATIVE.to_string(),
                         };
+                    } else {
+                        // Nor is the result of a function that returns
+                        // none, now or at entry.
+                        if let Some(message) =
+                            self.refusal_as_c_value(at_entry_operand(expression), typing)
+                        {
+                            *node = SurfaceProposition::Refused { message };
+                        }
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -201,6 +227,8 @@ impl Elaborator<'_> {
                             segment: Box::new(segment),
                             element_width,
                         };
+                    } else if let Some(message) = self.untyped_segment_refusal(&segment) {
+                        *node = SurfaceProposition::Refused { message };
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -2885,7 +2913,8 @@ impl Elaborator<'_> {
 
     /// Whether declarations decide a range fold's index here: an Integer
     /// endpoint does, and otherwise each endpoint must be a literal, have
-    /// a declared type, or be a C cast, which has the type it names. An endpoint typed only by the value lowering binds
+    /// a declared type, or be a C cast or typed load, which has the type it
+    /// names. An endpoint typed only by the value lowering binds
     /// it to, such as a pure function's parameter, leaves the fold
     /// `Untyped`, so lowering decides its index as before.
     fn range_fold_index_is_known(
@@ -2902,6 +2931,7 @@ impl Elaborator<'_> {
                     endpoint,
                     SyntaxTerm::IntegerLiteral(_)
                         | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                        | SyntaxTerm::MemoryLoad { .. }
                 ) || self
                     .contract_expression_click_type(endpoint, typing)
                     .is_some()
@@ -3163,7 +3193,7 @@ impl Elaborator<'_> {
             operand,
             op: CUnaryOp::Cast(_),
         } = &term
-            && let Some(message) = self.refusal_as_c_value(operand, typing)
+            && let Some(message) = self.refusal_as_c_value(at_entry_operand(operand), typing)
         {
             return SurfaceTerm::Refused { message };
         }
@@ -3946,21 +3976,38 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<(SurfaceArray, ProgramType)> {
         let projection_root = match base {
-            SyntaxTerm::Binding(_)
-            | SyntaxTerm::Old(_)
-            | SyntaxTerm::At { .. }
-            | SyntaxTerm::Add(..)
-            | SyntaxTerm::Subtract(..)
-            | SyntaxTerm::Call { .. }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(_),
-            )) => return None,
             SyntaxTerm::Field { lowered, .. }
             | SyntaxTerm::ArrayIndex { lowered, .. }
             | SyntaxTerm::ProgramExpression(lowered) => super::aggregate_projection_root(lowered),
             _ => None,
         };
         if projection_root.is_some_and(|root| self.declarations.may_project_aggregate(root)) {
+            return None;
+        }
+        self.pointer_array_unprojected(base, typing)
+    }
+
+    /// A pointer-valued base read as a pointer, where lowering projects no
+    /// by-value aggregate: at the element type its pointer's declaration
+    /// gives it. `None` for a base lowering reads otherwise, or one with no
+    /// known element type.
+    fn pointer_array_unprojected(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
+        if matches!(
+            base,
+            SyntaxTerm::Binding(_)
+                | SyntaxTerm::Old(_)
+                | SyntaxTerm::At { .. }
+                | SyntaxTerm::Add(..)
+                | SyntaxTerm::Subtract(..)
+                | SyntaxTerm::Call { .. }
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(_),
+                ))
+        ) {
             return None;
         }
         // A read through a region's parameter is lowered from its recorded
@@ -4057,9 +4104,17 @@ impl Elaborator<'_> {
                 let entry = typing.at_entry(&self.point_inputs()).ok();
                 // Lowering reads the operand's array at entry as it reads one
                 // here: a declared array, or else a pointer-valued base.
+                // An index at entry never projects a by-value aggregate:
+                // lowering projects only in the current state.
                 let (array, element) = match &entry {
-                    Some(entry) => self.memory_or_pointer_array(array, &typing.over(&**entry)),
-                    None => self.memory_or_pointer_array(array, typing),
+                    Some(entry) => {
+                        let typing = typing.over(&**entry);
+                        self.declared_memory_array(array, &typing)
+                            .or_else(|| self.pointer_array_unprojected(array, &typing))
+                    }
+                    None => self
+                        .declared_memory_array(array, typing)
+                        .or_else(|| self.pointer_array_unprojected(array, typing)),
                 }?;
                 Some((SurfaceArray::Old(Box::new(array)), element))
             }
@@ -5052,6 +5107,9 @@ impl Elaborator<'_> {
                 _ => Some("authority requires a checked resource type".to_string()),
             };
         }
+        if let ResourceSubject::Memory(segment) = subject {
+            return self.untyped_segment_refusal(&self.typed_segment(segment, typing));
+        }
         let ResourceSubject::SavedMemory { base, .. } = subject else {
             return None;
         };
@@ -5165,6 +5223,27 @@ impl Elaborator<'_> {
                     population_arity: (arguments.len() > 1).then_some(arguments.len()),
                 }
             }
+        })
+    }
+
+    /// The type error lowering reports for a range over a function
+    /// pointer, which points to code and names no cells: a base whose own
+    /// form fixes its type, so the refusal does not depend on the state
+    /// lowering reads the range in.
+    fn untyped_segment_refusal(&self, segment: &crate::surface::ContractSegment) -> Option<String> {
+        let base_type = match &segment.base {
+            ProgramExpression::TypedLoad { value_type, .. } => *value_type,
+            ProgramExpression::Cast { target_type, .. } => *target_type,
+            _ => return None,
+        };
+        (matches!(
+            segment.surface,
+            crate::surface::ContractSegmentSurface::Range { .. }
+        ) && matches!(base_type, ProgramType::FunctionPointer(_)))
+        .then(|| {
+            let message = super::resource_lowering::untyped_range_message(segment);
+            self.record_type_inference_failure(&message);
+            message
         })
     }
 
@@ -5824,6 +5903,19 @@ impl Elaborator<'_> {
                 .find_map(|(_, argument)| self.refused_algebraic(argument, typing))
         {
             return refused;
+        }
+        // A proof binder the scope gives no value is no algebraic value,
+        // as lowering finds it among no bindings.
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Generated(binder),
+        )) = &term
+            && typing
+                .binding_click_type(&crate::surface::binders::SurfaceBinder::Generated(*binder))
+                .is_none()
+        {
+            return SurfaceTerm::Refused {
+                message: "expected an algebraic value".to_string(),
+            };
         }
         let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
