@@ -12528,12 +12528,9 @@ fn string_literal_reads_resolved(
         if !crate::kernel::is_load_variable(&variable) {
             continue;
         }
-        let OldMachineTerm::MemoryLoad(_, pointer, kind) =
-            crate::kernel::eval::registered_load_term_for_variable(&variable)?
-        else {
-            return None;
-        };
-        let pointer = string_literal_pointer_with_bindings(&pointer, bindings);
+        let read = crate::kernel::eval::registered_load_read_for_variable(&variable)?;
+        let (_, pointer, kind) = read.written_read_parts();
+        let pointer = string_literal_pointer_with_bindings(pointer, bindings);
         let AddressBase::StringLiteral { bytes, .. } = &pointer.base else {
             return None;
         };

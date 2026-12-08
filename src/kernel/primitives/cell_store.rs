@@ -668,13 +668,12 @@ impl CellRun {
             // This producer names the slot now and carries that registration
             // in a structural read. A generic word or read-naming variable
             // cannot stand in for that producer.
-            let load = crate::kernel::eval::canonical_cell_load(
+            let read = crate::kernel::eval::canonical_cell_read(
                 self.reading_source(),
                 &pointer,
                 self.element_type,
             );
-            let read = super::WrittenMachineRead::from_word(load).ok();
-            return require_cell_run_value(read.and_then(admit_uint64_cell_read));
+            return require_cell_run_value(admit_uint64_cell_read(read));
         }
         crate::kernel::eval::canonical_cell_value(
             self.reading_source(),
@@ -967,25 +966,18 @@ pub(crate) fn checked_cell_run_value(
             // A seeded pointer cell is already a typed read, even before a
             // C load observes it. Retain its exact producer definition so a
             // later logical read through an alias can use load congruence.
-            let definition = match &load {
-                OldMachineTerm::MemoryLoad(_, _, _) => Some(load.clone()),
-                OldMachineTerm::RetainedVariable(variable) => {
-                    let variable = variable.variable();
-                    crate::kernel::registered_load_term_for_variable(variable)
-                }
-                _ => None,
-            };
-            let value = Address::loaded(&load).expect("a pointer cell's canonical read is a load");
-            if let Some(OldMachineTerm::MemoryLoad(retained_state, address, LoadKind::Int32)) =
-                definition
-            {
+            let definition = crate::kernel::eval::viewed_as_written_read(&load)
+                .expect("a pointer cell's canonical read is a load");
+            let value = Address::loaded_from_written_read(&definition);
+            let (point, address, kind) = definition.written_read_parts();
+            if kind == LoadKind::Int32 {
                 crate::kernel::equality_graph::EqualityGraph::default()
-                    .register_pointer_read_definition_at(&value, &retained_state, &address);
+                    .register_pointer_read_definition_at(&value, point, address);
                 return Some(ProgramValue::Pointer(crate::kernel::Pointer::from_read_at(
                     value,
                     program_type,
-                    &retained_state,
-                    &address,
+                    point,
+                    address,
                 )));
             }
             ProgramValue::typed_pointer(value, program_type)

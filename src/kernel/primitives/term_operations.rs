@@ -4552,14 +4552,23 @@ impl Address {
     /// variable minted for it. The value is the read's own name, whatever
     /// storage held it and whatever its pointee; `None` when `bits` is
     /// neither a load nor a registered load variable.
+    #[cfg(test)]
     pub(crate) fn loaded(bits: &OldMachineTerm) -> Option<Self> {
-        match bits {
-            OldMachineTerm::MemoryLoad(..) => named_pointer_read(bits),
-            OldMachineTerm::RetainedVariable(variable) => named_pointer_read(
-                &crate::kernel::registered_load_term_for_variable(variable.variable())?,
-            ),
-            _ => None,
-        }
+        Self::loaded_from_operand(MachineOperandView::Old(bits))
+    }
+
+    /// Recover the complete pointer a load or registered load name denotes.
+    pub(crate) fn loaded_from_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        let read = crate::kernel::eval::written_read_operand(operand)?;
+        Some(Self::loaded_from_written_read(&read))
+    }
+
+    /// Decode the whole pointer cell while retaining its selected observation.
+    pub(in crate::kernel) fn loaded_from_written_read(read: &WrittenMachineRead) -> Self {
+        let (point, address, _) = read.written_read_parts();
+        let load = Load::at(point.pointer_read_point(address), address);
+        crate::kernel::eval::record_pointer_load_source(&load, read);
+        load.address()
     }
 
     pub(crate) fn symbolic_function(variable: Variable) -> Self {
@@ -6148,16 +6157,6 @@ pub(crate) fn first_unavailable_connective_side<'a>(
         }
     }
     results.pop().expect("the root leaves one result")
-}
-
-/// Decode a scalar read as a load of the whole pointer cell at its producer.
-fn named_pointer_read(read: &OldMachineTerm) -> Option<Address> {
-    let OldMachineTerm::MemoryLoad(point, address, _) = read else {
-        return None;
-    };
-    let load = crate::kernel::Load::at(point.pointer_read_point(address), address);
-    crate::kernel::eval::record_pointer_load_source(&load, read);
-    Some(load.address())
 }
 
 #[cfg(test)]

@@ -679,11 +679,7 @@ fn field_pointer_bases(
                 // pointer-width load of the field: the pointer it names is
                 // that read.
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
-                    let Some(pointer) = value
-                        .export_written_word()
-                        .as_ref()
-                        .and_then(Address::loaded)
-                    else {
+                    let Some(pointer) = Address::loaded_from_operand(value.operand_view()) else {
                         continue;
                     };
                     let ProgramValue::Pointer(loaded) =

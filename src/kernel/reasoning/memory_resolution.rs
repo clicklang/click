@@ -5297,9 +5297,8 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             if !crate::kernel::eval::is_load_variable(variable) {
                 return None;
             }
-            let source = crate::kernel::eval::registered_load_term_for_variable(variable)?;
-            let (point, pointer, kind) =
-                crate::kernel::MachineOperandView::Old(&source).written_read_parts()?;
+            let source = crate::kernel::eval::registered_load_read_for_variable(variable)?;
+            let (point, pointer, kind) = source.written_read_parts();
             return (pointer == cell_pointer && kind.reads_value(value))
                 .then(|| point.seen_memory());
         }
@@ -5321,24 +5320,20 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
         ProgramValue::Parameter(_) => return None,
         ProgramValue::Void | ProgramValue::UInt32(_) => return None,
     };
-    let load = match bits {
-        OldMachineTerm::MemoryLoad(_, _, _) => bits.clone(),
+    let operand = crate::kernel::MachineOperandView::Old(bits);
+    let read;
+    let (point, pointer, kind) = match bits {
+        OldMachineTerm::MemoryLoad(..) => operand.written_read_parts()?,
         OldMachineTerm::RetainedVariable(variable)
             if crate::kernel::eval::is_load_variable(variable.variable()) =>
         {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_term_for_variable(variable)?
+            read = crate::kernel::eval::registered_load_read_for_variable(variable.variable())?;
+            read.written_read_parts()
         }
         _ => return None,
     };
-    let OldMachineTerm::MemoryLoad(source, source_pointer, kind) = load else {
-        return None;
-    };
-    // The cell is the load only when it holds the load of its own kind: a
-    // narrower or differently signed read stored in it is another value
-    // than a read of the cell returns.
-    (source_pointer.address() == cell_pointer && kind.reads_value(value))
-        .then_some(ProgramPoint::from(source).seen_memory())
+    // A narrower or differently signed read in the cell does not name its value.
+    (pointer == cell_pointer && kind.reads_value(value)).then(|| point.seen_memory())
 }
 
 pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(

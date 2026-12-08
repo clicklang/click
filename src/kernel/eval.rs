@@ -117,7 +117,9 @@ pub(in crate::kernel) use byte_view::{
 pub(super) use expression::*;
 #[cfg(test)]
 pub(in crate::kernel) use memory_loads::abstract_value_source;
+#[cfg(test)]
 pub(in crate::kernel) use memory_loads::canonical_cell_load;
+pub(in crate::kernel) use memory_loads::canonical_cell_read;
 pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
