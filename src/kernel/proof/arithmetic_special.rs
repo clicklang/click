@@ -98,7 +98,11 @@ fn pointer_index_payload(root: crate::kernel::MachineOperandView<'_>) -> Option<
     let mut pending = vec![root];
     let mut total = 0usize;
     while let Some(view) = pending.pop() {
-        if let Some(leaf) = view
+        if let Some(address) = view.written_integer_address() {
+            total = total
+                .checked_add(1)?
+                .checked_add(pointer_payload(address)?)?;
+        } else if let Some(leaf) = view
             .literal()
             .map(std::borrow::Cow::Owned)
             .or_else(|| view.read_source())
@@ -664,6 +668,38 @@ fn legacy_bitvector_equal_after_payload_check(
     true
 }
 
+/// The canonical mask-and-zero spelling can be charged without exporting
+/// either predicate operand. Other constant expressions keep their legacy
+/// reading and admission checks.
+fn literal_alignment_parts([left, right]: [View<'_>; 2]) -> Option<(&Address, u64)> {
+    let zero = |operand: View<'_>| {
+        operand.written_literal().is_some_and(|literal| {
+            matches!(
+                literal.written_bits(),
+                (MachineIntegerType::Int64 | MachineIntegerType::UInt64, 0)
+            )
+        })
+    };
+    let masked = if zero(right) {
+        left
+    } else if zero(left) {
+        right
+    } else {
+        return None;
+    };
+    let (MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, [left, right]) =
+        masked.binary()?
+    else {
+        return None;
+    };
+    let (address, mask) = if let Some(address) = left.written_integer_address() {
+        (address, right)
+    } else {
+        (right.written_integer_address()?, left)
+    };
+    Some((address, mask.written_literal()?.unsigned64()?))
+}
+
 /// Recognize the kernel's alignment proposition only after its complete
 /// bitvector payload has been walked and charged.  `as_pointer_alignment`
 /// uses the convenience `uint64_as_const` recognizer, whose implementation is
@@ -695,11 +731,21 @@ pub(crate) fn checked_pointer_alignment(
         }
         return IntegerTerm::pointer_alignment(sides);
     }
-    let (MachineIntegerType::Int64, CompareRelation::Equal, _) =
+    let (MachineIntegerType::Int64, CompareRelation::Equal, operands) =
         field.producer_view().comparison()?
     else {
         return None;
     };
+    if let Some((address, mask)) = literal_alignment_parts(operands) {
+        if !operands
+            .into_iter()
+            .all(|operand| word_view::charge(Word(operand)))
+        {
+            return None;
+        }
+        let alignment = mask.checked_add(1)?;
+        return alignment.is_power_of_two().then_some((address, alignment));
+    }
     let (_, [left, right]) = field.written_machine_predicate_operands()?;
     if !(is_mask(MachineOperandView::Old(left)) || is_mask(MachineOperandView::Old(right)))
         || !charge_bitvector(left)
@@ -5797,6 +5843,73 @@ mod tests {
             large = binary(MachineBinaryOp::Add, large.clone(), large);
         }
         assert!(unsigned64_bounds(&[&bound(large, literal(10))]).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn literal_alignment_checks_keep_written_address_and_budget_without_native_words() {
+        use crate::kernel::{
+            AddressObjectClass, KernelTerm, KernelTermExport, KernelType, ProgramType,
+            SharedMachineIntegerTerm, Variable,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let wide = MachineIntegerType::UInt64;
+        let signed = MachineIntegerType::Int64;
+        let comparison = |address: &Address, mask, reverse| {
+            let root = KernelTerm::numeric_address_term(wide, address, AddressObjectClass::NONE);
+            let mut children = [root.clone(), KernelTerm::machine_word(wide, mask)];
+            if reverse {
+                children.reverse();
+            }
+            let masked =
+                KernelTerm::machine_binary_shared(wide, MachineBinaryOp::BitwiseAnd, children);
+            let mut sides = [masked, KernelTerm::machine_word(signed, 0)];
+            if reverse {
+                sides.reverse();
+            }
+            let field = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                signed,
+                CompareRelation::Equal,
+                sides,
+            ))
+            .unwrap();
+            (field, root)
+        };
+
+        let address = Address::symbolic(Variable(188_552));
+        let exports = KernelTermExport::machine_export_count();
+        for reverse in [false, true] {
+            let (field, root) = comparison(&address, 7, reverse);
+            let (written, alignment) = checked_pointer_alignment(&field).unwrap();
+            assert_eq!(alignment, 8);
+            assert!(written.shared().same_written_producer(address.shared()));
+            assert!(matches!(
+                Word(View::Shared(&root)).node(),
+                WordNode::IntegerAddress(_)
+            ));
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert!(checked_pointer_alignment(&comparison(&address, 6, false).0).is_none());
+        assert!(
+            checked_pointer_alignment(&comparison(&address, u64::MAX.into(), false).0).is_none()
+        );
+
+        let format = MachineIntegerType::Int32;
+        let mut index =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(188_553));
+        for _ in 0..9 {
+            index = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [index.clone(), index],
+            );
+        }
+        let index = SharedMachineIntegerTerm::from_shared(format, index).unwrap();
+        let deep = address.with_offset(AddressOffset::int32_scaled(index, 4));
+        let (field, root) = comparison(&deep, 7, false);
+        assert!(checked_pointer_alignment(&field).is_none());
+        assert!(!root.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
