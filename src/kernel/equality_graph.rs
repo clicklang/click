@@ -3574,15 +3574,36 @@ pub(super) fn named_graph_word_read(
     width: crate::kernel::CarrierWidth,
     operand: MachineOperandView<'_>,
 ) -> Option<(&ProgramPoint, &Address, LoadKind)> {
-    use crate::kernel::CarrierWidth as W;
-    let (point, address, kind) = operand.written_read_parts()?;
+    let (point, address, kind) = graph_word_read_parts(width, operand)?;
     (!point.is_exact_read()
-        && ((width == W::Bits32 && kind.is_word32())
-            || (width == W::Bits64
-                && LoadKind::of_type(crate::kernel::ProgramType::UInt64) == Some(kind)))
         && (point.read_version_id().is_some()
             || crate::kernel::eval::is_selected_scalar_read(point, address, kind)))
     .then_some((point, address, kind))
+}
+
+pub(super) fn graph_word_read_parts(
+    width: crate::kernel::CarrierWidth,
+    operand: MachineOperandView<'_>,
+) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    use crate::kernel::CarrierWidth as W;
+    let (point, address, kind) = operand.written_read_parts()?;
+    ((width == W::Bits32 && kind.is_word32())
+        || (width == W::Bits64
+            && LoadKind::of_type(crate::kernel::ProgramType::UInt64) == Some(kind)))
+    .then_some((point, address, kind))
+}
+
+fn retained_comparison_read(
+    width: crate::kernel::CarrierWidth,
+    operand: MachineOperandView<'_>,
+) -> Option<crate::kernel::KernelTerm> {
+    let (point, address, kind) = graph_word_read_parts(width, operand)?;
+    if !point.is_exact_read() {
+        return None;
+    }
+    let version = crate::kernel::eval::indexed_comparison_read_point(point, address, kind)?;
+    let format = kind.written_integer_format()?;
+    crate::kernel::KernelTerm::scalar_read_descriptor(format, &version, address, kind)
 }
 
 /// Select raw read identities before locking the graph. Shared operators
@@ -3592,28 +3613,38 @@ fn with_selected_graph_operands<const N: usize, R>(
     operands: [MachineOperandView<'_>; N],
     query: impl FnOnce([MachineOperandView<'_>; N]) -> R,
 ) -> R {
+    enum Prepared {
+        Native(OldMachineTerm),
+        Retained(crate::kernel::KernelTerm),
+        Unchanged,
+    }
     with_graph_machine_operands(operands, |operands| {
         let selected = operands.map(|operand| match operand {
-            MachineOperandView::Old(term) => Some(exact_read_comparison_input(term)),
+            MachineOperandView::Old(term) => Prepared::Native(exact_read_comparison_input(term)),
             MachineOperandView::Shared(_) if named_graph_word_read(width, operand).is_some() => {
-                None
+                Prepared::Unchanged
             }
-            MachineOperandView::Shared(_) => operand
-                .literal()
-                .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
-                .map(|term| exact_read_comparison_input(&term))
-                .or_else(|| {
-                    operand.written_read_point()?;
-                    operand
-                        .read_source()
-                        .map(|term| exact_read_comparison_input(&term))
-                }),
+            MachineOperandView::Shared(_) => {
+                if let Some(read) = retained_comparison_read(width, operand) {
+                    return Prepared::Retained(read);
+                }
+                operand
+                    .literal()
+                    .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
+                    .map(|term| exact_read_comparison_input(&term))
+                    .or_else(|| {
+                        operand.written_read_point()?;
+                        operand
+                            .read_source()
+                            .map(|term| exact_read_comparison_input(&term))
+                    })
+                    .map_or(Prepared::Unchanged, Prepared::Native)
+            }
         });
-        query(std::array::from_fn(|i| {
-            selected[i]
-                .as_ref()
-                .map(MachineOperandView::Old)
-                .unwrap_or(operands[i])
+        query(std::array::from_fn(|i| match &selected[i] {
+            Prepared::Native(word) => MachineOperandView::Old(word),
+            Prepared::Retained(read) => MachineOperandView::Shared(read),
+            Prepared::Unchanged => operands[i],
         }))
     })
 }
@@ -3702,6 +3733,80 @@ fn retained_indexed_word_queries_share_native_graph_classes_cold() {
         ));
         assert!(!read.has_cached_machine_leaf());
         assert!(!other.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn retained_exact_word_queries_follow_indexed_stores_cold() {
+    use crate::kernel::{
+        ExecutionState, KernelMemoryRead, KernelTermExport, MachineIntegerType as T,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [T::Int32, T::UInt64] {
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let cell = crate::kernel::SymbolicMemory::local_pointer("graph-selected-exact-word");
+        let bytes = kind.byte_width();
+        let initial = ExecutionState::new()
+            .with_memory(
+                crate::kernel::SymbolicMemory::new().with_classed_scalar_block(
+                    cell.base.clone(),
+                    bytes,
+                    format.program_type(),
+                    None,
+                ),
+            )
+            .begin_function_entry_memory();
+        let stored = |n: u32| {
+            if format == T::Int32 {
+                crate::kernel::int32(OldMachineTerm::constant(n))
+            } else {
+                crate::kernel::uint64(OldMachineTerm::uint64_constant(n.into())).unwrap()
+            }
+        };
+        let store = |state: &ExecutionState, n| {
+            state
+                .clone()
+                .with_memory(state.memory().clone().store(cell.clone(), stored(n)))
+        };
+        let first = store(&initial, 13);
+        let second = store(&first, 29);
+        let point = first.program_point().for_exact_read();
+        let version = point
+            .indexed_integer_version(&cell, kind)
+            .expect("indexed store");
+        let native = KernelMemoryRead::at(version, &cell).written_scalar(kind);
+        let make = |point| KernelMemoryRead::at(point, &cell).scalar_operand(format, kind);
+        let retained = make(point);
+        let overwritten = make(second.program_point().for_exact_read());
+        let graph = EqualityGraph::default();
+        let equal = |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+            if format == T::Int32 {
+                graph.are_int32_equal(left, right)
+            } else {
+                graph.are_uint64_equal(left, right)
+            }
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(equal(
+            (&native).into(),
+            MachineOperandView::Shared(&retained)
+        ));
+        assert!(
+            crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                format,
+                (&native).into(),
+                MachineOperandView::Shared(&retained),
+                &crate::kernel::PureFactContext::new(),
+            )
+        );
+        assert!(!equal(
+            MachineOperandView::Shared(&retained),
+            MachineOperandView::Shared(&overwritten),
+        ));
+        assert!(!retained.has_cached_machine_leaf());
+        assert!(!overwritten.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }

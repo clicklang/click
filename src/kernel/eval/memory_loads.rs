@@ -8115,15 +8115,24 @@ pub(crate) fn comparison_identity_of_exact_read(
     pointer: &Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
-    match point
-        .indexed_integer_version(pointer, kind)
-        .or_else(|| point.call_output_integer_version(pointer, kind))
-        .or_else(|| point.entry_integer_version(pointer, kind))
+    match indexed_comparison_read_point(point, pointer, kind)
         .or_else(|| point.has_certified_read_view().then(|| point.clone()))
     {
         Some(version) => crate::kernel::KernelMemoryRead::at(version, pointer).written_scalar(kind),
         None => canonical_form_of_load_at(point, pointer.clone(), kind),
     }
+}
+
+/// The recorded cell version used to compare an exact integer observation.
+pub(in crate::kernel) fn indexed_comparison_read_point(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<ProgramPoint> {
+    point
+        .indexed_integer_version(pointer, kind)
+        .or_else(|| point.call_output_integer_version(pointer, kind))
+        .or_else(|| point.entry_integer_version(pointer, kind))
 }
 
 /// Compatibility adapter for the existing selected-version read policy.

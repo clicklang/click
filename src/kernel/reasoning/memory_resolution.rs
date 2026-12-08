@@ -2447,7 +2447,7 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
     }
     if matches!(format, T::Int64 | T::UInt64)
         && [left, right].into_iter().all(|operand| {
-            crate::kernel::equality_graph::named_graph_word_read(
+            crate::kernel::equality_graph::graph_word_read_parts(
                 crate::kernel::CarrierWidth::Bits64,
                 operand,
             )
