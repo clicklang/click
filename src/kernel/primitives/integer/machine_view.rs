@@ -938,6 +938,15 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    pub(in crate::kernel) fn is_written_integer_address(self) -> bool {
+        match self {
+            Self::Shared(root) if matches!(root.node(), KernelTermNode::IntegerAddress { .. }) => {
+                true
+            }
+            _ => self.written_integer_address().is_some(),
+        }
+    }
+
     /// Match the producer of a named read or address, including its written declaration.
     pub(crate) fn same_written_cell(self, other: Self) -> bool {
         if let Some((point, address, kind)) = self.written_read_parts() {

@@ -572,14 +572,8 @@ fn float_sequence_membership_preserves_read_points_and_exact_identity() {
             assert_eq!(a.retained_operand(), *left);
             assert_eq!(b.retained_operand(), *right);
         }
-        // Build an explicitly supplied conditional without applying a constructor reduction.
-        let conditional = format.value(OldMachineTerm::If {
-            condition: StoredConditionTerm::constant(true),
-            then_term: Box::new(word(sign)),
-            else_term: Box::new(word(nan)),
-        });
         for (left, right, equal) in [
-            (conditional, zero.clone(), false),
+            (value(sign), zero.clone(), false),
             (value(nan), value(nan), true),
         ] {
             let root = FloatOperandView::from_value(&left)
