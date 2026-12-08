@@ -1476,7 +1476,12 @@ impl PureFactStore {
             return false;
         };
         // Ex falso: a contradictory context proves the false goal too.
-        left != right && !self.holds_false() && !self.assumptions().is_inconsistent()
+        // If the goal is already recorded verbatim in this branch, the branch
+        // holds both the goal and its refutation, so it is contradictory.
+        left != right
+            && !self.contains(goal)
+            && !self.holds_false()
+            && !self.assumptions().is_inconsistent()
     }
 
     /// Exact membership of false (or the equivalent negated true) in this branch.
