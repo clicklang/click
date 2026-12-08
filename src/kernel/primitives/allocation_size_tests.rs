@@ -70,12 +70,45 @@ fn indexed_allocation_tokens_keep_the_selected_byte_count_cold() {
         assert_eq!(pointer.address(), &base);
         assert_eq!(indexed_size, size);
         assert_eq!(indexed_size.bytes.root(), Some(&root));
+        let range = indexed_size.byte_range(base.clone());
+        assert_eq!(range.end_bound.root(), Some(&root));
+        assert_eq!(range.end_bound.format(), carrier);
         let Resource::Token { arguments, .. } = indexed.resource() else {
             panic!("allocation token");
         };
         let slot = arguments.retained_program_slot(1).unwrap();
         assert!(!slot.has_written_machine_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn allocation_element_ranges_keep_the_written_count_cold() {
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::new(AddressBase::Heap(5), AddressOffset::constant(0));
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        let count = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(7));
+        let width = KernelTerm::machine_word(format, 4);
+        for factors in [
+            [count.clone(), width.clone()],
+            [width.clone(), count.clone()],
+        ] {
+            let product =
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, factors);
+            let size = AllocationSize::from_value(product.into()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let bound = size.stored_element_count(4).unwrap();
+            let range = size.range_with_stored_count(base.clone(), bound, 4);
+            assert_eq!(range.end_bound.root(), Some(&count));
+            assert_eq!(range.end_bound.format(), format);
+            assert!(size.stored_element_count(8).is_none());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+            let legacy_count = size.element_count(4).unwrap();
+            assert_eq!(range, size.range(base.clone(), legacy_count, 4));
+        }
     }
 }
 

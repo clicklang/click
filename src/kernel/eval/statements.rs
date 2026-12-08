@@ -2328,35 +2328,20 @@ fn heap_allocation_element_width(state: &ExecutionState, base: &Address) -> u32 
         .unwrap_or(ProgramType::Int32.byte_width())
 }
 
-/// Heap ownership is expressed in the narrowest logical unit that exactly
-/// describes the block. Preserve typed ranges for established allocation
-/// forms, but use bytes for a raw size that is not divisible by the pointer's
-/// logical element width.
-fn heap_range_element_width(size: &AllocationSize, requested_width: u32) -> u32 {
-    size.element_count(requested_width)
-        .map(|_| requested_width)
-        .unwrap_or(ProgramType::UInt8.byte_width())
-}
-
-/// The owned range of a whole heap block, `base[0..count]` in the size's
-/// index kind, and its element width ([`heap_range_element_count`]).
+/// The owned range of a whole heap block. Use bytes when the size does
+/// not spell a whole number of elements of the requested width.
 fn heap_block_range(
     base: Address,
     size: &AllocationSize,
     requested_width: u32,
 ) -> (MemoryRange, u32) {
-    let (count, width) = heap_range_element_count(size, requested_width);
-    (size.range(base, count, width), width)
-}
-
-/// The element count and width of a whole heap block's owned range, in the
-/// size's format ([`AllocationSize::element_count`]).
-fn heap_range_element_count(size: &AllocationSize, requested_width: u32) -> (OldMachineTerm, u32) {
-    let element_width = heap_range_element_width(size, requested_width);
-    let element_count = size
-        .element_count(element_width)
-        .expect("byte width must describe every positive allocation size");
-    (element_count, element_width)
+    match size.stored_element_count(requested_width) {
+        Some(count) => (
+            size.range_with_stored_count(base, count, requested_width),
+            requested_width,
+        ),
+        None => (size.byte_range(base), ProgramType::UInt8.byte_width()),
+    }
 }
 
 #[derive(Clone, Debug)]

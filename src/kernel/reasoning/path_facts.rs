@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::CompareRelation;
+#[cfg(test)]
 use crate::kernel::binary_term;
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
@@ -1077,6 +1078,7 @@ pub(in crate::kernel) fn element_count_from_byte_operand(
 /// is decided for each constant factor `w` of a top-level product
 /// (`allocation_size_validity_refusal` in `eval/statements.rs`), so this is
 /// for such sizes only, never for an arbitrary `uint64` term.
+#[cfg(test)]
 pub(in crate::kernel) fn uint64_element_count_from_bytes(
     bytes: &OldMachineTerm,
     element_width: u32,
@@ -1104,12 +1106,42 @@ pub(in crate::kernel) fn uint64_element_count_from_bytes(
     }
 }
 
+/// Retain the exact element count of a checked unsigned allocation size.
+pub(in crate::kernel) fn uint64_element_count_from_byte_operand(
+    bytes: crate::kernel::MachineOperandView<'_>,
+    element_width: u32,
+) -> Option<crate::kernel::KernelTerm> {
+    use crate::kernel::{KernelTerm, MachineBinaryOp, MachineIntegerType as T, WrittenMachineLeaf};
+    if element_width == 0 {
+        return None;
+    }
+    if element_width == 1 {
+        return Some(KernelTerm::written_machine_operand_view(T::UInt64, bytes));
+    }
+    if let Some((T::UInt64, MachineBinaryOp::Multiply, [left, right])) = bytes.binary() {
+        let width = Some(WrittenMachineLeaf::Literal(
+            T::UInt64,
+            u128::from(element_width),
+        ));
+        if right.written_leaf() == width {
+            return Some(KernelTerm::written_machine_operand_view(T::UInt64, left));
+        }
+        if left.written_leaf() == width {
+            return Some(KernelTerm::written_machine_operand_view(T::UInt64, right));
+        }
+    }
+    let width = u64::from(element_width);
+    let bits = bytes.written_unsigned64_constant()?;
+    bits.is_multiple_of(width)
+        .then(|| KernelTerm::machine_word(T::UInt64, u128::from(bits / width)))
+}
+
 /// An admitted 64-bit allocation size and a byte count `bytes` in the size's
 /// elements: `(n, ceil(bytes / k))` for `n * k` with a constant `k`, else
 /// `(size, bytes)`. Then `bytes <= size` iff `ceil(bytes / k) <= n`, and
 /// `size < bytes` iff `n < ceil(bytes / k)`.
 ///
-/// Like [`uint64_element_count_from_bytes`], this is exact only for a heap
+/// Like [`uint64_element_count_from_byte_operand`], this is exact only for a heap
 /// size admitted with `n <= PTRDIFF_MAX / k` decided
 /// (`uint64_allocation_size_bytes_are_exact` in `eval/statements.rs`), so that
 /// `n * k` did not wrap; never for an arbitrary `uint64` term.

@@ -19,8 +19,6 @@ pub(super) use order_reasoning::*;
 pub(super) use path_facts::add_address_offset_equality_execution_pure_facts;
 #[cfg(test)]
 pub(super) use path_facts::element_index_from_offset_with_facts;
-#[cfg(test)]
-pub(super) use path_facts::forall_int32;
 pub(super) use path_facts::{ExactElementDelta, exact_element_delta_from_offset};
 pub use path_facts::{LoweringIntroduction, LoweringIntroductions};
 pub(super) use path_facts::{
@@ -39,10 +37,12 @@ pub(super) use path_facts::{
     required_obligation_is_exactly_discharged, scaled_element_offset,
     shared_byte_offset_from_pointer_offset, shared_element_index_from_offset,
     shared_element_index_from_offset_with_facts, shared_pointer_byte_offset_from_base,
-    single_scaled_index_equal_to_constant, solve_builtin_prop, uint64_element_count_from_bytes,
-    uint64_size_in_elements, wide_index_bound_conditions, wrap_path_context,
-    wrap_path_context_with_introductions, wrap_proof_facts,
+    single_scaled_index_equal_to_constant, solve_builtin_prop, uint64_size_in_elements,
+    wide_index_bound_conditions, wrap_path_context, wrap_path_context_with_introductions,
+    wrap_proof_facts,
 };
+#[cfg(test)]
+pub(super) use path_facts::{forall_int32, uint64_element_count_from_bytes};
 pub(crate) use substitution::*;
 pub(crate) use variable_collection::resource_context_has_read;
 pub(crate) use variable_collection::*;

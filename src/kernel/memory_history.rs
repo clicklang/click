@@ -3035,8 +3035,9 @@ pub(super) fn heap_allocation_proven_separate_from_pointer(
     ));
     // The allocation's memory in its own index kind, read through the
     // size's element count as the heap reads its blocks.
-    bytes.element_count(4).is_some_and(|count| {
-        let allocation_memory = Resource::Memory(bytes.range(allocation_base.clone(), count, 4));
+    bytes.stored_element_count(4).is_some_and(|count| {
+        let allocation_memory =
+            Resource::Memory(bytes.range_with_stored_count(allocation_base.clone(), count, 4));
         assumptions.proves_resource_separate(&allocation_memory, &cell)
     })
 }

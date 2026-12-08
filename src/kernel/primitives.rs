@@ -10100,6 +10100,7 @@ impl AllocationSize {
 
     /// The range `base[0..count]` of `element_width`-byte elements in this
     /// size's index kind; `count` is in the size's format.
+    #[cfg(test)]
     pub(crate) fn range(
         &self,
         base: Address,
@@ -10126,6 +10127,7 @@ impl AllocationSize {
     /// format, when its byte count spells it: an `int32` count through
     /// [`crate::kernel::reasoning::element_count_from_bytes`], a `uint64` one
     /// through [`crate::kernel::reasoning::uint64_element_count_from_bytes`].
+    #[cfg(test)]
     pub(crate) fn element_count(&self, element_width: u32) -> Option<OldMachineTerm> {
         match self.kind {
             AllocationSizeKind::Int32 => crate::kernel::reasoning::element_count_from_bytes(
@@ -10141,9 +10143,51 @@ impl AllocationSize {
         }
     }
 
+    /// Retain the written count when this size spells a whole number of elements.
+    pub(crate) fn stored_element_count(&self, element_width: u32) -> Option<StoredMachineTerm> {
+        use crate::kernel::reasoning::path_facts::{
+            element_count_from_byte_operand, uint64_element_count_from_byte_operand,
+        };
+
+        if element_width == 1 {
+            return Some(self.bytes.clone());
+        }
+        let root = match self.kind {
+            AllocationSizeKind::Int32 => {
+                element_count_from_byte_operand(self.byte_operand(), element_width)
+            }
+            AllocationSizeKind::UInt64 => {
+                uint64_element_count_from_byte_operand(self.byte_operand(), element_width)
+            }
+        }?;
+        StoredMachineTerm::from_root(root)
+    }
+
+    pub(crate) fn range_with_stored_count(
+        &self,
+        base: Address,
+        count: StoredMachineTerm,
+        element_width: u32,
+    ) -> MemoryRange {
+        let (zero, kind) = match self.kind {
+            AllocationSizeKind::Int32 => (KernelTerm::int32_literal(0), RangeIndexKind::Int32),
+            AllocationSizeKind::UInt64 => (
+                KernelTerm::machine_word(MachineIntegerType::UInt64, 0),
+                RangeIndexKind::UInt64,
+            ),
+        };
+        MemoryRange::from_bound_operands(
+            base,
+            StoredMachineTerm::from_root(zero).expect("integer range start"),
+            count,
+            element_width,
+            kind,
+        )
+    }
+
     /// The block's complete byte range, `base[0..bytes]`.
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
-        self.range(base, self.bytes.old_form().clone(), 1)
+        self.range_with_stored_count(base, self.bytes.clone(), 1)
     }
 }
 

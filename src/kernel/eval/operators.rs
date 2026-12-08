@@ -4,7 +4,7 @@ use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
-use crate::kernel::{OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
+use crate::kernel::{IntegerCastMode, OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
 
 pub(super) mod division_domains;
 #[cfg(test)]
@@ -3867,14 +3867,18 @@ fn wide_allocation_element_limit(
     }
     if size.kind() == AllocationSizeKind::UInt64
         && let Ok(width) = u32::try_from(stride)
-        && let Some(count) = size.element_count(width)
+        && let Some(count) = size.stored_element_count(width)
     {
-        let count = if format == T::Int64 {
-            OldMachineTerm::int64_from_uint64_bits(count)
-        } else {
-            count
-        };
-        return KernelTerm::owned_written_machine_operand(format, count);
+        let count = KernelTerm::written_machine_operand_view(T::UInt64, count.operand_view());
+        if format == T::UInt64 {
+            return count;
+        }
+        return crate::kernel::spec::execution_machine_cast(
+            &ExecutionValue::Shared(count.clone()),
+            T::Int64,
+            IntegerCastMode::CConversion,
+        )
+        .unwrap_or_else(|| count.with_machine_observation_type(T::Int64));
     }
     let bytes = size.wide_byte_operand(format);
     let value = MachineOperandView::Shared(&bytes);
@@ -4106,12 +4110,12 @@ fn wide_element_block_bounds(
     if !(0..element.stride).contains(&element.field) {
         return None;
     }
-    let count = size.element_count(u32::try_from(element.stride).ok()?)?;
+    let count = size.stored_element_count(u32::try_from(element.stride).ok()?)?;
     Some(
         crate::kernel::reasoning::wide_index_bound_conditions(
             &element.index,
             element.signed,
-            MachineOperandView::Old(&count),
+            count.operand_view(),
             element.field != 0,
             assumptions,
         )
@@ -7236,6 +7240,44 @@ mod wide_range_reader_tests {
         assert_eq!(element_count_from_byte_operand(bytes, 4), Some(count),);
         assert!(element_count_from_byte_operand(bytes, 8).is_none());
     }
+    #[test]
+    fn wide_allocation_product_counts_keep_the_written_signed_extension() {
+        use crate::kernel::KernelTermExport;
+        use MachineIntegerType as T;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for (carrier, expected) in [
+            (T::Int32, MachineCastSpelling::Int64From32),
+            (T::UInt32, MachineCastSpelling::Int64FromUInt32),
+        ] {
+            let count = KernelTerm::variable(
+                KernelType::Program(carrier.program_type()),
+                Variable(985_113),
+            );
+            let wide_count = count.checking_legacy_machine_conversion(carrier, T::UInt64);
+            let bytes = KernelTerm::machine_binary_shared(
+                T::UInt64,
+                MachineBinaryOp::Multiply,
+                [wide_count.clone(), KernelTerm::machine_word(T::UInt64, 4)],
+            );
+            let size = AllocationSize::from_value(ExecutionValue::Shared(bytes)).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                wide_allocation_element_limit(&size, 4, T::UInt64),
+                wide_count
+            );
+            let signed = wide_allocation_element_limit(&size, 4, T::Int64);
+            let Some((encoding, input_carrier, T::Int64, operand)) =
+                MachineOperandView::Shared(&signed).cast()
+            else {
+                panic!("written signed extension");
+            };
+            assert_eq!((encoding, input_carrier), (expected, carrier));
+            assert!(operand.same_predicate_operand(MachineOperandView::Shared(&count)));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
     // Object provenance uses native nonemptiness, never the range's low word.
     #[test]
     fn wide_nonempty_owned_range_supplies_object_provenance() {
