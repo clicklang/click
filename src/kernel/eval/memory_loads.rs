@@ -7361,6 +7361,9 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
     if let Some(may_read) = retained_call_may_read(root) {
         return may_read;
     }
+    if let Some(may_read) = written_machine_leaf_may_read(root) {
+        return may_read;
+    }
     if operand.read().is_some() {
         return true;
     }
@@ -7384,6 +7387,9 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         if let Some(may_read) = retained_call_may_read(leaf) {
             return may_read;
         }
+        if let Some(may_read) = written_machine_leaf_may_read(leaf) {
+            return may_read;
+        }
         matches!(
             leaf.node(),
             KernelTermNode::Fold(_) | KernelTermNode::Match(_)
@@ -7393,6 +7399,23 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
             term_mentions_a_memory_load(leaf.machine_conversion_leaf().expect("conversion leaf"))
         }
     })
+}
+
+/// Read dependencies that are already available on a written machine leaf.
+/// Compound arithmetic still uses the bounded summaries or the caller's
+/// existing fallback.
+fn written_machine_leaf_may_read(root: &KernelTerm) -> Option<bool> {
+    match root.node() {
+        KernelTermNode::MemoryLoad { .. } | KernelTermNode::IntegerToMachine { .. } => Some(true),
+        KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_) => Some(false),
+        KernelTermNode::BoolCast { operand, .. } => {
+            Some(shared_condition_mentions_a_memory_load(operand))
+        }
+        KernelTermNode::IntegerAddress { address, .. } => address
+            .borrow_written_address()
+            .map(|address| offset_mentions_a_memory_load(&address.offset)),
+        _ => held_predicate_read(root).map(|_| true),
+    }
 }
 
 fn retained_call_may_read(root: &KernelTerm) -> Option<bool> {
@@ -7568,10 +7591,12 @@ fn guard_mentions_a_memory_load(view: BooleanOperandView<'_>) -> bool {
             root.machine_predicate_roots()
         {
             return operands.into_iter().any(|operand| {
-                retained_call_may_read(operand).unwrap_or_else(|| {
-                    KernelTermExport::condition_machine_operand(operand)
-                        .map_or(true, |written| term_mentions_a_memory_load(&written))
-                })
+                retained_call_may_read(operand)
+                    .or_else(|| written_machine_leaf_may_read(operand))
+                    .unwrap_or_else(|| {
+                        KernelTermExport::condition_machine_operand(operand)
+                            .map_or(true, |written| term_mentions_a_memory_load(&written))
+                    })
             });
         }
         if let Some(predicate) = leaf.float_predicate() {
@@ -13862,6 +13887,10 @@ mod structural_read_connective_tests {
                 ];
                 let field = operator.build_written(operands);
                 let exports = KernelTermExport::machine_export_count();
+                if matches!(operator, BitvectorComparisonOp::Overflows(..)) {
+                    assert!(guard_mentions_a_memory_load(field.producer_view()));
+                    assert!(legacy.get().is_none());
+                }
                 let actual = canonical_machine_condition(field.producer_view()).unwrap();
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert!(legacy.get().is_none());
@@ -14082,7 +14111,9 @@ mod structural_read_connective_tests {
 
     #[test]
     fn canonical_cast_keeps_each_nested_call_producer() {
-        use crate::kernel::{KernelType, SharedPureApplication, StoredConditionTerm};
+        use crate::kernel::{
+            KernelType, MachineOperandView, SharedPureApplication, StoredConditionTerm,
+        };
         let _session = VerificationSession::enter();
         let make_call = || {
             let pointer = Pointer::new(
@@ -14100,6 +14131,11 @@ mod structural_read_connective_tests {
         let flag = KernelTerm::variable(KernelType::Bool, Variable(989_033));
         let empty = KernelTerm::boolean_equal_raw([flag.clone(), flag.clone()]);
         assert!(!shared_condition_mentions_a_memory_load(&empty));
+        let retained = KernelTerm::boolean_cast(MachineIntegerType::UInt32, empty.clone());
+        assert!(!operand_mentions_a_memory_load(MachineOperandView::Shared(
+            &retained
+        )));
+        assert!(!retained.has_cached_machine_leaf());
         for call in calls {
             let guard = KernelTerm::boolean_if_raw([flag.clone(), empty.clone(), call.clone()]);
             let cast = OldMachineTerm::BoolCast {
@@ -14107,6 +14143,11 @@ mod structural_read_connective_tests {
                 value: StoredConditionTerm::from_root(guard.clone()).unwrap(),
             };
             assert!(term_mentions_a_memory_load(&cast));
+            let retained = KernelTerm::boolean_cast(MachineIntegerType::UInt32, guard.clone());
+            assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
+                &retained
+            )));
+            assert!(!retained.has_cached_machine_leaf());
             let result = canonical_term(&cast);
             assert_eq!(result.bool_cast_operand().unwrap().root(), Some(&guard));
         }
