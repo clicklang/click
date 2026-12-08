@@ -1466,7 +1466,7 @@ thread_local! {
     static ATOMIC_DERIVATION_MEMO: RefCell<
         std::collections::HashMap<
             (u64, bool, bool, bool),
-            std::collections::HashMap<Proposition, Option<AtomicPropositionDerivationEvidence>>,
+            proposition_reasoning::AtomicDerivationMemoEntries,
         >,
     > = RefCell::new(std::collections::HashMap::new());
 }
