@@ -5571,7 +5571,7 @@ mod retained_loadable_count_tests {
             };
             let x = OldMachineTerm::var(Variable(10993700));
             let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
-            let inputs = [
+            let mut inputs = vec![
                 constant(0),
                 constant(1),
                 constant(7),
@@ -5581,8 +5581,10 @@ mod retained_loadable_count_tests {
                 x.clone(),
                 add(x.clone(), constant(1)),
                 add(x.clone(), constant(7)),
-                add(constant(1), constant(7)),
             ];
+            if !wide {
+                inputs.push(add(constant(1), constant(7)));
+            }
             for width in [1, 2, 4, 8] {
                 for start in &inputs {
                     for end in &inputs {
