@@ -4950,10 +4950,14 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
             .clone()
             .store(cell.offset_by_bytes(8), word(42)),
     );
-    let overlapping = stored.clone().with_memory(stored.memory().clone().store(
-        cell.offset_by_bytes(4),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
-    ));
+    let overlapping =
+        stored
+            .clone()
+            .with_memory(stored.memory().clone().store_invalidating_with_context(
+                cell.offset_by_bytes(4),
+                crate::kernel::int32(OldMachineTerm::constant(0)),
+                &PureFactContext::new(),
+            ));
     let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word");
     let read = |state: &ExecutionState| {
         KernelMemoryRead::at(state.program_point().for_exact_read(), &cell).written_read(kind)
@@ -4961,11 +4965,11 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let origin = read(&stored);
     let preserved = read(&neighbour);
     let changed = read(&overlapping);
-    assert!(canonical_read_values_equal(&origin, &preserved));
-    assert!(!canonical_read_values_equal(&origin, &changed));
-    let native_origin = origin.into_word();
+    assert!(stored.memory().cells.concrete().get(&cell).is_some());
+    assert!(overlapping.memory().cells.concrete().get(&cell).is_none());
+    let native_origin = origin.clone().into_word();
     for (read, expected) in [(preserved, true), (changed, false)] {
-        let native_read = read.into_word();
+        let native_read = read.clone().into_word();
         let same_native = crate::kernel::canonical_term(&native_origin)
             == crate::kernel::canonical_term(&native_read)
             && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
@@ -4973,6 +4977,7 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
                 &native_read,
             );
         assert_eq!(same_native, expected);
+        assert_eq!(canonical_read_values_equal(&origin, &read), expected);
         assert_eq!(
             wide_loads_have_same_canonical_value(&native_origin, &native_read),
             expected,
