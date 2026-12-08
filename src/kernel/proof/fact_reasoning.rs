@@ -1393,44 +1393,49 @@ fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
     }
 }
 
+fn expand_index_load_variables_shallow(
+    value: &SharedMachineIntegerTerm,
+    admits_leaf: impl Fn(&KernelTerm) -> bool,
+) -> Option<SharedMachineIntegerTerm> {
+    crate::kernel::memory_history::map_shared_pointer_index_with_borrowed_leaves(
+        value,
+        |leaf| Some(expand_load_variables_shallow(leaf)),
+        |node| {
+            if !admits_leaf(node) {
+                return Err(());
+            }
+            let resolve = || {
+                let KernelType::Program(ty) = node.ty() else {
+                    return None;
+                };
+                let format = MachineIntegerType::from_program_type(*ty)?;
+                let name = MachineOperandView::Shared(node).variable()?;
+                let read = registered_load_read_for_variable(name)?;
+                Some(KernelTerm::from_owned_machine_read(format, read))
+            };
+            Ok(resolve().unwrap_or_else(|| node.clone()))
+        },
+        crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
+        |node| {
+            matches!(
+                node.node(),
+                KernelTermNode::MachineBinary {
+                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    operator: MachineBinaryOp::Add
+                        | MachineBinaryOp::Subtract
+                        | MachineBinaryOp::Multiply,
+                    ..
+                }
+            )
+        },
+    )
+}
+
 fn expand_offset_load_variables_shallow(value: &AddressOffset) -> AddressOffset {
     match value.view() {
-        OffsetView::Int32Scaled {
-            index: value,
-            byte_width,
-        } => {
-            let next =
-                crate::kernel::memory_history::map_shared_pointer_index_with_borrowed_leaves(
-                    &value,
-                    |leaf| Some(expand_load_variables_shallow(leaf)),
-                    |node| {
-                        let expanded = || {
-                            let KernelType::Program(ty) = node.ty() else {
-                                return None;
-                            };
-                            let format = MachineIntegerType::from_program_type(*ty)?;
-                            let name = MachineOperandView::Shared(node).variable()?;
-                            let read = registered_load_read_for_variable(name)?;
-                            Some(KernelTerm::from_owned_machine_read(format, read))
-                        };
-                        expanded().unwrap_or_else(|| node.clone())
-                    },
-                    crate::kernel::proof::equality_rewrite::rebuild_transported_machine_node,
-                    |node| {
-                        matches!(
-                            node.node(),
-                            crate::kernel::KernelTermNode::MachineBinary {
-                                format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                                operator: crate::kernel::MachineBinaryOp::Add
-                                    | crate::kernel::MachineBinaryOp::Subtract
-                                    | crate::kernel::MachineBinaryOp::Multiply,
-                                ..
-                            }
-                        )
-                    },
-                )
-                .unwrap_or_else(|| value.clone());
-            AddressOffset::int32_scaled(next, byte_width)
+        OffsetView::Int32Scaled { index, byte_width } => {
+            let expanded = expand_index_load_variables_shallow(&index, |_| true).unwrap_or(index);
+            AddressOffset::int32_scaled(expanded, byte_width)
         }
         OffsetView::Add(left, right) => AddressOffset::raw_add(
             expand_offset_load_variables_shallow(left),
@@ -1438,6 +1443,37 @@ fn expand_offset_load_variables_shallow(value: &AddressOffset) -> AddressOffset 
         ),
         _ => value.clone(),
     }
+}
+
+fn separation_endpoint_condition(bound: &StoredMachineTerm) -> StoredConditionTerm {
+    let format = MachineIntegerType::Int32;
+    if let MachineOperandView::Shared(root) = bound.operand_view()
+        && let Some(index) = SharedMachineIntegerTerm::from_shared(format, root.clone())
+        && let Some(expanded) = expand_index_load_variables_shallow(&index, |node| {
+            // Written wrappers may conceal an operation that the native
+            // branch expands. Only explicit leaves and operators can use
+            // the retained traversal here.
+            !matches!(
+                node.node(),
+                KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_)
+            )
+        })
+    {
+        let zero = KernelTerm::int32_literal(0);
+        return StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [expanded.operand_view(), MachineOperandView::Shared(&zero)],
+        );
+    }
+    StoredConditionTerm::from_written_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [
+            &expand_load_variables_shallow(bound.old_form()),
+            &OldMachineTerm::constant(0),
+        ],
+    )
 }
 
 /// Bridged availability for a separation, reasoning in the assumption
@@ -3829,21 +3865,11 @@ fn separations_equal_modulo_proven_states(
     else {
         return false;
     };
-    let endpoint = |bits: &OldMachineTerm| {
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                &expand_load_variables_shallow(bits),
-                &OldMachineTerm::constant(0),
-            ],
-        )
-    };
     let ranges_equal = |left: &MemoryRange, right: &MemoryRange| {
         // The state transport below proves signed 32-bit equalities only.
         left == right
-            || (left.int32_bounds().is_some()
-                && right.int32_bounds().is_some()
+            || (left.kind() == RangeIndexKind::Int32
+                && right.kind() == RangeIndexKind::Int32
                 && left.element_width() == right.element_width()
                 && left.base().base == right.base().base
                 && assumptions.offsets_equal_modulo_proven_states(
@@ -3851,12 +3877,12 @@ fn separations_equal_modulo_proven_states(
                     &expand_offset_load_variables_shallow(&right.base().offset),
                 )
                 && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &endpoint(left.start()),
-                    &endpoint(right.start()),
+                    &separation_endpoint_condition(left.retained_bounds().0),
+                    &separation_endpoint_condition(right.retained_bounds().0),
                 )
                 && assumptions.stored_conditions_equal_modulo_proven_states(
-                    &endpoint(left.end()),
-                    &endpoint(right.end()),
+                    &separation_endpoint_condition(left.retained_bounds().1),
+                    &separation_endpoint_condition(right.retained_bounds().1),
                 ))
     };
     ranges_equal(left_a, right_a) && ranges_equal(left_b, right_b)
@@ -4653,7 +4679,7 @@ mod wide_range_reader_tests {
 mod range_width_state_tests {
     use super::*;
     #[test]
-    fn separation_offset_expands_the_registered_read_without_exporting_the_index() {
+    fn separation_bounds_expand_the_registered_read_without_exporting_the_index() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
@@ -4667,6 +4693,7 @@ mod range_width_state_tests {
             MachineBinaryOp::Subtract,
             [name, one.clone()],
         );
+        let bound = StoredMachineTerm::from_root(index.clone()).unwrap();
         let offset = AddressOffset::int32_scaled(
             SharedMachineIntegerTerm::from_shared(format, index).unwrap(),
             4,
@@ -4694,6 +4721,25 @@ mod range_width_state_tests {
         assert_eq!(read.identity(), registered.identity());
         assert_eq!(read.written_read_parts(), registered.written_read_parts());
         assert!(!left.has_cached_machine_leaf());
+        let endpoint = separation_endpoint_condition(&bound);
+        let Some((MachineIntegerType::Int32, CompareRelation::Equal, [term, zero])) =
+            endpoint.producer_view().comparison()
+        else {
+            panic!("expected the signed endpoint predicate");
+        };
+        assert_eq!(zero.word32_constant(), Some(0));
+        let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [left, right])) =
+            term.binary()
+        else {
+            panic!("expected the written endpoint subtraction");
+        };
+        assert!(right.same_predicate_operand(MachineOperandView::Shared(&one)));
+        let endpoint_read = crate::kernel::written_read_operand(left).unwrap();
+        assert_eq!(endpoint_read.identity(), registered.identity());
+        assert_eq!(
+            endpoint_read.written_read_parts(),
+            registered.written_read_parts()
+        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
