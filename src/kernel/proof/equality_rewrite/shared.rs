@@ -35,6 +35,30 @@ fn rewrite_retained_leaf(
 fn constant(format: T, bits: u64) -> KernelTerm {
     KernelTerm::machine_word(format, u128::from(bits))
 }
+// The native canonicalizer peels the UInt32 spelling for these slots.
+#[track_caller]
+fn canonical_literal_operand(format: T, operand: KernelTerm) -> KernelTerm {
+    if let KernelTermNode::MachineLiteral(literal) = operand.node() {
+        crate::instrumentation::record_deterministic_work(1);
+        let (written_format, bits) = literal.written_bits();
+        if written_format == T::UInt32 {
+            use crate::kernel::machine_integer::format_audit::{self, WordIdentity};
+            format_audit::record(
+                WordIdentity::UInt32ConstantPeeled,
+                std::panic::Location::caller(),
+            );
+            return KernelTerm::int32_literal(crate::kernel::constant_u32(bits))
+                .with_machine_observation_type(format);
+        }
+        return operand.with_machine_observation_type(format);
+    }
+
+    // A compatibility input may already hold a literal in its native field.
+    literal(&operand)
+        .map(|value| imported(format, &value.constant_word32()))
+        .unwrap_or(operand)
+}
+
 fn word(term: &KernelTerm) -> Option<u32> {
     MachineOperandView::Shared(term).written_word32()
 }
@@ -686,9 +710,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
             } => {
                 let mut operand = values[&operand.id()].clone();
                 if matches!(format, T::Int32 | T::UInt32) {
-                    operand = literal(&operand)
-                        .map(|v| imported(*format, &v.constant_word32()))
-                        .unwrap_or(operand);
+                    operand = canonical_literal_operand(*format, operand);
                 }
                 KernelTerm::machine_unary_shared(*format, *operator, operand)
             }
@@ -709,9 +731,7 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                             | MachineCastSpelling::Int64FromUInt32
                             | MachineCastSpelling::UInt64FromInt32
                     ) {
-                        literal(&operand)
-                            .map(|v| imported(*source, &v.constant_word32()))
-                            .unwrap_or(operand)
+                        canonical_literal_operand(*source, operand)
                     } else {
                         operand
                     };
@@ -831,7 +851,15 @@ pub(super) fn rewrite<'a>(
     let shared_compound = matches!(from, MachineOperandView::Shared(_))
         && !from_has_load
         && from.variable().is_none()
-        && from.literal().is_none();
+        && match from {
+            MachineOperandView::Shared(root)
+                if matches!(root.node(), KernelTermNode::MachineLiteral(_)) =>
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                false
+            }
+            _ => from.literal().is_none(),
+        };
     let root_has_load = root.has_machine_reads()
         || if root.has_machine_conversions() {
             crate::kernel::shared_machine_conversion_leaves(root, || {
@@ -1858,6 +1886,45 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found, imported(T::Int32, &expected));
+    }
+
+    #[test]
+    fn canonical_literal_slots_match_native_peeling() {
+        let _session = VerificationSession::enter();
+        let inputs = [
+            KernelTerm::int32_literal(u32::MAX),
+            KernelTerm::machine_word(T::UInt32, u128::from(u32::MAX)),
+            KernelTerm::machine_word(T::Int64, 1),
+            KernelTerm::written_machine_literal(T::UInt32, u128::from(u32::MAX) + 1),
+            KernelTerm::written_machine_literal(T::Int32, u128::from(u32::MAX) + 1),
+        ];
+        for operand in inputs {
+            let native = literal(&operand).expect("native control");
+            for format in [T::Int32, T::UInt32] {
+                let expected = imported(format, &native.clone().constant_word32());
+                assert_eq!(canonical_literal_operand(format, operand.clone()), expected);
+                let unary = KernelTerm::machine_unary_shared(
+                    format,
+                    MachineUnaryOp::BitwiseNot,
+                    operand.clone(),
+                );
+                let (nodes, _) = canonical(&unary).expect("canonical unary");
+                assert_eq!(children(&nodes[&unary.id()]), [&expected]);
+            }
+            for encoding in [
+                MachineCastSpelling::Int64From32,
+                MachineCastSpelling::UInt64From32,
+                MachineCastSpelling::Int64FromUInt32,
+                MachineCastSpelling::UInt64FromInt32,
+            ] {
+                let (source, destination) = encoding.legacy_formats().expect("legacy cast");
+                let expected = imported(source, &native.clone().constant_word32());
+                let cast =
+                    KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
+                let (nodes, _) = canonical(&cast).expect("canonical widening");
+                assert_eq!(children(&nodes[&cast.id()]), [&expected]);
+            }
+        }
     }
 
     #[test]
