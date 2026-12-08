@@ -6855,10 +6855,17 @@ pub(crate) fn canonical_machine_condition(
     let operands = operands.map(|operand| {
         use crate::kernel::memory_history::CanonicalReadValue;
         let format = operator.format();
-        if let MachineOperandView::Shared(root) = operand
-            && let Some(root) = root.canonical_plain_machine_operand(format)
-        {
-            return CanonicalOperand::Shared(root);
+        if let MachineOperandView::Shared(root) = operand {
+            if let Some(root) = root.canonical_plain_machine_operand(format) {
+                return CanonicalOperand::Shared(root);
+            }
+            if let Some(root) =
+                crate::kernel::memory_history::canonicalize_retained_arithmetic(root, |read, _| {
+                    canonical_selected_read_value(read)
+                })
+            {
+                return CanonicalOperand::Shared(root);
+            }
         }
         match canonical_predicate_read(operator, operand) {
             Some(CanonicalReadValue::RetainedRead(_, read)) => {
