@@ -1990,7 +1990,15 @@ take it, in the program entry too
 (`mdtests/a_string_literal_provides_its_c_string_view.md`,
 `mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
 length the bytes do not give is refused
-(`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer chosen
+(`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer a
+fact states equal to one literal takes the literal's view too, such as a table
+entry at an index the facts fix. Only a directly stated equality counts: for
+`s == t` and `t` equal to the literal, state `s` equal to it with `have`
+before the call
+(`mdtests/a_stated_pointer_equality_reaches_a_string_literal_view.md`,
+`mdtests/a_chained_literal_equality_needs_the_direct_one_stated.md`). A
+pointer stated equal to two literals takes neither view
+(`mdtests/a_pointer_stated_equal_to_two_literals_views_neither.md`). A pointer chosen
 by a symbolic table index is not a literal pointer on any one path, so a proof
 splits on the index first. Wide literals, non-ASCII
 characters, and unsupported escapes remain outside supported C; adjacent basic literals

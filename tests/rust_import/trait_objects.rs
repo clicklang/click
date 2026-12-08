@@ -185,8 +185,8 @@ fn charon_trait_objects_tools_recheck_expanded_certificates() {
         );
     }
     assert!(!trace.contains("__lent"), "{trace}");
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     assert_cli(
         &p,

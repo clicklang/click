@@ -68,6 +68,20 @@ impl EqualityGraph {
         aliases.iter().next().map(|(alias, _)| alias)
     }
 
+    /// The one string-literal address `pointer` is stated equal to, by a
+    /// keyed get and the bucket's cached length: none when it is stated equal
+    /// to no literal, or to two different ones.
+    pub(in crate::kernel) fn unique_string_literal_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        let literals = self.admitted.string_literal_aliases.get(pointer)?;
+        if literals.len() != 1 {
+            return None;
+        }
+        literals.iter().next().map(|(literal, _)| literal)
+    }
+
     pub(in crate::kernel) fn exact_pointer_aliases(
         &self,
         pointer: &Address,

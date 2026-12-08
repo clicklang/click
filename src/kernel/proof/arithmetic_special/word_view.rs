@@ -26,14 +26,6 @@ impl<'a> Word<'a> {
             View::Shared(root) => Key::Shared(root.id()),
         }
     }
-    pub(super) fn leaf(self) -> Option<&'a OldMachineTerm> {
-        match self.0 {
-            View::Old(value) => Some(value),
-            View::Shared(root) => root
-                .machine_conversion_leaf()
-                .or_else(|| root.machine_read_leaf()),
-        }
-    }
     pub(super) fn node(self) -> Node<'a> {
         if let Some((format, op, [left, right])) = self.0.binary() {
             return Node::Binary {
@@ -43,7 +35,7 @@ impl<'a> Word<'a> {
                 right: Word(right),
             };
         }
-        if let Some(OldMachineTerm::IntegerAddress(pointer, _)) = self.leaf() {
+        if let Some(pointer) = self.0.written_integer_address() {
             return Node::IntegerAddress(pointer);
         }
         Node::Other

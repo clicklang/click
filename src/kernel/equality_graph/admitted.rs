@@ -139,6 +139,15 @@ pub(in crate::kernel) struct InputData {
         Address,
         crate::persistent::PersistentMap<Address, StoredConditionTerm>,
     >,
+    /// The string-literal entries of `address_base_aliases`, under the
+    /// pointer they alias: maintained beside it, so the literal a pointer is
+    /// stated equal to is one keyed get and a cached length, however many
+    /// other pointers it is stated equal to. One entry names the literal;
+    /// two name different literals, and so none.
+    pub(in crate::kernel) string_literal_aliases: crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentMap<Address, StoredConditionTerm>,
+    >,
     /// Cross-block alias endpoints grouped by object. External arguments
     /// use their offset stem, since all parameters share one block; other
     /// blocks use one bucket. Derived incrementally from exact aliases.

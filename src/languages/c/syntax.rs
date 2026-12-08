@@ -1522,17 +1522,16 @@ impl CArrayInitializer {
     }
 
     /// The kernel's contents: each element lowered by `lower`, which is
-    /// asked once for the zero initializer when some element is it and once
-    /// per listed element, or `None` when one does not lower. When every
-    /// element is listed, the first one's value stands as the default.
+    /// asked once for the zero initializer and once per listed element, or
+    /// `None` when one does not lower. The zero is the default even when
+    /// every element is listed, so a listed element is never taken for
+    /// the default and dropped from the list: the kernel stores each listed
+    /// element as its own cell, element 0 as its siblings.
     fn to_kernel_contents(
         &self,
         mut lower: impl FnMut(&CExpression) -> Option<crate::kernel::ProgramValue>,
     ) -> Option<crate::kernel::ArrayContents> {
-        let default = match (self.has_zero_elements(), self.elements.first()) {
-            (false, Some((_, first))) => lower(first)?,
-            _ => lower(&self.zero)?,
-        };
+        let default = lower(&self.zero)?;
         let elements = self
             .elements
             .iter()

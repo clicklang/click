@@ -41,5 +41,5 @@ theorem add3_adds_four() executes add3(int32 x) {
 ```
 
 ```expect
-fail: search did not retain a complete proof for `7:5 (in add3_adds_four)`
+fail: search did not retain a complete proof for `23:5 (in add3_adds_four)`
 ```

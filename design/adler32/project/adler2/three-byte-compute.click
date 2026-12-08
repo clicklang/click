@@ -145,7 +145,12 @@ impl adler2::Adler32 {
      have to_integer(b) + to_integer(a) <= 4294967295 by {
       deduce(to_integer(b) <= 393126, to_integer(a) <= 256);
      }
-     have b <= 4294967295u32 - a;
+     have b <= 4294967295u32 - a by {
+      have a <= 4294967295u32 by close();
+      have to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a) by apply(integer::uint32_subtract_to_integer(4294967295u32, a));
+      have to_integer(b) <= to_integer(4294967295u32) - to_integer(a) by deduce(to_integer(b) + to_integer(a) <= 4294967295);
+      deduce(to_integer(b) <= to_integer(4294967295u32) - to_integer(a), to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a));
+     }
      mark tail_0_b;
      apply(integer::uint32_add_to_integer(at(tail_0_b, b), at(tail_0_b, a)));
      step_until(assignment(b, 6).entry); step();
@@ -180,7 +185,12 @@ impl adler2::Adler32 {
      have to_integer(b) + to_integer(a) <= 4294967295 by {
       deduce(to_integer(b) <= 393382, to_integer(a) <= 511);
      }
-     have b <= 4294967295u32 - a;
+     have b <= 4294967295u32 - a by {
+      have a <= 4294967295u32 by close();
+      have to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a) by apply(integer::uint32_subtract_to_integer(4294967295u32, a));
+      have to_integer(b) <= to_integer(4294967295u32) - to_integer(a) by deduce(to_integer(b) + to_integer(a) <= 4294967295);
+      deduce(to_integer(b) <= to_integer(4294967295u32) - to_integer(a), to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a));
+     }
      mark tail_1_b;
      apply(integer::uint32_add_to_integer(at(tail_1_b, b), at(tail_1_b, a)));
      step_until(assignment(b, 6).entry); step();
@@ -224,7 +234,12 @@ impl adler2::Adler32 {
      have to_integer(b) + to_integer(a) <= 4294967295 by {
       deduce(to_integer(b) <= 393893, to_integer(a) <= 766);
      }
-     have b <= 4294967295u32 - a;
+     have b <= 4294967295u32 - a by {
+      have a <= 4294967295u32 by close();
+      have to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a) by apply(integer::uint32_subtract_to_integer(4294967295u32, a));
+      have to_integer(b) <= to_integer(4294967295u32) - to_integer(a) by deduce(to_integer(b) + to_integer(a) <= 4294967295);
+      deduce(to_integer(b) <= to_integer(4294967295u32) - to_integer(a), to_integer(4294967295u32 - a) == to_integer(4294967295u32) - to_integer(a));
+     }
      mark tail_2_b;
      apply(integer::uint32_add_to_integer(at(tail_2_b, b), at(tail_2_b, a)));
      step_until(assignment(b, 6).entry); step();

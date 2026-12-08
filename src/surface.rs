@@ -4094,6 +4094,12 @@ struct RecordedStates {
     /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
     /// points that share an id cannot take each other's mints.
     mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
+    /// The author's mark each proof-step mint is spelled at: the mark
+    /// recorded next after the mint on its path, where the mark's state
+    /// still holds the instance of that very mint
+    /// ([`Self::name_marked_proof_mints`]). A tactic or lemma call runs no
+    /// statement, so no program point names its mint.
+    mark_mints: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
     /// The instance each recorded reference binding of a named parameter
     /// produced, by the binding's acquisition region: what
     /// `R.parameter(name)` names for a reference parameter. Written where
@@ -4404,6 +4410,7 @@ impl Default for RecordedStates {
             exit_spans: imbl::HashMap::new(),
             region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
+            mark_mints: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
@@ -4442,6 +4449,18 @@ struct RecordedStateNode {
     left: Option<std::sync::Arc<RecordedStateNode>>,
     right: Option<std::sync::Arc<RecordedStateNode>>,
     height: u8,
+}
+
+/// Whether `state` holds instance `identity` as made by `mint`: one lookup.
+fn holds_mint(
+    state: &ExecutionState,
+    identity: crate::kernel::InstanceId,
+    mint: crate::kernel::model_fields::MintId,
+) -> bool {
+    state
+        .resource_instance_at_path(identity, &[])
+        .and_then(crate::kernel::ResourceInstance::introduction)
+        .is_some_and(|held| held.mint_id == Some(mint))
 }
 
 /// One persistent map mutation. Proof branches share their complete prefix;
@@ -4925,19 +4944,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.result` names a call's region".to_string()),
-        };
-        let local = layout.call_result_local(index).ok_or_else(|| {
-            format!(
-                "`{}` is not a call that produces a result, so it has no `.result`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (index, local) = layout.region_result_local(region)?;
         Ok((
             ProgramPointRef {
                 region: CodeRegionRef::Region(index),
@@ -5445,19 +5452,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.parameter(name)` names a call's region".to_string()),
-        };
-        let (object, aggregate) = layout.call_parameter_object(index, name).ok_or_else(|| {
-            format!(
-                "the call at `{}` has no by-value aggregate or reference parameter `{name}`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (object, aggregate) = layout.region_parameter_object(region, name)?;
         Ok((object.clone(), aggregate.clone()))
     }
 
@@ -5977,7 +5972,13 @@ impl RecordedStates {
         instance: &crate::kernel::ResourceInstance,
         current: Option<&ExecutionState>,
     ) -> Option<ProgramPointSelector> {
-        let (selector, state) = self.mint_point(instance.identity(), instance.introduction()?)?;
+        let introduced = instance.introduction()?;
+        // A mark names a proof step's mint after the fact, not where it was
+        // introduced.
+        if introduced.minted_by.proof_step_callee().is_some() {
+            return None;
+        }
+        let (selector, state) = self.mint_point(instance.identity(), introduced)?;
         point_instance(state, current, instance.identity().into())
             .is_ok_and(|held| held.is_same_value(instance))
             .then_some(selector)
@@ -5986,10 +5987,14 @@ impl RecordedStates {
     /// The recorded point where the mint that introduced instance `identity`
     /// is named, with its state: one lookup each way.
     ///
-    /// A mint a proof step made at a recorded point (a tactic or lemma call,
-    /// an interface join) is named by that point: the state recorded at the
-    /// point it was introduced at holds the instance of this very mint. A
-    /// mint a program transition made is named by that transition
+    /// A mint a proof step made (a tactic or lemma call) is named by no
+    /// program point, since the step runs no statement: only the author's
+    /// mark recorded next after it on its path names it, where that mark's
+    /// state still holds the instance of this very mint
+    /// ([`Self::name_marked_proof_mints`]). A mint made at a recorded point,
+    /// such as an interface join, is named by that point: the state
+    /// recorded there holds the instance of this very mint. A mint a
+    /// program transition made is named by that transition
     /// ([`Self::minted_point`]): a call's mint is introduced at the call's
     /// entry, whose recorded state precedes the call and holds no instance of
     /// it.
@@ -5998,17 +6003,15 @@ impl RecordedStates {
         identity: crate::kernel::InstanceId,
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
-        // A proof step's mint is named by no program point.
-        if introduced.minted_by.proof_step_callee().is_some() {
-            return None;
-        }
         let mint = introduced.mint_id?;
+        if introduced.minted_by.proof_step_callee().is_some() {
+            let selector = self.mark_mints.get(&mint)?;
+            let state = self.get(selector)?;
+            return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
+        }
         if let Some(selector) = self.point_name(introduced.point)
             && let Some(state) = self.get(selector)
-            && state
-                .resource_instance_at_path(identity, &[])
-                .and_then(crate::kernel::ResourceInstance::introduction)
-                .is_some_and(|held| held.mint_id == Some(mint))
+            && holds_mint(state, identity, mint)
         {
             return Some((selector.clone(), state));
         }
@@ -6194,6 +6197,47 @@ impl RecordedStates {
                 continue;
             };
             self.name_mints_since(&point, entry.mint_log(), &log, true, 0);
+        }
+    }
+
+    /// At an author's mark, names the proof-step mints its path made since
+    /// the state recorded just before it, where the mark's state still holds
+    /// the instance of that very mint: one consumed or produced again since
+    /// is another mint, so the mark does not name it. A mark another path
+    /// recorded just before spans nothing of this one. Costs the mints made
+    /// since that state.
+    fn name_marked_proof_mints(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        if !matches!(selector, ProgramPointSelector::Mark(_)) {
+            return;
+        }
+        let Some(before) = self
+            .version
+            .history
+            .as_ref()
+            .and_then(|change| self.get(&change.selector))
+        else {
+            return;
+        };
+        let start = before.mint_log().len();
+        let log = state.mint_log();
+        if log.len() <= start || !log.continues(before.mint_log()) {
+            return;
+        }
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            if state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .is_some_and(|held| {
+                    held.mint_id == Some(mint) && held.minted_by.proof_step_callee().is_some()
+                })
+            {
+                self.mark_mints.insert(mint, selector.clone());
+            }
         }
     }
 
@@ -6683,6 +6727,7 @@ impl RecordedStates {
         self.name_span_region(&selector, &state);
         self.name_mints(&selector, &state);
         self.name_loop_mints_from_entry(&selector, &state);
+        self.name_marked_proof_mints(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
@@ -9648,6 +9693,10 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments at an external-argument base by the variable of
+    /// their `int32` element coordinate: the term a C pointer difference
+    /// subtracts.
+    pointer_coordinates: BTreeMap<Variable, usize>,
     /// Pointer arguments by block and sorted symbolic offset summands, in
     /// parameter order: the arguments a pointer can be a constant distance
     /// from.
@@ -9669,6 +9718,7 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut pointer_coordinates = BTreeMap::new();
         let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
         let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
         for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
@@ -9713,6 +9763,14 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if pointer.address().base == AddressBase::ExternalArgument
+                        && let crate::kernel::OffsetView::Int32Scaled {
+                            index: coordinate, ..
+                        } = crate::kernel::OffsetTree::view(&pointer.address().offset)
+                        && let Some(variable) = coordinate.operand_view().variable()
+                    {
+                        pointer_coordinates.entry(*variable).or_insert(index);
+                    }
                     if let Some(summands) = pointer.address().symbolic_offset_summands() {
                         pointer_roots
                             .entry((pointer.address().base.clone(), summands))
@@ -9745,6 +9803,7 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            pointer_coordinates,
             pointer_roots,
             slice_data_sources,
             machine_sources,
@@ -9868,6 +9927,13 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.pointer_sources.get(pointer)?;
         Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// The pointer argument whose `int32` element coordinate is `variable`.
+    pub(crate) fn pointer_with_coordinate(&self, variable: Variable) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_coordinates.get(&variable)?;
+        Some(self.arguments.get(index)?.pointer_literal()?.address())
     }
 }
 

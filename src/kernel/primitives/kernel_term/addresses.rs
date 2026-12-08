@@ -518,6 +518,14 @@ impl SharedAddress {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    /// Borrow an address whose block already has its written identity.
+    pub(in crate::kernel::primitives) fn borrow_written_address(&self) -> Option<&Address> {
+        if matches!(self.0.identity, BlockIdentity::Inline) && !is_inline_block(self.atom()) {
+            return None;
+        }
+        self.written().ok()
+    }
+
     /// The written view as an owned handle ([`Self::written`]), whose block
     /// has a written address's identity: an observation key's inline call
     /// block is interned again.

@@ -39,8 +39,8 @@ fn charon_slice_into_iter_tools_agree_on_typed_reads_empty_inputs_and_expansion(
     let prepared = p.prepared().unwrap();
     let empty = include_str!("../../design/charon-trial/into-slices/empty.click");
     ProgramVerificationSession::new_program_prepared(empty, &prepared).unwrap();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == old(bytes[0]);",

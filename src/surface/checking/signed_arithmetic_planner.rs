@@ -77,7 +77,7 @@ fn native_certificate_proposition(proposition: &Proposition) -> Option<Propositi
     }
     let (condition, truth) =
         comparison::native_comparison_from_integer_operands(operator, operands.each_ref(), *truth)?
-            .boxed_condition()?;
+            .canonical_condition()?;
     Some(crate::kernel::canonical_condition_fact(
         &Proposition::condition_is(condition, truth),
     ))
