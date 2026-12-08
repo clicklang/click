@@ -192,11 +192,16 @@ impl Words<'_, '_> {
             .and_then(|n| (n.to_integer() & mask).to_u64()))
     }
     fn same(&self, a: &E, b: &E) -> Result<bool, ClickError> {
+        let proposition = match self
+            .input
+            .lower_cited_surface_proposition(&eq(a.clone(), b.clone()), "address-word identity")
+        {
+            Ok(proposition) => proposition,
+            Err(error) if error.verification_stopped() => return Err(error),
+            Err(_) => return Ok(false),
+        };
         Ok(crate::kernel::proof::fact_reasoning::computes_leaf(
-            &self.input.lower_cited_surface_proposition(
-                &eq(a.clone(), b.clone()),
-                "address-word identity",
-            )?,
+            &proposition,
         ))
     }
     fn record(&mut self, a: E, b: E, body: Vec<ProofStep>) -> Result<(), ClickError> {
@@ -1059,11 +1064,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else {
             None
         };
-        if !crate::kernel::proof::fact_reasoning::computes_leaf(
-            &input
-                .lower_cited_surface_proposition(&final_goal, "address-word final calculation")?,
-        ) && distinct_tags.is_none()
+        let final_computes = match input
+            .lower_cited_surface_proposition(&final_goal, "address-word final calculation")
         {
+            Ok(proposition) => crate::kernel::proof::fact_reasoning::computes_leaf(&proposition),
+            Err(error) if error.verification_stopped() => return Err(error),
+            Err(_) => false,
+        };
+        if !final_computes && distinct_tags.is_none() {
             return Ok(None);
         }
         for (original, normal) in [(left, a), (right, b)] {
@@ -1394,5 +1402,46 @@ int32 tag_round_trip(struct node* node, struct node* next) {
             let error = format!("{error:?}");
             assert!(!error.contains("could not evaluate"), "{error}");
         }
+    }
+
+    #[test]
+    fn nested_widened_match_in_wide_operation_is_refused_without_panicking() {
+        let click = r#"
+spec enum Color { Red, Black }
+
+theorem nested_masked_color_bit(a: uint64, c: Color) {
+    ensures ((a + (match c { Color::Red => 0, Color::Black => 1, })) & 1u64)
+        == (match c { Color::Red => 0, Color::Black => 1, }) by {
+        close();
+    }
+}
+"#;
+        let error = crate::surface::verify_c_sources(click, &[])
+            .expect_err("nested widened match in a 64-bit operation must be refused by name");
+        assert!(
+            error
+                .message()
+                .contains("a `match` widened inside a 64-bit operation is not supported yet"),
+            "{}",
+            error.message()
+        );
+
+        let search_click = r#"
+spec enum Color { Red, Black }
+
+theorem nested_masked_color_bit_search(a: uint64, b: uint64, c: Color) {
+    requires (a & 7u64) == 0u64;
+    ensures ((a + (match c { Color::Red => 0, Color::Black => 1, })) & 1u64) == b by {
+        close();
+    }
+}
+"#;
+        let search_error = crate::surface::verify_c_sources(search_click, &[])
+            .expect_err("false equality must still fail");
+        assert!(
+            search_error.message().contains("`close()` failed"),
+            "address_words must decline rather than abort search: {}",
+            search_error.message()
+        );
     }
 }

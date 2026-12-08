@@ -636,25 +636,46 @@ fn native_comparison_operand(
     }
 }
 
-/// A 64-bit operation with a widened `match` as a direct operand,
-/// `w & (match c { .. } as uint64)`.
+/// A 64-bit operation with a widened `match` among its operands, such as
+/// `w & (match c { .. } as uint64)` or `((a + (match c { .. } as uint64)) & 1)`.
 fn widens_a_match_operand(root: &KernelTerm) -> bool {
-    let operands: &[KernelTerm] = match root.node() {
-        KernelTermNode::MachineBinary {
-            format, arguments, ..
-        } if format.format().bits() == 64 => arguments,
-        KernelTermNode::MachineUnary {
-            format, operand, ..
-        } if format.format().bits() == 64 => std::slice::from_ref(operand),
-        _ => return false,
-    };
-    operands.iter().any(|operand| {
-        matches!(
-            operand.node(),
-            KernelTermNode::MachineCast { operand, .. }
-                if matches!(operand.node(), KernelTermNode::Match(_))
-        )
-    })
+    let mut stack = vec![root];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(term) = stack.pop() {
+        if !visited.insert(term.id()) {
+            continue;
+        }
+        match term.node() {
+            KernelTermNode::MachineCast {
+                destination,
+                operand,
+                ..
+            } if destination.format().bits() == 64
+                && matches!(operand.node(), KernelTermNode::Match(_)) =>
+            {
+                return true;
+            }
+            KernelTermNode::MachineBinary {
+                format, arguments, ..
+            } if format.format().bits() == 64 => {
+                stack.extend(arguments.iter());
+            }
+            KernelTermNode::MachineUnary {
+                format, operand, ..
+            } if format.format().bits() == 64 => {
+                stack.push(operand);
+            }
+            KernelTermNode::MachineCast {
+                destination,
+                operand,
+                ..
+            } if destination.format().bits() == 64 => {
+                stack.push(operand);
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// An `int64` reading of an unsigned 64-bit word, `(w + x) as int64`, whose

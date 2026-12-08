@@ -61,3 +61,34 @@ fn a_contradictory_context_still_proves_a_goal_with_distinct_constant_sides() {
     );
     result.expect("a contradictory context proves every claim");
 }
+
+#[test]
+fn an_exact_premise_closes_in_implicit_tail_even_when_graph_holds_opposite_constant() {
+    // `flag(w) == 1` puts the unfolded conditional in the equality class of 1;
+    // `apply` then adds the verbatim `== 0` goal. The implicit tail must close
+    // by the available premise rather than letting `refutes_equality_goal`
+    // reject it ahead of `CloseByFact`.
+    let source = r#"
+function flag(w: uint64, a: uint64) -> int32 {
+    if w == a { 1 } else { 0 }
+}
+
+theorem flag_zero(w: uint64, a: uint64) {
+    requires w != a;
+    ensures (if w == a { 1 } else { 0 }) == 0 by {
+        close();
+    }
+}
+
+theorem contradictory_unfold(w: uint64, a: uint64) {
+    requires flag(w, a) == 1;
+    requires w != a;
+    ensures flag(w, a) == 0 by {
+        unfold(flag(w, a));
+        apply(flag_zero(w, a));
+    }
+}
+"#;
+    crate::surface::verify_c_sources(source, &[])
+        .expect("implicit tail closes a goal that is an exact premise in scope");
+}

@@ -89,7 +89,7 @@ void overwrite(struct node* p, struct node* q) {
     have separate(memory((&next->value)[0..1]), memory(p->word));
     step();
     have separate(statement(1).footprint, memory(p->word)) by {
-        deduce(separate(memory((&next->value)[0..1]), memory(p->word)));
+        close();
     }
     have p->word == at(before_word_2, p->word) by {
         preserve(memory(p->word), statement(1));
@@ -148,7 +148,7 @@ int32 caller(struct node* p, struct node* q) {
     have separate(memory((&next->value)[0..1]), memory(p->word));
     step();
     have separate(statement(1).footprint, memory(p->word)) by {
-        deduce(separate(memory((&next->value)[0..1]), memory(p->word)));
+        close();
     }
     have p->word == at(before_word_2, p->word) by {
         preserve(memory(p->word), statement(1));
