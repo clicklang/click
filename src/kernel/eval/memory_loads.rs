@@ -6263,7 +6263,6 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         CanonicalWordInput::Unchanged => return term.clone(),
         CanonicalWordInput::Rewrite(key) => key,
     };
-    use crate::instrumentation::{MemoCharge, without_charging};
     let compute = || {
         let structural =
             crate::kernel::memory_history::canonicalize_atomic_loads_for_key(term, key.as_ref());
@@ -6276,9 +6275,64 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         }
         select_scalar_reads(&structural)
     };
-    let Some(cache_key) = &key else {
+    let Some(key) = &key else {
         return compute();
     };
+    memoized_canonical_word(
+        key,
+        |slot| slot.written().clone(),
+        || {
+            let result = compute();
+            let slot = result.clone().into();
+            (result, slot)
+        },
+    )
+}
+
+pub(in crate::kernel) fn canonical_selected_read_value(
+    read: &WrittenMachineRead,
+) -> Option<crate::kernel::memory_history::CanonicalReadValue> {
+    use crate::kernel::memory_history::{
+        CanonicalReadValue, canonical_written_read_key, canonicalize_atomic_written_read,
+    };
+    let (point, _, kind) = read.written_read_parts();
+    point.read_version_id()?;
+    let carrier = kind.written_integer_format()?;
+    let key = canonical_written_read_key(read);
+    Some(memoized_canonical_word(
+        &key,
+        CanonicalReadValue::from_slot,
+        || {
+            let structural = canonicalize_atomic_written_read(read, &key, carrier);
+            let result = match structural {
+                CanonicalReadValue::RetainedRead(carrier, read) => {
+                    let (point, address, kind) = read.written_read_parts();
+                    if point.is_exact_read() {
+                        let cell = comparison_cell_of_exact_read(point, address, kind);
+                        CanonicalReadValue::RetainedRead(carrier, cell.written_read(kind))
+                    } else if point.read_version_id().is_some() {
+                        CanonicalReadValue::RetainedRead(carrier, read)
+                    } else {
+                        CanonicalReadValue::Written(canonical_scalar_read(&read.into_word()))
+                            .retain_read()
+                    }
+                }
+                CanonicalReadValue::Written(word) => {
+                    CanonicalReadValue::Written(select_scalar_reads(&word)).retain_read()
+                }
+            };
+            let slot = result.selected_memo_slot();
+            (result, slot)
+        },
+    ))
+}
+
+fn memoized_canonical_word<T>(
+    key: &crate::kernel::memory_history::CanonicalWordKey,
+    inspect: impl FnOnce(&crate::kernel::WrittenWordSlot) -> T,
+    compute: impl FnOnce() -> (T, crate::kernel::WrittenWordSlot),
+) -> T {
+    use crate::instrumentation::{MemoCharge, without_charging};
     // The memo outlives a function's verification, so a lookup charges as
     // if cold: its probe's key comparisons charge nothing, and a hit charges
     // the entry's computation once per function (see `MemoCharge`).
@@ -6286,28 +6340,55 @@ pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
         TERM_CACHE.with(|cache| {
             cache
                 .borrow()
-                .get(cache_key)
-                .map(|(word, charge)| (word.written().clone(), charge.clone()))
+                .get(key)
+                .map(|(slot, charge)| (inspect(slot), charge.clone()))
         })
     }) {
         MemoCharge::hit(&charge);
         return hit;
     }
-    let ((result, slot), charge) = MemoCharge::compute([], || {
-        let result = compute();
-        let slot = crate::kernel::WrittenWordSlot::from(result.clone());
-        (result, slot)
-    });
+    let ((result, slot), charge) = MemoCharge::compute([], compute);
     without_charging(|| {
         TERM_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             if cache.len() >= 100_000 {
                 cache.clear();
             }
-            cache.insert(cache_key.clone(), (slot, charge));
+            cache.insert(key.clone(), (slot, charge));
         });
     });
     result
+}
+
+#[test]
+fn selected_canonical_word_memo_keeps_exact_read_cold() {
+    use crate::kernel::memory_history::{CanonicalReadValue, canonical_written_read_key};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = SymbolicMemory::new();
+    let pointer = Address::symbolic(Variable(896_511));
+    let point = ProgramPoint::starting_at(&memory).for_exact_read();
+    let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word");
+    let read = crate::kernel::KernelMemoryRead::at(point, &pointer).written_read(kind);
+    for _ in 0..2 {
+        let Some(CanonicalReadValue::RetainedRead(_, selected)) =
+            canonical_selected_read_value(&read)
+        else {
+            panic!("an unresolved read must keep its descriptor");
+        };
+        assert_eq!(selected, read);
+    }
+    let key = canonical_written_read_key(&read);
+    TERM_CACHE.with(|cache| {
+        let cache = cache.borrow();
+        let Some((WrittenWordSlot::Read(selected, output), _)) = cache.get(&key) else {
+            panic!("the final memo must retain the selected read");
+        };
+        assert_eq!(selected, &read);
+        assert!(output.get().is_none());
+    });
+    let legacy = read.into_word();
+    assert_eq!(canonical_term(&legacy), legacy);
 }
 
 /// The canonical form for a pointer offset. Shared scaled indices retain
@@ -8115,12 +8196,24 @@ pub(crate) fn comparison_identity_of_exact_read(
     pointer: &Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
-    match indexed_comparison_read_point(point, pointer, kind)
+    comparison_cell_of_exact_read(point, pointer, kind).written_scalar(kind)
+}
+
+fn comparison_cell_of_exact_read(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> crate::kernel::KernelMemoryRead {
+    let version = indexed_comparison_read_point(point, pointer, kind)
         .or_else(|| point.has_certified_read_view().then(|| point.clone()))
-    {
-        Some(version) => crate::kernel::KernelMemoryRead::at(version, pointer).written_scalar(kind),
-        None => canonical_form_of_load_at(point, pointer.clone(), kind),
-    }
+        .unwrap_or_else(|| {
+            let version = point
+                .point_for_read(pointer, kind)
+                .unwrap_or_else(|| point.clone().for_exact_read());
+            record_read_access_width(&version, pointer, kind, kind.byte_width());
+            version
+        });
+    crate::kernel::KernelMemoryRead::at(version, pointer)
 }
 
 /// The recorded cell version used to compare an exact integer observation.
