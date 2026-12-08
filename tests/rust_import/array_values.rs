@@ -36,8 +36,8 @@ fn charon_array_copy_after_checked_call_preserves_an_independent_state() {
 #[ignore = "nightly: 1.9s in the parallel gate"]
 fn charon_array_copy_after_checked_call_tools_recheck_expanded_certificates() {
     let p = copy_after_call_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in ["ensures words[0] == 5u32;", "ensures result == 5u32;"] {
         assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
@@ -100,8 +100,8 @@ fn charon_array_copy_preserves_symbolic_source_across_by_value_call() {
 #[ignore = "nightly: 7s in the parallel gate"]
 fn charon_array_copy_symbolic_source_tools_recheck_expanded_certificates() {
     let p = copy_source_after_call_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures words.0[0] == value;",
@@ -174,8 +174,8 @@ fn charon_array_reference_assignments_check_values_and_independent_states() {
 #[ignore = "nightly: 7s in the parallel gate"]
 fn charon_array_reference_assignments_tools_recheck_expanded_certificates() {
     let p = project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == 5u32; }",
@@ -246,8 +246,8 @@ fn charon_array_values_unchanged_fixture_verifies_external_states() {
             error.message()
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == words[0];",
@@ -344,8 +344,8 @@ fn charon_external_array_copies_and_fills_verify_and_reject_false_bytes() {
                 .any(|owner| verify_rust_function(&invalid, &prepared, owner).is_err())
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn copy_million(target: &mut [u32; 1000000], source: &[u32; 1000000]) {\n    owns target[0..1000000];\n    views source[0..1000000];\n    ‸ensures target[0] == old(source[0]);",

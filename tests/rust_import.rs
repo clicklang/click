@@ -223,10 +223,14 @@ impl Project {
     }
     #[cfg(not(feature = "fast-gate"))]
     fn cli(&self, args: &[&str]) -> std::process::Output {
-        // `click audit` re-expands and re-verifies every site of a claim,
-        // tens of seconds on these examples against under a second for
-        // `verify`. The gate has a ten-minute budget, so it leaves audits to
-        // the nightly run (`scripts/check.sh --nightly`).
+        // `click audit expansion` re-expands and re-verifies every site of a
+        // claim, tens of seconds on these examples against under a second
+        // for `verify`. These tests name the expansion audit: a bare
+        // `click audit` also runs the whole-container raise-lower and
+        // fact-stability audits, which the nightly audit jobs already run,
+        // and which `--max-sites` does not narrow. The gate has a ten-minute
+        // budget, so it leaves audits to the nightly run
+        // (`scripts/check.sh --nightly`).
         if args.first() == Some(&"audit") && std::env::var_os("CLICK_NIGHTLY").is_none() {
             return Command::new("true").output().unwrap();
         }
@@ -319,8 +323,8 @@ fn charon_owned_array_fields_check_moves_states_boundaries_and_frames() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_owned_array_fields_cli_tools_recheck_expanded_certificates() {
     let p = charon_owned_array_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn moved(value: u32, index: usize) -> u32 {\n    requires index < 4u64;\n    ‸ensures result == value;",
@@ -401,8 +405,8 @@ fn charon_array_states_check_computed_lanes_and_copy_independence() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_array_states_cli_tools_recheck_expanded_certificates() {
     let p = charon_state_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == b ^ 1u32;",
@@ -548,8 +552,8 @@ fn charon_symbolic_multiply_checks_general_safety_and_full_width_boundaries() {
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn charon_symbolic_multiply_tools_recheck_the_unreachable_path_certificate() {
     let p = charon_multiply_project();
-    for command in ["verify", "profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["verify", "profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     assert_cli(
         &p,
@@ -569,8 +573,8 @@ fn charon_assignment_operators_cli_tools_recheck_expanded_certificates() {
     let p = charon_operator_project();
     // Profile checks every original proof; the final verify below checks all
     // expanded claims together, without rechecking the fixture after each edit.
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures self.0[3] == old(self.0[3]) * rhs;\n    } ‸by {",
@@ -798,8 +802,8 @@ fn charon_shared_iteration_cli_tools_recheck_expanded_certificates() {
     let p = charon_iteration_project();
     // Profile checks every original proof; the final verify below checks all
     // expanded claims together, without rechecking the fixture after each edit.
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn borrowed(words: &[u32; 4]) -> u32 {\n    views words[0..4];\n    ‸ensures result == 4u32;",
@@ -921,8 +925,8 @@ fn charon_array_fields_check_bounds_authority_and_frames() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_array_fields_cli_tools_recheck_borrowed_field_certificates() {
     let p = charon_fields_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == old(state.values[index]);",
@@ -1128,8 +1132,8 @@ fn charon_nested_cli_tools_recheck_expanded_certificates() {
     let p = charon_nested_project();
     // Profile checks every original proof; the final verify below checks all
     // expanded claims together, without rechecking the fixture after each edit.
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures forall (k: int32) { 0 <= k and k < 8 implies bytes[k] == old(bytes[k]) };\n} ‸by {",
@@ -1383,8 +1387,8 @@ fn charon_chunk_cli_tools_recheck_expanded_certificates() {
     let p = charon_chunk_project();
     // Profile checks every original proof; the final verify below checks all
     // expanded claims together, without rechecking the fixture after each edit.
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == bytes.len() % size;\n} ‸by {",
@@ -1630,8 +1634,8 @@ fn charon_slice_failure_has_a_focused_trace() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_slice_cli_tools_recheck_expanded_certificates() {
     let p = charon_slice_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == bytes.len();",
@@ -1742,8 +1746,8 @@ fn charon_arrays_compose_with_resolved_conversion_and_drop() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_array_cli_tools_recheck_expanded_certificates() {
     let p = charon_array_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures value[0] == old(value[0]);\n} ‸by {",
@@ -1980,7 +1984,7 @@ fn charon_slice_iter_tools_recheck_expanded_certificate() {
         ],
         vec!["verify"],
         vec!["profile"],
-        vec!["audit"],
+        vec!["audit", "expansion"],
     ] {
         let result = p.cli(&args);
         assert!(
@@ -2210,8 +2214,8 @@ fn charon_borrowed_loop_checks_restoration_bounds_and_ranking() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_borrowed_loop_cli_expands_checked_loop_certificate() {
     let p = charon_loop_project();
-    for command in ["verify", "profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["verify", "profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     assert_cli(
         &p,
@@ -2307,8 +2311,8 @@ fn charon_trial_checks_arithmetic_and_owned_cleanup_through_shared_engine() {
 #[ignore = "nightly: whole-example proof-tool rechecks"]
 fn charon_trial_cli_tools_and_expanded_certificate_agree() {
     let p = charon_project();
-    for command in ["verify", "profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["verify", "profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     assert_cli(
         &p,
@@ -2610,7 +2614,7 @@ fn rust_cli_profile_and_audit_use_the_shared_engine() {
     let p = Project::new(SOURCE);
     p.refresh().unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
 }
 /// Every smart site of a proof over slice values and subslices expands to
 /// a proof that verifies: an `unfold` names a slice argument as one value,
@@ -2638,7 +2642,7 @@ fn rust_slice_value_proofs_expand_to_verified_proofs() {
     )
     .unwrap();
     p.refresh().unwrap();
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
@@ -2957,7 +2961,7 @@ fn rust_owned_field_borrow_cli_expands_and_reverifies() {
     .unwrap();
     p.refresh().unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -3453,7 +3457,7 @@ fn rust_unsigned_arithmetic_and_expansion_verify() {
         .is_err()
     );
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == sum + byte as u32;",
         "ensures (result as u32) == ((value as u32 << count) & 255u32);",
@@ -5575,7 +5579,7 @@ fn rust_sidecar_impl_blocks_verify() {
     assert_cli(&p, &["verify"]);
     // The tools address a method by the function it is.
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -5613,7 +5617,7 @@ fn rust_sidecar_slices_in_rust_syntax_verify() {
     );
     assert_cli(&p, &["verify"]);
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -6448,7 +6452,7 @@ fn rust_byte_slices_indexing_calls_and_expansion_verify() {
     p.refresh().unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == bytes[index];",
         "ensures bytes[index] == value;",
@@ -6474,7 +6478,7 @@ fn read(bytes: &[u8], index: usize) -> u8 {
 }";
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -6790,7 +6794,7 @@ fn rust_local_array_construction_and_whole_value_copies_verify() {
         assert!(!trace.contains("__rust_mir_"), "{trace}");
     }
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == 5u32; }",
         "ensures result == 8; }",
@@ -6877,7 +6881,7 @@ fn rust_arrays_coerce_to_byte_slices_with_lengths_and_authority() {
         assert!(!trace.contains("__rust_mir_"), "{trace}");
     }
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == 10; }",
         "fn alias(bytes: &mut [u8; 3]) -> u8 {\n    owns bytes[1..2];\n    ‸ensures result == 7;",
@@ -7468,7 +7472,7 @@ fn rust_byte_sum_proves_exact_prefix_sum_and_expands() {
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     assert_rust_loop_condition_has_no_generated_local(&p, "sum");
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -7673,7 +7677,7 @@ fn rust_slice_for_sum_verifies_and_expands() {
     }
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -7775,7 +7779,7 @@ fn rust_slice_iter_reference_sum_verifies_and_expands() {
         if source.contains(".iter()") {
             fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
             assert_cli(&p, &["profile"]);
-            assert_cli(&p, &["audit"]);
+            assert_cli(&p, &["audit", "expansion"]);
             assert_cli(
                 &p,
                 &[
@@ -7982,7 +7986,7 @@ fn check_chunks_loop_tools(by_reference: bool) {
     let (p, sidecar) = chunks_loop_project(by_reference);
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &["expand", "--claim", &p.claim("};\n} ‸by {"), "--in-place"],
@@ -8160,7 +8164,7 @@ fn rust_integer_from_preserves_native_unsigned_values() {
         .is_err()
     );
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -8335,7 +8339,7 @@ fn rust_u16_accumulator_fields_and_references_preserve_authority() {
     }
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     assert_cli(
         &p,
         &[
@@ -8442,7 +8446,7 @@ fn split_gate_fixture_tools_recheck_certificates() {
         include_str!("../examples/rust-split-at/split.click").replace("split.rs", "borrow.rs");
     fs::write(p.root.join("borrow.click"), proof).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == mid;",
         "ensures result == bytes.len() - mid;",
@@ -8466,7 +8470,7 @@ fn arrays_gate_fixture_tools_recheck_certificates() {
         include_str!("../examples/rust-arrays/arrays.click").replace("arrays.rs", "borrow.rs");
     fs::write(p.root.join("borrow.click"), proof).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == bytes[index];",
         "ensures words[index] == value;",
@@ -8491,7 +8495,7 @@ fn usize_gate_fixture_tools_recheck_certificates() {
         .replace("arithmetic.rs", "borrow.rs");
     fs::write(p.root.join("borrow.click"), proof).unwrap();
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "ensures result == x + y;\n} ‸by {",
         "ensures result == 9223372036854775808u64;",
@@ -8515,7 +8519,7 @@ fn loops_gate_fixture_tools_recheck_certificates() {
     fs::write(p.root.join("borrow.click"), proof).unwrap();
     assert_rust_loop_condition_has_no_generated_local(&p, "walk");
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit"]);
+    assert_cli(&p, &["audit", "expansion"]);
     for claim in [
         "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
         "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",

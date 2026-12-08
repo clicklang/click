@@ -55,8 +55,8 @@ fn charon_split_at_empty_endpoints_and_full_width_lengths() {
 #[test]
 fn charon_split_at_original_tools_agree() {
     let p = project("split");
-    for command in ["verify", "profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["verify", "profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
 }
 
@@ -65,8 +65,8 @@ fn charon_split_at_original_tools_agree() {
 #[ignore = "nightly: 3s in the parallel gate"]
 fn charon_split_at_copy_tools_and_expansion_agree() {
     let p = project("copies");
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn copy_right(bytes: &[u8], mid: usize) -> usize {\n    requires mid <= bytes.len();\n    requires mid <= 2147483647u64;\n    ‸ensures result == bytes.len() - mid;",

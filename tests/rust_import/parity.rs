@@ -230,6 +230,7 @@ fn charon_canonical_basic_tools_agree() {
         &p,
         &[
             "audit",
+            "expansion",
             "--claim",
             &p.claim(choose),
             "--start-at",
@@ -255,7 +256,7 @@ fn charon_canonical_basic_tools_agree() {
         ],
     );
     assert_cli(&p, &["verify"]);
-    assert_cli(&p, &["audit", "--max-sites", "1"]);
+    assert_cli(&p, &["audit", "expansion", "--max-sites", "1"]);
 }
 
 #[test]

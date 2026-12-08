@@ -95,8 +95,8 @@ fn charon_calls_through_a_function_pointer_meet_its_named_contract() {
 #[ignore = "nightly: 3.7s in the parallel gate"]
 fn charon_function_pointer_tools_recheck_expanded_certificates() {
     let p = function_pointer_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn function_pointers::apply(f: fn(i32) -> i32, x: i32) -> i32 {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",

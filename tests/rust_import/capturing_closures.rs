@@ -84,8 +84,8 @@ fn charon_capturing_closures_meet_parameterized_contracts() {
 #[ignore = "nightly: 7.4s in the parallel gate"]
 fn charon_capturing_closure_tools_recheck_expanded_certificates() {
     let p = capturing_closure_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "ensures result == y + k;",

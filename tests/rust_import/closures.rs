@@ -71,8 +71,8 @@ fn charon_closures_passed_for_a_function_pointer_meet_its_named_contract() {
 #[ignore = "nightly: 4.8s in the parallel gate"]
 fn charon_closure_tools_recheck_expanded_certificates() {
     let p = closure_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "    requires 0 <= y and y <= 1000;\n    ‸ensures result == y + y;\n}\n\nfn closures::caller(",
