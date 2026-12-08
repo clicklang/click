@@ -1425,7 +1425,7 @@ impl<'a> Proof<'a> {
     /// records the child certificate inside one `Open` step.
     pub(in crate::surface::proof) fn begin_open(
         &self,
-        resource: ResourceClause,
+        resource: impl Into<OpenTarget>,
         source_index: usize,
     ) -> Result<ProofScope<'a>, ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -1439,20 +1439,30 @@ impl<'a> Proof<'a> {
         if execution.core.frontier.is_at_function_exit() {
             return Err(self.step_error("`with` must begin before execution reaches function exit"));
         }
-        let (state, introduced_facts, restoration) =
-            if matches!(resource, ResourceClause::Named { .. }) {
+        let resource = resource.into();
+        let (state, introduced_facts, restoration) = match &resource {
+            OpenTarget::Iterated(target) => {
+                let (transition, restoration) = self.open_iterated_scope(target)?;
+                (
+                    self.publish_checked_transition(transition)?,
+                    Vec::new(),
+                    restoration,
+                )
+            }
+            OpenTarget::Composite(resource @ ResourceClause::Named { .. }) => {
                 let (transition, restoration) =
-                    self.open_named_instance(&resource, &execution.core.state)?;
+                    self.open_named_instance(resource, &execution.core.state)?;
                 let introduced = transition.added_facts.clone();
                 let state = self.publish_checked_transition(transition)?;
                 (state, introduced, restoration)
-            } else {
+            }
+            OpenTarget::Composite(resource) => {
                 let before_facts = self.facts().clone();
                 let checked = open_composite_resource_for_proof(
                     context.resource_environment,
                     Some((context.function, execution.core.reached_state())),
-                    &resource,
-                    &resource,
+                    resource,
+                    resource,
                     context.parameter_binding(),
                     (*execution.core.state).clone(),
                     self.facts().clone(),
@@ -1503,7 +1513,8 @@ impl<'a> Proof<'a> {
                         preserve_exposed_body: checked.body_was_already_exposed,
                     },
                 )
-            };
+            }
+        };
         let body = Proof {
             site: self.site.nested(ProofStepBlock::Open),
             context: self.context.clone(),

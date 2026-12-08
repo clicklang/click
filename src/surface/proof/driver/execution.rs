@@ -1707,7 +1707,7 @@ fn deferred_region_with_bindings(
 fn deferred_post_execution_open(
     index: usize,
     source_index: usize,
-    resource: &ResourceClause,
+    resource: &OpenTarget,
     body: &InternalProofNode,
     bindings: &DeferredValueBindings,
 ) -> Result<DeferredPostExecutionTactic, Decline> {
@@ -1740,7 +1740,7 @@ fn post_execution_open(
     proof: &Proof<'_>,
     index: usize,
     source_index: usize,
-    resource: &ResourceClause,
+    resource: &OpenTarget,
     body: &InternalProofNode,
 ) -> Result<PostExecutionTactic, ClickError> {
     let execution = proof
@@ -4031,7 +4031,9 @@ pub(in crate::surface::proof) fn expand_finishing_maintenance_scopes(
                 ..
             } => {
                 expand_finishing_maintenance_scopes(body);
-                if restore_finishing_arms(body, resource) {
+                if let OpenTarget::Composite(resource) = resource
+                    && restore_finishing_arms(body, resource)
+                {
                     let mut body = std::mem::replace(body.as_mut(), InternalProofNode::Done);
                     let continuation =
                         std::mem::replace(continuation.as_mut(), InternalProofNode::Done);

@@ -5,10 +5,13 @@
 //! wrapped words: `to_integer(a) - to_integer(b) == 0` implies the word
 //! `a - b` is zero. Only this direction holds, and only for equality.
 
-use super::{Operation, comparison, range, representation};
+#[cfg(test)]
+use super::range;
+use super::{Operation, comparison, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    MachineIntegerType, MachineOperandView, OldMachineTerm, SharedIntegerTerm, StoredConditionTerm,
+    MachineIntegerConstant, MachineIntegerType, MachineOperandView, OldMachineTerm,
+    SharedIntegerTerm, StoredConditionTerm,
 };
 use num_bigint::BigInt;
 
@@ -46,6 +49,9 @@ impl Residue {
         };
         let (left, right) = (retain(left), retain(right));
         let operator = representation::machine_binary_op_of(op);
+        if let Some(literal) = KernelTerm::literal_machine_binary(format, operator, &left, &right) {
+            return Some(Self::Shared(literal.with_machine_observation_type(modulus)));
+        }
         if let (Some(a), Some(b)) = (
             MachineOperandView::Shared(&left).literal(),
             MachineOperandView::Shared(&right).literal(),
@@ -114,7 +120,11 @@ pub(crate) fn wrapped_equality_at(
     let reduce = |constant: &BigInt| -> Option<Residue> {
         let modulo = BigInt::from(1) << width;
         let residue = ((constant % &modulo) + &modulo) % &modulo;
-        range::constant_word(modulus, &residue).map(Residue::Native)
+        let constant = MachineIntegerConstant::from_integer(modulus.format(), &residue)?;
+        Some(Residue::Shared(KernelTerm::machine_word(
+            modulus,
+            constant.bits(),
+        )))
     };
     let word = |term: &IntegerTerm, nodes: &mut usize, observed: &mut bool| {
         fn walk(

@@ -10790,7 +10790,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
         assert_eq!(
             closed.certificate().steps(),
             &[ProofStep::Open {
-                resource: resource.clone(),
+                resource: resource.clone().into(),
                 deferred_tail: None,
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![
@@ -10859,7 +10859,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
         assert_eq!(
             terminal.certificate().steps(),
             &[ProofStep::Open {
-                resource: resource.clone(),
+                resource: resource.clone().into(),
                 deferred_tail: None,
                 proof: Box::new(
                     ProofCertificate::from_steps(vec![ProofStep::Step, ProofStep::Step]).unwrap(),

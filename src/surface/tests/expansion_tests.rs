@@ -15958,7 +15958,7 @@ fn quantified_contract_resource_open_stays_on_one_proof() {
         matches!(
             tactics.first(),
             Some(ProofTactic::Open(open))
-                if matches!(open.resource, ResourceClause::Declared { ref name, .. } if name == "marker")
+                if matches!(open.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "marker")
         ),
         "the retained proof lost the checked open scope: {tactics:#?}"
     );
@@ -16168,7 +16168,7 @@ fn nested_composite_resource_scopes_stay_on_one_proof() {
                 if matches!(
                     outer.tactics.as_slice(),
                     [ProofTactic::Open(inner)]
-                        if matches!(inner.resource, ResourceClause::Declared { ref name, .. } if name == "cell")
+                        if matches!(inner.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "cell")
                 )
         ),
         "the retained proof lost the nested checked scope: {tactics:#?}"
@@ -16398,7 +16398,7 @@ fn execution_branch_arm_resource_scope_stays_on_one_proof() {
                 if matches!(
                     branch.then_tactics.first(),
                     Some(ProofTactic::Open(open))
-                        if matches!(open.resource, ResourceClause::Declared { ref name, .. } if name == "cell")
+                        if matches!(open.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "cell")
                 )
         )),
         "the retained branch lost its checked resource scope: {tactics:#?}"
@@ -16513,7 +16513,7 @@ fn scoped_execution_branch_arm_resource_scope_stays_on_one_proof() {
                                 if matches!(
                                     branch.then_tactics.first(),
                                     Some(ProofTactic::Open(marker))
-                                        if matches!(marker.resource, ResourceClause::Declared { ref name, .. } if name == "marker")
+                                        if matches!(marker.resource, OpenTarget::Composite(ResourceClause::Declared { ref name, .. }) if name == "marker")
                                 )
                         )
                 )

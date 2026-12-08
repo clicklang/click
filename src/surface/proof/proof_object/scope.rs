@@ -98,7 +98,7 @@ impl<'a> Proof<'a> {
                 0,
                 usize::MAX,
                 PostExecutionTactic::CloseOpen {
-                    resource: scope.resource.clone(),
+                    resource: scope.resource.clone().into(),
                     restoration: Some(scope.restoration.clone()),
                     retain_deferred_body: false,
                     emit_fold: true,
@@ -115,6 +115,9 @@ impl<'a> Proof<'a> {
                 OpenResourceRestoration::Named(instance) => {
                     self.apply_explicit_open_instance_fold(&scope.resource, instance)?
                 }
+                OpenResourceRestoration::Iterated(_) => {
+                    unreachable!("detached maintenance scopes only open composites")
+                }
                 OpenResourceRestoration::Declared {
                     preserve_exposed_body,
                 } => {
@@ -124,14 +127,14 @@ impl<'a> Proof<'a> {
                         introduced_facts: Vec::new(),
                         loop_entry_goal: None,
                         structure: Box::new(ProofScopeStructure::Open {
-                            resource: scope.resource.clone(),
+                            resource: scope.resource.clone().into(),
                             source_index: usize::MAX,
                             restoration: scope.restoration.clone(),
                         }),
                     };
                     let checked = region.close_open_scope_from(
                         self,
-                        &scope.resource,
+                        &scope.resource.clone().into(),
                         usize::MAX,
                         &scope.restoration,
                     )?;
@@ -227,7 +230,7 @@ impl<'a> ProofScope<'a> {
     /// which checks that it descends from this exact body.
     pub(in crate::surface::proof) fn begin_open(
         &self,
-        resource: ResourceClause,
+        resource: OpenTarget,
         source_index: usize,
     ) -> Result<ProofScope<'a>, ClickError> {
         self.body.begin_open(resource, source_index)
@@ -1000,7 +1003,10 @@ impl<'a> ProofScope<'a> {
         else {
             return Err(self.root.step_error("expected a resource scope"));
         };
-        if emit_fold && let OpenResourceRestoration::Named(instance) = restoration {
+        if emit_fold
+            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
+                (resource, restoration)
+        {
             return if arm.holds_open_instance(instance)? {
                 Ok(arm)
             } else {
@@ -1090,7 +1096,7 @@ impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn close_open_scope_from(
         &self,
         body: &Proof<'a>,
-        resource: &ResourceClause,
+        resource: &OpenTarget,
         source_index: usize,
         restoration: &OpenResourceRestoration,
     ) -> Result<Proof<'a>, ClickError> {
@@ -1102,7 +1108,13 @@ impl<'a> ProofScope<'a> {
         // The block's names end with it: the path's proof scope returns to
         // the one the block began in.
         let root_execution = self.root.execution();
-        let state = if !deferred && let OpenResourceRestoration::Named(instance) = restoration {
+        let state = if !deferred && let OpenResourceRestoration::Iterated(step) = restoration {
+            body.restore_iterated_scope(step)?
+                .state_with_scope_names_of(root_execution)
+        } else if !deferred
+            && let (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) =
+                (resource, restoration)
+        {
             if body.holds_open_instance(instance)? {
                 body.state_with_scope_names_of(root_execution)
             } else {
@@ -1151,9 +1163,12 @@ impl<'a> ProofScope<'a> {
                     },
                     Some(body.state.locals().values.clone()),
                 );
-            } else if let OpenResourceRestoration::Declared {
-                preserve_exposed_body,
-            } = restoration
+            } else if let (
+                OpenTarget::Composite(resource),
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                },
+            ) = (resource, restoration)
             {
                 let before_facts = facts.clone();
                 let pre_state = context

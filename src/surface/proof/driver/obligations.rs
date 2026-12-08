@@ -1068,11 +1068,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// as ordinary `have` steps at the end of the block.
     pub(in crate::surface::proof) fn close_scope_with_body_fact_proof(
         &self,
-        resource: &ResourceClause,
+        resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
         close: &dyn Fn(&Proof<'a>) -> Result<Proof<'a>, ClickError>,
     ) -> Result<(Proof<'a>, Option<ProofCertificate>), ClickError> {
         let driver_proof = self.proof;
+        let OpenTarget::Composite(resource) = resource else {
+            return Ok((close(driver_proof)?, None));
+        };
         if implicit_solve_disabled() {
             return Ok((close(driver_proof)?, None));
         }

@@ -13944,7 +13944,7 @@ mod integer_observation_tests {
     #[test]
     fn signed_bound_selection_cites_a_stored_literal_equality() {
         use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
-        use crate::kernel::{KernelTerm, KernelTermImport};
+        use crate::kernel::{KernelTerm, KernelTermImport, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
         for (format, width, other_width, constant) in [
             (
@@ -13981,6 +13981,16 @@ mod integer_observation_tests {
 
             let facts = PureFactContext::new().assume_proposition(source);
             let selected = facts.signed_constant_bound_facts(width, &term);
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, &term);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            assert_eq!(
+                facts.signed_constant_bound_facts(width, MachineOperandView::Shared(&root)),
+                selected
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
             assert!(selected.iter().any(|fact| matches!(fact,
                 Proposition::ConditionIs(source, true) if source.root() == condition.root())));
         }

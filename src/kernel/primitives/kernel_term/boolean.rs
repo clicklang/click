@@ -937,6 +937,15 @@ impl KernelTermExport {
 }
 
 impl KernelTerm {
+    /// Recover the written canonical operand of read-free machine arithmetic.
+    pub(in crate::kernel) fn canonical_plain_machine_operand(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<Self> {
+        (self.plain_word_depth().is_some() && self.has_known_machine_output())
+            .then(|| self.with_machine_observation_type(format))
+    }
+
     /// Reconstruct at most one arithmetic node from its written leaves for
     /// identity checks on comparisons that have no cached condition output.
     pub(crate) fn written_shallow_machine_arithmetic(&self) -> Option<OldMachineTerm> {

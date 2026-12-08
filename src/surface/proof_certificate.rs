@@ -152,7 +152,7 @@ pub enum ProofStep {
         proof: Box<ProofCertificate>,
     },
     Open {
-        resource: ResourceClause,
+        resource: OpenTarget,
         proof: Box<ProofCertificate>,
         /// The closing fold's proof of its one open body fact.
         deferred_tail: Option<DeferredOpenTail>,

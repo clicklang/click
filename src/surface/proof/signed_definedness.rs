@@ -5,29 +5,30 @@
 //! Ambient selection uses the operand's constant-bound index; an explicit
 //! using list supplies only its own bounds. No certificate rule participates.
 
-use super::surface_synthesis::synthesize_surface_machine_expression;
+use super::surface_synthesis::synthesize_surface_machine_operand_expression;
 use super::*;
 use crate::kernel::SignedDefinedWidth;
-use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::proof::arithmetic_special::{
     SignedDefinedOperation, exact_signed_equality_constant, signed_definedness_query,
-    signed_width_constant,
+    signed_width_constant_view,
 };
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{
+    CompareRelation, KernelTerm, MachineBinaryOp, MachineIntegerType, MachineOperandView,
+    machine_operand_syntax_cmp,
+};
 
 impl<'a> Proof<'a> {
-    fn synthesize_machine_term_here(&self, term: &OldMachineTerm) -> Option<SyntaxTerm> {
+    fn synthesize_machine_term_here(&self, term: MachineOperandView<'_>) -> Option<SyntaxTerm> {
         match self.context.as_ref() {
             ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => synthesize_surface_machine_expression(
+            ProofContext::FixedState(context) => synthesize_surface_machine_operand_expression(
                 term,
                 context.parameter_binding,
                 context.fixed_state.state,
             ),
             ProofContext::Execution(_) => {
                 let view = self.premise_fixed_state_view()?;
-                synthesize_surface_machine_expression(
+                synthesize_surface_machine_operand_expression(
                     term,
                     view.parameter_binding,
                     view.fixed_state.state,
@@ -54,7 +55,7 @@ impl<'a> Proof<'a> {
 fn spell_signed_bound(
     width: SignedDefinedWidth,
     fact: &Proposition,
-    term: &OldMachineTerm,
+    term: MachineOperandView<'_>,
     surface: &SyntaxTerm,
 ) -> Option<SyntaxProposition> {
     let Proposition::ConditionIs(condition, value) = fact else {
@@ -80,7 +81,7 @@ fn spell_signed_bound(
         CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
         CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
     };
-    let expected = crate::kernel::SharedMachineIntegerTerm::intern(format, term.clone());
+    let expected = term.try_retain(format)?;
     let side = |side: crate::kernel::MachineOperandView<'_>| {
         if side.retain(format) == expected {
             Some(surface.clone())
@@ -128,54 +129,45 @@ fn signed_literal(value: i64) -> SyntaxTerm {
 /// fixes to zero removed, or `None` when no summand is removed.
 fn substitute_constant_summands(
     width: SignedDefinedWidth,
-    term: &OldMachineTerm,
-    constant: &dyn Fn(&OldMachineTerm) -> Option<i64>,
-) -> Option<OldMachineTerm> {
-    let zero = |summand: &OldMachineTerm| {
-        signed_width_constant(width, summand).is_none() && constant(summand) == Some(0)
+    term: MachineOperandView<'_>,
+    constant: &dyn Fn(MachineOperandView<'_>) -> Option<i64>,
+) -> Option<KernelTerm> {
+    use MachineBinaryOp::{Add, Subtract};
+    let (format @ MachineIntegerType::Int32, operator @ (Add | Subtract), [left, right]) =
+        term.binary()?
+    else {
+        return None;
     };
-    match term {
-        binary_term!(Int32, Add, left, right) => {
-            if zero(left) {
-                return Some(
-                    substitute_constant_summands(width, right, constant)
-                        .unwrap_or_else(|| right.as_ref().clone()),
-                );
-            }
-            if zero(right) {
-                return Some(
-                    substitute_constant_summands(width, left, constant)
-                        .unwrap_or_else(|| left.as_ref().clone()),
-                );
-            }
-            let new_left = substitute_constant_summands(width, left, constant);
-            let new_right = substitute_constant_summands(width, right, constant);
-            (new_left.is_some() || new_right.is_some()).then(|| {
-                binary_node!(
-                    Int32,
-                    Add,
-                    new_left.unwrap_or_else(|| left.as_ref().clone()),
-                    new_right.unwrap_or_else(|| right.as_ref().clone()),
-                )
-            })
-        }
-        binary_term!(Int32, Subtract, left, right) => {
-            if zero(right) {
-                return Some(
-                    substitute_constant_summands(width, left, constant)
-                        .unwrap_or_else(|| left.as_ref().clone()),
-                );
-            }
-            let new_left = substitute_constant_summands(width, left, constant)?;
-            Some(binary_node!(
-                Int32,
-                Subtract,
-                new_left,
-                right.written().clone()
-            ))
-        }
-        _ => None,
+    let zero = |summand| {
+        signed_width_constant_view(width, summand).is_none() && constant(summand) == Some(0)
+    };
+    let retain = |operand| KernelTerm::written_machine_operand_view(format, operand);
+    if operator == Add && zero(left) {
+        return Some(
+            substitute_constant_summands(width, right, constant).unwrap_or_else(|| retain(right)),
+        );
     }
+    if zero(right) {
+        return Some(
+            substitute_constant_summands(width, left, constant).unwrap_or_else(|| retain(left)),
+        );
+    }
+    let new_left = substitute_constant_summands(width, left, constant);
+    let new_right = if operator == Add {
+        substitute_constant_summands(width, right, constant)
+    } else {
+        None
+    };
+    (new_left.is_some() || new_right.is_some()).then(|| {
+        KernelTerm::machine_binary_shared(
+            format,
+            operator,
+            [
+                new_left.unwrap_or_else(|| retain(left)),
+                new_right.unwrap_or_else(|| retain(right)),
+            ],
+        )
+    })
 }
 
 /// The overflow conjuncts of a definedness conjunction whose operation is
@@ -195,22 +187,25 @@ fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperatio
     };
     let mut conjuncts = Vec::new();
     collect(goal, &mut conjuncts);
-    let operation = |left: &OldMachineTerm, right: &OldMachineTerm, subtract: bool| {
-        let (left, right) = (left.clone(), right.clone());
-        if subtract {
-            binary_node!(Int32, Subtract, left, right)
-        } else {
-            binary_node!(Int32, Add, left, right)
-        }
-    };
     conjuncts
         .iter()
         .filter(|(_, [left, right], subtract)| {
-            let term = operation(left.boxed_value(), right.boxed_value(), *subtract);
+            let expected = if *subtract {
+                MachineBinaryOp::Subtract
+            } else {
+                MachineBinaryOp::Add
+            };
             !conjuncts.iter().any(|(_, operands, _)| {
-                operands
-                    .iter()
-                    .any(|operand| operand.boxed_value() == &term)
+                operands.iter().any(|operand| {
+                    let Some((MachineIntegerType::Int32, operator, [a, b])) =
+                        operand.operand_view().binary()
+                    else {
+                        return false;
+                    };
+                    operator == expected
+                        && machine_operand_syntax_cmp(a, left.operand_view()).is_eq()
+                        && machine_operand_syntax_cmp(b, right.operand_view()).is_eq()
+                })
             })
         })
         .cloned()
@@ -218,3 +213,43 @@ fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperatio
 }
 
 mod search;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_summand_substitution_keeps_written_operands_cold() {
+        use crate::kernel::{KernelTermExport, KernelType, Variable};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        let zero = variable(3_121_381);
+        let left = variable(3_121_382);
+        let right = variable(3_121_383);
+        let build = |operator, a, b| KernelTerm::machine_binary_shared(format, operator, [a, b]);
+        let sum = build(MachineBinaryOp::Add, zero.clone(), left.clone());
+        let difference = build(MachineBinaryOp::Subtract, sum, right.clone());
+        let substitute = |root| {
+            substitute_constant_summands(
+                SignedDefinedWidth::Int32,
+                MachineOperandView::Shared(root),
+                &|view| {
+                    (view.variable() == MachineOperandView::Shared(&zero).variable()).then_some(0)
+                },
+            )
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            substitute(&difference),
+            Some(build(MachineBinaryOp::Subtract, left.clone(), right))
+        );
+        assert_eq!(
+            substitute(&build(MachineBinaryOp::Subtract, zero.clone(), left)),
+            None
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}

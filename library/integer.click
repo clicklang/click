@@ -3932,6 +3932,22 @@ theorem uint32_or_low_bits(x: uint32, y: uint32, k: int32, q: Integer) {
     }
 }
 
+// A uint32 `&` is the uint64 `&` of the zero-extended words, so the uint64
+// bit laws above apply to it.
+axiom uint32_and_widen(a: uint32, b: uint32) {
+    ensures ((a & b) as uint64) == ((a as uint64) & (b as uint64));
+}
+
+theorem uint32_and_low_mask(x: uint32, m: uint32, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x & m) == truncating_remainder(to_integer(x), integer::power_of_two(k)) by {
+        apply(integer::uint32_and_widen(x, m));
+        apply(integer::uint64_and_low_mask(x as uint64, m as uint64, k));
+        close();
+    }
+}
+
 // Shifts, as C defines them for unsigned words: `x << k` is x * 2^k reduced
 // modulo 2^width, and `x >> k` is the quotient x / 2^k, for counts in
 // [0, width). A C count is an `int`; at 64 bits the C front end widens it.

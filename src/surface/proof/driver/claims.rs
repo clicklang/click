@@ -4653,7 +4653,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut named_open_templates = BTreeMap::new();
                     for deferred in post_execution_tactics.iter() {
                         if let PostExecutionTactic::CloseOpen {
-                            resource: ResourceClause::Named { binding, .. },
+                            resource: OpenTarget::Composite(ResourceClause::Named { binding, .. }),
                             restoration: Some(OpenResourceRestoration::Named(instance)),
                             ..
                         } = &deferred.tactic
@@ -5121,7 +5121,11 @@ pub(super) fn finish_ordered_proof<'a>(
                                 let outcome_scope;
                                 let (restoration, scope_choice) =
                                     if let Some(restoration) = restoration {
-                                        if let ResourceClause::Named { binding, .. } = resource {
+                                        if let OpenTarget::Composite(ResourceClause::Named {
+                                            binding,
+                                            ..
+                                        }) = resource
+                                        {
                                             named_open_templates.remove(&binding.instance()?);
                                         }
                                         (restoration, None)
@@ -5182,7 +5186,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     if let Some(tail) = tail {
                                         path_surface_post_tactics.extend(tail.to_proof_tactics());
                                     }
-                                    if !already_restored
+                                    if let OpenTarget::Composite(resource) = resource
+                                        && !already_restored
                                         && !matches!(
                                             restoration,
                                             OpenResourceRestoration::Declared {
