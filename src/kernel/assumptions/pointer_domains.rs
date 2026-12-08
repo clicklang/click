@@ -145,21 +145,15 @@ impl PureFactContext {
         range: &MemoryRange,
         available: &MemoryRange,
     ) -> bool {
+        let endpoints = || {
+            [MemoryRange::start_pointer, MemoryRange::end_pointer]
+                .into_iter()
+                .map(|endpoint| endpoint(range))
+        };
         self.access_provenance_matches_span(required, available, |bounds| {
-            let (start, end, wide) = match range.wide_bounds() {
-                Some((start, end)) => (start, end, true),
-                None => (range.start(), range.end(), false),
-            };
-            // Exact typed offsets retain full-width coordinates. Check both ends
-            // as positions (one-past allowed), without narrowing a uint64 range
-            // or searching for another footprint with a convenient bounds.
-            [start, end].into_iter().all(|bound| {
-                let endpoint = range.base().offset_by_typed_elements(
-                    bound.clone(),
-                    range.element_width(),
-                    wide,
-                    wide,
-                );
+            // Check both ends as positions, allowing one-past, at the range's
+            // own width and coordinate system.
+            endpoints().all(|endpoint| {
                 self.pointer_access_in_range(
                     &endpoint,
                     0,
@@ -170,22 +164,11 @@ impl PureFactContext {
                 )
             })
         }) || required.1.is_some_and(|owner| {
-            // As for one access: coverage evidence for the clause pointer's
-            // own domain contains both ends of the range.
-            let (start, end, wide) = match range.wide_bounds() {
-                Some((start, end)) => (start, end, true),
-                None => (range.start(), range.end(), false),
-            };
+            // Coverage evidence for the clause pointer's own domain contains
+            // both ends of the range.
             self.provenance_equal(required.0, &available.provenance)
-                && [start, end].into_iter().all(|bound| {
-                    let endpoint = range.base().offset_by_typed_elements(
-                        bound.clone(),
-                        range.element_width(),
-                        wide,
-                        wide,
-                    );
-                    self.opaque_domain_covers(owner, range.base(), &endpoint, 0)
-                })
+                && endpoints()
+                    .all(|endpoint| self.opaque_domain_covers(owner, range.base(), &endpoint, 0))
         })
     }
 
