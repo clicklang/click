@@ -59,7 +59,7 @@ impl WrittenMachineRead {
         }
     }
 
-    pub(in crate::kernel) fn written_read_parts(
+    pub(crate) fn written_read_parts(
         &self,
     ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
         (self.point.point(), self.cell.address(), self.kind)
@@ -107,6 +107,12 @@ impl WrittenMachineRead {
             self.kind.written_integer_format()?,
             self.clone(),
         ))
+    }
+
+    pub(in crate::kernel) fn matches_word(&self, word: &OldMachineTerm) -> bool {
+        let (load, kind) = self.borrowed_identity();
+        matches!(word, OldMachineTerm::MemoryLoad(_, cell, actual)
+            if cell.load() == load && *actual == kind)
     }
 
     pub(crate) fn into_word(self) -> OldMachineTerm {

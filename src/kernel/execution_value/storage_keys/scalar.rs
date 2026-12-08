@@ -549,6 +549,12 @@ impl ScalarStorageKey {
             fingerprint: hash.finish(),
         }))
     }
+    pub(in crate::kernel) fn matches_written_read(&self, read: &WrittenMachineRead) -> bool {
+        let (load, kind) = read.borrowed_identity();
+        matches!(&self.0.shape, ScalarShape::Atom(ScalarAtom::Read(actual, actual_kind))
+            if actual == load && *actual_kind == kind)
+    }
+
     /// Check a bucket entry against a borrowed native word. Only the selected
     /// syntax is read, and common shapes need no second storage key.
     pub(in crate::kernel) fn matches_native(&self, word: &OldMachineTerm) -> bool {

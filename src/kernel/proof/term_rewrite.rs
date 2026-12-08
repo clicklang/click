@@ -8749,8 +8749,8 @@ impl<'a> TermRewrite<'a> {
             return native.written_variable() == Some(variable)
                 || (matches!(native, OldMachineTerm::MemoryLoad(..))
                     && crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_term_for_variable(variable).as_ref()
-                        == Some(native));
+                    && crate::kernel::registered_load_read_for_variable(variable)
+                        .is_some_and(|read| read.matches_word(native)));
         }
         let MachineOperandView::Shared(root) = source else {
             let MachineOperandView::Old(source) = source else {
@@ -8766,8 +8766,8 @@ impl<'a> TermRewrite<'a> {
             return matches!(source, OldMachineTerm::MemoryLoad(..))
                 && native.written_variable().is_some_and(|variable| {
                     crate::kernel::is_load_variable(variable)
-                        && crate::kernel::registered_load_term_for_variable(variable).as_ref()
-                            == Some(source)
+                        && crate::kernel::registered_load_read_for_variable(variable)
+                            .is_some_and(|read| read.matches_word(source))
                 });
         };
         if let KernelTermNode::MachineLiteral(literal) = root.node() {

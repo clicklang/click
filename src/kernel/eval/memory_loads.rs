@@ -5710,9 +5710,7 @@ pub(crate) fn registered_load_term_for_variable(variable: &Variable) -> Option<O
     registered_load_read_for_variable(variable).map(WrittenMachineRead::into_word)
 }
 
-pub(in crate::kernel) fn registered_load_read_for_variable(
-    variable: &Variable,
-) -> Option<WrittenMachineRead> {
+pub(crate) fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
     if let Some((read, _)) = registered_written_load_for_variable(variable) {
         return Some(read);
     }
