@@ -2379,7 +2379,6 @@ fn decide_machine_comparison_with_facts(
             }
             decide_stored_with_facts(assumptions, facts, &reading).map(|value| value == truth)
         })
-        .or_else(|| assumptions.decide_signed_byte_equality_from_exact_fact(condition))
         .or_else(|| PureFactContext::decide_intrinsic_operand(view))
         .or_else(|| assumptions.known_stored_condition_value(condition))
         .or_else(|| {

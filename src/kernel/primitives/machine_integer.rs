@@ -640,6 +640,7 @@ impl OldMachineTerm {
 
     /// The `signed char` value of the byte whose `unsigned char` value is
     /// `unsigned`: its eight bits read in two's complement.
+    #[cfg(test)]
     pub(crate) fn signed_byte(unsigned: Self) -> Self {
         Self::machine_integer_cast(
             MachineIntegerType::UInt8,
@@ -829,7 +830,7 @@ impl OldMachineTerm {
         }
     }
 
-    /// The unsigned byte a [`Self::signed_byte`] term converts, if this is one.
+    /// The unsigned operand of an exact `uint8` to `int8` conversion.
     pub(crate) fn signed_byte_operand(&self) -> Option<&Self> {
         match self {
             Self::Cast {

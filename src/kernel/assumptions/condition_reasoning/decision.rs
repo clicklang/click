@@ -181,13 +181,6 @@ impl PureFactContext {
         )))
     }
 
-    fn indexed_exact_int32_constant(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<(i64, Box<Proposition>)> {
-        self.indexed_exact_int32_constant_view(crate::kernel::MachineOperandView::Old(term))
-    }
-
     pub(super) fn indexed_exact_int32_constant_view(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -1377,51 +1370,12 @@ impl PureFactContext {
             _ => return None,
         };
         let byte = term.signed_byte_operand().unwrap_or(term);
-        if !matches!(
-            crate::kernel::eval::viewed_as_memory_load(byte),
-            Some(OldMachineTerm::MemoryLoad(_, _, LoadKind::UInt8))
-        ) {
+        let read = crate::kernel::eval::viewed_as_written_read(byte)?;
+        if read.borrowed_identity().1 != LoadKind::UInt8 {
             return None;
         }
         self.signed_constant_after_equality_normalization(term)
             .map(|known| known == constant)
-    }
-
-    /// Decide a signed byte comparison from the exact equality bucket of
-    /// its unsigned read. Frozen execution cites that original equality;
-    /// exact membership and arbitrary cast operands remain unchanged.
-    pub(in crate::kernel) fn decide_signed_byte_equality_from_exact_fact(
-        &self,
-        condition: &StoredConditionTerm,
-    ) -> Option<bool> {
-        if condition
-            .producer_view()
-            .comparison()
-            .is_some_and(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands).is_some()
-            })
-        {
-            return None;
-        }
-        let [left, right] = condition.written_word32_equality_operands()?;
-        let (byte, target) = if let Some(byte) = left.signed_byte_operand() {
-            (byte, right)
-        } else {
-            (right.signed_byte_operand()?, left)
-        };
-        if !matches!(
-            crate::kernel::eval::viewed_as_memory_load(byte),
-            Some(OldMachineTerm::MemoryLoad(_, _, LoadKind::UInt8))
-        ) {
-            return None;
-        }
-        let target = signed_bitvector_constant(target)?;
-        let (unsigned, source) = self.indexed_exact_int32_constant(byte)?;
-        let unsigned = u8::try_from(unsigned).ok()?;
-        let signed = OldMachineTerm::signed_byte(OldMachineTerm::constant(u32::from(unsigned)))
-            .as_const()? as i32;
-        record_implicit_consulted_premises(self, &source);
-        Some(i64::from(signed) == target)
     }
 
     /// Integer strict and inclusive bounds differ by one. Keep the frozen
