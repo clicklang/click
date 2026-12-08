@@ -195,6 +195,33 @@ fn c_builtin_constant_p_expands_using_its_source_region() {
     verify_c_sources(&expanded, &sources).unwrap();
 }
 
+/// A read of a struct local's array member after a call that wrote it is
+/// named through the member, `b->v[1]`, from the local's binding and layout,
+/// not through a byte view of the object that drops its address.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expansion re-verifies the claim"]
+fn a_struct_local_array_member_element_expands_through_its_member() {
+    let name = "a_struct_local_array_member_element_is_named_through_its_member.md";
+    let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+        .expect("read the member element fixture");
+    let source = fixture.click_source.as_deref().unwrap();
+    let sources = fixture
+        .c_sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let claim = crate::surface::claim_labels::claim(source, &sources, "ensures result <= 5000u32;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim).unwrap();
+    assert!(
+        expanded.contains("at(region(5).effect, to_integer(b->v[1]))"),
+        "{expanded}"
+    );
+    assert!(!expanded.contains("load<"), "{expanded}");
+    assert!(!expanded.contains("storage("), "{expanded}");
+    verify_c_sources(&expanded, &sources).unwrap();
+}
+
 /// A read after a store at a symbolic index splits on whether the two cells
 /// are one. The case keeps only their offsets, so it is spelled from the
 /// addresses the load compared, by the array's name, and that spelling lowers

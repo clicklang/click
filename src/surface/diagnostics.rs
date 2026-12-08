@@ -8343,6 +8343,14 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
     let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = base.as_ref() else {
         return None;
     };
+    // A member resolved against its base's declared layout is narrowed to
+    // the member (`Subobject`) and is read as `b.items[i]`, which reparses.
+    // Its base may be a struct object, whose lowered field pointer is the
+    // object itself: a byte view would print the object's value, not its
+    // address.
+    if matches!(pointer.as_ref(), ProgramExpression::Subobject { .. }) {
+        return None;
+    }
     // A generated call argument can carry only a scalar pointer type. Its
     // captured field still knows the array type, but the printed field name
     // cannot recover that layout when the certificate is parsed again.
@@ -11025,5 +11033,48 @@ mod program_binding_spelling_tests {
         );
         assert_eq!(spell(declared(&function, "count")), "count");
         assert_eq!(spell(BindingName::ContractResult), "result");
+    }
+}
+
+#[cfg(test)]
+mod member_array_element_tests {
+    use super::*;
+    use crate::kernel::BindingName;
+
+    /// An element of a struct object's array member is spelled through the
+    /// member, as the source reads it. The member's lowered pointer is the
+    /// object itself; a byte view of it would print the object's value where
+    /// its address is meant, which no frontend lowers back.
+    #[test]
+    fn a_struct_local_member_element_is_spelled_through_its_member() {
+        // `b_vec.0[1]` as the parser lowers it for a Rust struct object: the
+        // member's address is the object itself, narrowed to the member.
+        let object = ProgramExpression::Variable(BindingName::Named("b_vec".into()));
+        let read = SyntaxTerm::Index(
+            Box::new(SyntaxTerm::Field {
+                pointee_struct: None,
+                base: Box::new(SyntaxTerm::ProgramExpression(object.clone())),
+                field: "_0".into(),
+                field_type: None,
+                lowered: ProgramExpression::TypedLoad {
+                    pointer: Box::new(ProgramExpression::Subobject {
+                        pointer: Box::new(object),
+                        width: 16,
+                    }),
+                    value_type: ProgramType::UInt32Array(4),
+                    volatile: false,
+                    pointee_constant: false,
+                    access_class: None,
+                    source: Default::default(),
+                },
+                offset_bytes: 0u32.into(),
+            }),
+            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::int32(1),
+            ))),
+        );
+        let printed = describe_contract_expression(&read);
+        assert!(printed.ends_with("_0[1]"), "{printed}");
+        assert!(!printed.contains("load<"), "{printed}");
     }
 }
