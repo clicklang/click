@@ -6680,7 +6680,16 @@ fn describe_machine_word(
         return describe_machine_operand(word, names);
     }
     let describe = |child| describe_machine_word(child, format, names);
-    if let Some((_, operator, [left, right])) = word.binary() {
+    if let Some((binary_format, operator, [left, right])) = word.binary() {
+        if (binary_format, operator)
+            == (
+                MachineIntegerType::Int64,
+                crate::kernel::MachineBinaryOp::Subtract,
+            )
+            && let Some(difference) = describe_parameter_pointer_difference(left, right, names)
+        {
+            return difference;
+        }
         return format!(
             "({} {} {})",
             describe(left),
@@ -6701,6 +6710,58 @@ fn describe_machine_word(
         );
     }
     crate::surface::proof_diagnostics::render::render_machine_word(word, format, names)
+}
+
+/// `(e - p)` for the difference of two pointer parameters' `int32` element
+/// coordinates at one element width: the term C pointer subtraction lowers to.
+fn describe_parameter_pointer_difference(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    let parameter = |view: MachineOperandView<'_>| {
+        let (crate::kernel::MachineCastSpelling::Int64From32, _, _, child) = view.cast()? else {
+            return None;
+        };
+        let (name, address) = parameter_pointer_with_coordinate(*child.variable()?, names)?;
+        let crate::kernel::OffsetView::Int32Scaled { byte_width, .. } =
+            crate::kernel::OffsetTree::view(&address.offset)
+        else {
+            return None;
+        };
+        Some((name, byte_width))
+    };
+    let (left, left_width) = parameter(left)?;
+    let (right, right_width) = parameter(right)?;
+    (left_width == right_width).then(|| format!("({left} - {right})"))
+}
+
+/// The pointer parameter whose argument address has `variable` as its
+/// `int32` element coordinate, with that address.
+pub(crate) fn parameter_pointer_with_coordinate<'n>(
+    variable: crate::kernel::Variable,
+    names: ParameterBinding<'n>,
+) -> Option<(&'n str, &'n Address)> {
+    if let Some(naming) = names.naming {
+        let address = naming.pointer_with_coordinate(variable)?;
+        let (parameter, _) = naming.pointer_source(address)?;
+        return Some((parameter.name(), address));
+    }
+    names
+        .parameters
+        .iter()
+        .zip(names.arguments)
+        .find_map(|(parameter, argument)| {
+            let address = argument.pointer_literal()?.address();
+            let crate::kernel::OffsetView::Int32Scaled { index, .. } =
+                crate::kernel::OffsetTree::view(&address.offset)
+            else {
+                return None;
+            };
+            (address.base == crate::kernel::AddressBase::ExternalArgument
+                && index.operand_view().variable() == Some(&variable))
+            .then(|| (parameter.name(), address))
+        })
 }
 
 fn describe_program_bool_word(
