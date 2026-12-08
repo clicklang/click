@@ -2724,6 +2724,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                         rewrite(at(balanced, remaining.model), old(up.model)); close();
                                     }
                                     with(erase_callbacks(augment)) { step_until(function.exit); }
+                                    have result == 0 by deduce();
                                     let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)), whole: whole });
                                     have erase_out_rb(out.model) == 1 by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
@@ -2855,7 +2856,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 }
                                 have ErasePropagate(at(statement(4).statement(3).statement(0).entry, augment->propagate)) by close();
                                 have ErasePropagate(augment->propagate) by close();
-                                have er_id->__rb_parent_color == pc;
+                                have child->__rb_parent_color == pc by deduce();
+                                have er_id->__rb_parent_color == pc by { rewrite(er_id, child); close(); }
                                 have pc == old(node->__rb_parent_color);
                                 have (pc & 1) == color_bit(Color::Black) by {
                                     rewrite(pc, old(node->__rb_parent_color)); reveal(color_bit(Color::Black)); close();
@@ -2882,6 +2884,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 have ErasePropagate(augment->propagate) by close();
                                 step(ErasePropagate);
                                 step();
+                                have result == 0 by deduce();
                                 let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))), whole: whole });
                                 have erase_out_rb(out.model) == 1 by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
@@ -2981,6 +2984,12 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             step_until(call(__rb_change_child, 1).entry);
                             have tmp == el_id by close();
                             have tmp->__rb_parent_color == pc by deduce();
+                            have (pc & 1) == color_bit(Color::Black) by {
+                                rewrite(pc, old(node->__rb_parent_color)); unfold(color_bit(Color::Black)); close();
+                            }
+                            have (tmp->__rb_parent_color & 1) == color_bit(Color::Black) by {
+                                rewrite(tmp->__rb_parent_color, pc); close();
+                            }
                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                             let replacement_tag = fold(erase_saved_parent(tmp, erased_parent), { word: pc, color: Color::Black });
                             have parent == erased_parent by close();
@@ -3029,6 +3038,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 close();
                             }
                             with(erase_callbacks(augment)) { step_until(function.exit); }
+                            have result == 0 by deduce();
                             let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))), whole: whole });
                             have erase_out_rb(out.model) == 1 by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));

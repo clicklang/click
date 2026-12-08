@@ -375,15 +375,17 @@ fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
 /// fit in i128 after multiplication by the u32 element width. TrackedResource terms
 /// themselves are unchanged; no machine-integer narrowing is involved.
 fn constant_relative_byte_endpoints(range: &MemoryRange) -> (Option<i128>, Option<i128>) {
-    let (start, end) = match range.wide_bounds() {
-        Some((start, end)) => (
-            start.uint64_as_const().map(i128::from),
-            end.uint64_as_const().map(i128::from),
-        ),
-        None => (
+    let (start, end) = if range.has_wide_bounds() {
+        let (start, end) = range.retained_bounds();
+        (
+            start.operand_view().uint64_constant().map(i128::from),
+            end.operand_view().uint64_constant().map(i128::from),
+        )
+    } else {
+        (
             range.signed_constant_start().map(i128::from),
             range.signed_constant_end().map(i128::from),
-        ),
+        )
     };
     let width = i128::from(range.element_width());
     (start.map(|n| n * width), end.map(|n| n * width))
@@ -12997,13 +12999,14 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        let Some((start, end)) = available.wide_bounds() else {
+        if !available.has_wide_bounds() {
             return false;
-        };
+        }
+        let (start, end) = available.retained_bounds();
         return wide_memory_range_covers_window(
             available.base(),
             available.element_width(),
-            [MachineOperandView::Old(start), MachineOperandView::Old(end)],
+            [start.operand_view(), end.operand_view()],
             required,
             assumptions,
         );
@@ -13035,6 +13038,25 @@ fn wide_bounds_cover(
     holds(available[0], required[0]) && holds(required[1], available[1])
 }
 
+/// Keep the wide endpoints as written. Narrow ranges participate in these
+/// tests only through complete, nonnegative constant endpoints.
+fn unsigned_window_bounds(range: &MemoryRange) -> Option<[StoredMachineTerm; 2]> {
+    if range.has_wide_bounds() {
+        let (first, last) = range.retained_bounds();
+        return Some([first.clone(), last.clone()]);
+    }
+    let literal = |value: u64| {
+        StoredMachineTerm::from_root(KernelTerm::machine_word(
+            MachineIntegerType::UInt64,
+            value.into(),
+        ))
+    };
+    Some([
+        literal(u64::try_from(range.signed_constant_start()?).ok()?)?,
+        literal(u64::try_from(range.signed_constant_end()?).ok()?)?,
+    ])
+}
+
 /// Coverage of a window at another base, with native uint64 bounds or
 /// nonnegative constant int32 bounds. Translated endpoints use subtraction
 /// guards to avoid wrapping. A suffix `(whole - count)[0..count]` additionally
@@ -13046,34 +13068,21 @@ fn wide_memory_range_covers_window(
     required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (first, last) = match required.wide_bounds() {
-        Some((first, last)) => (first.clone(), last.clone()),
-        None => {
-            let (Some(first), Some(last)) = (
-                required
-                    .signed_constant_start()
-                    .and_then(|value| u64::try_from(value).ok()),
-                required
-                    .signed_constant_end()
-                    .and_then(|value| u64::try_from(value).ok()),
-            ) else {
-                return false;
-            };
-            (
-                OldMachineTerm::uint64_constant(first),
-                OldMachineTerm::uint64_constant(last),
-            )
-        }
+    let Some([first, last]) = unsigned_window_bounds(required) else {
+        return false;
     };
     let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
-        lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
+        lower
+            .try_retain(MachineIntegerType::UInt64)
+            .zip(upper.try_retain(MachineIntegerType::UInt64))
+            .is_some_and(|(lower, upper)| lower == upper)
             || assumptions.decide_boolean_operand(
                 wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
             ) == Some(true)
     };
     let [start_view, end_view] = available_bounds;
-    let first_view = MachineOperandView::Old(&first);
-    let last_view = MachineOperandView::Old(&last);
+    let first_view = first.operand_view();
+    let last_view = last.operand_view();
     // Native translated windows require a non-wrapping byte span. Keep
     // the existing constant-int32 window path unchanged.
     if required.has_wide_bounds()
@@ -13191,25 +13200,19 @@ pub(in crate::kernel) fn wide_memory_ranges_proven_overlapping(
     {
         return false;
     }
-    let bounds = |range: &MemoryRange| match range.wide_bounds() {
-        Some((start, end)) => Some((start.clone(), end.clone())),
-        None => {
-            let start = u64::try_from(range.signed_constant_start()?).ok()?;
-            let end = u64::try_from(range.signed_constant_end()?).ok()?;
-            Some((
-                OldMachineTerm::uint64_constant(start),
-                OldMachineTerm::uint64_constant(end),
-            ))
-        }
-    };
-    let (Some((left_start, left_end)), Some((right_start, right_end))) =
-        (bounds(left), bounds(right))
+    let (Some([left_start, left_end]), Some([right_start, right_end])) =
+        (unsigned_window_bounds(left), unsigned_window_bounds(right))
     else {
         return false;
     };
-    let below = |lower: &OldMachineTerm, upper: &OldMachineTerm| {
+    let below = |lower: &StoredMachineTerm, upper: &StoredMachineTerm| {
         assumptions.decide_boolean_operand(
-            StoredConditionTerm::uint64_less_than(lower.clone(), upper.clone()).producer_view(),
+            wide_index_comparison(
+                CompareRelation::LessThan,
+                lower.operand_view(),
+                upper.operand_view(),
+            )
+            .producer_view(),
         ) == Some(true)
     };
     below(&left_start, &left_end)
@@ -15629,5 +15632,34 @@ mod constructed_normalization_tests {
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/constructed_normalization.rs"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn translated_wide_windows_check_retained_endpoints_without_exporting() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let base = Address::symbolic(Variable(103_825));
+    let range = |address, upper| {
+        MemoryRange::from_bound_operands(
+            address,
+            StoredMachineTerm::from_root(KernelTerm::machine_word(format, 0)).unwrap(),
+            StoredMachineTerm::from_root(KernelTerm::machine_word(format, upper)).unwrap(),
+            4,
+            RangeIndexKind::UInt64,
+        )
+    };
+    let available = range(base.clone(), 10);
+    let contained = range(base.offset_by_bytes(8), 4);
+    let outside = range(base.offset_by_bytes(8), 9);
+    let sibling = range(Address::symbolic(Variable(103_826)), 4);
+    let facts = PureFactContext::new();
+    assert!(wide_memory_range_covers(&available, &contained, &facts));
+    assert!(!wide_memory_range_covers(&available, &outside, &facts));
+    assert!(!wide_memory_range_covers(&available, &sibling, &facts));
+    for range in [available, contained, outside, sibling] {
+        let (first, last) = range.retained_bounds();
+        assert!(!first.has_written_output() && !last.has_written_output());
     }
 }

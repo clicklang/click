@@ -2190,6 +2190,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 let direct_parent_left = fold(rb_saved_link(&parent->rb_left), { model: RbSavedLink::Link(tmp2) });
                                                 step(); // Attach the parent under the sibling.
                                                 have sibling->rb_right == parent by deduce();
+                                                have sid->rb_right == parent by { rewrite(sid, sibling); close(); }
+                                                let direct_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(parent) });
                                                 step(); // Reparent and blacken the far child.
                                                 have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                 have rid->__rb_parent_color == (address(sid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == rid, sibling == sid); }
@@ -2210,9 +2212,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 unfold(direct_far_left);
                                                 unfold(direct_far_right);
                                                 let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, sid, Color::Black, rlm, rrm), left: rl, right: rr });
-                                                have sibling->rb_right == parent by close();
-                                                have sid->rb_right == parent by { rewrite(sid, sibling); close(); }
-                                                let direct_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(parent) });
                                                 match sl.model ensuring {
                                                     owns near: rb_at(tmp2);
                                                     fact near.model == rb_reparent(slm, parent);
@@ -4082,6 +4081,8 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 let direct_parent_right = fold(rb_saved_link(&parent->rb_right), { model: RbSavedLink::Link(tmp2) });
                                                 step(); // Attach the parent under the sibling.
                                                 have sibling->rb_left == parent by deduce();
+                                                have sid->rb_left == parent by { rewrite(sid, sibling); close(); }
+                                                let direct_sibling_left = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(parent) });
                                                 step(); // Reparent and blacken the far child.
                                                 have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                 have rid->__rb_parent_color == (address(sid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == rid, sibling == sid); }
@@ -4102,7 +4103,6 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 unfold(direct_far_right);
                                                 unfold(direct_far_left);
                                                 let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, sid, Color::Black, rlm, rrm), right: rr, left: rl });
-                                                let direct_sibling_left = fold(rb_saved_link(&sid->rb_left), { model: RbSavedLink::Link(parent) });
                                                 match sl.model ensuring {
                                                     owns near: rb_at(tmp2);
                                                     fact near.model == rb_reparent(slm, parent);
