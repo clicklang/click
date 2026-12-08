@@ -1,7 +1,7 @@
 //! Discovery over Surface proof presentations; semantic state remains in ProofObject.
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
-use crate::kernel::{MachineOperandView, StoredConditionTerm};
+use crate::kernel::{LoadKind, MachineOperandView, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
 thread_local! {
@@ -32,12 +32,12 @@ fn region_naming_goal_read<'a>(
     search_input: &Proof<'a>,
     records: &RecordedStates,
 ) -> Option<CodeRegionRef> {
-    let (left, right) = goal_comparison_reads(search_input)?;
+    let [left, right] = goal_comparison_reads(search_input)?;
     let read = match (left, right) {
         (Some(read), None) | (None, Some(read)) => read,
         _ => return None,
     };
-    region_writing_read(records, recorded_region_naming_read(records, &read)?)
+    region_writing_read(records, recorded_region_naming_read(records, &read.point)?)
 }
 
 /// [`region_naming_goal_read`] for a goal that compares a read the function
@@ -48,9 +48,9 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
     search_input: &Proof<'a>,
     records: &RecordedStates,
 ) -> Option<CodeRegionRef> {
-    let (left, right) = goal_comparison_reads(search_input)?;
-    let named = |read: Option<OldMachineTerm>| {
-        read.and_then(|read| recorded_region_naming_read(records, &read))
+    let [left, right] = goal_comparison_reads(search_input)?;
+    let named = |read: Option<ComparisonRead>| {
+        read.and_then(|read| recorded_region_naming_read(records, &read.point))
     };
     let index = match (named(left), named(right)) {
         (Some(index), None) | (None, Some(index)) => index,
@@ -59,33 +59,77 @@ pub(in crate::surface::proof) fn region_naming_returned_read<'a>(
     region_writing_read(records, index)
 }
 
-/// The memory reads the goal comparison's two sides are, a local bound to a
-/// read standing for that read.
-fn goal_comparison_reads(
-    search_input: &Proof<'_>,
-) -> Option<(Option<OldMachineTerm>, Option<OldMachineTerm>)> {
-    let (_, _, [left, right], true) = search_input.goal()?.written_machine_comparison()? else {
+/// The written comparison and its polarity without opening native operands.
+fn goal_comparison(
+    goal: &Proposition,
+) -> Option<(
+    MachineIntegerType,
+    CompareRelation,
+    [MachineOperandView<'_>; 2],
+    bool,
+)> {
+    let Proposition::ConditionIs(condition, truth) = goal else {
         return None;
     };
-    let load = |term: &OldMachineTerm| {
-        let load = match term {
-            OldMachineTerm::RetainedVariable(variable) => {
-                let variable = variable.variable();
-                crate::kernel::registered_load_term_for_variable(variable)?
-            }
-            term => term.clone(),
-        };
-        matches!(load, OldMachineTerm::MemoryLoad(..)).then_some(load)
-    };
-    Some((load(left), load(right)))
+    let (format, relation, operands) = condition.producer_view().comparison()?;
+    Some((format, relation, operands, *truth))
 }
 
-/// The region whose exit or effect is the newest recorded point with the
-/// read's memory.
-fn recorded_region_naming_read(records: &RecordedStates, read: &OldMachineTerm) -> Option<usize> {
-    let OldMachineTerm::MemoryLoad(point, _, _) = read else {
+struct ComparisonRead {
+    point: ProgramPoint,
+    address: Address,
+    kind: LoadKind,
+}
+
+/// A comparison operand's selected read, including a registered load name.
+fn comparison_read(operand: MachineOperandView<'_>) -> Option<ComparisonRead> {
+    let registered;
+    let (point, address, kind) = if let Some(variable) = operand.variable() {
+        registered = crate::kernel::registered_load_read_for_variable(variable)?;
+        registered.written_read_parts()
+    } else {
+        operand.written_read_parts()?
+    };
+    Some(ComparisonRead {
+        point: point.clone(),
+        address: address.clone(),
+        kind,
+    })
+}
+
+#[test]
+fn proof_search_inspects_selected_reads_without_exporting_the_word() {
+    use crate::kernel::{KernelTerm, KernelTermExport, Variable, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let address = Address::symbolic(Variable(1_098_923));
+    let before = KernelTermExport::machine_export_count();
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+        let kind = LoadKind::of_type(format.program_type()).expect("integer read");
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &address, kind)
+            .expect("selected scalar read");
+        assert!(!root.has_cached_machine_leaf());
+        let read = comparison_read(MachineOperandView::Shared(&root)).expect("proof search read");
+        assert_eq!(
+            (read.point, read.address, read.kind),
+            (point.clone(), address.clone(), kind)
+        );
+        assert!(!root.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+fn goal_comparison_reads(search_input: &Proof<'_>) -> Option<[Option<ComparisonRead>; 2]> {
+    let (_, _, operands, true) = goal_comparison(search_input.goal()?)? else {
         return None;
     };
+    Some(operands.map(comparison_read))
+}
+
+/// The region whose exit or effect names the read's exact recorded point.
+fn recorded_region_naming_read(records: &RecordedStates, point: &ProgramPoint) -> Option<usize> {
     let (selector, _) = records.point_naming_read(point)?;
     let ProgramPointSelector::ProgramPoint(ProgramPointRef {
         region: CodeRegionRef::Region(index),
@@ -8116,33 +8160,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             _,
             [stored_side, right],
             true,
-        )) = search_input
-            .goal()
-            .and_then(Proposition::written_machine_comparison)
+        )) = search_input.goal().and_then(goal_comparison)
         else {
             return Ok(None);
         };
-        let load = |term: &OldMachineTerm| match term {
-            OldMachineTerm::RetainedVariable(variable) => {
-                let variable = variable.variable();
-                crate::kernel::registered_load_term_for_variable(variable)
-            }
-            term => Some(term.clone()),
-        };
-        let Some(OldMachineTerm::MemoryLoad(_, address, _)) = load(right) else {
+        let Some(right_read) = comparison_read(right) else {
             return Ok(None);
         };
-        // The cell the other side reads: only the region that wrote it can
-        // state the other side as the read at its entry.
-        let stored_address = match load(stored_side) {
-            Some(OldMachineTerm::MemoryLoad(_, address, _)) => Some(address),
-            _ => None,
-        };
+        // Only the region that wrote the other side's cell can state the
+        // other side as the read at its entry.
+        let stored_address = comparison_read(stored_side).map(|read| read.address);
         let Some(view) = search_input.premise_fixed_state_view() else {
             return Ok(None);
         };
         let kept = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
-            address.into(),
+            right_read.address,
             0u32.into(),
             1u32.into(),
             4,
@@ -8511,28 +8543,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let kept = if let Some(cell) = cell {
             cell
         } else {
-            let Some((format, _, [left, right], true)) = search_input
-                .goal()
-                .and_then(Proposition::written_machine_comparison)
+            let Some((format, _, [left, right], true)) =
+                search_input.goal().and_then(goal_comparison)
             else {
                 return Ok(None);
             };
-            let load_address =
-                |term: &OldMachineTerm, valid_kind: fn(crate::kernel::LoadKind) -> bool| {
-                    let load = match term {
-                        OldMachineTerm::RetainedVariable(variable) => {
-                            let variable = variable.variable();
-                            crate::kernel::registered_load_term_for_variable(variable)?
-                        }
-                        term => term.clone(),
-                    };
-                    match load {
-                        OldMachineTerm::MemoryLoad(_, address, kind) if valid_kind(kind) => {
-                            Some(address)
-                        }
-                        _ => None,
-                    }
-                };
+            let load_address = |operand: MachineOperandView<'_>,
+                                valid_kind: fn(LoadKind) -> bool| {
+                let read = comparison_read(operand)?;
+                valid_kind(read.kind).then_some(read.address)
+            };
             let (address, count, width) = match (field_bound, format) {
                 (true, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => (
                     [left, right].into_iter().find_map(|term| {
@@ -8548,17 +8568,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ),
                 (false, MachineIntegerType::Int64 | MachineIntegerType::UInt64) => (
                     [left, right].into_iter().find_map(|term| {
-                        let OldMachineTerm::RetainedBinary {
-                            op: crate::kernel::MachineBinaryOp::BitwiseAnd,
-                            left,
-                            right,
-                            ..
-                        } = term
+                        let (_, crate::kernel::MachineBinaryOp::BitwiseAnd, operands) =
+                            term.binary()?
                         else {
                             return None;
                         };
-                        [left, right].into_iter().find_map(|operand| {
-                            load_address(operand, |kind| kind == crate::kernel::LoadKind::Bits64)
+                        operands.into_iter().find_map(|operand| {
+                            load_address(operand, |kind| kind == LoadKind::Bits64)
                         })
                     }),
                     8u32,
@@ -8571,7 +8587,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let Some(kept) = spell(&Resource::Memory(
                 crate::kernel::MemoryRange::new_with_element_width(
-                    address.into(),
+                    address,
                     0u32.into(),
                     count.into(),
                     width,
@@ -9066,38 +9082,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::Equal,
             [left, right],
             true,
-        )) = search_input
-            .goal()
-            .and_then(Proposition::written_machine_comparison)
+        )) = search_input.goal().and_then(goal_comparison)
         else {
             return Ok(None);
         };
-        let load = |term: &OldMachineTerm| match term {
-            OldMachineTerm::RetainedVariable(variable) => {
-                let variable = variable.variable();
-                crate::kernel::registered_load_term_for_variable(variable)
-            }
-            OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
-            _ => None,
-        };
-        let (
-            Some(OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind)),
-            Some(OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind)),
-        ) = (load(left), load(right))
-        else {
+        let (Some(left), Some(right)) = (comparison_read(left), comparison_read(right)) else {
             return Ok(None);
         };
-        if left_pointer.address() != right_pointer.address()
-            || left_kind != right_kind
-            || left_memory.point() == right_memory.point()
-        {
+        if left.address != right.address || left.kind != right.kind || left.point == right.point {
             return Ok(None);
         }
-        if matches!(
-            left_kind,
-            crate::kernel::LoadKind::Int32 | crate::kernel::LoadKind::UInt32
-        ) && let Some(proof) =
-            Self::try_anchored_field_preservation(search_input, surface_goal, &left_pointer)?
+        if matches!(left.kind, LoadKind::Int32 | LoadKind::UInt32)
+            && let Some(proof) =
+                Self::try_anchored_field_preservation(search_input, surface_goal, &left.address)?
             && proof.is_complete()
         {
             return Ok(Some(proof));

@@ -429,10 +429,6 @@ impl CheckedOrderBounds {
     }
 
     /// Numeric extrema and carrier limits implied by a direct strict edge.
-    pub(super) fn interval_with_strict(&self, term: &OldMachineTerm) -> Option<(i64, i64)> {
-        self.interval_with_strict_view(MachineOperandView::Old(term))
-    }
-
     pub(super) fn interval_with_strict_view(
         &self,
         term: MachineOperandView<'_>,

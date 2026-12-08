@@ -406,7 +406,9 @@ mod tests {
                     [&reads[1], &word].map(MachineOperandView::Old),
                 );
                 for allowed in [false, true] {
-                    let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
+                    let loads =
+                        |_: crate::kernel::MachineOperandView<'_>,
+                         _: crate::kernel::MachineOperandView<'_>| allowed;
                     assert_eq!(
                         crate::kernel::assumptions::boolean_operands_equal_with_load_atoms(
                             BooleanOperandView::Shared(&roots[0]),

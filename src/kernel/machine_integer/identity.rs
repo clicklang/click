@@ -73,8 +73,7 @@ fn mathematical_operation(
     {
         return None;
     }
-    let source = view.read_source()?;
-    crate::kernel::eval::with_read_over_write_operand(&source, |resolved| {
+    crate::kernel::eval::with_read_over_write_operand(view, |resolved| {
         let (operation, [left, right]) = representation::view_operation(ty, resolved)?;
         Some((
             operation,

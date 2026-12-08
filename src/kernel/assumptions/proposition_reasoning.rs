@@ -1185,6 +1185,32 @@ impl SelectedFacts<'_> {
                 Some(_) => false,
                 None => true,
             };
+        // A fully typed memory witness still has priority over address
+        // congruence. Only try the borrowed congruence first after the
+        // selected reads supplied no such memory witness.
+        if !needs_written_memory_operands
+            && let Some([left, right]) = crate::kernel::load_address_equality_operands(proposition)
+            && let Some(evidence) = self.load_address_congruence_evidence(left, right)
+        {
+            let result = Some(AtomicPropositionDerivationEvidence::LoadAddressCongruence(
+                Box::new(evidence),
+            ));
+            remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
+            return (result, premises_id);
+        }
+        // For this exact word family, load evidence was either considered
+        // above or ruled out by a plain operand. Equality paths are next in
+        // precedence, so a selected path needs no native comparison pair.
+        let borrowed_equality = word32_equality_path_operands(proposition);
+        if let Some([left, right]) = borrowed_equality
+            && let Some(path) = self.exact_bitvector_equality_path_evidence_views(left, right)
+        {
+            let result = Some(AtomicPropositionDerivationEvidence::BitvectorEqualityPath(
+                path,
+            ));
+            remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
+            return (result, premises_id);
+        }
         let written_machine = match proposition {
             Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
             _ => None,
@@ -1226,8 +1252,8 @@ impl SelectedFacts<'_> {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-            )) => self
-                .load_address_congruence_evidence(left, right)
+            )) if needs_written_memory_operands => self
+                .load_address_congruence_evidence(left.into(), right.into())
                 .map(Box::new)
                 .map(AtomicPropositionDerivationEvidence::LoadAddressCongruence),
             _ => None,
@@ -1278,7 +1304,7 @@ impl SelectedFacts<'_> {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-            )) => self
+            )) if borrowed_equality.is_none() => self
                 .exact_bitvector_equality_path_evidence(left, right)
                 .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
@@ -1874,6 +1900,12 @@ impl SelectedFacts<'_> {
             return evidence.checks(left, right);
         }
         if let AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) = evidence {
+            if !matches!(proposition, Proposition::ConditionIs(_, true)) {
+                return false;
+            }
+            if let Some([left, right]) = word32_equality_path_operands(proposition) {
+                return self.checks_exact_bitvector_equality_path_views(path, left, right);
+            }
             let Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
@@ -3522,12 +3554,15 @@ impl PureFactContext {
             // universal over array cells
             // instantiates against a cell read under the creation-time
             // invariant exactly as against a load term.
-            let pattern_load = crate::kernel::eval::viewed_as_memory_load(pattern);
-            let target_load = crate::kernel::eval::viewed_as_memory_load(target);
-            if let (Some(pattern_load), Some(target_load)) = (&pattern_load, &target_load)
-                && (pattern_load != pattern || target_load != target)
-            {
-                collect_term_candidates(pattern_load, target_load, bound, candidates);
+            if let (Some(pattern_read), Some(target_read)) = (
+                crate::kernel::eval::viewed_as_written_read(pattern),
+                crate::kernel::eval::viewed_as_written_read(target),
+            ) {
+                let (_, left_pointer, left_kind) = pattern_read.written_read_parts();
+                let (_, right_pointer, right_kind) = target_read.written_read_parts();
+                if left_kind == right_kind {
+                    collect_pointer_candidates(left_pointer, right_pointer, bound, candidates);
+                }
                 return;
             }
             if std::mem::discriminant(pattern) != std::mem::discriminant(target)
@@ -3554,12 +3589,6 @@ impl PureFactContext {
                         bound,
                         candidates,
                     );
-                }
-                (
-                    OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-                    OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-                ) if left_kind == right_kind => {
-                    collect_pointer_candidates(left_pointer, right_pointer, bound, candidates)
                 }
                 // A conversion is one structural node: the same conversion on
                 // both sides matches through its operand, so a promoted
@@ -4426,9 +4455,9 @@ impl PureFactContext {
         crate::kernel::shared_state_read_pairs(&left, &right).is_some_and(|pairs| {
             pairs.values().all(|(left, right)| {
                 crate::instrumentation::record_deterministic_work(1);
-                memory_load_terms_equal_for_fact_transport(
-                    &V::Shared(left).read_source().expect("selected state read"),
-                    &V::Shared(right).read_source().expect("selected state read"),
+                memory_operand_reads_equal_for_fact_transport(
+                    V::Shared(left),
+                    V::Shared(right),
                     self,
                 )
             })
@@ -4445,7 +4474,11 @@ impl PureFactContext {
         }
         match (left, right) {
             (OldMachineTerm::MemoryLoad(_, _, _), OldMachineTerm::MemoryLoad(_, _, _)) => {
-                memory_load_terms_equal_for_fact_transport(left, right, self)
+                memory_operand_reads_equal_for_fact_transport(
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                    self,
+                )
             }
             (
                 binary_term!(Bits32 @ left_format, Add, left_a, left_b),
@@ -5082,10 +5115,26 @@ mod constant_prefix_certificate_tests {
     }
 }
 
+fn word32_equality_path_operands(proposition: &Proposition) -> Option<[MachineOperandView<'_>; 2]> {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    condition.borrowed_word32_equality_atoms()
+}
+
+fn retained_atomic_memo_root(proposition: &Proposition) -> Option<&crate::kernel::KernelTerm> {
+    if let Proposition::ConditionIs(field, true) = proposition
+        && word32_equality_path_operands(proposition).is_some()
+    {
+        return field.root();
+    }
+    crate::kernel::api::borrowed_memory_dag_goal_root(proposition)
+}
+
 #[derive(Default)]
 pub(super) struct AtomicDerivationMemoEntries {
     written: std::collections::HashMap<Proposition, Option<AtomicPropositionDerivationEvidence>>,
-    read_equalities: std::collections::HashMap<
+    retained_equalities: std::collections::HashMap<
         crate::kernel::KernelTerm,
         Option<AtomicPropositionDerivationEvidence>,
     >,
@@ -5096,8 +5145,8 @@ impl AtomicDerivationMemoEntries {
         &self,
         proposition: &Proposition,
     ) -> Option<&Option<AtomicPropositionDerivationEvidence>> {
-        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
-            self.read_equalities.get(root)
+        if let Some(root) = retained_atomic_memo_root(proposition) {
+            self.retained_equalities.get(root)
         } else {
             self.written.get(proposition)
         }
@@ -5108,12 +5157,12 @@ impl AtomicDerivationMemoEntries {
         proposition: &Proposition,
         result: Option<AtomicPropositionDerivationEvidence>,
     ) {
-        if self.written.len() + self.read_equalities.len() >= DECIDE_MEMO_LIMIT {
+        if self.written.len() + self.retained_equalities.len() >= DECIDE_MEMO_LIMIT {
             self.written.clear();
-            self.read_equalities.clear();
+            self.retained_equalities.clear();
         }
-        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
-            self.read_equalities.insert(root.clone(), result);
+        if let Some(root) = retained_atomic_memo_root(proposition) {
+            self.retained_equalities.insert(root.clone(), result);
         } else {
             self.written.insert(proposition.clone(), result);
         }
@@ -5150,6 +5199,64 @@ fn atomic_derivation_memo_key(premises_id: u64, extended_rules: bool) -> (u64, b
         crate::kernel::api::extended_dag_bridging_active(),
         crate::kernel::api::explicit_dag_check_active(),
     )
+}
+
+#[test]
+fn borrowed_word32_equality_paths_keep_their_selected_edges() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+    let plain = variable(895029);
+    let middle = variable(895030);
+    let right = variable(895031);
+    let unrelated = variable(895032);
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let address = Address::symbolic(Variable(895033));
+    let read = KernelMemoryRead::at(point, &address).scalar_operand(format, LoadKind::Int32);
+    let equality = |left: &KernelTerm, right: &KernelTerm, truth| {
+        Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                CompareRelation::Equal,
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ),
+            truth,
+        )
+    };
+    for left in [&plain, &read] {
+        let first = equality(left, &middle, true);
+        let second = equality(&middle, &right, true);
+        let selected = SelectedFacts::from_propositions(&[first.clone(), second]);
+        let without_second = SelectedFacts::from_propositions(&[first]);
+        let goal = equality(left, &right, true);
+        let before = KernelTermExport::machine_export_count();
+        let (Some(evidence @ AtomicPropositionDerivationEvidence::BitvectorEqualityPath(_)), id) =
+            selected.proves_atomic_for_derivation_with_id(&goal, false)
+        else {
+            panic!("expected selected word equality edges");
+        };
+        assert!(selected.checks_atomic_derivation(&goal, false, id, &evidence));
+        assert!(!without_second.checks_atomic_derivation(&goal, false, id, &evidence));
+        assert!(!selected.checks_atomic_derivation(
+            &equality(left, &unrelated, true),
+            false,
+            id,
+            &evidence,
+        ));
+        assert!(!selected.checks_atomic_derivation(
+            &equality(left, &right, false),
+            false,
+            id,
+            &evidence,
+        ));
+        let Proposition::ConditionIs(field, true) = goal else {
+            unreachable!()
+        };
+        assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 }
 
 /// Whether an atomic derivation of `proposition` is memoized for these

@@ -5632,9 +5632,9 @@ impl CheckedInterfaceLoadDefinition {
         let load = MachineOperandView::Shared(load);
         load.written_read_point()?;
         // The registered load, kind included, is the definition.
-        let defined = crate::kernel::registered_load_term_for_variable(&name)?;
+        let defined = crate::kernel::registered_load_read_for_variable(&name)?;
         load.written_scalar_key()
-            .matches_native(&defined)
+            .matches_written_read(&defined)
             .then(|| Self {
                 proposition: proposition.clone(),
             })

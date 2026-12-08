@@ -2625,8 +2625,9 @@ impl ReadAddressDependencies {
 /// point, declaration and decoding. A registered name supplies its own read.
 fn comparison_read_coordinate(operand: MachineOperandView<'_>) -> Option<WrittenReadCoordinate> {
     operand.written_cell().or_else(|| {
-        let read = crate::kernel::eval::registered_load_term_for_variable(operand.variable()?)?;
-        MachineOperandView::Old(&read).written_cell()
+        let read = crate::kernel::eval::registered_load_read_for_variable(operand.variable()?)?;
+        let (point, address, kind) = read.written_read_parts();
+        Some((KernelMemoryRead::at(point.clone(), address), kind))
     })
 }
 
@@ -8774,8 +8775,8 @@ impl<'a> TermRewrite<'a> {
             return native.written_variable() == Some(variable)
                 || (matches!(native, OldMachineTerm::MemoryLoad(..))
                     && crate::kernel::is_load_variable(variable)
-                    && crate::kernel::registered_load_term_for_variable(variable).as_ref()
-                        == Some(native));
+                    && crate::kernel::registered_load_read_for_variable(variable)
+                        .is_some_and(|read| read.matches_word(native)));
         }
         let MachineOperandView::Shared(root) = source else {
             let MachineOperandView::Old(source) = source else {
@@ -8791,8 +8792,8 @@ impl<'a> TermRewrite<'a> {
             return matches!(source, OldMachineTerm::MemoryLoad(..))
                 && native.written_variable().is_some_and(|variable| {
                     crate::kernel::is_load_variable(variable)
-                        && crate::kernel::registered_load_term_for_variable(variable).as_ref()
-                            == Some(source)
+                        && crate::kernel::registered_load_read_for_variable(variable)
+                            .is_some_and(|read| read.matches_word(source))
                 });
         };
         if let KernelTermNode::MachineLiteral(literal) = root.node() {
@@ -9382,7 +9383,8 @@ impl<'a> TermRewrite<'a> {
                     return value;
                 }
                 return if self.comparison_arithmetic {
-                    crate::kernel::registered_load_term_for_variable(&rewritten)
+                    crate::kernel::registered_load_read_for_variable(&rewritten)
+                        .map(WrittenMachineRead::into_word)
                         .unwrap_or(OldMachineTerm::var(rewritten))
                 } else {
                     OldMachineTerm::var(rewritten)

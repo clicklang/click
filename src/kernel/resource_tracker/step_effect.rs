@@ -734,21 +734,18 @@ fn store_cell_effect(
             hop(MemoryDagHopJustification::StoreCommonBaseUnequalConstants { condition })
         } else if assumptions.exact_written_condition_value(&condition) == Some(false) {
             hop(MemoryDagHopJustification::StoreCommonBaseExactInequality { condition })
-        } else if let Some((path, reversed)) = condition
-            .written_word32_equality_operands()
-            .and_then(|[left, right]| {
-                [(left, right, false), (right, left, true)]
-                    .into_iter()
-                    .find_map(|(lower, upper, reversed)| {
-                        assumptions
-                            .exact_signed_order_source_path(
-                                MachineOperandView::Old(lower),
-                                MachineOperandView::Old(upper),
-                                true,
-                            )
-                            .map(|path| (path, reversed))
-                    })
-            })
+        } else if let Some((path, reversed)) =
+            condition
+                .word32_equality_operand_views()
+                .and_then(|[left, right]| {
+                    [(left, right, false), (right, left, true)]
+                        .into_iter()
+                        .find_map(|(lower, upper, reversed)| {
+                            assumptions
+                                .exact_signed_order_source_path(lower, upper, true)
+                                .map(|path| (path, reversed))
+                        })
+                })
         {
             hop(MemoryDagHopJustification::StoreCommonBaseSignedOrder {
                 condition,

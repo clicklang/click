@@ -1,7 +1,7 @@
 use super::prelude::*;
 use super::{ResourceDescription, ResourceFieldSchema};
 use crate::kernel::constant_u32;
-use crate::kernel::eval::SpecDivision;
+use crate::kernel::eval::{SpecDivision, is_verified_load_variable_defining_fact};
 use crate::kernel::{
     CompareRelation, MachineOperandView, OverflowOperation, ProgramPoint, StoredPointerOffset,
 };
@@ -2736,36 +2736,6 @@ fn evaluate_spec_integer_expression_paths_in(
             }
             Ok(result)
         }
-    }
-}
-
-/// A load definition is trusted only when it names the same registered read
-/// on both sides, by handle or exact state/address/kind descriptor. Comparing
-/// interned states uses their O(1) identity equality; arbitrary memory
-/// contents are never traversed here.
-pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    let Some([OldMachineTerm::RetainedVariable(variable), right]) =
-        proposition.written_machine_equality()
-    else {
-        return false;
-    };
-    if !crate::kernel::is_load_variable(variable.variable()) {
-        return false;
-    }
-    let Some(descriptor) =
-        crate::kernel::eval::registered_load_term_for_variable(variable.variable())
-    else {
-        return false;
-    };
-    // A produced definition uses the registered read handle on both sides.
-    // Retained raw definitions must still name its exact state and kind.
-    match right {
-        OldMachineTerm::RetainedVariable(read) => {
-            let read = read.variable();
-            read == variable.variable()
-        }
-        raw @ OldMachineTerm::MemoryLoad(_, _, _) => descriptor == *raw,
-        _ => false,
     }
 }
 

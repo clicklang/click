@@ -1867,6 +1867,12 @@ impl TermClasses {
         self.pending_loads.push((id, read.point, read.pointer));
     }
 
+    fn uint64_read_node(&mut self, point: &ProgramPoint, pointer: &Address) -> Node {
+        let address = self.address(pointer.base.clone(), pointer.offset.clone()).0;
+        let numeric = self.read_address(address);
+        Node::UInt64Read(point.congruence_read_key(), numeric)
+    }
+
     /// Queues a 64-bit read for [`Self::register_pending_loads`]'s call-kept
     /// source: once per node, no scan.
     pub(super) fn enqueue_call_kept_uint64_read(
@@ -2041,6 +2047,7 @@ impl TermClasses {
                 ) else {
                     continue;
                 };
+                let source = source.into_word();
                 let source = match bytes {
                     8 => self.intern_machine(&source, true),
                     4 => self.intern_machine(&source, false),

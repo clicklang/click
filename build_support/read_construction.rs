@@ -130,7 +130,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::Bits64,
         1,
     ),
-    ("src/kernel/memory_history.rs", Form::Bits64, 5),
+    ("src/kernel/memory_history.rs", Form::Bits64, 3),
     ("src/kernel/primitives/program_point.rs", Form::Bits64, 2),
     ("src/kernel/primitives/term_width.rs", Form::Bits64, 1),
     ("src/surface/diagnostics.rs", Form::Bits64, 1),
@@ -146,7 +146,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
         2,
     ),
     // Each operand of the scalar load-atom comparison decodes its existing pointer load.
-    ("src/kernel/assumptions.rs", Form::PointerWordRead, 2),
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that
     // stands where the code does: function-entry setup (`proof.rs`), a call's

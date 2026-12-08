@@ -3025,26 +3025,26 @@ fn indexed_loop_exit_load_equality(
     else {
         return None;
     };
-    if expected && let Some([left, right]) = condition.written_word32_equality_operands() {
+    if expected && let Some([left, right]) = condition.word32_equality_operand_views() {
         if let Some(answer) = context.exact_written_condition_value(&condition) {
             return Some(answer);
         }
-        if context.int32_values_known_equal(left, right) {
+        if context.int32_values_known_equal_views(left, right) {
             return Some(true);
         }
-        let constant = |term: &OldMachineTerm| {
-            term.as_const().or_else(|| {
+        let constant = |term: MachineOperandView<'_>| {
+            term.word32_constant().or_else(|| {
                 context
                     .equality_graph
                     .exact_literal_sources(term)?
                     .keys()
                     .find_map(|condition| {
                         crate::instrumentation::record_deterministic_work(1);
-                        let [a, b] = condition.written_word32_equality_operands()?;
-                        if a == term {
-                            b.as_const()
-                        } else if b == term {
-                            a.as_const()
+                        let [a, b] = condition.word32_equality_operand_views()?;
+                        if a.same_predicate_operand(term) {
+                            b.word32_constant()
+                        } else if b.same_predicate_operand(term) {
+                            a.word32_constant()
                         } else {
                             None
                         }
@@ -3063,6 +3063,55 @@ fn indexed_loop_exit_load_equality(
     }
     let [left, right] = native.operand_view().written_address_operands()?;
     (expected && context.pointers_known_equal(left, right)).then_some(true)
+}
+
+#[test]
+fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
+    use crate::kernel::{KernelTermExport, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let read = |id| {
+        int32(OldMachineTerm::read_named(
+            point.clone(),
+            Address::symbolic(Variable(id)),
+            LoadKind::Int32,
+        ))
+    };
+    let left = read(897_410);
+    let same = int32(OldMachineTerm::var(Variable(897_411)));
+    let different = int32(OldMachineTerm::var(Variable(897_412)));
+    let unrelated = read(897_413);
+    let equality = |left, right| {
+        let Proposition::ConditionIs(condition, true) =
+            program_value_comparison_proposition(left, ComparisonOperator::Equal, right).unwrap()
+        else {
+            panic!("expected asserted word equality")
+        };
+        condition
+    };
+    let seven = int32(7u32);
+    let nine = int32(9u32);
+    let context = PureFactContext::new()
+        .assume_condition_field(equality(&left, &seven), true)
+        .assume_condition_field(equality(&same, &seven), true)
+        .assume_condition_field(equality(&different, &nine), true);
+    for (other, expected) in [
+        (&same, Some(true)),
+        (&different, Some(false)),
+        (&unrelated, None),
+    ] {
+        let condition = equality(&left, other);
+        let root = condition.root().unwrap();
+        assert!(root.cached_predicate_operands().is_none());
+        let before = KernelTermExport::machine_export_count();
+        assert_eq!(
+            indexed_loop_exit_load_equality(&context, &left, other),
+            expected
+        );
+        assert!(root.cached_predicate_operands().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 }
 
 fn is_loop_exit_state_marker(block: &AddressBase) -> bool {

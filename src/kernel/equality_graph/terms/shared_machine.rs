@@ -361,10 +361,11 @@ impl TermClasses {
                             && crate::kernel::MachineOperandView::Shared(operand)
                                 .read_source()
                                 .is_some_and(|operand| {
-                                    matches!(
-                                        crate::kernel::eval::viewed_as_memory_load(&operand),
-                                        Some(T::MemoryLoad(_, _, crate::kernel::LoadKind::UInt8))
-                                    )
+                                    crate::kernel::eval::viewed_as_written_read(&operand)
+                                        .is_some_and(|read| {
+                                            read.borrowed_identity().1
+                                                == crate::kernel::LoadKind::UInt8
+                                        })
                                 });
                         if narrow {
                             self.narrow_cast_node(*source, *destination, value, inverse)
@@ -398,18 +399,24 @@ impl TermClasses {
                         W::Bits64 => MachineIntegerType::UInt64,
                         W::Bits128 => MachineIntegerType::UInt128,
                     };
-                    if width == W::Bits64 {
+                    let view = crate::kernel::MachineOperandView::Shared(term);
+                    let read = crate::kernel::equality_graph::named_graph_word_read(width, view);
+                    if let (W::Bits64, Some((point, address, _))) = (width, read) {
+                        let node = self.uint64_read_node(point, address);
+                        let id = self.intern_node(node);
+                        self.enqueue_call_kept_uint64_read(id, point.clone(), address.clone());
+                        id
+                    } else if width == W::Bits64 {
                         let selected = crate::kernel::equality_graph::exact_read_comparison_input(
                             term.machine_read_leaf().expect("read leaf"),
                         );
                         self.intern_typed_machine(&selected, width)
-                    } else if width != W::Bits128 && {
-                        let (point, pointer, kind) =
-                            crate::kernel::MachineOperandView::Shared(term)
-                                .read_point()
-                                .expect("read descriptor");
-                        crate::kernel::eval::is_selected_scalar_read(point, pointer, kind)
-                    } {
+                    } else if width != W::Bits128
+                        && (read.is_some()
+                            || view.read_point().is_some_and(|(point, pointer, kind)| {
+                                crate::kernel::eval::is_selected_scalar_read(point, pointer, kind)
+                            }))
+                    {
                         let atom = MachineAtom::from_numeric_operand(
                             format,
                             crate::kernel::MachineOperandView::Shared(term),

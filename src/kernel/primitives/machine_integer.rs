@@ -16,7 +16,7 @@ use num_traits::ToPrimitive;
 /// selected point and the load created for that address together during replay.
 // Equality follows the load identity and kind. The selected point and spelling
 // stay on the read for consumers that inspect the producing occurrence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(crate) struct WrittenMachineRead {
     point: super::ReadPoint,
     cell: super::LoadCell,
@@ -59,7 +59,7 @@ impl WrittenMachineRead {
         }
     }
 
-    pub(in crate::kernel) fn written_read_parts(
+    pub(crate) fn written_read_parts(
         &self,
     ) -> (&super::ProgramPoint, &super::Address, super::LoadKind) {
         (self.point.point(), self.cell.address(), self.kind)
@@ -99,6 +99,20 @@ impl WrittenMachineRead {
             self.cell.address(),
             self.kind,
         )
+    }
+
+    /// Retain the selected load with its own integer format and written address.
+    pub(in crate::kernel) fn integer_operand(&self) -> Option<super::KernelTerm> {
+        Some(super::KernelTerm::from_owned_machine_read(
+            self.kind.written_integer_format()?,
+            self.clone(),
+        ))
+    }
+
+    pub(in crate::kernel) fn matches_word(&self, word: &OldMachineTerm) -> bool {
+        let (load, kind) = self.borrowed_identity();
+        matches!(word, OldMachineTerm::MemoryLoad(_, cell, actual)
+            if cell.load() == load && *actual == kind)
     }
 
     pub(crate) fn into_word(self) -> OldMachineTerm {
@@ -640,6 +654,7 @@ impl OldMachineTerm {
 
     /// The `signed char` value of the byte whose `unsigned char` value is
     /// `unsigned`: its eight bits read in two's complement.
+    #[cfg(test)]
     pub(crate) fn signed_byte(unsigned: Self) -> Self {
         Self::machine_integer_cast(
             MachineIntegerType::UInt8,
@@ -829,7 +844,7 @@ impl OldMachineTerm {
         }
     }
 
-    /// The unsigned byte a [`Self::signed_byte`] term converts, if this is one.
+    /// The unsigned operand of an exact `uint8` to `int8` conversion.
     pub(crate) fn signed_byte_operand(&self) -> Option<&Self> {
         match self {
             Self::Cast {

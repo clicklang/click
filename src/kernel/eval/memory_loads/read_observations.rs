@@ -332,14 +332,18 @@ pub(super) fn observation(id: Id) -> Option<ScalarReadObservation> {
     })
 }
 
+pub(super) fn for_variable(variable: &Variable) -> Option<ScalarReadObservation> {
+    let id = LOAD_VARIABLE_REGISTRY
+        .with(|registry| registry.borrow().get(variable).map(|read| read.observation))?;
+    observation(id)
+}
+
 pub(super) fn for_operand(
     operand: crate::kernel::MachineOperandView<'_>,
 ) -> Option<ScalarReadObservation> {
     use crate::kernel::MachineOperandView;
     if let Some(variable) = operand.variable() {
-        let id = LOAD_VARIABLE_REGISTRY
-            .with(|registry| registry.borrow().get(variable).map(|read| read.observation))?;
-        return observation(id);
+        return for_variable(variable);
     }
     let (point, pointer, kind) = operand.written_read_parts()?;
     let term = match operand {

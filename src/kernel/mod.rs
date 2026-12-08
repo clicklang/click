@@ -166,7 +166,6 @@ pub(crate) use equality_graph::{
 pub(crate) use eval::canonical_condition_fact;
 #[cfg(test)]
 pub(crate) use eval::canonical_form_of_load;
-pub(crate) use eval::canonical_form_of_load_at;
 pub(crate) use eval::canonical_term;
 pub(crate) use eval::canonicalized_offset_index_term;
 #[cfg(test)]
@@ -193,28 +192,29 @@ pub(crate) use eval::proposition_mentions_load_variable;
 #[cfg(test)]
 pub(crate) use eval::proposition_mentions_scalar_read;
 pub(crate) use eval::read_over_write_execution_value;
-pub(crate) use eval::read_over_write_value;
 #[cfg(test)]
+pub(crate) use eval::read_over_write_value;
 #[cfg(test)]
 pub(crate) use eval::record_load_variable_defining_fact;
 pub(crate) use eval::registered_load_bytes_for_variable;
 pub(crate) use eval::registered_load_origin_point_for_variable;
 #[cfg(test)]
+pub(crate) use eval::registered_load_term_for_variable;
+#[cfg(test)]
 pub(crate) use eval::resolve_pending_heap_allocations;
 pub(crate) use eval::resolve_pending_heap_allocations_with;
 pub(crate) use eval::terms_have_same_canonical_form;
+pub(crate) use eval::written_read_operand;
 pub(crate) use eval::{ScalarReadObservation, scalar_read_observation};
 pub(crate) use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
 pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
+pub(crate) use eval::{canonical_form_of_load_at, canonical_read_at};
 #[cfg(test)]
 pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
-pub(crate) use eval::{
-    registered_load_kind_for_variable, registered_load_origin_term_for_variable,
-    registered_load_term_for_variable,
-};
+pub(crate) use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
 pub(crate) use functions::ResourceModelArmDecision;
 pub(crate) use functions::ResourceModelArmSelection;
 pub(crate) use functions::ResourceRewriteRefusal;
@@ -251,6 +251,7 @@ pub(crate) use loops::{
 };
 // Used through other modules' glob imports of `crate::kernel`, which the unused
 // import lint does not see once nothing here is `pub`.
+pub(crate) use eval::is_verified_load_variable_defining_fact;
 #[allow(unused_imports)]
 pub(crate) use memory_history::*;
 pub(crate) use model_fields::algebraic_value_variable;
@@ -271,7 +272,6 @@ pub(crate) use reasoning::{
 pub(crate) use reasoning::{
     substitute_pointer_value_in_proposition, substitute_pointer_variable_in_proposition,
 };
-pub(crate) use spec::is_verified_load_variable_defining_fact;
 pub(crate) use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,

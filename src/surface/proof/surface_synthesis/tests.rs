@@ -324,6 +324,45 @@ fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
 }
 
 #[test]
+fn recorded_scalar_read_keeps_its_store_point_and_access_kind() {
+    use crate::kernel::{LoadKind, SymbolicMemory, VerificationSession, canonical_read_at};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(
+        "local:synthesis_read_cell".into(),
+        AddressOffset::constant(0),
+    );
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 8))
+        .begin_function_entry_memory();
+    let store = |state: &ExecutionState, value| {
+        state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(cell.clone(), ProgramValue::uint64_literal(value)),
+        )
+    };
+    let before = store(&entry, 1);
+    let after = store(&before, 2);
+    let read = canonical_read_at(&before.program_point(), &cell, LoadKind::Bits64);
+    assert!(scalar_read_in_state(&read, &before));
+    assert!(!scalar_read_in_state(&read, &after));
+    assert_ne!(
+        read,
+        canonical_read_at(&before.program_point(), &cell, LoadKind::Int32),
+    );
+
+    let mark = ProgramPointSelector::Mark("before_overwrite".into());
+    let mut recorded = RecordedStates::new();
+    recorded.insert(mark.clone(), before.clone());
+    let _recorded = SynthesisRecordedPointsScope::enter(&recorded);
+    let (selector, state) = recorded_point_of_load(&read).expect("the read's named store");
+    assert_eq!(selector, mark);
+    assert_eq!(state.program_point(), before.program_point());
+}
+
+#[test]
 fn a_viewable_range_keeps_its_pointer_reads_selected_exit() {
     use crate::kernel::{KernelTerm, Load, StoredMachineTerm};
 

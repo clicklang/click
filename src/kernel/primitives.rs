@@ -232,7 +232,7 @@ pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
-pub(crate) use load::{legacy_pointer_word_read, read_operands};
+pub(crate) use load::{pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;
@@ -242,8 +242,9 @@ pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
     memory_range_byte_count, memory_range_byte_count_span, memory_range_element_count,
     memory_range_element_count_guards, memory_range_element_count_limit,
-    memory_range_span_guard_spellings, memory_range_span_guards, scaled_span_element_width,
-    stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
+    memory_range_span_guard_spellings, memory_range_span_guards, range_element_address,
+    scaled_span_element_width, stated_loadable_span_guard_spellings, stated_loadable_span_guards,
+    wide_loadable_element_count,
 };
 pub(in crate::kernel) use contracts::{
     memory_range_byte_count_span_views, memory_range_element_count_guard_views,
@@ -17742,7 +17743,7 @@ pub(crate) enum GeneratedLoadBinding {
         variable: Variable,
         retained_state: MemoryStateIdentity,
         pointer: Address,
-        load: OldMachineTerm,
+        load: WrittenMachineRead,
         /// The C value produced by a completed, nonvolatile pointer read.
         /// Scalar and volatile reads have no pointer bridge.
         typed_pointer_value: Option<Address>,

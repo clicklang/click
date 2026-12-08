@@ -13038,6 +13038,28 @@ pub(super) fn resolve_region_result_read(
         .source_layout
         .as_ref()
         .ok_or("aggregate result requires a source layout")?;
+    let (offset_bytes, value_type) =
+        region_result_field(layout, index, region, accesses, through_pointer)?;
+    region_result_field_load(
+        retained_states,
+        region,
+        offset_bytes,
+        value_type,
+        through_pointer,
+    )
+}
+
+/// The byte offset and type of the C field `accesses` select in the record
+/// the call at `index` (spelled `region`) returns, or, `through_pointer`,
+/// in the record its pointer result points at: what a read through that
+/// result loads, from the program alone.
+pub(super) fn region_result_field(
+    layout: &crate::surface::lowering::source_layout::SourceExecutionLayout,
+    index: usize,
+    region: &CodeRegionRef,
+    accesses: &[RegionParameterAccess<'_>],
+    through_pointer: bool,
+) -> Result<(u32, ProgramType), String> {
     let mut path = String::new();
     for access in accesses {
         match access {
@@ -13099,13 +13121,28 @@ pub(super) fn resolve_region_result_read(
     if super::resource_lowering::array_field_elements(value_type).is_some() {
         return Err("read an element of the aggregate result array field".into());
     }
+    Ok((offset, value_type))
+}
+
+/// The typed load of `value_type` `offset_bytes` into the record the call
+/// `region` returned, through its recorded result pointer, and the
+/// producer's exit it is read at for an aggregate result; one through a
+/// pointer result is read in the state in scope.
+pub(super) fn region_result_field_load(
+    retained_states: &RecordedStates,
+    region: &CodeRegionRef,
+    offset_bytes: u32,
+    value_type: ProgramType,
+    through_pointer: bool,
+) -> Result<(ProgramExpression, Option<ProgramPointSelector>), String> {
+    let index = retained_states.result_region_index(region)?;
     let pointer = retained_states
         .region_result_value(region)?
         .into_native_compat();
     let read = ProgramExpression::TypedLoad {
         pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
             ProgramExpression::value(pointer),
-            offset,
+            offset_bytes,
         )),
         value_type,
         volatile: false,
@@ -13203,7 +13240,26 @@ pub(super) fn resolve_region_parameter_read(
         )
     })?;
     let (object, layout) = retained_states.region_parameter(region, name)?;
-    let layout = &layout;
+    region_parameter_field_read(&object, &layout, region, name, accesses)
+}
+
+/// The typed load of the field `accesses` select in `object`, the copy the
+/// call `region` receives as its by-value parameter `name`, laid out as
+/// `layout`: what `resolve_region_parameter_read` reads, from the program
+/// alone.
+pub(super) fn region_parameter_field_read(
+    object: &crate::kernel::BindingName,
+    layout: &crate::kernel::AggregateLayout,
+    region: &CodeRegionRef,
+    name: &str,
+    accesses: &[RegionParameterAccess<'_>],
+) -> Result<ProgramExpression, String> {
+    let spelled = || {
+        format!(
+            "{}.parameter({name})",
+            diagnostics::describe_code_region_ref(region)
+        )
+    };
     let field_count = accesses
         .iter()
         .take_while(|access| matches!(access, RegionParameterAccess::Field(_)))
@@ -13266,7 +13322,7 @@ pub(super) fn resolve_region_parameter_read(
     }
     Ok(ProgramExpression::TypedLoad {
         pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-            ProgramExpression::Variable(object),
+            ProgramExpression::Variable(object.clone()),
             offset,
         )),
         value_type,

@@ -181,13 +181,6 @@ impl PureFactContext {
         )))
     }
 
-    fn indexed_exact_int32_constant(
-        &self,
-        term: &OldMachineTerm,
-    ) -> Option<(i64, Box<Proposition>)> {
-        self.indexed_exact_int32_constant_view(crate::kernel::MachineOperandView::Old(term))
-    }
-
     pub(super) fn indexed_exact_int32_constant_view(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -1386,51 +1379,12 @@ impl PureFactContext {
             _ => return None,
         };
         let byte = term.signed_byte_operand().unwrap_or(term);
-        if !matches!(
-            crate::kernel::eval::viewed_as_memory_load(byte),
-            Some(OldMachineTerm::MemoryLoad(_, _, LoadKind::UInt8))
-        ) {
+        let read = crate::kernel::eval::viewed_as_written_read(byte)?;
+        if read.borrowed_identity().1 != LoadKind::UInt8 {
             return None;
         }
         self.signed_constant_after_equality_normalization(term)
             .map(|known| known == constant)
-    }
-
-    /// Decide a signed byte comparison from the exact equality bucket of
-    /// its unsigned read. Frozen execution cites that original equality;
-    /// exact membership and arbitrary cast operands remain unchanged.
-    pub(in crate::kernel) fn decide_signed_byte_equality_from_exact_fact(
-        &self,
-        condition: &StoredConditionTerm,
-    ) -> Option<bool> {
-        if condition
-            .producer_view()
-            .comparison()
-            .is_some_and(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands).is_some()
-            })
-        {
-            return None;
-        }
-        let [left, right] = condition.written_word32_equality_operands()?;
-        let (byte, target) = if let Some(byte) = left.signed_byte_operand() {
-            (byte, right)
-        } else {
-            (right.signed_byte_operand()?, left)
-        };
-        if !matches!(
-            crate::kernel::eval::viewed_as_memory_load(byte),
-            Some(OldMachineTerm::MemoryLoad(_, _, LoadKind::UInt8))
-        ) {
-            return None;
-        }
-        let target = signed_bitvector_constant(target)?;
-        let (unsigned, source) = self.indexed_exact_int32_constant(byte)?;
-        let unsigned = u8::try_from(unsigned).ok()?;
-        let signed = OldMachineTerm::signed_byte(OldMachineTerm::constant(u32::from(unsigned)))
-            .as_const()? as i32;
-        record_implicit_consulted_premises(self, &source);
-        Some(i64::from(signed) == target)
     }
 
     /// Integer strict and inclusive bounds differ by one. Keep the frozen
@@ -1555,7 +1509,7 @@ impl PureFactContext {
         if let Some((format, relation, operands)) = view.comparison() {
             if literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some() {
                 return self
-                    .exact_retained_match_comparison(equivalent, format, relation, operands)
+                    .exact_retained_machine_comparison(equivalent, format, relation, operands)
                     .or_else(|| {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
@@ -1765,9 +1719,10 @@ impl PureFactContext {
             return self.exact_stored_overflow(condition, format, op, operands);
         }
         if let Some((format, relation, operands)) = view.comparison()
-            && literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some()
+            && (literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some()
+                || condition.borrowed_word32_equality_atoms().is_some())
         {
-            return self.exact_retained_match_comparison(condition, format, relation, operands);
+            return self.exact_retained_machine_comparison(condition, format, relation, operands);
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self.exact_machine_comparison_value(view, format, relation, operands);
@@ -1805,9 +1760,9 @@ impl PureFactContext {
         self.exact_written_condition_value(condition)
     }
 
-    /// A literal match shares the native comparison buckets. Leave its arms
-    /// in storage while selecting the original premise or its equivalent ordering.
-    fn exact_retained_match_comparison(
+    /// Select the written premise, a numeric observation, or the equivalent
+    /// comparison spelling without opening the retained predicate pair.
+    fn exact_retained_machine_comparison(
         &self,
         condition: &StoredConditionTerm,
         format: MachineIntegerType,
@@ -1854,7 +1809,12 @@ impl PureFactContext {
                 .map(|(_, value)| value)
         };
         let value = match relation {
-            CompareRelation::Equal => read(MachineIntegerType::Int32, relation, [right, left]),
+            CompareRelation::Equal => match (left.written_word32(), right.written_word32()) {
+                (Some(a), Some(b)) => self
+                    .condition_facts
+                    .stored_value(&StoredConditionTerm::constant(a == b)),
+                _ => read(MachineIntegerType::Int32, relation, [right, left]),
+            },
             relation => {
                 let (mirrored, converse) = comparison_mirror_and_converse(relation);
                 read(format, mirrored, [right, left])
@@ -2593,13 +2553,13 @@ impl PureFactContext {
 
     pub(in crate::kernel) fn load_address_congruence_evidence(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
     ) -> Option<LoadAddressCongruenceEvidence> {
-        let left = crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(left))?;
-        let right = crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(right))?;
-        let (left_point, left_pointer, left_kind) = (left.point, left.pointer, left.kind);
-        let (right_point, right_pointer, right_kind) = (right.point, right.pointer, right.kind);
+        let (left_point, left_pointer, left_kind) =
+            crate::kernel::load_address_read_coordinates(left)?;
+        let (right_point, right_pointer, right_kind) =
+            crate::kernel::load_address_read_coordinates(right)?;
         // Congruence retains the exact state and read kind.
         if left_point != right_point
             || left_kind != right_kind

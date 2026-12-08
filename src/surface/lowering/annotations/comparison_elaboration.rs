@@ -62,11 +62,39 @@ fn unelaborated(form: &str) -> SurfaceTerm {
 /// Whether `region` names a volatile read's event, whose `.result` the
 /// execution records apart from any local.
 fn reads_volatile_event(region: &crate::surface::CodeRegionRef) -> bool {
-    matches!(
-        region,
-        crate::surface::CodeRegionRef::Path(steps)
-            if matches!(steps.last(), Some(crate::surface::SourcePathStep::ReadEvent(_)))
-    )
+    volatile_read_event(region).is_some()
+}
+
+/// The region and event number `region` names when it names a volatile
+/// read's event.
+fn volatile_read_event(
+    region: &crate::surface::CodeRegionRef,
+) -> Option<(&[crate::surface::SourcePathStep], usize)> {
+    let crate::surface::CodeRegionRef::Path(steps) = region else {
+        return None;
+    };
+    match steps.split_last()? {
+        (crate::surface::SourcePathStep::ReadEvent(event), parent) => Some((parent, *event)),
+        _ => None,
+    }
+}
+
+/// The operand `term` reads at the function's entry, under `old` or an
+/// `at` of the entry, or `term` itself: lowering reads it there as it
+/// would here, so it refuses the same operand.
+fn at_entry_operand(term: &SyntaxTerm) -> &SyntaxTerm {
+    match term {
+        SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            selector:
+                crate::surface::ProgramPointSelector::ProgramPoint(crate::surface::ProgramPointRef {
+                    region: crate::surface::CodeRegionRef::Function,
+                    kind: crate::surface::ProgramPointKind::Entry,
+                }),
+            expression: inner,
+        } => at_entry_operand(inner),
+        term => term,
+    }
 }
 
 /// Whether `term` is an algebraic constructor or variable, read now or at
@@ -144,6 +172,14 @@ impl Elaborator<'_> {
                         *node = SurfaceProposition::Refused {
                             message: ALGEBRAIC_AS_NATIVE.to_string(),
                         };
+                    } else {
+                        // Nor is the result of a function that returns
+                        // none, now or at entry.
+                        if let Some(message) =
+                            self.refusal_as_c_value(at_entry_operand(expression), typing)
+                        {
+                            *node = SurfaceProposition::Refused { message };
+                        }
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -191,6 +227,8 @@ impl Elaborator<'_> {
                             segment: Box::new(segment),
                             element_width,
                         };
+                    } else if let Some(message) = self.untyped_segment_refusal(&segment) {
+                        *node = SurfaceProposition::Refused { message };
                     }
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
@@ -1283,6 +1321,31 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::RegionParameter { region, name, .. } => {
                 self.lower_region_parameter_object(region, name, environment)
             }
+            // As the Syntax lowering reads a field through a region's record
+            // result: the typed load through its recorded address, at the
+            // producer's exit for an aggregate result.
+            SurfaceTerm::RegionResultField {
+                region,
+                offset_bytes,
+                value_type,
+                through_pointer,
+            } => {
+                let retained_states = self
+                    .retained_states
+                    .ok_or("aggregate result requires a function execution")?;
+                let (expression, exit) = region_result_field_load(
+                    retained_states,
+                    region,
+                    *offset_bytes,
+                    *value_type,
+                    *through_pointer,
+                )?;
+                let read = SurfaceTerm::Program { expression };
+                match exit {
+                    None => self.lower_surface_native(&read, environment),
+                    Some(selector) => self.lower_surface_native_at(&selector, &read, environment),
+                }
+            }
             // As the Syntax lowering reads a region's recorded allocation.
             SurfaceTerm::RegionAllocation { region, .. } => {
                 let retained_states = self
@@ -1772,6 +1835,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::RegionResult { .. }
             | SurfaceTerm::RegionParameter { .. }
             | SurfaceTerm::RegionAllocation { .. }
+            | SurfaceTerm::RegionResultField { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -2849,7 +2913,8 @@ impl Elaborator<'_> {
 
     /// Whether declarations decide a range fold's index here: an Integer
     /// endpoint does, and otherwise each endpoint must be a literal, have
-    /// a declared type, or be a C cast, which has the type it names. An endpoint typed only by the value lowering binds
+    /// a declared type, or be a C cast or typed load, which has the type it
+    /// names. An endpoint typed only by the value lowering binds
     /// it to, such as a pure function's parameter, leaves the fold
     /// `Untyped`, so lowering decides its index as before.
     fn range_fold_index_is_known(
@@ -2866,6 +2931,7 @@ impl Elaborator<'_> {
                     endpoint,
                     SyntaxTerm::IntegerLiteral(_)
                         | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                        | SyntaxTerm::MemoryLoad { .. }
                 ) || self
                     .contract_expression_click_type(endpoint, typing)
                     .is_some()
@@ -3127,7 +3193,7 @@ impl Elaborator<'_> {
             operand,
             op: CUnaryOp::Cast(_),
         } = &term
-            && let Some(message) = self.refusal_as_c_value(operand, typing)
+            && let Some(message) = self.refusal_as_c_value(at_entry_operand(operand), typing)
         {
             return SurfaceTerm::Refused { message };
         }
@@ -3616,6 +3682,32 @@ impl Elaborator<'_> {
                     Err(message) => SurfaceTerm::Refused { message },
                 }
             }
+            // A volatile read's result is at the type of the load the
+            // program reads it with.
+            SyntaxTerm::RegionResult(region)
+                if reads_volatile_event(&region)
+                    && let Some(layout) = self.statement_layout() =>
+            {
+                let (parent, event) = volatile_read_event(&region).expect("matched above");
+                let index = match parent {
+                    [crate::surface::SourcePathStep::Region(index)] => Ok(*index),
+                    _ => layout.source_path_region(parent, crate::surface::ProgramPointKind::Exit),
+                };
+                let read_type = index.map(|index| layout.volatile_read_type(index, event));
+                match read_type {
+                    Ok(Ok(Some(ty))) => SurfaceTerm::RegionResult { region, ty },
+                    // No load of the region is its `event`-th, so no
+                    // execution records that result.
+                    Ok(Ok(None)) => SurfaceTerm::Refused {
+                        message: format!(
+                            "`{}.result` has no recorded volatile read result",
+                            diagnostics::describe_code_region_ref(&region)
+                        ),
+                    },
+                    Ok(Err(())) => unelaborated("volatile read result"),
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
             SyntaxTerm::RegionParameter { region, name }
                 if let Some(layout) = self.statement_layout() =>
             {
@@ -3844,6 +3936,15 @@ impl Elaborator<'_> {
             },
             // A call with no C value, which no form above reads, is refused
             // as lowering refuses the application.
+            // A proof binder the scope neither types nor binds is unbound,
+            // as an argument's is.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Generated(_),
+            )) if typing.binding_click_type(&name).is_none() && !typing.binds_value(&name) => {
+                SurfaceTerm::Unbound {
+                    name: name.to_string(),
+                }
+            }
             term => match self.refusal_as_c_value(&term, typing) {
                 Some(message) => SurfaceTerm::Refused { message },
                 None => SurfaceTerm::Untyped(term),
@@ -3884,21 +3985,38 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<(SurfaceArray, ProgramType)> {
         let projection_root = match base {
-            SyntaxTerm::Binding(_)
-            | SyntaxTerm::Old(_)
-            | SyntaxTerm::At { .. }
-            | SyntaxTerm::Add(..)
-            | SyntaxTerm::Subtract(..)
-            | SyntaxTerm::Call { .. }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(_),
-            )) => return None,
             SyntaxTerm::Field { lowered, .. }
             | SyntaxTerm::ArrayIndex { lowered, .. }
             | SyntaxTerm::ProgramExpression(lowered) => super::aggregate_projection_root(lowered),
             _ => None,
         };
         if projection_root.is_some_and(|root| self.declarations.may_project_aggregate(root)) {
+            return None;
+        }
+        self.pointer_array_unprojected(base, typing)
+    }
+
+    /// A pointer-valued base read as a pointer, where lowering projects no
+    /// by-value aggregate: at the element type its pointer's declaration
+    /// gives it. `None` for a base lowering reads otherwise, or one with no
+    /// known element type.
+    fn pointer_array_unprojected(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
+        if matches!(
+            base,
+            SyntaxTerm::Binding(_)
+                | SyntaxTerm::Old(_)
+                | SyntaxTerm::At { .. }
+                | SyntaxTerm::Add(..)
+                | SyntaxTerm::Subtract(..)
+                | SyntaxTerm::Call { .. }
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(_),
+                ))
+        ) {
             return None;
         }
         // A read through a region's parameter is lowered from its recorded
@@ -3995,9 +4113,17 @@ impl Elaborator<'_> {
                 let entry = typing.at_entry(&self.point_inputs()).ok();
                 // Lowering reads the operand's array at entry as it reads one
                 // here: a declared array, or else a pointer-valued base.
+                // An index at entry never projects a by-value aggregate:
+                // lowering projects only in the current state.
                 let (array, element) = match &entry {
-                    Some(entry) => self.memory_or_pointer_array(array, &typing.over(&**entry)),
-                    None => self.memory_or_pointer_array(array, typing),
+                    Some(entry) => {
+                        let typing = typing.over(&**entry);
+                        self.declared_memory_array(array, &typing)
+                            .or_else(|| self.pointer_array_unprojected(array, &typing))
+                    }
+                    None => self
+                        .declared_memory_array(array, typing)
+                        .or_else(|| self.pointer_array_unprojected(array, typing)),
                 }?;
                 Some((SurfaceArray::Old(Box::new(array)), element))
             }
@@ -4279,20 +4405,30 @@ impl Elaborator<'_> {
     /// lowering resolves it, or the reason lowering refuses it; `None` for
     /// any other term, or with no execution to resolve it in.
     fn region_record_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
-        self.retained_states?;
+        if self.retained_states.is_none() {
+            return self.layout_parameter_read(term);
+        }
         let resolved = match region_result_record_read(self.retained_states, term) {
             Err(message) => return Some(SurfaceTerm::Refused { message }),
             Ok(Some((region, accesses, through_pointer))) => {
+                // Refused as lowering refuses the read; otherwise the field,
+                // from the program's layout of the result.
                 resolve_region_result_read(self.retained_states, region, &accesses, through_pointer)
-                    .map(|(expression, exit)| {
-                        let read = SurfaceTerm::Program { expression };
-                        match exit {
-                            None => read,
-                            Some(selector) => SurfaceTerm::At {
-                                selector,
-                                operand: Box::new(read),
-                            },
-                        }
+                    .and_then(|_| {
+                        let states = self.retained_states.expect("checked above");
+                        let layout = states
+                            .source_layout
+                            .as_ref()
+                            .ok_or("aggregate result requires a source layout")?;
+                        let index = states.result_region_index(region)?;
+                        let (offset_bytes, value_type) =
+                            region_result_field(layout, index, region, &accesses, through_pointer)?;
+                        Ok(SurfaceTerm::RegionResultField {
+                            region: region.clone(),
+                            offset_bytes,
+                            value_type,
+                            through_pointer,
+                        })
                     })
             }
             Ok(None) => {
@@ -4315,6 +4451,38 @@ impl Elaborator<'_> {
             }
         };
         Some(resolved.unwrap_or_else(|message| SurfaceTerm::Refused { message }))
+    }
+
+    /// A read through a call's record result or by-value aggregate
+    /// parameter with no execution to resolve it in: the same field, from
+    /// the program's layout of the result or the call's copy. `None` for any
+    /// other term, or for a reference parameter, whose view only an
+    /// execution binds.
+    fn layout_parameter_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+        let layout = self.statement_layout()?;
+        if let Some(read) = layout_result_read(layout, term) {
+            return Some(read);
+        }
+        let (region, name, accesses) = region_parameter_read(term)?;
+        let index = match region {
+            CodeRegionRef::Path(steps) => layout
+                .source_path_region(steps, ProgramPointKind::Exit)
+                .ok()?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return None,
+        };
+        if layout.reference_parameter_binding(index, name).is_some() {
+            return None;
+        }
+        let read = layout
+            .region_parameter_object(region, name)
+            .and_then(|(object, aggregate)| {
+                region_parameter_field_read(object, aggregate, region, name, &accesses)
+            });
+        Some(match read {
+            Ok(expression) => SurfaceTerm::Program { expression },
+            Err(message) => SurfaceTerm::Refused { message },
+        })
     }
 
     /// Whether `term` is a field read lowering reads as the front end
@@ -4413,7 +4581,19 @@ impl Elaborator<'_> {
                                     name: name.to_string(),
                                 })
                             }
-                            argument => crate::surface::SurfaceArgument::Untyped(argument),
+                            argument => match self.pointee_less_operand(&argument, typing) {
+                                // A pointee-less pointer is no array, as
+                                // lowering refuses it.
+                                Some(spelling) => {
+                                    crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                                        message:
+                                            crate::surface::validation::pointee_less_access_message(
+                                                spelling,
+                                            ),
+                                    })
+                                }
+                                None => crate::surface::SurfaceArgument::Untyped(argument),
+                            },
                         },
                     }
                 }
@@ -4638,7 +4818,17 @@ impl Elaborator<'_> {
                 };
                 Some(pointer(term, element_type))
             }
-            term => Some(pointer(term, self.pointee_element_type(term, typing)?)),
+            // Any other pointer steps by its pointee, or, where no type for
+            // the pointee is known and the pointer is no pointee-less one,
+            // by lowering's placeholder element, as lowering reads it.
+            term => Some(pointer(
+                term,
+                self.pointee_element_type(term, typing).or_else(|| {
+                    self.pointee_less_operand(term, typing)
+                        .is_none()
+                        .then(super::unrepresented_pointee_placeholder)
+                })?,
+            )),
         }
     }
 
@@ -4952,6 +5142,9 @@ impl Elaborator<'_> {
                 _ => Some("authority requires a checked resource type".to_string()),
             };
         }
+        if let ResourceSubject::Memory(segment) = subject {
+            return self.untyped_segment_refusal(&self.typed_segment(segment, typing));
+        }
         let ResourceSubject::SavedMemory { base, .. } = subject else {
             return None;
         };
@@ -5065,6 +5258,27 @@ impl Elaborator<'_> {
                     population_arity: (arguments.len() > 1).then_some(arguments.len()),
                 }
             }
+        })
+    }
+
+    /// The type error lowering reports for a range over a function
+    /// pointer, which points to code and names no cells: a base whose own
+    /// form fixes its type, so the refusal does not depend on the state
+    /// lowering reads the range in.
+    fn untyped_segment_refusal(&self, segment: &crate::surface::ContractSegment) -> Option<String> {
+        let base_type = match &segment.base {
+            ProgramExpression::TypedLoad { value_type, .. } => *value_type,
+            ProgramExpression::Cast { target_type, .. } => *target_type,
+            _ => return None,
+        };
+        (matches!(
+            segment.surface,
+            crate::surface::ContractSegmentSurface::Range { .. }
+        ) && matches!(base_type, ProgramType::FunctionPointer(_)))
+        .then(|| {
+            let message = super::resource_lowering::untyped_range_message(segment);
+            self.record_type_inference_failure(&message);
+            message
         })
     }
 
@@ -5725,6 +5939,19 @@ impl Elaborator<'_> {
         {
             return refused;
         }
+        // A proof binder the scope gives no value is no algebraic value,
+        // as lowering finds it among no bindings.
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Generated(binder),
+        )) = &term
+            && typing
+                .binding_click_type(&crate::surface::binders::SurfaceBinder::Generated(*binder))
+                .is_none()
+        {
+            return SurfaceTerm::Refused {
+                message: "expected an algebraic value".to_string(),
+            };
+        }
         let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
             variant,
@@ -6090,4 +6317,42 @@ fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
         )),
         _ => None,
     }
+}
+
+/// A field read through the record result of a call, from the program's
+/// layout alone, as [`region_result_record_read`] and
+/// [`region_result_field`] read it with an execution; `None` for a term
+/// that reads no record result's field.
+fn layout_result_read(layout: &SourceExecutionLayout, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    let (region, accesses) = region_result_read(term)?;
+    let index = match region {
+        CodeRegionRef::Path(steps) => {
+            match layout.source_path_region(steps, ProgramPointKind::Exit) {
+                Ok(index) => index,
+                Err(message) => return Some(SurfaceTerm::Refused { message }),
+            }
+        }
+        CodeRegionRef::Region(index) => *index,
+        _ => return None,
+    };
+    let through_pointer = if layout.is_aggregate_result(index) {
+        false
+    } else if layout.is_pointee_result(index)
+        && matches!(accesses.first(), Some(RegionParameterAccess::Field(_)))
+    {
+        true
+    } else {
+        return None;
+    };
+    Some(
+        match region_result_field(layout, index, region, &accesses, through_pointer) {
+            Ok((offset_bytes, value_type)) => SurfaceTerm::RegionResultField {
+                region: region.clone(),
+                offset_bytes,
+                value_type,
+                through_pointer,
+            },
+            Err(message) => SurfaceTerm::Refused { message },
+        },
+    )
 }

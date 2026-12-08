@@ -320,12 +320,7 @@ impl PureFactContext {
         };
         if held(CompareRelation::Equal, left, right, true)
             || held(CompareRelation::Equal, right, left, true)
-            // Retain the native dispatcher's checked memory-equality rule.
-            // Shared syntax lends only selected read leaves, never an exported
-            // arithmetic tree or a fact-dependent lowering result.
-            || left.read_source().zip(right.read_source()).is_some_and(|(left, right)| {
-                self.memory_loads_proven_equal(&left, &right)
-            })
+            || self.memory_load_operands_proven_equal(left, right)
             || (held(CompareRelation::LessEqual, left, right, true)
                 && held(CompareRelation::GreaterEqual, left, right, true))
             || (held(CompareRelation::LessEqual, written[0], written[1], true)
@@ -412,7 +407,9 @@ impl PureFactContext {
         // the syntax correspondence table. Permuted sums still use classes
         // below, without restoring the native all-pairs search.
         if operands_equal_with_load_atoms(format, left, right, &|left, right| {
-            self.bitvector_addend_terms_proven_equal(left, right)
+            left.same_predicate_operand(right)
+                || self.int32_values_known_equal_views(left, right)
+                || self.memory_load_operands_proven_equal(left, right)
         }) {
             return true;
         }

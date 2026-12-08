@@ -237,15 +237,8 @@ pub(super) fn word_cast_operand(
 /// operands are folded forward but never inverted.
 pub(super) fn signed_byte_load_operand(term: &OldMachineTerm) -> Option<&OldMachineTerm> {
     let operand = term.signed_byte_operand()?;
-    matches!(
-        crate::kernel::eval::viewed_as_memory_load(operand),
-        Some(OldMachineTerm::MemoryLoad(
-            _,
-            _,
-            crate::kernel::LoadKind::UInt8
-        ))
-    )
-    .then_some(operand)
+    let read = crate::kernel::eval::viewed_as_written_read(operand)?;
+    (read.borrowed_identity().1 == crate::kernel::LoadKind::UInt8).then_some(operand)
 }
 
 /// Folds an arithmetic term from its operands' resolutions: `Ambiguous` if

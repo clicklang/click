@@ -3184,10 +3184,7 @@ fn pointer_offsets_equal_with_resolved_atoms(
             left,
             right,
             assumptions,
-        ) || left
-            .read_source()
-            .zip(right.read_source())
-            .is_some_and(|(left, right)| assumptions.memory_loads_proven_equal(&left, &right))
+        ) || assumptions.memory_load_operands_proven_equal(left, right)
             || crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
                 left,
                 right,
@@ -3388,42 +3385,45 @@ fn names_of_one_cell_framed(
         return false;
     };
     let (Some(left), Some(right)) = (
-        crate::kernel::eval::registered_load_origin_term_for_variable(left_variable.variable()),
-        crate::kernel::eval::registered_load_origin_term_for_variable(right_variable.variable()),
+        crate::kernel::eval::registered_load_origin_read_for_variable(left_variable.variable()),
+        crate::kernel::eval::registered_load_origin_read_for_variable(right_variable.variable()),
     ) else {
         return false;
     };
-    let (
-        Some((left_memory, left_pointer, left_kind)),
-        Some((right_memory, right_pointer, right_kind)),
-    ) = (
-        crate::kernel::MachineOperandView::Old(&left).read_point(),
-        crate::kernel::MachineOperandView::Old(&right).read_point(),
-    )
-    else {
-        return false;
-    };
+    let (left_memory, left_pointer, left_kind) = left.written_read_parts();
+    let (right_memory, right_pointer, right_kind) = right.written_read_parts();
     if left_kind != right_kind {
         return false;
     }
+    let prove = |left: &crate::kernel::WrittenMachineRead,
+                 right: &crate::kernel::WrittenMachineRead| {
+        if let (Some(left), Some(right)) = (left.integer_operand(), right.integer_operand()) {
+            crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
+                Operand::Shared(&left),
+                Operand::Shared(&right),
+                assumptions,
+            )
+        } else {
+            crate::kernel::explicit_atomic_equality_from_memory_derivations(
+                &left.clone().into_word(),
+                &right.clone().into_word(),
+                assumptions,
+            )
+        }
+    };
     if left_pointer == right_pointer {
-        return crate::kernel::explicit_atomic_equality_from_memory_derivations(
-            &left,
-            &right,
-            assumptions,
-        );
+        return prove(&left, &right);
     }
     // Two spellings of one proven-equal address read the same bytes. The
     // separation facts may name either spelling, so the history is read at
     // each in turn, never at an address merely related to them.
     pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
         && [left_pointer, right_pointer].into_iter().any(|pointer| {
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(
+            prove(
                 &crate::kernel::KernelMemoryRead::at(left_memory.clone(), pointer)
-                    .written_scalar(left_kind),
+                    .written_read(left_kind),
                 &crate::kernel::KernelMemoryRead::at(right_memory.clone(), pointer)
-                    .written_scalar(right_kind),
-                assumptions,
+                    .written_read(right_kind),
             )
         })
 }

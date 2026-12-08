@@ -312,7 +312,9 @@ mod tests {
                 let sa = a.shared().clone();
                 let sb = right.shared().clone();
                 for allowed in [false, true] {
-                    let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
+                    let loads =
+                        |_: crate::kernel::MachineOperandView<'_>,
+                         _: crate::kernel::MachineOperandView<'_>| allowed;
                     let expected = pointers_equal_with_load_atoms(&a, right, &loads);
                     let exports = KernelTermExport::machine_export_count();
                     assert_eq!(
