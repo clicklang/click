@@ -919,6 +919,30 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    /// An instance a tactic call made is named at the author's mark after
+    /// the call, so facts about it after a step consumes it raise as
+    /// `at(before, b)`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.52s in a debug build"]
+    fn a_tactic_s_instance_round_trips_at_the_mark_after_it() {
+        let lines = round_trips(
+            "a_tactic_s_instance_is_named_at_the_mark_after_it.md",
+            include_str!("../../../mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md"),
+        );
+        assert!(
+            lines.contains(&(
+                "same".to_owned(),
+                "contains(box(child), region(0).footprint)".to_owned()
+            )),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn boolean_field_round_trips_its_entry_and_exit_reads() {
         let lines = round_trips(

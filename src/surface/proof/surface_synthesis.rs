@@ -7610,26 +7610,25 @@ pub(super) fn synthesize_surface_resource_subject(
             });
             return None;
         }
-        if let Some(callee) = instance
-            .introduction()
-            .and_then(|introduced| introduced.minted_by.proof_step_callee())
-        {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                format!(
-                    "resource instance: minted by a proof step (`{callee}`), which no program point names"
-                )
-            });
-            return None;
-        }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let points = slot.borrow();
             let points = points.as_ref()?;
-            let Some((selector, at_point)) =
-                points.mint_point(identity, instance.introduction()?)
-            else {
-                crate::surface::proof::raise_lower_audit::note_reason(|| {
-                    "resource instance: no recorded transition or point names its mint".to_string()
-                });
+            let introduced = instance.introduction()?;
+            let Some((selector, at_point)) = points.mint_point(identity, introduced) else {
+                // A proof step's mint is named only by an author's mark
+                // recorded after it that still holds it.
+                if let Some(callee) = introduced.minted_by.proof_step_callee() {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!(
+                            "resource instance: minted by a proof step (`{callee}`), which no mark recorded after it names"
+                        )
+                    });
+                } else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        "resource instance: no recorded transition or point names its mint"
+                            .to_string()
+                    });
+                }
                 return None;
             };
             match crate::surface::point_instance(at_point, Some(state), identity.into()) {
