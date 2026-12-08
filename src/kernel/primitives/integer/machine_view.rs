@@ -916,6 +916,28 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// Borrow the address of an explicit pointer-to-word operand.
+    pub(in crate::kernel) fn written_integer_address(self) -> Option<&'a Address> {
+        let word = match self {
+            Self::Old(word) => word,
+            Self::Shared(root) => {
+                if let KernelTermNode::IntegerAddress { address, .. } = root.node() {
+                    if let Some(address) = address.borrow_written_address() {
+                        return Some(address);
+                    }
+                    // Inline observation blocks still need their written identity.
+                    root.machine_conversion_leaf()?
+                } else {
+                    root.retained_machine_input()?
+                }
+            }
+        };
+        match word {
+            OldMachineTerm::IntegerAddress(address, _) => Some(address),
+            _ => None,
+        }
+    }
+
     /// Match the producer of a named read or address, including its written declaration.
     pub(crate) fn same_written_cell(self, other: Self) -> bool {
         if let Some((point, address, kind)) = self.written_read_parts() {
