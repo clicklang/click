@@ -5706,6 +5706,7 @@ pub(crate) fn registered_load_point_for_variable(
 
 /// The load term a load variable names, kind included: the right-hand side
 /// of its defining equation.
+#[cfg(test)]
 pub(crate) fn registered_load_term_for_variable(variable: &Variable) -> Option<OldMachineTerm> {
     registered_load_read_for_variable(variable).map(WrittenMachineRead::into_word)
 }
@@ -6179,9 +6180,7 @@ pub(in crate::kernel) fn viewed_as_written_read(
 }
 
 /// Keep a held descriptor intact when a comparison receives a shared read.
-pub(in crate::kernel) fn written_read_operand(
-    operand: MachineOperandView<'_>,
-) -> Option<WrittenMachineRead> {
+pub(crate) fn written_read_operand(operand: MachineOperandView<'_>) -> Option<WrittenMachineRead> {
     if let Some(variable) = operand.variable() {
         return registered_load_read_for_variable(variable);
     }
@@ -7003,7 +7002,8 @@ fn select_scalar_reads_impl(
                     OldMachineTerm::RetainedVariable(variable) => {
                         let variable = variable.variable();
                         term_results.push(
-                            registered_load_term_for_variable(variable)
+                            registered_load_read_for_variable(variable)
+                                .map(WrittenMachineRead::into_word)
                                 .unwrap_or_else(|| term.clone()),
                         );
                     }
