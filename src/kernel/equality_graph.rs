@@ -186,6 +186,11 @@ impl MachineAtom {
     fn new(ty: crate::kernel::MachineIntegerType, value: OldMachineTerm) -> Self {
         Self(crate::kernel::SharedMachineIntegerTerm::intern(ty, value))
     }
+    fn literal(ty: crate::kernel::MachineIntegerType, bits: u128) -> Self {
+        let root = crate::kernel::KernelTerm::machine_word(ty, bits);
+        Self(crate::kernel::SharedMachineIntegerTerm::from_shared(ty, root).expect("literal root"))
+    }
+
     pub(in crate::kernel) fn from_operand(
         ty: crate::kernel::MachineIntegerType,
         value: crate::kernel::MachineOperandView<'_>,

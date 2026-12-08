@@ -107,8 +107,9 @@ impl TermClasses {
         if bytes.is_empty() {
             return;
         }
-        let value = self.intern_node(super::Node::Int32(MachineAtom::int32(
-            OldMachineTerm::constant(u32::from(value as i8 as u8)),
+        let value = self.intern_node(super::Node::Int32(MachineAtom::literal(
+            MachineIntegerType::Int32,
+            u128::from(value as i8 as u8),
         )));
         for byte in bytes.iter() {
             pending.push((*byte, value));
