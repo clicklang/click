@@ -8,6 +8,8 @@ pub(super) use iterated_lowering::*;
 mod proposition_lowering;
 mod resource_lowering;
 mod source_layout;
+#[cfg(test)]
+pub(crate) use annotations::typed_loop_source_bindings;
 pub(super) use annotations::*;
 pub(super) use contract_environment::*;
 pub(super) use contract_substitution::*;
