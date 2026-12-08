@@ -639,7 +639,14 @@ fn audit_mul_site(tactic: &str) {
     // These named nightly tests must run the audit when selected with
     // `--ignored`, without the generic CLI helper's nightly-only shortcut.
     let result = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -1258,7 +1265,14 @@ fn charon_adler2_empty_compute_tools_recheck_original_contract() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -1343,7 +1357,14 @@ fn recheck_compute_tools(contract: &str, bytes: usize) {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -2758,7 +2779,14 @@ fn charon_adler2_checksum_tools_recheck_original_contract() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -2879,7 +2907,14 @@ fn charon_adler2_public_checksum_tools_recheck_original_contracts() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -3329,7 +3364,14 @@ fn check_public_boundary_tools(lengths: &[usize]) {
         let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
         let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
         let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+            .args([
+                "audit",
+                "expansion",
+                "--start-at",
+                &cursor,
+                "--max-sites",
+                "1",
+            ])
             .arg(p.root.join("borrow.click"))
             .output()
             .unwrap();
@@ -3491,7 +3533,14 @@ fn adler_deferred_batch_b_tools_expand_and_reverify() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -3638,7 +3687,14 @@ fn adler_native_vector_prefix_tools_expand_and_reverify() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "expansion", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
