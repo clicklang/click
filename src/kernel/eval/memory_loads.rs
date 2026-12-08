@@ -1283,14 +1283,11 @@ fn reads_inside_slice_cell(memory: &SymbolicMemory, pointer: &Address, bytes: u3
         .filter(|start| *start != offset)
         .any(|start| {
             // A run holds scalar slots only, so the concrete cells suffice.
-            matches!(
-                memory
-                    .cells
-                    .concrete()
-                    .get(&pointer.with_offset(AddressOffset::constant(start)))
-                    .map(StoredMemoryValue::native),
-                Some(ProgramValue::Pointer(stored)) if stored.is_wide()
-            )
+            memory
+                .cells
+                .concrete()
+                .get(&pointer.with_offset(AddressOffset::constant(start)))
+                .is_some_and(|stored| stored.program_type().is_slice_pointer())
         })
 }
 
@@ -5510,14 +5507,10 @@ pub(crate) fn pointer_read_over_write_decoded_value(
 /// Whether `memory` caches a whole pointer at exactly `address`, as a cell or
 /// as a union cell's pointer view.
 fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
-    matches!(
-        memory
-            .cells
-            .concrete()
-            .get(address)
-            .map(StoredMemoryValue::native),
-        Some(ProgramValue::Pointer(_))
-    ) || memory.known_union_pointer(address).is_some()
+    memory.cells.concrete().get(address).is_some_and(|stored| {
+        let ty = stored.program_type();
+        ty.is_pointer() || ty.is_slice_pointer()
+    }) || memory.has_union_pointer(address)
 }
 
 /// The value stored at exactly `address`, as the read at `point` sees it,
