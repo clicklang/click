@@ -181,7 +181,8 @@ pub(crate) fn native_comparison_of_integer_observation(
     value: bool,
 ) -> Option<(StoredConditionTerm, bool)> {
     let (operator, operands) = written_integer_comparison(condition)?;
-    native_comparison_from_integer_operands(operator, operands.each_ref(), value)?.boxed_condition()
+    native_comparison_from_integer_operands(operator, operands.each_ref(), value)?
+        .canonical_condition()
 }
 
 /// Decide a written machine comparison without assumptions. Wide equality
@@ -1271,16 +1272,10 @@ impl NativeComparisonView<'_> {
     /// A checking reading that retains arithmetic in the shared arena.
     /// Only fixed-size leaves and already-written native operands use Compare.
     pub(crate) fn retained_condition(&self) -> (StoredConditionTerm, bool) {
-        use crate::kernel::CompareRelation as R;
-        let relation = match self.relation {
-            Relation::Equal | Relation::NotEqual => R::Equal,
-            Relation::Less => R::LessThan,
-            Relation::LessEqual => R::LessEqual,
-        };
         (
             condition_for_operand_views(
                 self.format,
-                relation,
+                self.machine_relation(),
                 self.operands
                     .each_ref()
                     .map(|operand| operand.operand_view()),
@@ -1289,13 +1284,64 @@ impl NativeComparisonView<'_> {
         )
     }
 
-    pub(crate) fn boxed_condition(&self) -> Option<(StoredConditionTerm, bool)> {
-        representation::comparison(
-            self.format,
-            self.relation,
-            self.operands[0].boxed_value().clone(),
-            self.operands[1].boxed_value().clone(),
-        )
+    /// Fold a comparison of plain written atoms without opening either observation.
+    /// Compound operands also have legacy folds that may change their spelling.
+    fn canonical_atom_condition(&self) -> Option<(StoredConditionTerm, bool)> {
+        let relation = self.machine_relation();
+        let observation = comparison_observation(self.format, relation);
+        let atoms = self.operands.each_ref().map(|operand| {
+            let view = match operand {
+                ComparisonOperand::Observation(machine) => {
+                    let root = machine.written_root()?;
+                    if !matches!(
+                        root.node(),
+                        KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_)
+                    ) {
+                        return None;
+                    }
+                    MachineOperandView::Shared(root)
+                }
+                other => other.operand_view(),
+            };
+            if view.variable().is_none() {
+                let (written, bits) = view.written_literal_bits()?;
+                if bits > written.format().mask()
+                    || (written != self.format
+                        && !(written.format().bits() == self.format.format().bits()
+                            && (self.format.format().bits() == 32
+                                || (self.format.format().bits() == 64
+                                    && relation == CompareRelation::Equal))))
+                {
+                    return None;
+                }
+            }
+            comparison_atom_root(observation, view, true)
+        });
+        let [left, right] = atoms;
+        let condition = KernelTerm::boolean_comparison(self.format, relation, [left?, right?]);
+        Some((
+            StoredConditionTerm::from_root(condition).expect("machine comparison"),
+            self.relation != Relation::NotEqual,
+        ))
+    }
+
+    fn machine_relation(&self) -> CompareRelation {
+        match self.relation {
+            Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
+            Relation::Less => CompareRelation::LessThan,
+            Relation::LessEqual => CompareRelation::LessEqual,
+        }
+    }
+
+    pub(crate) fn canonical_condition(&self) -> Option<(StoredConditionTerm, bool)> {
+        self.canonical_atom_condition().or_else(|| {
+            representation::comparison(
+                self.format,
+                self.relation,
+                self.operands[0].boxed_value().clone(),
+                self.operands[1].boxed_value().clone(),
+            )
+        })
     }
 }
 
@@ -1454,7 +1500,7 @@ pub(crate) fn structural_native_comparison_of_integer_observation(
 ) -> Option<(StoredConditionTerm, bool)> {
     let (operator, operands) = written_integer_comparison(condition)?;
     structural_comparison_from_integer_operands(operator, operands.each_ref(), value)?
-        .boxed_condition()
+        .canonical_condition()
         .map(|spelling| in_written_orientation(operator, spelling))
 }
 
@@ -1531,6 +1577,13 @@ fn ordered_machine_spelling(
         left.integer_native_compat()?,
         right.integer_native_compat()?,
     )?;
+    if let Some((condition, truth)) = view.canonical_atom_condition() {
+        return condition
+            .producer_view()
+            .constant()
+            .is_none()
+            .then_some((condition, truth));
+    }
     if view.operands.iter().any(|operand| {
         matches!(operand, ComparisonOperand::Observation(machine)
             if machine.shared_operand().is_some_and(KernelTerm::has_machine_folds))
@@ -1736,7 +1789,7 @@ pub(crate) fn native_comparison_through_integer_operations(
     Vec<identity::IntegerOperationRangeBound>,
 )> {
     let (view, bounds) = comparison_view_through_integer_operations(condition, value)?;
-    let (native, truth) = view.boxed_condition()?;
+    let (native, truth) = view.canonical_condition()?;
     native.producer_view().comparison()?;
     Some((native, truth, bounds))
 }
@@ -2170,20 +2223,22 @@ pub(crate) fn integer_observations_of_native_comparison(
             }
             let truth = operator != Op::Equal || *value;
             let (relation, a, b) = order_integer_operands(operator, native_operands, truth);
-            if representation::comparison(
-                view.format,
+            let comparison = NativeComparisonView {
+                format: view.format,
                 relation,
-                a.boxed_value().clone(),
-                b.boxed_value().clone(),
-            )
-            .is_some_and(|(native, native_truth)| {
-                (native_truth == *value && native.matches_written_field(condition))
-                    || spellings
-                        .get_or_init(|| {
-                            crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
-                        })
-                        .contains(&Proposition::condition_is(native, native_truth))
-            }) {
+                operands: [a.clone(), b.clone()],
+            };
+            if comparison
+                .canonical_condition()
+                .is_some_and(|(native, native_truth)| {
+                    (native_truth == *value && native.matches_written_field(condition))
+                        || spellings
+                            .get_or_init(|| {
+                                crate::kernel::proof::fact_reasoning::order_claim_forms(proposition)
+                            })
+                            .contains(&Proposition::condition_is(native, native_truth))
+                })
+            {
                 let candidate = operator.written(first.clone().into(), second.clone().into());
                 lifted.push(Proposition::condition_is(candidate, truth));
                 break;
@@ -2604,6 +2659,79 @@ mod stored_spelling_tests {
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn canonical_comparison_atoms_match_legacy_without_opening_observations() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as M};
+
+        let _session = VerificationSession::enter();
+        for format in [M::Int8, M::UInt16, M::Int32, M::UInt32, M::Int64, M::UInt64] {
+            let name = Variable(3_112_046);
+            let mut operands = [
+                (
+                    KernelTerm::variable(KernelType::Program(format.program_type()), name),
+                    OldMachineTerm::var(name),
+                ),
+                (
+                    KernelTerm::machine_word(format, 0),
+                    OldMachineTerm::literal_word(format, 0),
+                ),
+                (
+                    KernelTerm::machine_word(format, format.format().mask()),
+                    OldMachineTerm::literal_word(format, format.format().mask()),
+                ),
+            ]
+            .to_vec();
+            if format == M::UInt32 {
+                operands.push((
+                    KernelTerm::machine_word(M::Int32, 1),
+                    OldMachineTerm::literal_word(M::Int32, 1),
+                ));
+            }
+            let observe = |root: &KernelTerm| {
+                SharedMachineIntegerTerm::from_shared(
+                    format,
+                    root.with_machine_observation_type(format),
+                )
+                .unwrap()
+            };
+            for (left, old_left) in &operands {
+                for (right, old_right) in &operands {
+                    let (left, right) = (observe(left), observe(right));
+                    let exports = KernelTermExport::machine_export_count();
+                    for relation in [
+                        Relation::Less,
+                        Relation::LessEqual,
+                        Relation::Equal,
+                        Relation::NotEqual,
+                    ] {
+                        let expected = representation::comparison(
+                            format,
+                            relation,
+                            old_left.clone(),
+                            old_right.clone(),
+                        );
+                        let view = NativeComparisonView {
+                            format,
+                            relation,
+                            operands: [
+                                ComparisonOperand::Observation(left.clone()),
+                                ComparisonOperand::Observation(right.clone()),
+                            ],
+                        };
+                        assert_eq!(
+                            view.canonical_atom_condition(),
+                            expected,
+                            "{format:?} {relation:?} {old_left:?} {old_right:?}",
+                        );
+                    }
+                    assert!(!left.has_boxed_operand());
+                    assert!(!right.has_boxed_operand());
+                    assert_eq!(KernelTermExport::machine_export_count(), exports);
+                }
+            }
+        }
     }
 
     #[test]

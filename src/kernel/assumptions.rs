@@ -13350,7 +13350,7 @@ pub(crate) fn native_reading_of_integer_observation_fact(
             operands.each_ref(),
             value,
         )?
-        .boxed_condition()?;
+        .canonical_condition()?;
     Some(Proposition::condition_is(native, truth))
 }
 
