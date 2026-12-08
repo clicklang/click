@@ -206,9 +206,9 @@ raiser's casts stay until that lowering is changed on its own.
    change.
 2. **Introduce Surface with comparisons and arithmetic.** Add the typed
    `SurfaceProposition` and `SurfaceTerm`, with required comparison and
-   arithmetic kinds. While other constructs are not yet migrated, Surface
-   carries them as a transitional `Untyped(SyntaxTerm)` node that lowering
-   handles the old way. Elaboration produces Surface from Syntax; lowering reads
+   arithmetic kinds. While other constructs were not yet migrated, Surface
+   carried them as a transitional `Untyped(SyntaxTerm)` node that lowering
+   handled the old way; it is now removed. Elaboration produces Surface from Syntax; lowering reads
    the typed kinds and stops inferring them; the raiser fills them from the
    kernel term, and its guessing special cases for them are deleted.
 3. **Program expressions.** Surface forms for program operations, shared by C,
@@ -218,7 +218,7 @@ raiser's casts stay until that lowering is changed on its own.
 4. **Literals.**
 5. **Names:** a bare name says what it binds.
 6. **Generic instances.**
-7. **Finish.** Remove `Untyped`. Merge validation into elaboration and delete
+7. **Finish.** Remove `Untyped` (done). Merge validation into elaboration and delete
    lowering's inference functions; lowering takes only Surface and is
    compositional. Rename `SpecElaborationContext`.
 
@@ -246,7 +246,7 @@ pub enum ArithmeticKind {
 SurfaceProposition::Comparison { kind: ComparisonKind, left, operator, right }
 SurfaceTerm::Binary { op, kind: ArithmeticKind, left, right }
 SurfaceTerm::Negate { kind: ArithmeticKind, operand }
-SurfaceTerm::Untyped(SyntaxTerm) // transitional, until every construct is typed
+SurfaceTerm::Refused { message } // a form elaboration refuses, with the reason
 ```
 
 Bitwise operators and shifts exist only on machine words, so their kind is
@@ -274,12 +274,19 @@ to the same term, which Surface-to-Kernel's many-to-one direction allows.
 
 Comparisons are typed first. `src/surface/typed_surface.rs` holds
 `SurfaceProposition::Comparison { kind, left, operator, right }` with
-`ComparisonKind::{Native, Integer, Algebraic, Sequence}`; operands are still
-`SurfaceTerm::Untyped`. `elaborate_comparison`
+`ComparisonKind::{Native, Integer, Algebraic, Sequence}`; operands are typed
+Surface terms. `elaborate_comparison`
 (`src/surface/lowering/annotations/comparison_elaboration.rs`) chooses the
 kind, with the rules lowering used, and also expands a struct equality into
 its fields' equalities; `lower_surface_proposition` reads the kind and
 inspects no operand.
+
+Elaboration is total: every construct has a typed Surface form or is
+`Refused`, with lowering's reason where lowering always refuses it, and as an
+internal error (`unelaborated_message`) where no checked clause reaches it.
+Where a lowering-context elaboration in a debug check could not type a
+construct the stored elaboration typed, `refines` accepts that internal-error
+refusal.
 
 `Native` stands for the shapes listed above as `Machine(format)`, `Pointer`,
 `Address`, `Bool` and `Float`. Which of these a native comparison is, and its
@@ -337,7 +344,7 @@ lowering) instead of choosing it again. Debug
 builds check at every binder lowering binds that elaborating the body with
 the binder declared refines the Surface its lowered body context gives
 (`check_binder_body_elaboration`): the declared binder may type what the
-lowered context leaves `Untyped`, such as a read through a pointer binder
+lowered context could not type, such as a read through a pointer binder
 at its declared pointee, and where both type a node they agree.
 
 Function contracts are elaborated before they are lowered. For each
@@ -360,7 +367,7 @@ The debug checks that compare a clause's elaboration from declarations with
 its elaboration in the lowering context require the first to refine the
 second (`SurfaceProposition::refines`): where both type a construct they
 agree, and the declarations may type what the lowering context, knowing
-less, leaves `Untyped`, such as a generic call whose type arguments follow
+less, could not, such as a generic call whose type arguments follow
 from argument types only the declarations give. For such a construct the
 check does not show that the typed lowering is the Syntax lowering's; the
 test suites do.
@@ -371,9 +378,7 @@ lowered: `click_proposition_to_spec_proposition` elaborates the clause with
 `elaborate_clause` and lowers the stored Surface, and binder bodies lower
 from theirs. Its scope is the lowerer's declarations and the Click names
 its context binds (`DeclaredScope::of_context`), as a function contract
-clause's is, and never the values lowering bound to its names. Lowering
-still answers its own typing queries on `Untyped` parts from the lowering
-context, and those answers go when every construct is typed in Surface.
+clause's is, and never the values lowering bound to its names.
 A native or Integer operand's state references are typed: `old(e)` and `at(p, e)`
 elaborate to `SurfaceTerm::Old` and `SurfaceTerm::At`, with the operand
 typed in that point's scope, keeping the clause's binders. Where the point
@@ -396,18 +401,19 @@ type, elaborates to `SurfaceTerm::Dereference`: the pointer a native operand, re
 at that type in the current state. A load the front end left untyped
 elaborates to the same form at its pointer's pointee type, which elaboration
 chooses (`pointee_element_type`) and lowering also asks for `p[i]`. Where no
-pointee type is known, or the access is refused, it stays `Untyped`, and
-lowering refuses it or reads it at the placeholder as before.
+pointee type is known, the access is refused with lowering's reason, or read
+at the placeholder as lowering reads it.
 A lambda application, and a `let` of a lambda or a `Prop` value, is reduced
 first in every position, as lowering reduced it (`lambdas::reduce_head`),
-and its reduction elaborated there; one whose reduction fails stays
-`Untyped`, so lowering refuses it as before.
+and its reduction elaborated there; one whose reduction fails is refused
+with the reason.
 A sequence comparison's operands are sequence Surface terms
 (`sequence_surface_term`): a literal of native elements
 (`SurfaceTerm::SequenceLiteral`), a concatenation (`SequenceConcat`), or a
 sequence read through `old` or `at`, elaborated in that state's scope. In
 `x in s` the element is a native term and `s` a sequence term. Lowering
-reads them as the Syntax lowering does; any other operand stays `Untyped`.
+reads them as the Syntax lowering does; any other operand is refused as
+lowering refuses it.
 A predicate call of a `Prop` function elaborates to its specialized body, as
 a proposition value; `held(m)`, `little_endian()` and `same_allocation(a, b)`
 elaborate to `SurfaceProposition::MutexHeld`, `LittleEndian` and
@@ -426,8 +432,7 @@ its body elaborated in `PredicateScope`, the scope of its parameters alone
 at their declared types, as lowering binds nothing else for it. Lowering
 binds the parameters to the lowered arguments and lowers that body; in debug
 builds it checks that the body refines the body's elaboration from those
-bound values. A predicate with a parameter lowering refuses, and a call
-lowering refuses, stay `Untyped`. A termination atom in
+bound values. A termination atom in
 a `termination by` proof elaborates to `SurfaceProposition::TerminationAtom`,
 resolved in the proof's termination scope to the predicate it names.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
@@ -435,9 +440,11 @@ resolved in the proof's termination scope to the predicate it names.
 `SurfaceResource` subjects: `at(p, r)` elaborated in that point's scope, a
 star, `emp`, an instance, a footprint, a parameter or a captured resource as
 written, a declared resource over native arguments, and a saved range over
-native terms at its pointer's declared element width. A segment, or a saved
-range whose width lowering learns only from its lowered base, leaves the
-proposition `Untyped`. Lowering reads each subject as the Syntax lowering
+native terms at its pointer's declared element width. A segment or a saved
+range whose base only the lowering state types, such as a pointer loaded
+from memory, has `RangeElementWidth::OfBase`, and lowering reads its width
+from the base where the clause is lowered, refusing it where the base has
+none. Lowering reads each subject as the Syntax lowering
 does, through the helpers both share.
 A floating-point classification of a native operand elaborates to
 `SurfaceProposition::FloatClassification`, and `is_a<class>(p)` of a native
@@ -451,8 +458,7 @@ slice form at the definition lowering instantiates: a string or slice's
 length or data pointer (`SurfaceTerm::SliceLength`, `SliceData`), a slice
 retyped between `Str` and `Slice<uint8>` (`SliceCast`), a slice from raw
 parts (`SliceFromRawParts`), and a subslice, or a subslice's component,
-under the bounds it owes (`Requires`). A call lowering refuses stays
-`Untyped`.
+under the bounds it owes (`Requires`).
 A chain `b + 1 + 2 + ...` of literal addends on a base with no pointer
 element elaborates to `SurfaceTerm::AddChain`, the base and its addends in
 source order, which lowering builds iteratively as native additions, as the
@@ -478,7 +484,7 @@ Integer `e`.
 An Integer operand's `to_integer(e)` elaborates to `SurfaceTerm::ToInteger`:
 an Integer `e` is its own value, and a native one (`native_operand`) the
 machine integer it reads, as lowering decided from typing. An algebraic `e`,
-such as a natural number, stays `Untyped`, so lowering converts it.
+such as a natural number, is converted as lowering converts it.
 An Integer operand's `let` elaborates to `SurfaceTerm::IntegerLet`: an
 Integer-typed `let` binds an Integer value, and a `let` of a C value at a
 type known here binds that native value, for an Integer body elaborated
@@ -489,7 +495,7 @@ per variant each binding one name per field, elaborates to
 arm's body an Integer elaborated with its bindings at its variant's field
 types. Lowering binds each arm's names to the variant's fields
 (`symbolic_match_scope`) as the Syntax lowering did. A match lowering
-refuses, or one whose scrutinee's type is not known here, stays `Untyped`.
+refuses is refused with its reason.
 An Integer `if c { a } else { b }` elaborates to `SurfaceTerm::IntegerIf`:
 the condition elaborated as a clause where the term is, and owned, since a
 term owns its parts, and Integer branches.
@@ -511,18 +517,13 @@ by trying lowerings: a name at its pointee, `old` and `at` in that state's
 scope, `a + k` and `k + a` a step of whichever operand is an array (the left
 one first), `a - k` a backward step, a call at its result's pointee, and any
 other pointer at its pointee; it is viewed as the parameter's own element
-pointer when its elements are of the other signedness. An argument with no
-such form here stays as written, and lowering reads it at its parameter's type
-(`lower_click_function_argument_to_spec`). Lowering builds the application
-(`integer_function_application`). A generic function whose type arguments
-do not follow from its arguments stays `Untyped`.
+pointer when its elements are of the other signedness. Lowering builds the
+application (`integer_function_application`).
 An Integer application lowering inlines, of a function that takes a
 callback or returns a proposition, elaborates to `SurfaceTerm::Specialized`:
 elaboration specializes the call (`lambdas::specialize_call`) at the
 definition instantiated for its arguments and elaborates the body as an
-Integer operand, which lowering lowers where the call is. A call whose
-instantiation or specialization fails stays `Untyped`, so lowering reports
-it.
+Integer operand, which lowering lowers where the call is.
 A native operand's `to_int32(n)`, and each conversion to a machine integer
 type, elaborates to `SurfaceTerm::ToMachine` over an Integer operand.
 A native operand's application of a Click function returning a C value,
@@ -540,31 +541,29 @@ declares, where it declares one. The value's own type is not read, since
 where it is known depends on the scope elaboration runs in.
 Lowering builds it with the helpers the Syntax lowering now shares
 (`algebraic_let_to_spec`, `native_let_to_spec`). A `let` of an Integer
-value, which lowering refuses there, stays `Untyped`.
+value, which lowering refuses there, is refused with lowering's reason.
 A native operand's cast, `(T) e` of a native `e`, elaborates to
 `SurfaceTerm::Cast` under the cast's integer rule (`cast_to_spec`, shared
 with the Syntax lowering). Elaboration makes the decision lowering made
-from typing: a byte-view cast lowering refuses stays `Untyped`.
+from typing: a byte-view cast lowering refuses is refused with its reason.
 A native operand that is a C expression the front end resolved, such as a
 constant, a qualified C name or a multidimensional array element, other
 than a name, elaborates to `SurfaceTerm::Program`, which lowering reads as
 that expression. Elaboration makes the decision lowering made from typing:
-one lowering refuses as an untyped pointer access stays `Untyped`. So does
-an element read through a region or `result`.
+one lowering refuses as an untyped pointer access is refused with its
+reason.
 A C name in a native operand is typed from declarations. A spelling with a
 declared type elaborates to `SurfaceTerm::Name` at that type, and a binder
 the clause declares, read by its C spelling, to a `Name` at its binder's
 declared type. A name the front end resolved (a local, static or the
 contract result) elaborates to `SurfaceTerm::Program` of that name. A
-generated binder is typed only where the clause declares it: elsewhere only
-the value lowering bound it to would type it, so it stays `Untyped`.
+generated binder is typed where the scope declares or binds it, and is
+unbound elsewhere.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made
-from typing: a base that is a C value with no fields stays `Untyped`, so
-lowering refuses it as before. A read through a region's parameter or
-result, at another state (`old`, `at`, `exact`), or through `result` stays
-`Untyped` too.
+from typing: a base that is a C value with no fields is refused as lowering
+refuses it.
 An algebraic comparison's operands are algebraic Surface terms
 (`algebraic_surface_term`). A constructor application whose type and
 variant lowering resolves elaborates to `SurfaceTerm::AlgebraicConstructor`,
@@ -575,7 +574,7 @@ type: a literal `0` at a pointer type the typed null pointer, an integer
 constant at an integer type that type's value, and any other native operand
 with the conversion lowering applies (`FieldConversion`: coerced to an
 untyped pointer field, widened from another integer type, or kept). A
-constructor with a C-valued field lowering refuses stays `Untyped`. A call of a function returning an algebraic value, not one
+constructor with a C-valued field elaboration cannot type is refused. A call of a function returning an algebraic value, not one
 lowering specializes, elaborates to `SurfaceTerm::AlgebraicApply` at the
 definition instantiated for its arguments, its arguments typed as an
 Integer application's are. A program value of an enum type, which lowering
@@ -609,7 +608,7 @@ parser typed as algebraic elaborates to `SurfaceTerm::AlgebraicResourceField`,
 which lowering reads as before (`lower_algebraic_resource_field`). A
 program's constructor of a `spec enum` elaborates as the constructor it
 applies to its fields' program values, as lowering reads it.
-Every other algebraic term stays `Untyped`.
+Every other algebraic term is refused.
 A value claimed as a proposition elaborates as lowering reads it
 (`elaborate_proposition_value`): a lambda application is its reduction, a
 written `true` or `false` is `SurfaceProposition::Truth`, a call of a
@@ -618,12 +617,9 @@ is that proposition elaborated as a clause, a `let` of a `Prop` value is its
 body with the value substituted, a `let` of an Integer, native or algebraic
 value is `SurfaceProposition::Let`, binding it for a body elaborated with
 the name at its type (an algebraic value an algebraic term), `at(p, v)` is `SurfaceProposition::At` with `v` elaborated in that
-point's scope, and a `bool` value `v` is the comparison `v == true`. The
-debug check reads only a written `at(p, P)` as a binder form
-(`with_binder_forms_as_written`): an `at` a value reads is elaborated by
-`elaborate_proposition` too.
+point's scope, and a `bool` value `v` is the comparison `v == true`.
 
-A Surface proposition keeps the Syntax of its `Untyped` and binder parts as
+A Surface proposition keeps the Syntax of its binder parts as
 a `SyntaxRef`, a `Cow`: borrowed from a clause as written, so elaborating
 written source copies nothing, and owned for a proposition elaboration
 builds, such as a specialized body, which no written clause holds
@@ -631,14 +627,12 @@ builds, such as a specialized body, which no written clause holds
 A `defined(e)` proposition whose operand is native, neither an Integer, an
 algebraic value nor a sequence, elaborates to `SurfaceProposition::Defined`
 with `e` elaborated as a native comparison's operand is
-(`native_operand`). Like a comparison, it is elaborated by
-`elaborate_proposition`, so the lowering-context elaboration the debug
-check compares against types it too. Lowering lowers that Surface in a
+(`native_operand`). Lowering lowers that Surface in a
 context that checks its operations' definedness, as it lowered the Syntax.
 Lowering resolves the name and the state its memory is read in
 (`lower_surface_array`) and reads the element there. A name read through
 an aggregate's entry value, `result`, and a name with no declared element
-type stay `Untyped`.
+type are read as other array references are.
 A proof clause of a C function written at a position the front end
 records is elaborated with that position's declarations instead. The proof driver elaborates that clause itself
 (`elaborate_proof_clause`) and hands lowering the Surface

@@ -6,27 +6,6 @@
 use super::*;
 use crate::surface::typed_surface::RangeElementWidth;
 
-impl AnnotationLowerer<'_> {
-    /// Elaborate `left operator right` in the lowering context it is lowered
-    /// in.
-    pub(super) fn elaborate_comparison(
-        &mut self,
-        left: &SyntaxTerm,
-        operator: ComparisonOperator,
-        right: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SurfaceProposition<'static>, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.elaborate_comparison(
-                left,
-                operator,
-                right,
-                &TypingEnvironment::of(environment),
-            )
-        })
-    }
-}
-
 /// Lowering's refusal of a cast to `uint8 *` of an operand that is no
 /// scalar object pointer.
 const BYTE_VIEW_OF_NO_SCALAR_POINTER: &str =
@@ -110,166 +89,176 @@ fn algebraic_value(term: &SyntaxTerm) -> bool {
 
 impl Elaborator<'_> {
     /// Elaborate a proposition to Surface in the lowering context it is
-    /// lowered in: its connectives, and each comparison directly under them
-    /// with its kind. A comparison elaboration refuses becomes `Refused`
-    /// with the reason, which lowering reports where it reaches the
-    /// comparison. Connectives do not change the context, so each
-    /// comparison is elaborated in the context lowering would use for it.
+    /// lowered in: its connectives, and each construct under them by
+    /// `elaborate_leaf`. Connectives do not change the context, so each
+    /// construct is elaborated in the context lowering would use for it.
     pub(super) fn elaborate_proposition<'s>(
         &self,
         proposition: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition<'s> {
-        let mut surface = crate::surface::elaborate_connectives(proposition);
-        let mut pending = vec![&mut surface];
-        while let Some(node) = pending.pop() {
-            match node {
-                SurfaceProposition::And(left, right)
-                | SurfaceProposition::Or(left, right)
-                | SurfaceProposition::Implies(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                SurfaceProposition::Not(body) => pending.push(body),
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Comparison {
-                        left,
-                        operator,
-                        right,
-                    },
-                )) => {
-                    *node = match self.elaborate_comparison(left, *operator, right, typing) {
-                        Ok(comparison) => comparison,
-                        Err(message) => SurfaceProposition::Refused { message },
-                    };
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Value(expression),
-                )) => {
-                    if let Some(value) = self.elaborate_proposition_value(expression, typing) {
-                        *node = value;
-                    }
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Defined { expression },
-                )) => {
-                    // `defined(e)` claims `e`'s root operation reaches a
-                    // value. An Integer operation always does, so the claim
-                    // says nothing.
-                    if self.contract_expression_is_integer(expression, typing) {
-                        *node = SurfaceProposition::Refused {
-                            message: format!(
-                                "`defined` of the Integer expression `{}` states nothing: an Integer operation is always defined; `defined` applies to a C operation",
-                                crate::surface::diagnostics::describe_contract_expression(
-                                    expression
-                                )
-                            ),
-                        };
-                    } else if let Some(operand) = self.native_operand(expression, typing) {
-                        *node = SurfaceProposition::Defined { operand };
-                    } else if algebraic_value(expression) {
-                        // Lowering reads the operand as a C value, which an
-                        // algebraic value, now or at entry, is not.
-                        *node = SurfaceProposition::Refused {
-                            message: ALGEBRAIC_AS_NATIVE.to_string(),
-                        };
-                    } else {
-                        // Nor is the result of a function that returns
-                        // none, now or at entry.
-                        if let Some(message) =
-                            self.refusal_as_c_value(at_entry_operand(expression), typing)
-                        {
-                            *node = SurfaceProposition::Refused { message };
-                        }
-                    }
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::FloatClassification {
-                        expression,
-                        classification,
-                    },
-                )) => {
-                    if let Some(operand) = self.native_operand(expression, typing) {
-                        *node = SurfaceProposition::FloatClassification {
-                            operand,
-                            classification: match classification {
-                                syntax::CFloatClassification::Finite => {
-                                    crate::kernel::FloatClassification::Finite
-                                }
-                                syntax::CFloatClassification::Infinite => {
-                                    crate::kernel::FloatClassification::Infinite
-                                }
-                                syntax::CFloatClassification::Zero => {
-                                    crate::kernel::FloatClassification::Zero
-                                }
-                                syntax::CFloatClassification::Subnormal => {
-                                    crate::kernel::FloatClassification::Subnormal
-                                }
-                                syntax::CFloatClassification::Nan => {
-                                    crate::kernel::FloatClassification::Nan
-                                }
-                            },
-                        };
-                    }
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::PredicateCall { name, arguments },
-                )) => {
-                    if let Some(predicate) = self.predicate_call(name, arguments, typing) {
-                        *node = predicate;
-                    }
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Loadable { segment },
-                )) => {
-                    let segment = self.typed_segment(segment, typing);
-                    *node = match self.range_element_width(&segment, typing) {
-                        Ok(element_width) => SurfaceProposition::Loadable {
-                            segment: Box::new(segment),
-                            element_width,
-                        },
-                        Err(message) => SurfaceProposition::Refused { message },
-                    };
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Separate { left, right },
-                )) => match self.surface_resource_pair(left, right, typing) {
-                    Ok(Some((left, right))) => {
-                        *node = SurfaceProposition::Separate { left, right };
-                    }
-                    Err(message) => *node = SurfaceProposition::Refused { message },
-                    Ok(None) => {}
-                },
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::Contains { parent, child },
-                )) => match self.surface_resource_pair(parent, child, typing) {
-                    Ok(Some((parent, child))) => {
-                        *node = SurfaceProposition::Contains { parent, child };
-                    }
-                    Err(message) => *node = SurfaceProposition::Refused { message },
-                    Ok(None) => {}
-                },
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::ResourceViewable { resource },
-                )) => {
-                    if let Some(resource) = self.surface_resource(resource, typing) {
-                        *node = SurfaceProposition::ResourceViewable { resource };
-                    }
-                }
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
-                    SyntaxProposition::IsA { class, pointer },
-                )) => {
-                    if let Some(pointer) = self.native_operand(pointer, typing) {
-                        *node = SurfaceProposition::IsA {
-                            class: class.clone(),
-                            pointer,
-                        };
-                    }
-                }
-                _ => {}
+        crate::surface::elaborate_connectives(proposition, &mut |leaf| {
+            self.elaborate_leaf(leaf, typing)
+        })
+    }
+
+    /// The Surface form of a construct under a proposition's connectives:
+    /// a comparison with its kind, a binder form with its body elaborated
+    /// where the binder is in scope, and each other construct with its
+    /// operands typed. One elaboration refuses becomes `Refused` with the
+    /// reason, which lowering reports where it reaches the construct.
+    fn elaborate_leaf<'s>(
+        &self,
+        leaf: &'s SyntaxProposition,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceProposition<'s> {
+        let unelaborated = |form: &str| SurfaceProposition::Refused {
+            message: crate::surface::typed_surface::unelaborated_message(form),
+        };
+        match leaf {
+            SyntaxProposition::And(..)
+            | SyntaxProposition::Or(..)
+            | SyntaxProposition::Implies(..)
+            | SyntaxProposition::Not(_) => {
+                unreachable!("connectives are elaborated by `elaborate_connectives`")
             }
+            SyntaxProposition::ForAll { .. }
+            | SyntaxProposition::Exists { .. }
+            | SyntaxProposition::RangeAll { .. }
+            | SyntaxProposition::RangeAny { .. } => self
+                .elaborate_binder(leaf, typing)
+                .expect("a binder form elaborates"),
+            // The body is elaborated where it is read, in that point's scope
+            // with the clause's binders, or in this one where the point has
+            // none here.
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => {
+                let scope = typing
+                    .at_point(selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let body = match &scope {
+                    Some(scope) => self.elaborate_clause(proposition, &typing.over(&**scope)),
+                    None => self.elaborate_clause(proposition, typing),
+                };
+                SurfaceProposition::At {
+                    selector: selector.clone(),
+                    body: Box::new(body),
+                    syntax: std::borrow::Cow::Borrowed(leaf),
+                }
+            }
+            SyntaxProposition::Comparison {
+                left,
+                operator,
+                right,
+            } => match self.elaborate_comparison(left, *operator, right, typing) {
+                Ok(comparison) => comparison,
+                Err(message) => SurfaceProposition::Refused { message },
+            },
+            SyntaxProposition::Value(expression) => self
+                .elaborate_proposition_value(expression, typing)
+                .unwrap_or_else(|| unelaborated("proposition value")),
+            SyntaxProposition::Defined { expression } => {
+                // `defined(e)` claims `e`'s root operation reaches a value.
+                // An Integer operation always does, so the claim says
+                // nothing.
+                if self.contract_expression_is_integer(expression, typing) {
+                    SurfaceProposition::Refused {
+                        message: format!(
+                            "`defined` of the Integer expression `{}` states nothing: an Integer operation is always defined; `defined` applies to a C operation",
+                            crate::surface::diagnostics::describe_contract_expression(expression)
+                        ),
+                    }
+                } else if let Some(operand) = self.native_operand(expression, typing) {
+                    SurfaceProposition::Defined { operand }
+                } else if algebraic_value(expression) {
+                    // Lowering reads the operand as a C value, which an
+                    // algebraic value, now or at entry, is not.
+                    SurfaceProposition::Refused {
+                        message: ALGEBRAIC_AS_NATIVE.to_string(),
+                    }
+                } else {
+                    // Nor is the result of a function that returns none,
+                    // now or at entry.
+                    match self.refusal_as_c_value(at_entry_operand(expression), typing) {
+                        Some(message) => SurfaceProposition::Refused { message },
+                        None => unelaborated("`defined` operand"),
+                    }
+                }
+            }
+            SyntaxProposition::FloatClassification {
+                expression,
+                classification,
+            } => match self.native_operand(expression, typing) {
+                Some(operand) => SurfaceProposition::FloatClassification {
+                    operand,
+                    classification: match classification {
+                        syntax::CFloatClassification::Finite => {
+                            crate::kernel::FloatClassification::Finite
+                        }
+                        syntax::CFloatClassification::Infinite => {
+                            crate::kernel::FloatClassification::Infinite
+                        }
+                        syntax::CFloatClassification::Zero => {
+                            crate::kernel::FloatClassification::Zero
+                        }
+                        syntax::CFloatClassification::Subnormal => {
+                            crate::kernel::FloatClassification::Subnormal
+                        }
+                        syntax::CFloatClassification::Nan => {
+                            crate::kernel::FloatClassification::Nan
+                        }
+                    },
+                },
+                None => unelaborated("classified operand"),
+            },
+            SyntaxProposition::PredicateCall { name, arguments } => self
+                .predicate_call(name, arguments, typing)
+                .unwrap_or_else(|| unelaborated("predicate call")),
+            SyntaxProposition::Loadable { segment } => {
+                let segment = self.typed_segment(segment, typing);
+                match self.range_element_width(&segment, typing) {
+                    Ok(element_width) => SurfaceProposition::Loadable {
+                        segment: Box::new(segment),
+                        element_width,
+                    },
+                    Err(message) => SurfaceProposition::Refused { message },
+                }
+            }
+            SyntaxProposition::Separate { left, right } => {
+                match self.surface_resource_pair(left, right, typing) {
+                    Ok(Some((left, right))) => SurfaceProposition::Separate { left, right },
+                    Err(message) => SurfaceProposition::Refused { message },
+                    Ok(None) => unelaborated("resource"),
+                }
+            }
+            SyntaxProposition::Contains { parent, child } => {
+                match self.surface_resource_pair(parent, child, typing) {
+                    Ok(Some((parent, child))) => SurfaceProposition::Contains { parent, child },
+                    Err(message) => SurfaceProposition::Refused { message },
+                    Ok(None) => unelaborated("resource"),
+                }
+            }
+            SyntaxProposition::ResourceViewable { resource } => {
+                match self.surface_resource(resource, typing) {
+                    Some(resource) => SurfaceProposition::ResourceViewable { resource },
+                    None => match self.surface_resource_refusal(resource, typing) {
+                        Some(message) => SurfaceProposition::Refused { message },
+                        None => unelaborated("resource"),
+                    },
+                }
+            }
+            SyntaxProposition::IsA { class, pointer } => match self.native_operand(pointer, typing)
+            {
+                Some(pointer) => SurfaceProposition::IsA {
+                    class: class.clone(),
+                    pointer,
+                },
+                None => unelaborated("`is_a` pointer"),
+            },
         }
-        surface
     }
 
     /// The Surface form of a value claimed as a proposition, read as
@@ -286,9 +275,7 @@ impl Elaborator<'_> {
     ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
-    /// Every other value stays `Untyped`, so lowering reads it as before:
-    /// one whose elaboration fails, as a generic call whose type arguments
-    /// do not follow from its arguments here. A value
+    /// `None` for every other value, which the clause refuses. A value
     /// elaboration builds, such as a specialized body, is owned
     /// (`into_owned`), as no written clause holds it.
     fn elaborate_proposition_value(
@@ -374,8 +361,8 @@ impl Elaborator<'_> {
     /// the body; an Integer value, or a native one at a known type, bound
     /// for the body, which is elaborated with `name` at that type. An
     /// algebraic value is bound as written, for a body elaborated with
-    /// `name` at its algebraic type; one whose type is not known here stays
-    /// `Untyped`.
+    /// `name` at its algebraic type. `None` for one whose type is not known
+    /// here.
     fn elaborate_let_value(
         &self,
         name: &crate::surface::binders::SurfaceBinder,
@@ -618,9 +605,9 @@ impl Elaborator<'_> {
 
 impl AnnotationLowerer<'_> {
     /// Lower a Surface proposition. Connectives are lowered here, each over
-    /// its operands' lowerings; a comparison by its elaborated kind; an
-    /// `Untyped` construct by the Syntax lowering it had before it moved to
-    /// Surface. Iterative, so a long chain needs no deep stack.
+    /// its operands' lowerings; a comparison by its elaborated kind; and
+    /// each other construct by its Surface form. Iterative, so a long chain
+    /// needs no deep stack.
     pub(super) fn lower_surface_proposition(
         &mut self,
         proposition: &SurfaceProposition<'_>,
@@ -654,8 +641,7 @@ impl AnnotationLowerer<'_> {
                     continue;
                 }
             };
-            // One visit per node: a connective, an elaborated comparison, or
-            // an untyped construct.
+            // One visit per node: a connective or an elaborated construct.
             #[cfg(test)]
             super::tests::PROPOSITION_VISITS.with(|visits| visits.set(visits.get() + 1));
             match visit {
@@ -670,10 +656,6 @@ impl AnnotationLowerer<'_> {
                 }
                 SurfaceProposition::Not(body) => {
                     frames.extend([Frame::BuildNot, Frame::Visit(body)]);
-                }
-                SurfaceProposition::Untyped(syntax) => {
-                    lowered
-                        .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
                 // Elaboration refused the clause: report its reason.
                 SurfaceProposition::Refused { message } => return Err(message.clone()),
@@ -906,7 +888,7 @@ impl AnnotationLowerer<'_> {
     /// operator's Spec node over its operands' lowerings. Nothing before
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
-    /// region read. An `Untyped` term is lowered by that Syntax lowering.
+    /// region read.
     /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_native(
         &mut self,
@@ -1557,7 +1539,6 @@ impl AnnotationLowerer<'_> {
     /// Lower an Integer Surface term. Integer arithmetic is lowered as
     /// `lower_contract_integer_to_spec` lowers it: one unit of integer work,
     /// then the operands, combined over Integer terms when both are terms.
-    /// An `Untyped` term is lowered by that Syntax lowering.
     /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_integer(
         &mut self,
@@ -1933,8 +1914,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Lower an algebraic Surface term: a typed constructor as the Syntax
-    /// lowering builds one, its fields at their kinds, and an `Untyped` term
-    /// by the Syntax lowering.
+    /// lowering builds one, its fields at their kinds.
     /// Hands back the binder level, as the Syntax lowerings do.
     pub(super) fn lower_surface_algebraic(
         &mut self,
@@ -2566,9 +2546,9 @@ impl AnnotationLowerer<'_> {
 }
 
 /// The Integer Surface form of an operand of an Integer comparison: its `+`,
-/// `-`, `*` and negation are Integer arithmetic, and every other construct
-/// stays `Untyped`. A negated literal stays `Untyped`: lowering reads it as
-/// the literal `-n`, not as a negation.
+/// `-`, `*` and negation are Integer arithmetic, and each other construct
+/// lowering reads as an Integer has its typed form. Any other construct is
+/// refused as an internal error: no checked clause reaches one.
 impl Elaborator<'_> {
     pub(super) fn integer_surface_term(
         &self,
@@ -2643,7 +2623,6 @@ impl Elaborator<'_> {
                 ty: LeafType::Integer,
             },
             // A C-variable spelling of an Integer binder names the same binder.
-            // A C variable that is no Integer binder stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) if typing.is_integer_binding(&name) => SurfaceTerm::Name {
@@ -2930,8 +2909,8 @@ impl Elaborator<'_> {
     /// endpoint does, and otherwise each endpoint must be a literal, have
     /// a declared type, or be a C cast or typed load, which has the type it
     /// names. An endpoint typed only by the value lowering binds
-    /// it to, such as a pure function's parameter, leaves the fold
-    /// `Untyped`, so lowering decides its index as before.
+    /// it to, such as a pure function's parameter, leaves the fold's index
+    /// unknown.
     fn range_fold_index_is_known(
         &self,
         start: &SyntaxTerm,
@@ -3005,8 +2984,9 @@ impl Elaborator<'_> {
 impl Elaborator<'_> {
     /// The native Surface form of an operand of a native comparison, in the
     /// lowering context it is lowered in: its `-`, `*`, `/`, `%`, shifts and
-    /// bitwise operators are native arithmetic, and every other construct
-    /// stays `Untyped`. A `-` is a backward pointer step when its left
+    /// bitwise operators are native arithmetic, and each other construct
+    /// lowering reads as a C value has its typed form; any other is refused.
+    /// A `-` is a backward pointer step when its left
     /// operand is a pointer with an element width and its right is not, as
     /// lowering decides. An access through a pointer with no pointee type
     /// is refused with the reason lowering reports. A `+`
@@ -3015,7 +2995,7 @@ impl Elaborator<'_> {
     /// names the contract's `program::result`, which lowering reads apart
     /// from the front end's flattened access: each index and the base read
     /// on their own, at the field's element type. Any other access is
-    /// `None`; one whose operands do not elaborate stays `Untyped`.
+    /// `None`; one whose operands elaboration refuses is that refusal.
     fn multidimensional_result_index(
         &self,
         term: &SyntaxTerm,
@@ -3087,8 +3067,7 @@ impl Elaborator<'_> {
         }
         // A read through a region's record result or by-value parameter,
         // as lowering resolves it in the execution: the typed load, at the
-        // producer's exit for an aggregate result. With no execution here
-        // it stays `Untyped`.
+        // producer's exit for an aggregate result.
         if let Some(read) = self.region_record_read(&term) {
             return read;
         }
@@ -3135,7 +3114,7 @@ impl Elaborator<'_> {
         }
         // An application lowering inlines, because it passes a callback or
         // returns a proposition, is its specialized body, a native term. A
-        // slice operation lowering reads first stays `Untyped`.
+        // slice operation lowering reads first is not.
         if let SyntaxTerm::Call { name, arguments } = &term
             && !AnnotationLowerer::is_slice_operation(name)
             && let Some(body) = self.specialized_application(name, arguments, typing)
@@ -3613,8 +3592,7 @@ impl Elaborator<'_> {
                 then_branch: Box::new(self.native_surface_term(*then_branch, typing)),
                 else_branch: Box::new(self.native_surface_term(*else_branch, typing)),
             },
-            // Lowering refuses the negation of an Integer, which stays
-            // `Untyped`, so lowering refuses it again.
+            // The negation of a C value; lowering refuses an Integer's.
             SyntaxTerm::Negate(operand)
                 if !self.contract_expression_is_integer(&operand, typing) =>
             {
@@ -3625,7 +3603,7 @@ impl Elaborator<'_> {
             }
             // A region's result, at the type of the value its call
             // recorded; one the execution has no value for is refused with
-            // the reason. With no execution here it stays `Untyped`.
+            // the reason.
             SyntaxTerm::RegionResult(region) if let Some(states) = self.retained_states => {
                 match states.region_result_value_at(&region, typing.call_result_point()) {
                     Ok(value) => SurfaceTerm::RegionResult {
@@ -3637,8 +3615,7 @@ impl Elaborator<'_> {
             }
             // A region's by-value parameter, at the type of the object its
             // call receives; one the call has no such parameter for is
-            // refused with the reason. With no execution here it stays
-            // `Untyped`.
+            // refused with the reason.
             SyntaxTerm::RegionParameter { region, name }
                 if let Some(states) = self.retained_states =>
             {
@@ -3652,7 +3629,7 @@ impl Elaborator<'_> {
             }
             // A region's allocation, at the type of the value its call
             // recorded; one the execution has no allocation for is refused
-            // with the reason. With no execution here it stays `Untyped`.
+            // with the reason.
             SyntaxTerm::RegionAllocation(region) if let Some(states) = self.retained_states => {
                 match states.region_allocation(&region) {
                     Ok(value) => SurfaceTerm::RegionAllocation {
@@ -3666,8 +3643,8 @@ impl Elaborator<'_> {
             // call's result is at the declared type of the local the program
             // assigns it to, and a by-value parameter at its object's: the
             // program, not an execution, gives each its type. A volatile
-            // read's result, which no local holds, and one whose local has
-            // no scalar type stay `Untyped`.
+            // read's result, which no local holds, is read below, and one
+            // whose local has no scalar type is refused.
             SyntaxTerm::RegionResult(region)
                 if !reads_volatile_event(&region)
                     && let Some(layout) = self.statement_layout() =>
@@ -3718,7 +3695,7 @@ impl Elaborator<'_> {
                 }
             }
             // A C name the program binds, at the type its declaration
-            // gives it; one with no known type stays `Untyped`.
+            // gives it.
             SyntaxTerm::ProgramBinding(name)
                 if let Some(interface_type) = typing
                     .program_binding_click_type(name.as_str())
@@ -3730,9 +3707,7 @@ impl Elaborator<'_> {
                 }
             }
             // A Click binder read as a C value is read as the C name of its
-            // spelling, typed as that name is. An algebraic one, which
-            // lowering refuses here, and one with no known type stay
-            // `Untyped`.
+            // spelling, typed as that name is.
             SyntaxTerm::Binding(name) if !typing.binding_is_algebraic(name.as_str()) => self
                 .native_surface_term(
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -3762,7 +3737,7 @@ impl Elaborator<'_> {
             // that nothing in scope binds or declares, not even to a value
             // lowering holds, is unbound, the error evaluation gives it; one
             // bound at another kind, only to a value, or declared with no
-            // scalar type stays `Untyped`.
+            // scalar type is refused.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => match self
@@ -3810,8 +3785,7 @@ impl Elaborator<'_> {
                 }
             }
             // A C name the front end resolved, with a known declared type,
-            // is read as the resolved name; one with no known type stays
-            // `Untyped`.
+            // is read as the resolved name.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
                 if !matches!(name, crate::kernel::BindingName::Generated(_))
                     && self.program_name_type(name.clone(), typing).is_some() =>
@@ -3947,8 +3921,7 @@ impl Elaborator<'_> {
     /// or array the function, a global or a static declares, read here or,
     /// through `old` and `at`, at another state, and moved by `+` or `-`
     /// whole elements. A name read through an aggregate's entry value,
-    /// `result`, or one with no declared element type stays `Untyped`, so
-    /// lowering decides it as before.
+    /// `result`, or one with no declared element type is `None`.
     fn declared_array_element(
         &self,
         base: &SyntaxTerm,
@@ -3968,7 +3941,7 @@ impl Elaborator<'_> {
     /// state, at the element type its pointer's declaration gives it, such
     /// as a C++ reference's carrier. A base lowering reads otherwise (a
     /// name, `old`, `at`, a step or a call), one that may project a by-value
-    /// aggregate, and one with no known element type stay `Untyped`.
+    /// aggregate, and one with no known element type are `None`.
     fn pointer_array(
         &self,
         base: &SyntaxTerm,
@@ -4086,7 +4059,7 @@ impl Elaborator<'_> {
             // A pointer-valued pure call steps by its result's pointee, as
             // lowering reads it at the current state: `slice::as_ptr(s)[1]`
             // reads the element at offset 1. A call whose result has no
-            // known pointee stays `Untyped`, so lowering decides it.
+            // known pointee is `None`.
             SyntaxTerm::Call { .. } => {
                 let element = self
                     .infer_unconstrained_call_argument_type(base, typing)
@@ -4638,8 +4611,7 @@ impl Elaborator<'_> {
     /// value, not a slice operation, taking no callback and not returning a
     /// proposition, applied to one argument per parameter. Any other call,
     /// and a generic one whose type arguments do not follow from its
-    /// arguments here, stays `Untyped`, so lowering reads or refuses it as
-    /// before.
+    /// arguments here, is `None`.
     fn plain_native_application(
         &self,
         name: &str,
@@ -4665,7 +4637,7 @@ impl Elaborator<'_> {
     /// declared function that takes a callback or returns a proposition,
     /// specialized for its arguments at the definition instantiated for
     /// them. `None` for any other call, and for one whose instantiation or
-    /// specialization fails, which stays `Untyped`, so lowering reports it.
+    /// specialization fails.
     fn specialized_application(
         &self,
         name: &str,
@@ -4692,7 +4664,7 @@ impl Elaborator<'_> {
     /// as a plain Integer application: a declared function returning an
     /// Integer at this call, with no callback parameter, applied to one
     /// argument per parameter. A generic function whose type arguments do
-    /// not follow from its arguments, and any other call, stays `Untyped`.
+    /// not follow from its arguments, and any other call, is `None`.
     fn plain_integer_application(
         &self,
         name: &str,
@@ -4830,8 +4802,7 @@ impl Elaborator<'_> {
     /// lowering reads it: a `Prop` function's specialized body, elaborated
     /// as a proposition value, or `held`, `little_endian` or
     /// `same_allocation` over native operands. `None` for a termination
-    /// atom, a contract or user predicate, and a call lowering refuses,
-    /// which stay `Untyped`.
+    /// atom, a contract or user predicate, and a call lowering refuses.
     fn predicate_call(
         &self,
         name: &str,
@@ -4904,7 +4875,7 @@ impl Elaborator<'_> {
     /// when every parameter is a C value: an array reference, viewed as
     /// the parameter's own elements when its elements are of the other
     /// signedness, or a native value. A predicate with any other parameter
-    /// is inlined by lowering, and stays `Untyped`, as does a call lowering
+    /// is inlined by lowering and is `None` here, as is a call lowering
     /// refuses for incompatible elements.
     fn user_predicate(
         &self,
@@ -4962,7 +4933,7 @@ impl Elaborator<'_> {
     /// it: each argument an algebraic value, an array reference read as
     /// written, or a native value, and the body elaborated in the scope of
     /// the parameters alone. A parameter lowering refuses, of any other
-    /// kind, leaves the call `Untyped`.
+    /// kind, gives `None`.
     fn inlined_predicate(
         &self,
         definition: PredicateDefinition,
@@ -5453,7 +5424,7 @@ impl Elaborator<'_> {
     /// The sequence Surface form of a sequence operand, as lowering reads
     /// it: a literal of native elements, a concatenation, or a sequence read
     /// at the entry or at a state, elaborated in that state's scope. Any
-    /// other operand stays `Untyped`, so lowering refuses it as before.
+    /// other operand is refused as lowering refuses it.
     fn sequence_surface_term(
         &self,
         term: SyntaxTerm,
@@ -5639,7 +5610,7 @@ impl Elaborator<'_> {
     /// arguments as lowering instantiates it, when lowering reads the call
     /// as a plain algebraic application: a declared function returning an
     /// algebraic value at this call, not one it specializes, applied to one
-    /// argument per parameter. `to_nat`, and any other call, stays `Untyped`.
+    /// argument per parameter. `to_nat`, and any other call, is `None`.
     fn plain_algebraic_application(
         &self,
         name: &str,
@@ -5661,10 +5632,10 @@ impl Elaborator<'_> {
 
     /// The algebraic Surface form of an operand of an algebraic comparison:
     /// a constructor whose type and variant lowering resolves, each field
-    /// at the kind the type's definition gives it, and every other
-    /// construct `Untyped`, which lowering reads as before. A constructor of
-    /// a generic type left unapplied, of an unknown variant, or with the
-    /// wrong number of fields stays `Untyped`, so lowering refuses it.
+    /// at the kind the type's definition gives it. A constructor of a
+    /// generic type left unapplied is refused as lowering refuses it, and
+    /// any other construct, or a constructor of an unknown variant or with
+    /// the wrong number of fields, as an internal error.
     pub(super) fn algebraic_surface_term(
         &self,
         term: SyntaxTerm,
@@ -5858,8 +5829,7 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
             };
         }
-        // `to_nat` of one operand converts an Integer; with any other
-        // number of operands it stays `Untyped`, so lowering refuses it.
+        // `to_nat` of one operand converts an Integer.
         if let SyntaxTerm::Call { name, arguments } = &term
             && name == "to_nat"
             && arguments.len() == 1
@@ -6033,9 +6003,7 @@ impl Elaborator<'_> {
         {
             return SurfaceTerm::Refused { message };
         }
-        // A C-valued field lowering refuses, or reads at a conversion not
-        // decided here, leaves the constructor `Untyped`, so lowering
-        // reaches it in order as before.
+        // A C-valued field with no typed form refuses the constructor.
         let program_fields = arguments
             .iter()
             .zip(&field_types)
@@ -6198,17 +6166,16 @@ impl Elaborator<'_> {
     /// it, with the same checks in the same order:
     ///
     /// - one lowering reads as a chain of literal additions to a
-    ///   non-pointer base stays `Untyped` (an untyped pointer step is
+    ///   non-pointer base is that chain (an untyped pointer step is
     ///   refused before this, by `native_surface_term`);
     /// - a call result's pointer element width on either side, then a
     ///   pointer element width on the left, then on the right, makes a
     ///   forward pointer step from that side;
-    /// - an operand read through a call's copied parameter stays `Untyped`,
-    ///   since lowering decides that step from the lowered read;
+    /// - an operand read through a call's copied parameter steps by the
+    ///   pointee of the field type its recorded layout declares;
     /// - anything else is native `Add`.
     ///
-    /// A check that fails leaves the term `Untyped`, so lowering reports the
-    /// same error.
+    /// A check that fails refuses the term with the error lowering reports.
     fn native_addition(&self, term: SyntaxTerm, typing: &TypingEnvironment<'_>) -> SurfaceTerm {
         let SyntaxTerm::Add(left, right) = &term else {
             unreachable!("native_addition elaborates an addition");

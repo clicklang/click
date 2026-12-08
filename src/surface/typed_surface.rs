@@ -736,12 +736,11 @@ pub(crate) type SyntaxRef<'s> = std::borrow::Cow<'s, super::SyntaxProposition>;
 
 /// A typed Surface proposition.
 ///
-/// Constructs not yet moved to Surface are carried as `Untyped`, the Syntax
-/// they were elaborated from, which lowering reads the old way. That Syntax
-/// is borrowed from a clause as written and owned for a proposition built
-/// during elaboration (`into_owned`). It is transitional: once every
-/// construct is typed, Surface owns all of its parts and the lifetime goes
-/// away.
+/// A binder form keeps the Syntax it was elaborated from, which lowering
+/// reads until it lowers the Surface body. That Syntax is borrowed from a
+/// clause as written and owned for a proposition built during elaboration
+/// (`into_owned`). It is transitional: once lowering reads only the Surface
+/// body, Surface owns all of its parts and the lifetime goes away.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceProposition<'s> {
     Comparison {
@@ -879,7 +878,6 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'s>>,
         syntax: SyntaxRef<'s>,
     },
-    Untyped(SyntaxRef<'s>),
 }
 
 /// Whether a binder form states its body for every value or for some value.
@@ -922,9 +920,6 @@ impl<'s> SurfaceProposition<'s> {
                 syntax: super::SyntaxProposition,
             },
         }
-        let owned = |syntax: SyntaxRef<'s>| -> SyntaxRef<'static> {
-            std::borrow::Cow::Owned(syntax.into_owned())
-        };
         let mut frames = vec![Frame::Visit(self)];
         let mut built: Vec<SurfaceProposition<'static>> = Vec::new();
         while let Some(frame) = frames.pop() {
@@ -990,9 +985,6 @@ impl<'s> SurfaceProposition<'s> {
                     },
                     Frame::Visit(*body),
                 ]),
-                Frame::Visit(SurfaceProposition::Untyped(syntax)) => {
-                    built.push(SurfaceProposition::Untyped(owned(syntax)));
-                }
                 Frame::Visit(SurfaceProposition::Comparison {
                     kind,
                     left,
@@ -1152,8 +1144,8 @@ impl<'s> SurfaceProposition<'s> {
     /// Debug builds: whether this proposition, elaborated from
     /// declarations, refines `lowering_context`, its elaboration in the
     /// lowering context: equal, except that where the lowering context
-    /// leaves a proposition or a comparison operand `Untyped`, because it
-    /// knows less than the declarations do, this one may type it. Where
+    /// could not type a proposition or a term, because it knows less than
+    /// the declarations do, this one may type it. Where
     /// both type a construct they must agree. Iterative, so a long chain
     /// needs no deep stack.
     #[cfg(debug_assertions)]
@@ -1172,7 +1164,7 @@ impl<'s> SurfaceProposition<'s> {
                 return true;
             };
             match (stored, context) {
-                (_, SurfaceProposition::Untyped(_)) => {}
+                (_, SurfaceProposition::Refused { message }) if is_unelaborated(message) => {}
                 // Both elaborations refuse the clause for the same reason.
                 (
                     SurfaceProposition::Refused { message },
@@ -1411,74 +1403,16 @@ impl<'s> SurfaceProposition<'s> {
             }
         }
     }
-
-    /// This proposition with each binder form read as written, as the
-    /// connective-only elaboration (`elaborate_proposition`) leaves it.
-    /// Iterative, so a long chain needs no deep stack.
-    #[cfg(debug_assertions)]
-    pub(crate) fn with_binder_forms_as_written(&self) -> SurfaceProposition<'s> {
-        enum Frame<'a, 's> {
-            Visit(&'a SurfaceProposition<'s>),
-            BuildAnd,
-            BuildOr,
-            BuildImplies,
-            BuildNot,
-        }
-        let mut frames = vec![Frame::Visit(self)];
-        let mut built = Vec::new();
-        while let Some(frame) = frames.pop() {
-            match frame {
-                Frame::Visit(SurfaceProposition::And(left, right)) => {
-                    frames.extend([Frame::BuildAnd, Frame::Visit(right), Frame::Visit(left)]);
-                }
-                Frame::Visit(SurfaceProposition::Or(left, right)) => {
-                    frames.extend([Frame::BuildOr, Frame::Visit(right), Frame::Visit(left)]);
-                }
-                Frame::Visit(SurfaceProposition::Implies(left, right)) => {
-                    frames.extend([Frame::BuildImplies, Frame::Visit(right), Frame::Visit(left)]);
-                }
-                Frame::Visit(SurfaceProposition::Not(body)) => {
-                    frames.extend([Frame::BuildNot, Frame::Visit(body)]);
-                }
-                // A written `at(p, P)` is a binder form; an `at` a value
-                // reads is elaborated where `elaborate_proposition` reaches
-                // it, so it stays.
-                Frame::Visit(
-                    SurfaceProposition::Quantified { syntax, .. }
-                    | SurfaceProposition::Range { syntax, .. },
-                ) => built.push(SurfaceProposition::Untyped(syntax.clone())),
-                Frame::Visit(SurfaceProposition::At { syntax, .. })
-                    if matches!(&**syntax, super::SyntaxProposition::At { .. }) =>
-                {
-                    built.push(SurfaceProposition::Untyped(syntax.clone()))
-                }
-                Frame::Visit(other) => built.push(other.clone()),
-                Frame::BuildNot => {
-                    let body = built.pop().expect("negation body");
-                    built.push(SurfaceProposition::Not(Box::new(body)));
-                }
-                frame => {
-                    let right = Box::new(built.pop().expect("right operand"));
-                    let left = Box::new(built.pop().expect("left operand"));
-                    built.push(match frame {
-                        Frame::BuildAnd => SurfaceProposition::And(left, right),
-                        Frame::BuildOr => SurfaceProposition::Or(left, right),
-                        _ => SurfaceProposition::Implies(left, right),
-                    });
-                }
-            }
-        }
-        built.pop().expect("one root")
-    }
 }
 
 /// Elaborate a proposition's connective structure: `&&`, `||`, `implies` and
-/// `!` become Surface connectives, and every other construct is carried as
-/// `Untyped`. No connective needs a type, so this reads nothing but the
+/// `!` become Surface connectives, and every other construct is elaborated
+/// by `leaf`. No connective needs a type, so this reads nothing but the
 /// proposition. Iterative, so a long chain needs no deep stack.
-pub(crate) fn elaborate_connectives(
-    proposition: &super::SyntaxProposition,
-) -> SurfaceProposition<'_> {
+pub(crate) fn elaborate_connectives<'s>(
+    proposition: &'s super::SyntaxProposition,
+    leaf: &mut dyn FnMut(&'s super::SyntaxProposition) -> SurfaceProposition<'s>,
+) -> SurfaceProposition<'s> {
     use super::SyntaxProposition as Syntax;
     enum Frame<'s> {
         Visit(&'s Syntax),
@@ -1503,9 +1437,7 @@ pub(crate) fn elaborate_connectives(
             Frame::Visit(Syntax::Not(body)) => {
                 frames.extend([Frame::BuildNot, Frame::Visit(body)]);
             }
-            Frame::Visit(other) => built.push(SurfaceProposition::Untyped(
-                std::borrow::Cow::Borrowed(other),
-            )),
+            Frame::Visit(other) => built.push(leaf(other)),
             Frame::BuildNot => {
                 let body = built.pop().expect("elaborated negation body");
                 built.push(SurfaceProposition::Not(Box::new(body)));

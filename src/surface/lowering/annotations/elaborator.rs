@@ -81,7 +81,6 @@ pub(super) fn check_stored_elaboration(
     context: &SpecElaborationContext,
 ) {
     crate::instrumentation::uncharged_debug_check(|| {
-        let stored = stored.with_binder_forms_as_written();
         let here = lowerer
             .elaborator()
             .elaborate_proposition(proposition, &TypingEnvironment::of(context));
@@ -1600,61 +1599,15 @@ impl Elaborator<'_> {
         })
     }
 
-    /// Elaborate a whole clause: its connectives and comparisons, as
-    /// `elaborate_proposition` does, and each binder's body in an
-    /// environment where the binder has its declared type, or a range item
-    /// the type its endpoints give it. A comparison whose elaboration fails
-    /// stays `Untyped`, as `elaborate_proposition` leaves it.
+    /// Elaborate a whole clause: its connectives and each construct under
+    /// them, a binder form's body where the binder has its declared type,
+    /// or a range item the type its endpoints give it.
     pub(super) fn elaborate_clause<'s>(
         &self,
         proposition: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition<'s> {
-        let mut surface = self.elaborate_proposition(proposition, typing);
-        let mut pending = vec![&mut surface];
-        while let Some(node) = pending.pop() {
-            match node {
-                SurfaceProposition::And(left, right)
-                | SurfaceProposition::Or(left, right)
-                | SurfaceProposition::Implies(left, right) => {
-                    pending.push(right);
-                    pending.push(left);
-                }
-                SurfaceProposition::Not(body) => pending.push(body),
-                // Elaboration reads only Syntax borrowed from the clause as
-                // written; an owned proposition is built from its result.
-                SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(syntax)) => {
-                    let syntax: &'s SyntaxProposition = syntax;
-                    if let Some(binder) = self.elaborate_binder(syntax, typing) {
-                        *node = binder;
-                    } else if let SyntaxProposition::At {
-                        selector,
-                        proposition,
-                    } = syntax
-                    {
-                        // The body is elaborated where it is read, in that
-                        // point's scope with the clause's binders, or in
-                        // this one where the point has none here.
-                        let scope = typing
-                            .at_point(selector, &self.point_inputs())
-                            .ok()
-                            .flatten();
-                        let body = match &scope {
-                            Some(scope) => {
-                                self.elaborate_clause(proposition, &typing.over(&**scope))
-                            }
-                            None => self.elaborate_clause(proposition, typing),
-                        };
-                        *node = SurfaceProposition::At {
-                            selector: selector.clone(),
-                            body: Box::new(body),
-                            syntax: std::borrow::Cow::Borrowed(syntax),
-                        };
-                    }
-                }
-                _ => {}
-            }
-        }
+        let surface = self.elaborate_proposition(proposition, typing);
         if crate::instrumentation::collecting_untyped_clauses()
             && format!("{surface:?}").contains("Untyped(")
         {
@@ -1668,7 +1621,7 @@ impl Elaborator<'_> {
     /// The Surface form of a binder form, with its body elaborated by
     /// `elaborate_clause` where the binder is in scope; `None` for any
     /// other construct.
-    fn elaborate_binder<'s>(
+    pub(super) fn elaborate_binder<'s>(
         &self,
         syntax: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
