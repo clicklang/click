@@ -2025,8 +2025,8 @@ mod tests {
             report.contains("preserve(memory(occupied[start]), loop(0));"),
             "{report}"
         );
-        assert!(report.contains("required evidence: at(<state A>, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
-        assert!(report.contains("i >= end"), "{report}");
+        assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
+        assert!(report.contains("old(i) >= end"), "{report}");
     }
 
     #[test]

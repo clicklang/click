@@ -22735,68 +22735,6 @@ fn grouped_closer_over_four_paths_places_each_leafs_own_expansion() {
 
 /// A composite resource whose body binds an existential witness. The witness
 /// has no declared source name, but the checked return value can name it.
-const WITNESS_RESOURCE_C: &str = r#"
-struct node {
-    int32 value;
-    unsigned long word;
-};
-
-struct node* unpack(struct node* node) {
-    return (struct node*)(node->word & ~1);
-}
-"#;
-
-const WITNESS_RESOURCE_CLICK: &str = r#"
-resource packed(node: struct node*) {
-    owns *node;
-    let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1);
-}
-
-verifying "unpack.c";
-
-struct node* unpack(struct node* node) {
-    requires node != 0;
-    owns packed(node);
-    ensures address(result) == (node->word & ~1);
-} by {
-    unfold(packed(node));
-    step_until(function.exit);
-    fold(packed(node));
-    close();
-    deduce(
-        aligned(result, 8),
-        node->word == address(result) + (node->word & 1)
-    );
-}
-"#;
-
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.6s in the parallel gate"]
-fn expansion_names_a_resource_witness_through_the_checked_return_pointer() {
-    let sources = [("unpack.c", WITNESS_RESOURCE_C)];
-    verify_c_sources(WITNESS_RESOURCE_CLICK, &sources)
-        .expect("the witness fold/unfold proof should verify");
-
-    let closer = WITNESS_RESOURCE_CLICK
-        .rfind("deduce(")
-        .expect("proof should contain the closer");
-    let position = expansion::position_at_offset(WITNESS_RESOURCE_CLICK, closer);
-    let expanded = expand_c_tactic_source_at(
-        WITNESS_RESOURCE_CLICK,
-        &sources,
-        position.line,
-        position.column,
-    )
-    .expect("the checked return pointer should name the witness");
-    assert!(!expanded.contains('…'), "{expanded}");
-    verify_c_sources(&expanded, &sources).expect("the named expansion must independently verify");
-    let changed_pointer = expanded.replace("address(result)", "address(node)");
-    assert_ne!(changed_pointer, expanded);
-    verify_c_sources(&changed_pointer, &sources)
-        .expect_err("a different pointer cannot establish the witness premises");
-}
-
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]

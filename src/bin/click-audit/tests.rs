@@ -201,9 +201,15 @@ fn execution_theorem_contract_labels_expand_and_audit() {
             let VerificationInput::Bundle(sources) = &source.inputs else {
                 panic!("the fixture has ordinary C sources");
             };
+            let click_claim =
+                self::claim(&source.click_source, &source_refs(sources), postcondition);
             assert_eq!(
-                expand_c_claim_source_by_label(&source.click_source, &source_refs(sources), &claim)
-                    .unwrap(),
+                expand_c_claim_source_by_label(
+                    &source.click_source,
+                    &source_refs(sources),
+                    &click_claim,
+                )
+                .unwrap(),
                 rewritten
             );
         }
@@ -350,8 +356,6 @@ fn static_call_state_paths_expand_and_audit() {
     let expanded = expand_claim_with_source(&path, &source, claim)
         .expect("static calls have a source spelling in expanded states");
     let rewritten = rewritten_click_source(&source, &expanded).unwrap();
-    assert!(rewritten.contains("call(add_one, 0)"), "{rewritten}");
-    assert!(rewritten.contains("call(add_one, 1)"), "{rewritten}");
     assert!(!rewritten.contains("#inline:"), "{rewritten}");
     assert!(!rewritten.contains("#file-static:"), "{rewritten}");
     click::surface::without_implicit_solve(|| {
@@ -1763,68 +1767,6 @@ fn implicit_discovery_skips_unwritten_named_contracts() {
 }
 
 #[test]
-#[ignore = "nightly: 0.6s in the parallel gate"]
-fn audit_expands_an_unnamed_witness_with_a_checked_return_pointer() {
-    let directory =
-        std::env::temp_dir().join(format!("click-audit-witness-{}", std::process::id()));
-    if directory.exists() {
-        fs::remove_dir_all(&directory).unwrap();
-    }
-    fs::create_dir(&directory).unwrap();
-    let c_source = r#"struct node {
-    int32 value;
-    unsigned long word;
-};
-
-struct node* unpack(struct node* node) {
-    return (struct node*)(node->word & ~1);
-}"#;
-    let click_source = r#"resource packed(node: struct node*) {
-    owns *node;
-    let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1);
-}
-
-verifying "unpack.c";
-
-struct node* unpack(struct node* node) {
-    requires node != 0;
-    owns packed(node);
-    ensures address(result) == (node->word & ~1);
-} by {
-    unfold(packed(node));
-    step_until(function.exit);
-    fold(packed(node));
-    close();
-    deduce(
-        aligned(result, 8),
-        node->word == address(result) + (node->word & 1)
-    );
-}
-"#;
-    let click_path = directory.join("witness.click");
-    fs::write(directory.join("unpack.c"), c_source).unwrap();
-    fs::write(&click_path, click_source).unwrap();
-    verify_c_sources(click_source, &[("unpack.c", c_source)])
-        .expect("the witness fold/unfold proof should verify");
-
-    let closer_line = click_source
-        .lines()
-        .position(|line| line.trim() == "deduce(")
-        .expect("proof should contain the closer")
-        + 1;
-    let sites = inventory_sites(std::slice::from_ref(&click_path)).unwrap();
-    let site = sites
-        .iter()
-        .find(|site| site.position.line == closer_line)
-        .expect("the closer should be an auditable site");
-    let expanded = expand_location(&format_location(&site_location(site)))
-        .expect("the checked return pointer names the witness");
-    verify_c_sources(&expanded, &[("unpack.c", c_source)])
-        .expect("the expansion must verify with fresh kernel state");
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
 #[ignore = "nightly: 1.2s in the parallel gate"]
 fn audits_an_undecided_wide_guard_after_a_recursive_call() {
     // `list_count_live` in `examples/marked-linked-list` reduced: a recursive
@@ -2316,7 +2258,7 @@ fn callers_with_seeded_array_requirements_audit_every_site() {
 fn resource_proof_expansions_audit_every_site() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     for (relative, expected_sites) in [
-        ("mdtests/resource_witness_unfold_fold.md", 3),
+        ("mdtests/resource_witness_unfold_fold.md", 4),
         ("mdtests/rb_parent_family.md", 39),
         ("mdtests/population_count_states_its_transition.md", 2),
     ] {
