@@ -206,7 +206,7 @@ pub(in crate::kernel) use memory_loads::{
 };
 pub(crate) use memory_loads::{
     canonical_cell_value, canonical_form_of_load_at, canonical_form_of_load_at_width,
-    point_named_pointer_cell_read,
+    canonical_read_at, point_named_pointer_cell_read,
 };
 pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,

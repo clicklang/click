@@ -6471,7 +6471,16 @@ pub(crate) fn canonical_form_of_load_at(
     pointer: Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
-    canonical_form_of_load_at_width(site, pointer, kind, kind.byte_width())
+    canonical_read_at(site, &pointer, kind).into_word()
+}
+
+/// The selected word read of the cell at this site and access kind.
+pub(crate) fn canonical_read_at(
+    site: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> WrittenMachineRead {
+    canonical_written_read_at_width(site, pointer, kind, kind.byte_width())
 }
 
 /// [`canonical_form_of_load_at`] for a read known to access `bytes` bytes,

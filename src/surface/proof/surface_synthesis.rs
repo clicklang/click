@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::binary_term;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, OverflowOperation};
-use crate::kernel::{KernelTerm, MachineBinaryOp};
+use crate::kernel::{KernelTerm, MachineBinaryOp, WrittenMachineRead};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OffsetTree as _, OffsetView};
 
@@ -883,14 +883,11 @@ impl Drop for SynthesisRecordedPointsScope {
     }
 }
 
-/// The recorded state at a read's version point, and the read of the same
-/// cell there: the point names the read, so its selector spells it.
+/// The recorded state whose selector reproduces this read's version.
 fn recorded_point_of_load(
-    read: &OldMachineTerm,
-) -> Option<(ProgramPointSelector, ExecutionState, OldMachineTerm)> {
-    let OldMachineTerm::MemoryLoad(point, _, _) = read else {
-        return None;
-    };
+    read: &WrittenMachineRead,
+) -> Option<(ProgramPointSelector, ExecutionState)> {
+    let (point, _, _) = read.written_read_parts();
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         use crate::surface::proof::raise_lower_audit::note_reason;
         let slot = slot.borrow();
@@ -903,18 +900,13 @@ fn recorded_point_of_load(
             note_reason(|| "point read: its named point has no recorded state".to_string());
             return None;
         };
-        let load = state
-            .program_point()
-            .names_read_view(point)
-            .then(|| scalar_read_in_state(read, state))
-            .flatten();
-        let Some(load) = load else {
+        if !(state.program_point().names_read_view(point) && scalar_read_in_state(read, state)) {
             note_reason(|| {
                 "point read: the recorded state at its point selects another version".to_string()
             });
             return None;
-        };
-        Some((selector.clone(), state.clone(), load))
+        }
+        Some((selector.clone(), state.clone()))
     })
 }
 
@@ -1013,18 +1005,22 @@ fn synthesize_load_at_recorded_point(
     parameter_binding: ParameterBinding<'_>,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let read = crate::kernel::registered_load_term_for_variable(variable)?;
+    let read = crate::kernel::registered_load_read_for_variable(variable)?;
     synthesize_read_at_recorded_point(&read, parameter_binding, bound_variables)
 }
 
 fn synthesize_read_at_recorded_point(
-    read: &OldMachineTerm,
+    read: &WrittenMachineRead,
     parameter_binding: ParameterBinding<'_>,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (selector, state, load) = recorded_point_of_load(read)?;
-    let expression =
-        synthesize_surface_bitvector(&load, parameter_binding, &state, bound_variables)?;
+    let (selector, state) = recorded_point_of_load(read)?;
+    let expression = synthesize_surface_bitvector(
+        &read.clone().into_word(),
+        parameter_binding,
+        &state,
+        bound_variables,
+    )?;
     Some(SyntaxTerm::At {
         selector,
         expression: Box::new(expression),
@@ -3319,7 +3315,7 @@ fn synthesize_load_defining_equation(
             bound_variables,
         )?;
         let right = synthesize_surface_bitvector(
-            &load,
+            &load.into_word(),
             parameter_binding,
             retained_state,
             bound_variables,
@@ -3356,8 +3352,8 @@ fn synthesize_load_defining_equation(
             })
         })
         .or_else(|| {
-            let read = crate::kernel::registered_load_term_for_variable(variable)?;
-            let (selector, retained_state, _) = recorded_point_of_load(&read)?;
+            let read = crate::kernel::registered_load_read_for_variable(variable)?;
+            let (selector, retained_state) = recorded_point_of_load(&read)?;
             synthesize_at(&retained_state).map(|proposition| SyntaxProposition::At {
                 selector,
                 proposition: Box::new(proposition),
@@ -8516,10 +8512,13 @@ fn synthesize_parameter_field_pointer_value(
     None
 }
 
-/// Compatibility entry for pointer carriers still registered under a name.
-fn registered_load_in_state(variable: &Variable, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let read = crate::kernel::registered_load_term_for_variable(variable)?;
-    scalar_read_in_state(&read, state)
+/// The registered read, if naming its cell in this state selects the same value.
+fn registered_load_in_state(
+    variable: &Variable,
+    state: &ExecutionState,
+) -> Option<WrittenMachineRead> {
+    let read = crate::kernel::registered_load_read_for_variable(variable)?;
+    scalar_read_in_state(&read, state).then_some(read)
 }
 
 /// Whether entry/current synthesis is looking at one actual program point.
@@ -9115,12 +9114,9 @@ fn synthesize_spelled_point_read(
     }
 }
 
-fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let (_, pointer, kind) = crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
-    // The place at this state must lower back to the retained read.
-    let selected =
-        crate::kernel::canonical_form_of_load_at(&state.program_point(), pointer.clone(), kind);
-    (selected == *read).then(|| read.clone())
+fn scalar_read_in_state(read: &WrittenMachineRead, state: &ExecutionState) -> bool {
+    let (_, pointer, kind) = read.written_read_parts();
+    crate::kernel::canonical_read_at(&state.program_point(), pointer, kind) == *read
 }
 
 // Unsigned division and remainder use the usual C conversion of both
@@ -9361,13 +9357,12 @@ fn synthesize_typed_word_read(
             bound_variables,
         );
     }
-    let read = crate::kernel::canonical_form_of_load_at(
+    let read = crate::kernel::canonical_read_at(
         memory,
-        pointer.clone(),
+        pointer,
         crate::kernel::LoadKind::of_type(value_type)?,
     );
-    let at_state = |load: &OldMachineTerm, state: &ExecutionState| {
-        let (_, pointer, _) = MachineOperandView::Old(load).written_read_parts()?;
+    let at_state = |state: &ExecutionState| {
         let address = synthesize_surface_pointer_expression(
             pointer,
             parameter_binding,
@@ -9392,18 +9387,18 @@ fn synthesize_typed_word_read(
         };
         Some(synthesize_memory_load(address, value_type))
     };
-    if let Some(load) = scalar_read_in_state(&read, state) {
-        return at_state(&load, state);
+    if scalar_read_in_state(&read, state) {
+        return at_state(state);
     }
     if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
-        && let Some(load) = scalar_read_in_state(&read, &entry)
+        && scalar_read_in_state(&read, &entry)
     {
-        return Some(SyntaxTerm::Old(Box::new(at_state(&load, &entry)?)));
+        return Some(SyntaxTerm::Old(Box::new(at_state(&entry)?)));
     }
-    let (selector, recorded, load) = recorded_point_of_load(&read)?;
+    let (selector, recorded) = recorded_point_of_load(&read)?;
     Some(SyntaxTerm::At {
         selector,
-        expression: Box::new(at_state(&load, &recorded)?),
+        expression: Box::new(at_state(&recorded)?),
     })
 }
 
@@ -9812,23 +9807,18 @@ fn synthesize_surface_bitvector_unaudited(
                     bound_variables,
                 );
             }
-            let read = crate::kernel::canonical_form_of_load_at(
-                memory,
-                kernel_pointer.as_ref().clone(),
-                *kind,
-            );
+            let read = crate::kernel::canonical_read_at(memory, kernel_pointer, *kind);
             let old = SYNTHESIS_ENTRY_STATE
                 .with(|slot| slot.borrow().clone())
                 .and_then(|entry| {
                     if synthesis_states_share_program_point(&entry, state) {
                         return None;
                     }
-                    let load = scalar_read_in_state(&read, &entry)?;
-                    if scalar_read_in_state(&read, state).is_some() {
+                    if !scalar_read_in_state(&read, &entry) || scalar_read_in_state(&read, state) {
                         return None;
                     }
                     Some(SyntaxTerm::Old(Box::new(synthesize_surface_bitvector(
-                        &load,
+                        &read.clone().into_word(),
                         parameter_binding,
                         &entry,
                         bound_variables,
@@ -9837,7 +9827,7 @@ fn synthesize_surface_bitvector_unaudited(
             if old.is_some() {
                 return old;
             }
-            if scalar_read_in_state(&read, state).is_none() {
+            if !scalar_read_in_state(&read, state) {
                 return synthesize_read_at_recorded_point(
                     &read,
                     parameter_binding,
@@ -10149,7 +10139,7 @@ fn synthesize_surface_bitvector_unaudited(
             }
             if let Some(load) = registered_load_in_state(variable, state) {
                 return synthesize_surface_bitvector(
-                    &load,
+                    &load.into_word(),
                     parameter_binding,
                     state,
                     bound_variables,
@@ -10164,7 +10154,7 @@ fn synthesize_surface_bitvector_unaudited(
                     let entry = slot.as_ref()?;
                     let load = registered_load_in_state(variable, entry)?;
                     Some(SyntaxTerm::Old(Box::new(synthesize_surface_bitvector(
-                        &load,
+                        &load.into_word(),
                         parameter_binding,
                         entry,
                         bound_variables,
@@ -10554,11 +10544,11 @@ fn synthesize_parameter_field_indexed_int32_load(
         let named_load = word
             .variable()
             .and_then(|variable| registered_load_in_state(variable, state));
-        let (_, field_pointer, _) = named_load
-            .as_ref()
-            .map(MachineOperandView::from)
-            .unwrap_or(word)
-            .written_read_point()?;
+        let field_pointer = if let Some(read) = &named_load {
+            read.written_read_parts().1.clone()
+        } else {
+            word.written_read_point()?.1
+        };
         let field = synthesize_struct_field_load(
             &field_pointer,
             ProgramType::Int32Pointer,
