@@ -2358,6 +2358,149 @@ fn synthesize_viewable_segment(
             bound_variables,
         )
     })
+    .or_else(|| {
+        if !wide {
+            return None;
+        }
+        synthesize_wide_displaced_loadable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    })
+}
+
+/// A wide byte count read as the lowering of a 64-bit range writes it: the
+/// element count and the width it was scaled by, `(n, w)` for `n * w` with
+/// the constant width on the right, otherwise `(bytes, 1)`.
+fn wide_count_elements(bytes: MachineOperandView<'_>) -> (MachineOperandView<'_>, u32) {
+    if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [elements, width])) =
+        bytes.binary()
+        && let Some(width) = width
+            .uint64_constant()
+            .and_then(|width| u32::try_from(width).ok())
+            .filter(|width| *width > 1)
+    {
+        return (elements, width);
+    }
+    (bytes, 1)
+}
+
+/// A 64-bit range that does not start at its named pointer's first element.
+/// Its shape picks one spelling, with no trial of the other:
+///
+/// - `p[a..b]` when the element count is `b - a` and the base is `p`
+///   displaced by exactly `a` elements, as the lowering of a written
+///   `p[a..b]` builds both;
+/// - otherwise `(q)[0u64..n]` over the base pointer's own spelling, the
+///   form whose lowering keeps the base and takes the count as written.
+fn synthesize_wide_displaced_loadable_segment(
+    base: &Address,
+    bytes: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let (elements, width) = wide_count_elements(bytes);
+    let named_range = match elements.binary() {
+        Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [end, start])) => {
+            named_range_bases(parameter_binding, Some(state), state)
+                .into_iter()
+                .find(|named| {
+                    named.width == width
+                        && crate::kernel::range_element_address(
+                            &named.pointer,
+                            start,
+                            width,
+                            crate::kernel::RangeIndexKind::UInt64,
+                        ) == *base
+                })
+                .map(|named| (named, start, end))
+        }
+        _ => None,
+    };
+    let raise = |operand| {
+        contract_expression_to_program_expression(&raise_written_word(
+            operand,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?)
+    };
+    if let Some((named, start, end)) = named_range {
+        let (Some(start), Some(end)) = (raise(start), raise(end)) else {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "loadability: its wide range's bounds have no spelling".to_string()
+            });
+            return None;
+        };
+        return Some(SyntaxProposition::Loadable {
+            segment: ContractSegment {
+                element_type: None,
+                uninitialized: false,
+                state: ContractSegmentState::Current,
+                base: named.lowered,
+                start: start.clone(),
+                end: end.clone(),
+                surface: ContractSegmentSurface::Range {
+                    base: named.surface,
+                    start: SyntaxTerm::ProgramExpression(start),
+                    end: SyntaxTerm::ProgramExpression(end),
+                },
+            },
+        });
+    }
+    let element_pointer_type = match width {
+        1 => ProgramType::UInt8Pointer,
+        4 => ProgramType::Int32Pointer,
+        _ => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                format!("loadability: its wide count's {width}-byte unit has no pointer type")
+            });
+            return None;
+        }
+    };
+    let Some(count) = raise(elements) else {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its wide count has no spelling".to_string()
+        });
+        return None;
+    };
+    let Some(pointer) = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
+    else {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "loadability: its displaced base pointer has no spelling".to_string()
+        });
+        return None;
+    };
+    let pointer = ProgramExpression::Cast {
+        expression: Box::new(pointer),
+        target_type: element_pointer_type,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: None,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    };
+    let start = ProgramExpression::value(ProgramValue::uint64_literal(0));
+    Some(SyntaxProposition::Loadable {
+        segment: ContractSegment {
+            element_type: None,
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: pointer.clone(),
+            start: start.clone(),
+            end: count.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: SyntaxTerm::ProgramExpression(pointer),
+                start: SyntaxTerm::ProgramExpression(start),
+                end: SyntaxTerm::ProgramExpression(count),
+            },
+        },
+    })
 }
 
 /// The element count and unit of a loadable range of `bytes` bytes: whole
