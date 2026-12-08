@@ -119,7 +119,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // own lowers to a conjunction; its outermost operation is the
             // overflow conjunct no other conjunct takes as an operand.
             for (width, sides, _) in outermost_overflow_conjuncts(goal) {
-                let [left, right] = sides.each_ref().map(|side| side.boxed_value());
+                let [left, right] = sides.each_ref().map(|side| side.operand_view());
                 let operands = [(left, surface_left), (right, surface_right)];
                 if let Some(closed) =
                     crate::kernel::search::ProofSearch::try_signed_definedness_with_operand_definedness(search_input, width, operands)?
@@ -134,7 +134,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             return Ok(None);
         };
-        let [left, right] = operands.each_ref().map(|side| side.boxed_value());
+        let [left, right] = operands.each_ref().map(|side| side.operand_view());
         let premises = crate::kernel::search::ProofSearch::signed_operand_bound_premises(
             search_input,
             width,
@@ -155,7 +155,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn signed_operand_bound_premises(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
-        operands: [(&OldMachineTerm, &SyntaxTerm); 2],
+        operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
     ) -> Vec<SyntaxProposition> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("signed_operand_bound_premises");
@@ -183,7 +183,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_with_operand_definedness(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
-        operands: [(&OldMachineTerm, &SyntaxTerm); 2],
+        operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_with_operand_definedness");
@@ -197,7 +197,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         let mut proof = search_input.clone();
         for (term, surface) in operands {
-            if signed_width_constant(width, term).is_some() {
+            if signed_width_constant_view(width, term).is_some() {
                 continue;
             }
             let defined = SyntaxProposition::Defined {
@@ -227,7 +227,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn try_signed_definedness_after_operand_substitution(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
-        operands: [(&OldMachineTerm, &SyntaxTerm); 2],
+        operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery(
@@ -247,7 +247,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .iter()
                     .find_map(|fact| exact_signed_equality_constant(width, fact, summand))
             })
-            .and_then(|substituted| search_input.synthesize_machine_term_here(&substituted));
+            .and_then(|substituted| {
+                search_input.synthesize_machine_term_here(MachineOperandView::Shared(&substituted))
+            });
             let Some(simpler) = simpler else {
                 restated.push(surface.clone());
                 continue;

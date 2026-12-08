@@ -2080,6 +2080,17 @@ impl KernelTerm {
         Self::owned_written_machine_operand(format, value.clone())
     }
 
+    /// Retain a written operand at a new parent without resolving a named read.
+    pub(crate) fn written_machine_operand_view(
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Self {
+        match operand {
+            MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
+            MachineOperandView::Old(word) => Self::written_machine_operand(format, word),
+        }
+    }
+
     pub(in crate::kernel) fn owned_written_machine_operand(
         format: MachineIntegerType,
         value: OldMachineTerm,
