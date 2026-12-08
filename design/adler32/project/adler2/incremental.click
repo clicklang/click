@@ -225,7 +225,7 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
   close();
  }
  have 65536 * to_integer(state.b) + to_integer(state.a) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
-  unfold(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
+  reveal(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
   rewrite(to_integer(state.a), old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)));
   rewrite(to_integer(state.b), old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)));
   close();

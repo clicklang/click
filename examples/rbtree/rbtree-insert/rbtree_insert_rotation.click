@@ -182,6 +182,7 @@ theorem insert_black_context_word(ctx: Context, p: struct rb_node*) {
         match ctx {
             Context::Top => {
                 reveal(ctx_parent_word(Context::Top, address(p) + 1));
+                rewrite(ctx_parent_word(Context::Top, address(p) + 1), ((if ((address(p) + 1) as uint64) == 0 { 1 } else { (if ((address(p) + 1) as uint64) == 1 { 1 } else { 0 }) }) as int32));
                 have p == 0 by {
                     apply(ctx_node_is_identity(Context::Top, p));
                     reveal(ctx_identity(Context::Top));
@@ -200,6 +201,7 @@ theorem insert_black_context_word(ctx: Context, p: struct rb_node*) {
                 }
                 rewrite(p, id);
                 reveal(ctx_parent_word(Context::Left(id, up, shade, sibling, outer), address(id) + 1));
+                rewrite(ctx_parent_word(Context::Left(id, up, shade, sibling, outer), address(id) + 1), ((if ((address(id) + 1) as uint64) == address(id) { 1 } else { (if ((address(id) + 1) as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                 close();
             },
             Context::Right(id, up, shade, sibling, outer) => {
@@ -211,6 +213,7 @@ theorem insert_black_context_word(ctx: Context, p: struct rb_node*) {
                 }
                 rewrite(p, id);
                 reveal(ctx_parent_word(Context::Right(id, up, shade, sibling, outer), address(id) + 1));
+                rewrite(ctx_parent_word(Context::Right(id, up, shade, sibling, outer), address(id) + 1), ((if ((address(id) + 1) as uint64) == address(id) { 1 } else { (if ((address(id) + 1) as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                 close();
             },
         }
@@ -269,6 +272,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by {
                                 rewrite(d.model, Context::Top);
                                 reveal(ctx_parent_word(Context::Top, old->__rb_parent_color));
+                                rewrite(ctx_parent_word(Context::Top, old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == 0 { 1 } else { (if (old->__rb_parent_color as uint64) == 1 { 1 } else { 0 }) }) as int32));
                                 have (if old->__rb_parent_color == 1 { 1 } else { 0 }) == 0 by close();
                                 have (if old->__rb_parent_color == 0 { 1 } else { if old->__rb_parent_color == 1 { 1 } else { 0 } }) == 0 by {
                                     have (if old->__rb_parent_color == 0 { 1 } else { if old->__rb_parent_color == 1 { 1 } else { 0 } }) ==
@@ -315,7 +319,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, Context::Left(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, Context::Left(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color)); rewrite(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == address(id) { 1 } else { (if (old->__rb_parent_color as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                                 deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by {
@@ -334,6 +338,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 rewrite(d.model, Context::Left(id, above, pc, sibling, up));
                 rewrite(parent, id);
                 reveal(ctx_node_is(Context::Left(id, above, pc, sibling, up), id));
+                rewrite(ctx_node_is(Context::Left(id, above, pc, sibling, up), id), ((if id == id { 1 } else { 0 }) as int32));
                 close();
             }
             step(); step();
@@ -363,7 +368,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, Context::Right(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, Context::Right(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color)); rewrite(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == address(id) { 1 } else { (if (old->__rb_parent_color as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                                 deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by {
@@ -382,6 +387,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                 rewrite(d.model, Context::Right(id, above, pc, sibling, up));
                 rewrite(parent, id);
                 reveal(ctx_node_is(Context::Right(id, above, pc, sibling, up), id));
+                rewrite(ctx_node_is(Context::Right(id, above, pc, sibling, up), id), ((if id == id { 1 } else { 0 }) as int32));
                 close();
             }
             step(); step();

@@ -26,7 +26,7 @@ theorem adler_small_partition(n: Integer) {
  ensures 0 <= adler_vector_prefix(n) and adler_vector_prefix(n) <= 22204 by {
   apply(integer::truncation_identity(n, 4));
   apply(adler_small_quotient_bounds(n, 4));
-  unfold(adler_vector_prefix(n));
+  reveal(adler_vector_prefix(n));
   all {
       0 <= ((to_integer(n) - truncating_remainder(n, 4)) : Integer) => {
           deduce(n == truncating_quotient(n, 4) * 4 + truncating_remainder(n, 4), 0 <= truncating_quotient(n, 4));
@@ -54,7 +54,7 @@ theorem adler_unsigned_small_partition(n: uint64) {
   have to_integer(n % 4u64) <= to_integer(n) by {
    rewrite(to_integer(n % 4u64), truncating_remainder(to_integer(n), to_integer(4u64)));
    have 0 <= to_integer(n) - truncating_remainder(to_integer(n), 4) by {
-    unfold(adler_vector_prefix(to_integer(n)));
+    reveal(adler_vector_prefix(to_integer(n)));
     deduce(0 <= adler_vector_prefix(to_integer(n)), adler_vector_prefix(to_integer(n)) == to_integer(n) - truncating_remainder(to_integer(n), 4));
    }
    deduce(0 <= to_integer(n) - truncating_remainder(to_integer(n), 4));
@@ -62,7 +62,7 @@ theorem adler_unsigned_small_partition(n: uint64) {
   have to_integer(n - (n % 4u64)) == to_integer(n) - to_integer((n % 4u64));
   rewrite(to_integer(n - n % 4u64), to_integer(n) - to_integer(n % 4u64));
   rewrite(to_integer(n % 4u64), truncating_remainder(to_integer(n), to_integer(4u64)));
-  unfold(adler_vector_prefix(to_integer(n)));
+  reveal(adler_vector_prefix(to_integer(n)));
   all {
       0 <= (to_integer(n) - truncating_remainder(to_integer(n), to_integer(4u64))) => {
           deduce(0 <= adler_vector_prefix(to_integer(n)), adler_vector_prefix(to_integer(n)) == to_integer(n) - truncating_remainder(to_integer(n), 4));

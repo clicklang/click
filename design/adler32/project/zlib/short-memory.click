@@ -53,7 +53,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    have to_integer(sum2) <= 57390 by deduce(to_integer(sum2) == 0);
    have to_integer(old(len)) == to_integer(len) by close();
    have zlib_prefix_count(old(len), len) == 0 by {
-    unfold(zlib_prefix_count(old(len), len));
+    reveal(zlib_prefix_count(old(len), len));
     close();
    }
    have to_integer(adler) == 1 + adler_byte_sum(old(buf), zlib_prefix_count(old(len), len)) by {
@@ -74,7 +74,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    if len == 0u64 {
     have old(len) - len == old(len) by close();
     have zlib_prefix_count(old(len), len) == old(len as uint32 as int32) by {
-     unfold(zlib_prefix_count(old(len), len));
+     reveal(zlib_prefix_count(old(len), len));
      close();
     }
     have to_integer(adler) == 1 + adler_byte_sum(old(buf), old(len as uint32 as int32)) by {

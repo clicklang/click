@@ -2860,7 +2860,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 have er_id->__rb_parent_color == pc by { rewrite(er_id, child); close(); }
                                 have pc == old(node->__rb_parent_color);
                                 have (pc & 1) == color_bit(Color::Black) by {
-                                    rewrite(pc, old(node->__rb_parent_color)); reveal(color_bit(Color::Black)); close();
+                                    rewrite(pc, old(node->__rb_parent_color));
+                                    reveal(color_bit(Color::Black));
+                                    rewrite(color_bit(Color::Black), 1); close();
                                 }
                                 let replacement = fold(rb_at(er_id), {
                                     model: RbTree::Node(er_id, erased_parent, Color::Black, er_left, er_right),
@@ -2985,7 +2987,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             have tmp == el_id by close();
                             have tmp->__rb_parent_color == pc by deduce();
                             have (pc & 1) == color_bit(Color::Black) by {
-                                rewrite(pc, old(node->__rb_parent_color)); unfold(color_bit(Color::Black)); close();
+                                rewrite(pc, old(node->__rb_parent_color));
+                                reveal(color_bit(Color::Black));
+                                rewrite(color_bit(Color::Black), 1); close();
                             }
                             have (tmp->__rb_parent_color & 1) == color_bit(Color::Black) by {
                                 rewrite(tmp->__rb_parent_color, pc); close();
@@ -3016,7 +3020,9 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             unfold(replacement_tag);
                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                             have (pc & 1) == color_bit(Color::Black) by {
-                                rewrite(pc, old(node->__rb_parent_color)); reveal(color_bit(Color::Black)); close();
+                                rewrite(pc, old(node->__rb_parent_color));
+                                reveal(color_bit(Color::Black));
+                                rewrite(color_bit(Color::Black), 1); close();
                             }
                             let replacement = fold(rb_at(tmp), {
                                 model: RbTree::Node(el_id, erased_parent, Color::Black, el_left, el_right),

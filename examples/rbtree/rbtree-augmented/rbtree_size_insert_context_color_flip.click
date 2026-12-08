@@ -223,7 +223,6 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(sized_context_flip_focus(SizedContextFlipPhase::After(x,y,z),old(node)), x); close();
                             }
                             reveal(sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)));
-                            rewrite(sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)), SizedContextFlipPhase::Done(x, y, z));
                             have SizedContextFlipPhase::Done(x,y,z) == sized_context_flip_finish(old(state.phase)) by {
                                 rewrite(SizedContextFlipPhase::Done(x,y,z), sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)));
                                 rewrite(SizedContextFlipPhase::After(x,y,z), state.phase); close();

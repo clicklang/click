@@ -19,13 +19,13 @@ fn smaller(a: u32, b: u32) -> u32 {
     step_until(function.exit);
     if a <= b ensuring { fact result <= a and result <= b; } then {
         have u32::min(a, b) == a by {
-            unfold(u32::min(a, b));
+            reveal(u32::min(a, b));
             close();
         }
         have result <= a and result <= b;
     } else {
         have u32::min(a, b) == b by {
-            unfold(u32::min(a, b));
+            reveal(u32::min(a, b));
             close();
         }
         have result <= a and result <= b;
@@ -41,7 +41,7 @@ fn clamp_add(a: u32, b: u32) -> u32 {
     ensures result == a + b;
 } by {
     have u32::checked_add(a, b) == Option<u32>::Some(a + b) by {
-        unfold(u32::checked_add(a, b));
+        reveal(u32::checked_add(a, b));
         have to_integer(a) + to_integer(b) <= 4294967295;
         close();
     }
@@ -52,7 +52,7 @@ fn spend(a: u32, b: u32) -> u32 {
     ensures result == a - b;
 } by {
     have u32::checked_sub(a, b) == Option<u32>::Some(a - b) by {
-        unfold(u32::checked_sub(a, b));
+        reveal(u32::checked_sub(a, b));
         close();
     }
 }
@@ -122,35 +122,35 @@ fn reverse_three(xs: &mut [i64]) {
 
 theorem i8_wrapping_add_wraps() {
     ensures i8::wrapping_add(127i8, 1i8) == -128i8 by {
-        unfold(i8::wrapping_add(127i8, 1i8));
+        reveal(i8::wrapping_add(127i8, 1i8));
         close();
     }
 }
 
 theorem u8_wrapping_add_wraps() {
     ensures u8::wrapping_add(200u8, 100u8) == 44u8 by {
-        unfold(u8::wrapping_add(200u8, 100u8));
+        reveal(u8::wrapping_add(200u8, 100u8));
         close();
     }
 }
 
 theorem i16_saturating_add_saturates() {
     ensures i16::saturating_add(30000i16, 10000i16) == 32767i16 by {
-        unfold(i16::saturating_add(30000i16, 10000i16));
+        reveal(i16::saturating_add(30000i16, 10000i16));
         close();
     }
 }
 
 theorem i8_unsigned_abs_of_min() {
     ensures i8::unsigned_abs(-128i8) == 128u8 by {
-        unfold(i8::unsigned_abs(-128i8));
+        reveal(i8::unsigned_abs(-128i8));
         close();
     }
 }
 
 theorem i32_abs_diff_spans_the_type() {
     ensures i32::abs_diff(-2147483648i32, 2147483647i32) == 4294967295u32 by {
-        unfold(i32::abs_diff(-2147483648i32, 2147483647i32));
+        reveal(i32::abs_diff(-2147483648i32, 2147483647i32));
         close();
     }
 }

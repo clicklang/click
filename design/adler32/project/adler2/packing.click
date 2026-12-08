@@ -38,7 +38,7 @@ theorem adler_pack_fields_spec(a: uint16, b: uint16, bytes: uint8[], length: int
  requires to_integer(b) == adler_spec_b(bytes, length, a0, b0);
  ensures to_integer((b as uint32 << 16) | a as uint32) == adler_spec_checksum(bytes, length, a0, b0) by {
   apply(adler_pack_fields(a, b));
-  unfold(adler_spec_checksum(bytes, length, a0, b0));
+  reveal(adler_spec_checksum(bytes, length, a0, b0));
   deduce(
    to_integer((b as uint32 << 16) | a as uint32) == 65536 * to_integer(b) + to_integer(a),
    to_integer(a) == adler_spec_a(bytes, length, a0),

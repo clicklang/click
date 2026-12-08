@@ -16,30 +16,30 @@ theorem adler_tail_index_before_next(total: int32, remaining: int32) {
  requires 1 <= remaining;
  requires total <= 3;
  ensures adler_tail_consumed(total, remaining) <= 2 by {
-  unfold(adler_tail_consumed(total, remaining));
+  reveal(adler_tail_consumed(total, remaining));
   deduce(1 <= to_integer(remaining), to_integer(total) <= 3);
  }
 }
 theorem adler_tail_ceiling_before_next(k: Integer) {
  requires k <= 2;
  ensures adler_tail_a_ceiling(k) <= 328110 by {
-  unfold(adler_tail_a_ceiling(k)); deduce(k <= 2);
+  reveal(adler_tail_a_ceiling(k)); deduce(k <= 2);
  }
  ensures adler_tail_b_ceiling(k) <= 2163696 by {
-  unfold(adler_tail_b_ceiling(k)); deduce(k <= 2);
+  reveal(adler_tail_b_ceiling(k)); deduce(k <= 2);
  }
 }
 theorem adler_tail_ceiling_increments(k: Integer) {
  ensures adler_tail_a_ceiling(k + 1) == adler_tail_a_ceiling(k) + 255 by {
-  unfold(adler_tail_a_ceiling(k + 1));
-  unfold(adler_tail_a_ceiling(k));
+  reveal(adler_tail_a_ceiling(k + 1));
+  reveal(adler_tail_a_ceiling(k));
   apply(integer::multiply_add_left(255, k, 1));
   rewrite(255 * (k + 1), 255 * k + 255 * 1);
   deduce();
  }
  ensures adler_tail_b_ceiling(k + 1) == adler_tail_b_ceiling(k) + 328365 by {
-  unfold(adler_tail_b_ceiling(k + 1));
-  unfold(adler_tail_b_ceiling(k));
+  reveal(adler_tail_b_ceiling(k + 1));
+  reveal(adler_tail_b_ceiling(k));
   apply(integer::multiply_add_left(328365, k, 1));
   rewrite(328365 * (k + 1), 328365 * k + 328365 * 1);
   deduce();
@@ -110,8 +110,8 @@ theorem adler_tail_remaining_progress(total: int32, remaining: int32) {
  ensures adler_tail_consumed(total, remaining - 1) == adler_tail_consumed(total, remaining) + 1 by {
   have defined(remaining - 1) by deduce(1 <= remaining, remaining <= total, total <= 3);
   have to_integer(remaining - 1) == to_integer(remaining) - to_integer(1);
-  unfold(adler_tail_consumed(total, remaining - 1));
-  unfold(adler_tail_consumed(total, remaining));
+  reveal(adler_tail_consumed(total, remaining - 1));
+  reveal(adler_tail_consumed(total, remaining));
   deduce(to_integer(remaining - 1) == to_integer(remaining) - to_integer(1));
  }
 }

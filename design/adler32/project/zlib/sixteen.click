@@ -46,7 +46,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    have sum2 == 0u64 by close();
    have to_integer(adler) == 1 by deduce(adler == 1u64);
    have to_integer(sum2) == 0 by deduce(sum2 == 0u64);
-   have zlib_prefix_count(16u64, len) == 0 by { unfold(zlib_prefix_count(16u64, len)); close(); }
+   have zlib_prefix_count(16u64, len) == 0 by { reveal(zlib_prefix_count(16u64, len)); close(); }
    apply(adler_sum_empty(old(buf), 0));
    have to_integer(adler) == 1 + adler_byte_sum(old(buf), 0) by deduce(to_integer(adler) == 1, adler_byte_sum(old(buf), 0) == 0);
    have to_integer(sum2) == to_integer(0) + adler_weighted_sum(old(buf), 0, 0) by {
@@ -71,7 +71,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
      len == 16u64 => { close(); }
     }
    }
-   have zlib_prefix_count(16u64, len) == 0 by { unfold(zlib_prefix_count(16u64, len)); close(); }
+   have zlib_prefix_count(16u64, len) == 0 by { reveal(zlib_prefix_count(16u64, len)); close(); }
    have buf == old(buf) by close();
    have to_integer(adler) == 1 + adler_byte_sum(old(buf), 0) by { rewrite(0, zlib_prefix_count(16u64, len)); close(); }
    have to_integer(zlib_prefix_count(16u64, len)) == 0 by deduce(zlib_prefix_count(16u64, len) == 0);
@@ -690,7 +690,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
     rewrite(len, 0u64);
     close();
    }
-   have zlib_prefix_count(16u64, len) == 16 by { unfold(zlib_prefix_count(16u64, len)); close(); }
+   have zlib_prefix_count(16u64, len) == 16 by { reveal(zlib_prefix_count(16u64, len)); close(); }
    have len == 0u64 or len == 16u64 by close();
    have len <= 16u64 by deduce(len == 0u64);
    have to_integer(len) == 0 by deduce(len == 0u64);
@@ -719,7 +719,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    }
   }
  }
- have zlib_prefix_count(16u64, len) == 16 by { unfold(zlib_prefix_count(16u64, len)); close(); }
+ have zlib_prefix_count(16u64, len) == 16 by { reveal(zlib_prefix_count(16u64, len)); close(); }
  have to_integer(adler) == 1 + adler_byte_sum(old(buf), 16) by { rewrite(16, zlib_prefix_count(16u64, len)); close(); }
  // Convert the count separately: the Integer coefficient has already folded.
  have to_integer(zlib_prefix_count(16u64, len)) == 16 by deduce(zlib_prefix_count(16u64, len) == 16);

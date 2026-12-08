@@ -82,7 +82,7 @@ theorem adler_nonnegative_deferred_b_step(pos: int32, a: uint32, b: uint32, a0: 
   have 0 <= to_integer(v1);
   have 0 <= to_integer(v2);
   have 0 <= to_integer(v3);
-  have 0 <= adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3)) by { unfold(adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3))); deduce(0 <= to_integer(a), 0 <= to_integer(a0), 0 <= to_integer(a1), 0 <= to_integer(a2), 0 <= to_integer(a3)); }
+  have 0 <= adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3)) by { reveal(adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3))); deduce(0 <= to_integer(a), 0 <= to_integer(a0), 0 <= to_integer(a1), 0 <= to_integer(a2), 0 <= to_integer(a3)); }
   rewrite(adler_lane_b(to_integer(b) + to_integer(pos + 4) * to_integer(a), to_integer(a1 + v1), to_integer(a2 + v2), to_integer(a3 + v3), to_integer(b0 + (a0 + v0)), to_integer(b1 + (a1 + v1)), to_integer(b2 + (a2 + v2)), to_integer(b3 + (a3 + v3))), adler_lane_b(to_integer(b) + to_integer(pos) * to_integer(a), to_integer(a1), to_integer(a2), to_integer(a3), to_integer(b0), to_integer(b1), to_integer(b2), to_integer(b3)) + 4 * adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3)) + 4 * to_integer(v0) + 3 * to_integer(v1) + 2 * to_integer(v2) + to_integer(v3));
   deduce(0 <= adler_lane_b(to_integer(b) + to_integer(pos) * to_integer(a), to_integer(a1), to_integer(a2), to_integer(a3), to_integer(b0), to_integer(b1), to_integer(b2), to_integer(b3)), 0 <= adler_lane_a(to_integer(a), to_integer(a0), to_integer(a1), to_integer(a2), to_integer(a3)), 0 <= to_integer(v0), 0 <= to_integer(v1), 0 <= to_integer(v2), 0 <= to_integer(v3));
  }
@@ -104,7 +104,7 @@ theorem adler_canonical_lane_b_floor(b: Integer, a1: Integer, a2: Integer, a3: I
   have a1 + 2 * a2 + 3 * a3 <= 393120 by {
    deduce(a1 <= 65520, a2 <= 65520, a3 <= 65520);
   }
-  unfold(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3));
+  reveal(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3));
   deduce(0 <= b + 4 * (b0 + b1 + b2 + b3), a1 + 2 * a2 + 3 * a3 <= 393120);
  }
 }
@@ -177,7 +177,7 @@ theorem adler_zero_lane_b_residue(b: Integer) {
   have 0 <= b + 393126 by deduce(0 <= b);
   have b + 393126 == 6 * 65521 + b by deduce();
   apply(adler_residue_unique(b + 393126, 6, b));
-  unfold(adler_lane_b(b, 0, 0, 0, 0, 0, 0, 0));
+  reveal(adler_lane_b(b, 0, 0, 0, 0, 0, 0, 0));
   have b + 4 * (0 + 0 + 0 + 0) + 393126 - 0 - 2 * 0 - 3 * 0 == b + 393126 by deduce();
   rewrite(b + 4 * (0 + 0 + 0 + 0) + 393126 - 0 - 2 * 0 - 3 * 0, b + 393126);
   close();

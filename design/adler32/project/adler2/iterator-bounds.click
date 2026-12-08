@@ -52,13 +52,13 @@ theorem adler_lane_iterator_index_bounds(total: int32, remaining: int32) {
     ensures 0 <= adler_lane_vectors_consumed(total, remaining) by {
         have 0 <= to_integer(total) - to_integer(remaining) by apply(adler_lane_iterator_consumed_bounds(total, remaining));
         have to_integer(total) - to_integer(remaining) <= 22208 by apply(adler_lane_iterator_consumed_bounds(total, remaining));
-        unfold(adler_lane_vectors_consumed(total, remaining));
+        reveal(adler_lane_vectors_consumed(total, remaining));
         apply(adler_lane_iterator_count_bounds(to_integer(total) - to_integer(remaining), 4));
     }
     ensures adler_lane_vectors_consumed(total, remaining) <= 5552 by {
         have 0 <= to_integer(total) - to_integer(remaining) by apply(adler_lane_iterator_consumed_bounds(total, remaining));
         have to_integer(total) - to_integer(remaining) <= 22208 by apply(adler_lane_iterator_consumed_bounds(total, remaining));
-        unfold(adler_lane_vectors_consumed(total, remaining));
+        reveal(adler_lane_vectors_consumed(total, remaining));
         apply(adler_lane_iterator_count_bounds(to_integer(total) - to_integer(remaining), 4));
     }
 }
@@ -66,7 +66,7 @@ theorem adler_lane_iterator_index_bounds(total: int32, remaining: int32) {
 theorem adler_lane_iterator_initial(total: int32) {
     ensures adler_lane_vectors_consumed(total, total) == 0 by {
         have to_integer(total) - to_integer(total) == 0 by deduce();
-        unfold(adler_lane_vectors_consumed(total, total));
+        reveal(adler_lane_vectors_consumed(total, total));
         rewrite(to_integer(total) - to_integer(total), 0); close();
     }
 }
@@ -102,7 +102,7 @@ theorem adler_lane_iterator_index_before_next(total: int32, remaining: int32) {
         have 4 <= to_integer(remaining);
         have to_integer(total) <= 22208 by apply(adler_lane_iterator_observations(total, remaining));
         have to_integer(total) - to_integer(remaining) <= 22204 by deduce(4 <= to_integer(remaining), to_integer(total) <= 22208);
-        unfold(adler_lane_vectors_consumed(total, remaining));
+        reveal(adler_lane_vectors_consumed(total, remaining));
         apply(adler_lane_iterator_count_before_next(to_integer(total) - to_integer(remaining), 4));
     }
 }
@@ -124,8 +124,8 @@ theorem adler_lane_iterator_successor(total: int32, remaining: int32) {
         have to_integer(remaining - 4) == to_integer(remaining) - 4;
         have 0 <= to_integer(total) - to_integer(remaining) by apply(adler_lane_iterator_consumed_bounds(total, remaining));
         have to_integer(total) - (to_integer(remaining) - 4) == (to_integer(total) - to_integer(remaining)) + 4 * 1 by deduce();
-        unfold(adler_lane_vectors_consumed(total, remaining - 4));
-        unfold(adler_lane_vectors_consumed(total, remaining));
+        reveal(adler_lane_vectors_consumed(total, remaining - 4));
+        reveal(adler_lane_vectors_consumed(total, remaining));
         rewrite(to_integer(remaining - 4), to_integer(remaining) - 4);
         rewrite(to_integer(total) - (to_integer(remaining) - 4), (to_integer(total) - to_integer(remaining)) + 4 * 1);
         apply(adler_lane_iterator_quotient_shift(to_integer(total) - to_integer(remaining), 1));
@@ -181,16 +181,16 @@ theorem adler_lane_iterator_successor_ceilings(total: int32, remaining: int32) {
     requires defined(remaining - 4);
     ensures adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining - 4)) == adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining) + 1) by {
         have adler_lane_vectors_consumed(total, remaining - 4) == adler_lane_vectors_consumed(total, remaining) + 1 by apply(adler_lane_iterator_successor(total, remaining));
-        unfold(adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining - 4)));
-        unfold(adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining) + 1));
+        reveal(adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining - 4)));
+        reveal(adler_lane_a_ceiling(adler_lane_vectors_consumed(total, remaining) + 1));
         rewrite(adler_lane_vectors_consumed(total, remaining - 4), adler_lane_vectors_consumed(total, remaining) + 1); close();
     }
     ensures adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining - 4)) == adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining) + 1) by {
         have adler_lane_vectors_consumed(total, remaining - 4) == adler_lane_vectors_consumed(total, remaining) + 1 by apply(adler_lane_iterator_successor(total, remaining));
-        unfold(adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining - 4)));
-        unfold(adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining) + 1));
-        unfold(adler_lane_triangle(adler_lane_vectors_consumed(total, remaining - 4)));
-        unfold(adler_lane_triangle(adler_lane_vectors_consumed(total, remaining) + 1));
+        reveal(adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining - 4)));
+        reveal(adler_lane_b_ceiling(adler_lane_vectors_consumed(total, remaining) + 1));
+        reveal(adler_lane_triangle(adler_lane_vectors_consumed(total, remaining - 4)));
+        reveal(adler_lane_triangle(adler_lane_vectors_consumed(total, remaining) + 1));
         rewrite(adler_lane_vectors_consumed(total, remaining - 4), adler_lane_vectors_consumed(total, remaining) + 1); close();
     }
 }
@@ -221,13 +221,13 @@ theorem adler_lane_iterator_native_preservation(total: int32, remaining: int32, 
 }
 
 theorem adler_lane_iterator_boundaries() {
-    ensures adler_lane_vectors_consumed(0, 0) == 0 by { unfold(adler_lane_vectors_consumed(0, 0)); close(); }
-    ensures adler_lane_vectors_consumed(3, 0) == 0 by { unfold(adler_lane_vectors_consumed(3, 0)); close(); }
-    ensures adler_lane_vectors_consumed(4, 0) == 1 by { unfold(adler_lane_vectors_consumed(4, 0)); close(); }
-    ensures adler_lane_vectors_consumed(8, 4) == 1 by { unfold(adler_lane_vectors_consumed(8, 4)); close(); }
-    ensures adler_lane_vectors_consumed(22204, 0) == 5551 by { unfold(adler_lane_vectors_consumed(22204, 0)); close(); }
-    ensures adler_lane_vectors_consumed(22208, 4) == 5551 by { unfold(adler_lane_vectors_consumed(22208, 4)); close(); }
-    ensures adler_lane_vectors_consumed(22208, 0) == 5552 by { unfold(adler_lane_vectors_consumed(22208, 0)); close(); }
+    ensures adler_lane_vectors_consumed(0, 0) == 0 by { reveal(adler_lane_vectors_consumed(0, 0)); close(); }
+    ensures adler_lane_vectors_consumed(3, 0) == 0 by { reveal(adler_lane_vectors_consumed(3, 0)); close(); }
+    ensures adler_lane_vectors_consumed(4, 0) == 1 by { reveal(adler_lane_vectors_consumed(4, 0)); close(); }
+    ensures adler_lane_vectors_consumed(8, 4) == 1 by { reveal(adler_lane_vectors_consumed(8, 4)); close(); }
+    ensures adler_lane_vectors_consumed(22204, 0) == 5551 by { reveal(adler_lane_vectors_consumed(22204, 0)); close(); }
+    ensures adler_lane_vectors_consumed(22208, 4) == 5551 by { reveal(adler_lane_vectors_consumed(22208, 4)); close(); }
+    ensures adler_lane_vectors_consumed(22208, 0) == 5552 by { reveal(adler_lane_vectors_consumed(22208, 0)); close(); }
 }
 
 // Initialization after construction or MOD reduction uses only the real lengths.

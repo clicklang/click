@@ -35,7 +35,8 @@ theorem adler_lane_triangle_5551(n: Integer) {
     requires 0 <= n;
     requires n <= 5551;
     ensures adler_lane_triangle(n) <= 15409576 by {
-        unfold(adler_lane_triangle(n));
+        reveal(adler_lane_triangle(n));
+        rewrite(adler_lane_triangle(n), (truncating_quotient((to_integer(n) * (to_integer(n) + 1)), 2) : Integer));
         apply(adler_lane_half_product_5551(n, 2));
     }
 }
@@ -44,12 +45,14 @@ theorem adler_lane_ceiling_5551(n: Integer) {
     requires 0 <= n;
     requires n <= 5551;
     ensures adler_lane_a_ceiling(n) <= 1481025 by {
-        unfold(adler_lane_a_ceiling(n));
+        reveal(adler_lane_a_ceiling(n));
+        rewrite(adler_lane_a_ceiling(n), ((65520 + (255 * to_integer(n))) : Integer));
         deduce(n <= 5551);
     }
     ensures adler_lane_b_ceiling(n) <= 4293208920 by {
         have adler_lane_triangle(n) <= 15409576 by apply(adler_lane_triangle_5551(n));
-        unfold(adler_lane_b_ceiling(n));
+        reveal(adler_lane_b_ceiling(n));
+        rewrite(adler_lane_b_ceiling(n), ((65520 + (65520 * to_integer(n)) + (255 * adler_lane_triangle(n))) : Integer));
         deduce(n <= 5551, adler_lane_triangle(n) <= 15409576);
     }
 }
@@ -77,7 +80,8 @@ theorem adler_lane_triangle_5552(n: Integer) {
     requires 0 <= n;
     requires n <= 5552;
     ensures adler_lane_triangle(n) <= 15415128 by {
-        unfold(adler_lane_triangle(n));
+        reveal(adler_lane_triangle(n));
+        rewrite(adler_lane_triangle(n), (truncating_quotient((to_integer(n) * (to_integer(n) + 1)), 2) : Integer));
         apply(adler_lane_half_product_5552(n, 2));
     }
 }
@@ -86,23 +90,28 @@ theorem adler_lane_ceiling_5552(n: Integer) {
     requires 0 <= n;
     requires n <= 5552;
     ensures adler_lane_a_ceiling(n) <= 1481280 by {
-        unfold(adler_lane_a_ceiling(n));
+        reveal(adler_lane_a_ceiling(n));
+        rewrite(adler_lane_a_ceiling(n), ((65520 + (255 * to_integer(n))) : Integer));
         deduce(n <= 5552);
     }
     ensures adler_lane_b_ceiling(n) <= 4294690200 by {
         have adler_lane_triangle(n) <= 15415128 by apply(adler_lane_triangle_5552(n));
-        unfold(adler_lane_b_ceiling(n));
+        reveal(adler_lane_b_ceiling(n));
+        rewrite(adler_lane_b_ceiling(n), ((65520 + (65520 * to_integer(n)) + (255 * adler_lane_triangle(n))) : Integer));
         deduce(n <= 5552, adler_lane_triangle(n) <= 15415128);
     }
 }
 
 theorem adler_lane_initial_ceiling() {
     ensures adler_lane_a_ceiling(0) == 65520 by {
-        unfold(adler_lane_a_ceiling(0)); close();
+        reveal(adler_lane_a_ceiling(0));
+        rewrite(adler_lane_a_ceiling(0), ((65520 + (255 * to_integer(0))) : Integer)); close();
     }
     ensures adler_lane_b_ceiling(0) == 65520 by {
-        unfold(adler_lane_b_ceiling(0));
-        unfold(adler_lane_triangle(0)); close();
+        reveal(adler_lane_b_ceiling(0));
+        rewrite(adler_lane_b_ceiling(0), ((65520 + (65520 * to_integer(0)) + (255 * adler_lane_triangle(0))) : Integer));
+        reveal(adler_lane_triangle(0));
+        rewrite(adler_lane_triangle(0), (truncating_quotient((to_integer(0) * (to_integer(0) + 1)), 2) : Integer)); close();
     }
 }
 
@@ -141,23 +150,27 @@ theorem adler_lane_step_b(n: Integer, a: Integer, b: Integer, byte: Integer) {
 
 theorem adler_lane_limit_is_tight() {
     ensures adler_lane_b_ceiling(5552) == 4294690200 by {
-        unfold(adler_lane_b_ceiling(5552)); unfold(adler_lane_triangle(5552)); close();
+        reveal(adler_lane_b_ceiling(5552));
+        rewrite(adler_lane_b_ceiling(5552), ((65520 + (65520 * to_integer(5552)) + (255 * adler_lane_triangle(5552))) : Integer)); reveal(adler_lane_triangle(5552)); rewrite(adler_lane_triangle(5552), (truncating_quotient((to_integer(5552) * (to_integer(5552) + 1)), 2) : Integer)); close();
     }
     ensures adler_lane_b_ceiling(5552) <= 4294967295 by {
-        unfold(adler_lane_b_ceiling(5552)); unfold(adler_lane_triangle(5552)); close();
+        reveal(adler_lane_b_ceiling(5552));
+        rewrite(adler_lane_b_ceiling(5552), ((65520 + (65520 * to_integer(5552)) + (255 * adler_lane_triangle(5552))) : Integer)); reveal(adler_lane_triangle(5552)); rewrite(adler_lane_triangle(5552), (truncating_quotient((to_integer(5552) * (to_integer(5552) + 1)), 2) : Integer)); close();
     }
     ensures adler_lane_b_ceiling(5553) == 4296171735 by {
-        unfold(adler_lane_b_ceiling(5553)); unfold(adler_lane_triangle(5553)); close();
+        reveal(adler_lane_b_ceiling(5553));
+        rewrite(adler_lane_b_ceiling(5553), ((65520 + (65520 * to_integer(5553)) + (255 * adler_lane_triangle(5553))) : Integer)); reveal(adler_lane_triangle(5553)); rewrite(adler_lane_triangle(5553), (truncating_quotient((to_integer(5553) * (to_integer(5553) + 1)), 2) : Integer)); close();
     }
     ensures adler_lane_b_ceiling(5553) > 4294967295 by {
-        unfold(adler_lane_b_ceiling(5553)); unfold(adler_lane_triangle(5553)); close();
+        reveal(adler_lane_b_ceiling(5553));
+        rewrite(adler_lane_b_ceiling(5553), ((65520 + (65520 * to_integer(5553)) + (255 * adler_lane_triangle(5553))) : Integer)); reveal(adler_lane_triangle(5553)); rewrite(adler_lane_triangle(5553), (truncating_quotient((to_integer(5553) * (to_integer(5553) + 1)), 2) : Integer)); close();
     }
 }
 theorem adler_lane_a_invariant_step(n: Integer, a: Integer, byte: Integer) {
     requires a <= adler_lane_a_ceiling(n);
     requires byte <= 255;
     ensures a + byte <= adler_lane_a_ceiling(n + 1) by {
-        unfold(adler_lane_a_ceiling(n));
+        reveal(adler_lane_a_ceiling(n));
         have a <= 65520 + 255 * n by {
             rewrite(65520 + 255 * n, adler_lane_a_ceiling(n));
             close();
@@ -168,7 +181,8 @@ theorem adler_lane_a_invariant_step(n: Integer, a: Integer, byte: Integer) {
         have 255 * (n + 1) == 255 * n + 255 * 1 by {
             apply(click::integer::multiply_add_left(n, 1, 255));
         }
-        unfold(adler_lane_a_ceiling(n + 1));
+        reveal(adler_lane_a_ceiling(n + 1));
+        rewrite(adler_lane_a_ceiling(n + 1), ((65520 + (255 * to_integer((n + 1)))) : Integer));
         rewrite(255 * (n + 1), 255 * n + 255 * 1);
         deduce(a + byte <= (65520 + 255 * n) + 255);
     }
@@ -187,8 +201,10 @@ theorem adler_lane_triangle_successor(n: Integer) {
         have (n + 1) * ((n + 1) + 1) == n * (n + 1) + 2 * (n + 1) by {
             deduce();
         }
-        unfold(adler_lane_triangle(n + 1));
-        unfold(adler_lane_triangle(n));
+        reveal(adler_lane_triangle(n + 1));
+        rewrite(adler_lane_triangle(n + 1), (truncating_quotient((to_integer((n + 1)) * (to_integer((n + 1)) + 1)), 2) : Integer));
+        reveal(adler_lane_triangle(n));
+        rewrite(adler_lane_triangle(n), (truncating_quotient((to_integer(n) * (to_integer(n) + 1)), 2) : Integer));
         rewrite((n + 1) * ((n + 1) + 1), n * (n + 1) + 2 * (n + 1));
         deduce(0 <= n * (n + 1), 0 <= n + 1);
     }
@@ -199,9 +215,12 @@ theorem adler_lane_b_ceiling_successor(n: Integer) {
     requires n <= 5551;
     ensures adler_lane_b_ceiling(n + 1) == adler_lane_b_ceiling(n) + adler_lane_a_ceiling(n + 1) by {
         have adler_lane_triangle(n + 1) == adler_lane_triangle(n) + (n + 1) by apply(adler_lane_triangle_successor(n));
-        unfold(adler_lane_b_ceiling(n + 1));
-        unfold(adler_lane_b_ceiling(n));
-        unfold(adler_lane_a_ceiling(n + 1));
+        reveal(adler_lane_b_ceiling(n + 1));
+        rewrite(adler_lane_b_ceiling(n + 1), ((65520 + (65520 * to_integer((n + 1))) + (255 * adler_lane_triangle((n + 1)))) : Integer));
+        reveal(adler_lane_b_ceiling(n));
+        rewrite(adler_lane_b_ceiling(n), ((65520 + (65520 * to_integer(n)) + (255 * adler_lane_triangle(n))) : Integer));
+        reveal(adler_lane_a_ceiling(n + 1));
+        rewrite(adler_lane_a_ceiling(n + 1), ((65520 + (255 * to_integer((n + 1)))) : Integer));
         have 65520 * (n + 1) == 65520 * n + 65520 * 1 by {
             apply(click::integer::multiply_add_left(n, 1, 65520));
         }
