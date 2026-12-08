@@ -4597,7 +4597,8 @@ predicate sorted_range(p: int32[], lo: int32, hi: int32) {
 Predicate calls are opaque by default. Requirements and loop invariants can
 reuse predicate facts with exact non-pointer arguments and pointer arguments
 matched through checked equality closure at compatible types. State arguments
-remain exact. Use `reveal` to add the predicate body as a fact.
+remain exact. Use `reveal` to establish the equivalence between a predicate
+and its body at the written arguments.
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
