@@ -1221,7 +1221,7 @@ pub(in crate::kernel) fn scaled_element_offset(
 pub(in crate::kernel) fn wide_index_bound_conditions(
     index: &crate::kernel::SharedMachineIntegerTerm,
     signed: bool,
-    count: &OldMachineTerm,
+    count: crate::kernel::MachineOperandView<'_>,
     strict: bool,
     assumptions: &PureFactContext,
 ) -> Vec<StoredConditionTerm> {
@@ -1232,15 +1232,28 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
     } else {
         CompareRelation::LessEqual
     };
-    let unsigned = compare(
-        Ty::UInt64,
-        relation,
-        [index.operand_view(), View::Old(count)],
-    );
+    let unsigned = compare(Ty::UInt64, relation, [index.operand_view(), count]);
     if !signed || assumptions.decide_boolean_operand(unsigned.producer_view()) == Some(true) {
         return vec![unsigned];
     }
-    let count = OldMachineTerm::int64_from_uint64_bits(count.clone());
+    let signed_literal;
+    let signed_extension;
+    let count = if let Some((Ty::UInt64, bits)) = count.written_literal_bits() {
+        signed_literal = KernelTerm::machine_word(Ty::Int64, u128::from(bits as u64));
+        View::Shared(&signed_literal)
+    } else {
+        use crate::kernel::MachineCastSpelling as Cast;
+        match count.cast() {
+            Some((Cast::UInt64FromInt64, _, _, input)) => input,
+            Some((Cast::UInt64From32 | Cast::UInt64FromInt32, _, _, _)) => {
+                signed_extension = OldMachineTerm::int64_from_uint64_bits(
+                    count.written_predicate_operand().into_owned(),
+                );
+                View::Old(&signed_extension)
+            }
+            _ => count,
+        }
+    };
     let zero = OldMachineTerm::int64_constant(0);
     vec![
         compare(
@@ -1248,11 +1261,7 @@ pub(in crate::kernel) fn wide_index_bound_conditions(
             CompareRelation::GreaterEqual,
             [index.operand_view(), View::Old(&zero)],
         ),
-        compare(
-            Ty::Int64,
-            relation,
-            [index.operand_view(), View::Old(&count)],
-        ),
+        compare(Ty::Int64, relation, [index.operand_view(), count]),
     ]
 }
 
@@ -3552,7 +3561,7 @@ mod shared_reconstruction_tests {
             let guards = wide_index_bound_conditions(
                 &element.index,
                 element.signed,
-                &count,
+                V::Old(&count),
                 true,
                 &PureFactContext::new(),
             );

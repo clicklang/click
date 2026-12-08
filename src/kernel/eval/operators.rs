@@ -4111,7 +4111,7 @@ fn wide_element_block_bounds(
         crate::kernel::reasoning::wide_index_bound_conditions(
             &element.index,
             element.signed,
-            &count,
+            MachineOperandView::Old(&count),
             element.field != 0,
             assumptions,
         )

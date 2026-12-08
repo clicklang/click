@@ -53,20 +53,24 @@ thread_local! {
 /// `m` of a range `base[0..m]` of `k >= 2`-byte elements (a contract's
 /// `owns p[0..n]` on a struct pointer). A structural reading of the range's
 /// own endpoints; `None` for any other shape.
-pub(in crate::kernel) fn wide_struct_array_count(
-    range: &MemoryRange,
-) -> Option<(&OldMachineTerm, i64)> {
-    let (start, end) = range.wide_bounds()?;
-    if start.uint64_as_const() != Some(0) {
+fn wide_struct_array_count(range: &MemoryRange) -> Option<(MachineOperandView<'_>, i64)> {
+    if !range.has_wide_bounds() {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    let end = end.operand_view();
+    if start.operand_view().uint64_constant() != Some(0) {
         return None;
     }
     let (count, stride) = if range.element_width() == 1 {
-        let binary_term!(UInt64, Multiply, left, right) = end else {
+        let Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [left, right])) =
+            end.binary()
+        else {
             return None;
         };
-        match (left.uint64_as_const(), right.uint64_as_const()) {
-            (None, Some(stride)) => (left.as_ref(), stride),
-            (Some(stride), None) => (right.as_ref(), stride),
+        match (left.uint64_constant(), right.uint64_constant()) {
+            (None, Some(stride)) => (left, stride),
+            (Some(stride), None) => (right, stride),
             _ => return None,
         }
     } else {
@@ -4808,9 +4812,12 @@ impl PureFactContext {
         bytes: u32,
         range: &MemoryRange,
     ) -> bool {
-        let Some((start, end)) = range.wide_bounds() else {
+        if !range.has_wide_bounds() {
             return false;
-        };
+        }
+        let (start, end) = range.retained_bounds();
+        let start = start.operand_view();
+        let end = end.operand_view();
         let width = range.element_width();
         let Some(span) = crate::kernel::memory_history::access_element_span(bytes, width)
             .and_then(|span| u64::try_from(span).ok())
@@ -4830,24 +4837,27 @@ impl PureFactContext {
             return false;
         };
         let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
-            lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
+            lower
+                .try_retain(MachineIntegerType::UInt64)
+                .zip(upper.try_retain(MachineIntegerType::UInt64))
+                .is_some_and(|(lower, upper)| lower == upper)
                 || self.decide_boolean_operand(
                     wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
                 ) == Some(true)
         };
         holds(
-            MachineOperandView::Old(end),
+            end,
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(limit)),
         ) && holds(
             index.operand_view(),
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(last_start)),
-        ) && (holds(MachineOperandView::Old(end), index.operand_view()) || {
+        ) && (holds(end, index.operand_view()) || {
             let access_end = wide_index_binary(
                 MachineBinaryOp::Add,
                 index.operand_view(),
                 MachineOperandView::Old(&OldMachineTerm::uint64_constant(span)),
             );
-            holds(access_end.operand_view(), MachineOperandView::Old(start))
+            holds(access_end.operand_view(), start)
         })
     }
 
@@ -4935,9 +4945,12 @@ impl PureFactContext {
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
         };
         let exact = || {
-            holds(StoredConditionTerm::uint64_less_equal(
-                count.clone(),
-                OldMachineTerm::uint64_constant((i64::MAX / stride) as u64),
+            holds(wide_index_comparison(
+                CompareRelation::LessEqual,
+                count,
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                    (i64::MAX / stride) as u64,
+                )),
             ))
         };
         let Some(offset) = pointer.offset_from_base(range.base()) else {
@@ -4953,7 +4966,12 @@ impl PureFactContext {
                 return false;
             };
             let bound = OldMachineTerm::uint64_constant(last.div_ceil(stride as u64));
-            return exact() && holds(StoredConditionTerm::uint64_less_equal(bound, count.clone()));
+            return exact()
+                && holds(wide_index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Old(&bound),
+                    count,
+                ));
         }
         let Some(element) = crate::kernel::reasoning::scaled_element_offset(&offset) else {
             return false;
@@ -5006,9 +5024,12 @@ impl PureFactContext {
         if range.has_holes() {
             return false;
         }
-        let Some((start, end)) = range.wide_bounds() else {
+        if !range.has_wide_bounds() {
             return false;
-        };
+        }
+        let (start, end) = range.retained_bounds();
+        let start = start.operand_view();
+        let end_view = end.operand_view();
         let base = range.base();
         let element_width = range.element_width();
         // Byte ranges may cover a wider access. Apart from byte ranges,
@@ -5047,7 +5068,6 @@ impl PureFactContext {
                 wide_index_comparison(relation, left, right).producer_view(),
             ) == Some(true)
         };
-        let end_view = MachineOperandView::Old(end);
         let below_equal_spelling = || {
             let Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, [whole, taken])) =
                 index.operand_view().binary()
@@ -5087,12 +5107,8 @@ impl PureFactContext {
                 || holds(CompareRelation::LessEqual, index.operand_view(), whole)
                 || holds(CompareRelation::Equal, index.operand_view(), whole))
         };
-        (start.uint64_as_const() == Some(0)
-            || holds(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(start),
-                index.operand_view(),
-            ))
+        (start.uint64_constant() == Some(0)
+            || holds(CompareRelation::LessEqual, start, index.operand_view()))
             && (holds(CompareRelation::LessThan, index.operand_view(), end_view)
                 || below_equal_spelling()
                 || below_unwrapped_successor())
@@ -7252,4 +7268,51 @@ mod separation_pointer_copy_tests {
         );
         assert!(!conflicting.proves_resource_separate(&bytes(p, 4), &bytes(q, 8)));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn retained_wide_struct_count_controls_access_without_exporting_bounds() {
+    use crate::kernel::VerificationSession;
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let variable = Variable(103_821);
+    let count = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+    let base = Address::symbolic(Variable(103_822));
+    let range = MemoryRange::from_bound_operands(
+        base.clone(),
+        StoredMachineTerm::from_root(KernelTerm::machine_word(format, 0)).unwrap(),
+        StoredMachineTerm::from_root(KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Multiply,
+            [count.clone(), KernelTerm::machine_word(format, 8)],
+        ))
+        .unwrap(),
+        1,
+        RangeIndexKind::UInt64,
+    );
+    let in_field = base.offset_by_bytes(4);
+    let one = KernelTerm::machine_word(format, 1);
+    let limit = KernelTerm::machine_word(format, 100);
+    let nonempty = PureFactContext::new().assume_condition_field(
+        wide_index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(&one),
+            MachineOperandView::Shared(&count),
+        ),
+        true,
+    );
+    let bounded = nonempty.clone().assume_condition_field(
+        wide_index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(&count),
+            MachineOperandView::Shared(&limit),
+        ),
+        true,
+    );
+    let (start, end) = range.retained_bounds();
+    assert!(!start.has_written_output() && !end.has_written_output());
+    assert!(!nonempty.field_access_in_wide_struct_array(&in_field, 4, &range));
+    assert!(bounded.field_access_in_wide_struct_array(&in_field, 4, &range));
+    assert!(!start.has_written_output() && !end.has_written_output());
 }
