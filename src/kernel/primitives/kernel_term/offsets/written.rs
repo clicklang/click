@@ -328,6 +328,34 @@ impl AddressOffset {
         )
     }
 
+    /// Fold a retained literal at its written width and the offset's interpretation.
+    pub(in crate::kernel) fn fold_retained_literal_index(
+        operand: MachineOperandView<'_>,
+        byte_width: i64,
+        wide: Option<bool>,
+    ) -> Option<Self> {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        if !matches!(root.node(), KernelTermNode::MachineLiteral(_)) {
+            return None;
+        }
+        let (format, bits) = operand.written_literal_bits()?;
+        let displacement = match (wide, format) {
+            (None, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
+                i64::from(bits as i32) * byte_width
+            }
+            (Some(false), MachineIntegerType::Int64) => (bits as i64).checked_mul(byte_width)?,
+            (Some(true), MachineIntegerType::UInt64) => {
+                i64::try_from(bits as u64).ok()?.checked_mul(byte_width)?
+            }
+            _ => return None,
+        };
+        // The old path charged once to read the literal before folding.
+        crate::instrumentation::record_deterministic_work(1);
+        Some(Self::constant(displacement))
+    }
+
     /// The smart scaled index, which folds a literal index into a constant
     /// displacement.
     pub(crate) fn scale_int32(value: OldMachineTerm, byte_width: i64) -> Self {

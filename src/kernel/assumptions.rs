@@ -4717,6 +4717,31 @@ impl PureFactContext {
             } else {
                 aliases.without_key(alias)
             };
+            if matches!(alias.base, AddressBase::StringLiteral { .. }) {
+                let literals = self
+                    .equality_graph
+                    .admitted
+                    .string_literal_aliases
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_default();
+                let literals = if let Some(source) = &source {
+                    literals.with_inserted(alias.clone(), source.clone())
+                } else {
+                    literals.without_key(alias)
+                };
+                self.equality_graph.admitted.string_literal_aliases = if literals.is_empty() {
+                    self.equality_graph
+                        .admitted
+                        .string_literal_aliases
+                        .without_key(key)
+                } else {
+                    self.equality_graph
+                        .admitted
+                        .string_literal_aliases
+                        .with_inserted(key.clone(), literals)
+                };
+            }
             let filed = !aliases.is_empty();
             self.equality_graph.admitted.address_base_aliases = if filed {
                 self.equality_graph
@@ -5706,6 +5731,8 @@ impl PureFactContext {
             crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.address_base_aliases =
             crate::persistent::PersistentMap::default();
+        self.equality_graph.admitted.string_literal_aliases =
+            crate::persistent::PersistentMap::default();
         self.equality_graph.admitted.local_pointer_aliases = Default::default();
         self.equality_graph
             .admitted
@@ -6189,6 +6216,7 @@ impl PureFactContext {
     /// also match the same pointer in a state whose differing cells are
     /// structurally irrelevant to that pointer; this is an assumption-free
     /// state check, not contextual frame reconstruction.
+    #[cfg(test)]
     pub(in crate::kernel) fn recorded_uint64_equals<'a>(
         &self,
         term: impl Into<MachineOperandView<'a>>,
@@ -13349,7 +13377,7 @@ pub(crate) fn native_reading_of_integer_observation_fact(
             operands.each_ref(),
             value,
         )?
-        .boxed_condition()?;
+        .canonical_condition()?;
     Some(Proposition::condition_is(native, truth))
 }
 
@@ -13911,7 +13939,7 @@ mod integer_observation_tests {
     #[test]
     fn signed_bound_selection_cites_a_stored_literal_equality() {
         use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
-        use crate::kernel::{KernelTerm, KernelTermImport};
+        use crate::kernel::{KernelTerm, KernelTermImport, MachineOperandView};
         let _session = crate::kernel::VerificationSession::enter();
         for (format, width, other_width, constant) in [
             (
@@ -13948,6 +13976,16 @@ mod integer_observation_tests {
 
             let facts = PureFactContext::new().assume_proposition(source);
             let selected = facts.signed_constant_bound_facts(width, &term);
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, &term);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            assert_eq!(
+                facts.signed_constant_bound_facts(width, MachineOperandView::Shared(&root)),
+                selected
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
             assert!(selected.iter().any(|fact| matches!(fact,
                 Proposition::ConditionIs(source, true) if source.root() == condition.root())));
         }
@@ -15209,18 +15247,6 @@ impl OrderFactsByLower {
             ))
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
-            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
-    }
-
-    /// The `int32` order facts whose lower end is a constant at least
-    /// `constant`.
-    pub(crate) fn constant_at_least(
-        &self,
-        constant: i64,
-    ) -> impl Iterator<Item = &StoredConditionTerm> {
-        self.constant
-            .range(constant..)
-            .flat_map(|(_, filed)| filed.iter())
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 

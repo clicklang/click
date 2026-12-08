@@ -540,6 +540,25 @@ impl MemoryStateLabels {
             .or_else(|| holder.owner.as_deref().map(str::to_owned))
     }
 
+    /// A model-field value the scope's binders do not name now, spelled as
+    /// the raise spells it at the proof's recorded points: `at(P, o.f)` at
+    /// the point that names its mint. `None` without recorded points.
+    pub(in crate::surface) fn raised_model_field(
+        &self,
+        variable: Variable,
+        integer: bool,
+    ) -> Option<String> {
+        let raised = crate::surface::proof::surface_synthesis::raised_model_field(
+            variable,
+            integer,
+            self.current_state.as_ref()?,
+            self.recorded_states.as_ref()?,
+        )?;
+        Some(crate::surface::diagnostics::describe_contract_expression(
+            &raised,
+        ))
+    }
+
     pub(crate) fn model_field_surface(&self, variable: Variable) -> Option<String> {
         let origin = self.model_field_origin(variable)?;
         if let Some(entry) = origin.entry_surface() {
@@ -1364,17 +1383,7 @@ pub(crate) fn render_read_resolution(
 ) -> String {
     let _typed = TypedNotationScope::enter();
     let query = render_proposition_labeled(
-        &Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int64,
-                CompareRelation::Equal,
-                [
-                    MachineOperandView::Old(&resolution.read),
-                    MachineOperandView::Old(&resolution.expected),
-                ],
-            ),
-            true,
-        ),
+        &Proposition::condition_is(resolution.query.clone(), true),
         labels,
     );
     let producer = labels.memory_state_name(resolution.producer.memory());
@@ -1391,13 +1400,7 @@ pub(crate) fn render_read_resolution(
         let equality = render_proposition_labeled(
             &Proposition::Equal(
                 Term::ProgramValue(value.clone().into()),
-                Term::ProgramValue(
-                    crate::kernel::StoredMachineTerm::new(
-                        MachineIntegerType::UInt64,
-                        resolution.expected.clone(),
-                    )
-                    .into(),
-                ),
+                Term::ProgramValue(resolution.expected.clone().into()),
             ),
             labels,
         );
@@ -4846,8 +4849,8 @@ mod wide_range_reader_tests {
 mod resource_detail_tests {
     use super::*;
     use crate::kernel::{
-        IteratedGuard, IteratedMemory, ProgramType, ProgramValue, PublicationRight,
-        PublicationSide, ResourceDescription, ResourceFieldSchema,
+        IteratedGuard, IteratedMemory, ProgramType, PublicationRight, PublicationSide,
+        ResourceDescription, ResourceFieldSchema,
     };
 
     #[test]

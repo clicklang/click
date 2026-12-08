@@ -174,6 +174,7 @@ pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> boo
 
 /// Records `site` when its lowering under facts differs from its fact-free
 /// lowering.
+#[cfg(test)]
 pub(crate) fn compare(site: &str, with_facts: &Proposition, fact_free: &FactFree) {
     compare_with_choices(site, with_facts, fact_free, &[]);
 }
@@ -310,14 +311,16 @@ pub(crate) fn compare_read_resolution(
 
 /// Records a C program read whose outcomes under facts differ from its
 /// fact-free outcomes, as a `differs` line at site `program read: <cause>`.
-/// The cause names the first difference ([`program_read_cause`]).
+/// The cause names the first difference ([`program_read_cause`]). Facts may
+/// refuse cases the read forms without them: outcomes under facts that are
+/// the fact-free outcomes less some cases, in order, are no difference.
 pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
     with_facts: &[&crate::kernel::ExpressionOutcome<V>],
     fact_free: &[&crate::kernel::ExpressionOutcome<V>],
 ) {
     crate::instrumentation::without_charging(|| {
         crate::instrumentation::FACT_STABILITY_RECORDS.count_checked();
-        if with_facts == fact_free {
+        if refuses_only(with_facts, fact_free) {
             return;
         }
         let render = |outcomes: &[&crate::kernel::ExpressionOutcome<V>]| -> String {
@@ -342,11 +345,21 @@ pub(crate) fn compare_program_read<V: std::fmt::Debug + PartialEq>(
     });
 }
 
+/// Whether `with_facts` is `fact_free` less some of its cases, in order:
+/// the facts refused those cases and formed none.
+fn refuses_only<T: PartialEq>(with_facts: &[T], fact_free: &[T]) -> bool {
+    let mut fact_free = fact_free.iter();
+    with_facts
+        .iter()
+        .all(|case| fact_free.any(|formed| formed == case))
+}
+
 /// Why a program read's outcomes under facts differ from its fact-free ones,
 /// by their first difference:
 ///
-/// - `prune`: the two produce different numbers of cases, so facts chose
-///   among them;
+/// - `prune`: the two produce different numbers of cases, and the cases
+///   under facts are not fact-free cases the facts refused: facts formed a
+///   case;
 /// - `definedness`: one is a value where the other is undefined behavior or
 ///   an error, so facts decided that the read succeeds;
 /// - `id-only`: the two print alike but for shared-term allocation ids. The
@@ -511,30 +524,56 @@ int32 g(int32 x) {
 "#;
 
     /// The guard `0 <= x < 4` keeps the read of `values[x]` to the table's
-    /// four cells; without it, the read also has the cases past the table,
-    /// which the audit reports. Checking the read charges the observed proof
-    /// nothing and leaves no name behind: the verdict and the deterministic
-    /// work are the same with the audit on as off. Debug builds also assert,
-    /// per read, that the shadow left every load registry and the
-    /// program-point sequence as it found them.
+    /// four cells. Checking the read under the audit charges the observed
+    /// proof nothing and leaves no name behind: the verdict and the
+    /// deterministic work are the same with the audit on as off. Debug
+    /// builds also assert, per read, that the shadow left every load
+    /// registry and the program-point sequence as it found them.
     #[test]
     #[ignore = "nightly: 1.8s"]
-    fn a_program_read_facts_prune_is_reported_without_changing_the_proof() {
+    fn auditing_a_guarded_table_read_leaves_the_proof_unchanged() {
         let verify = || crate::surface::verify_c_sources(TABLE_CLICK, &[("t.c", TABLE_C)]).is_ok();
         verify();
         let (off, off_work) = crate::instrumentation::measure_deterministic_work(verify);
         let mut on = false;
-        let (lines, on_work) =
+        let (_, on_work) =
             crate::instrumentation::measure_deterministic_work(|| capture(|| on = verify()));
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.starts_with("differs\tprogram read: prune\t")),
-            "{lines:#?}"
-        );
         assert!(off);
         assert_eq!(on, off);
         assert_eq!(on_work, off_work);
+    }
+
+    /// A read under facts that forms a case its fact-free read does not is
+    /// reported as a prune, and reporting it charges nothing. Facts that
+    /// only refuse fact-free cases, in order, report nothing. The outcomes
+    /// are given directly, so the test pins the reporting path whichever
+    /// reads currently prune.
+    #[test]
+    fn a_program_read_prune_is_reported_without_charging() {
+        use crate::kernel::ExpressionOutcome;
+        let first = ExpressionOutcome::<&str>::Value("1");
+        let second = ExpressionOutcome::<&str>::Value("2");
+        let third = ExpressionOutcome::<&str>::Value("3");
+        let (lines, work) = crate::instrumentation::measure_deterministic_work(|| {
+            capture(|| compare_program_read(&[&first, &third], &[&first]))
+        });
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].starts_with("differs\tprogram read: prune\t"),
+            "{lines:#?}"
+        );
+        assert_eq!(work, 0);
+        for (with_facts, fact_free) in [
+            (vec![&first], vec![&first]),
+            (vec![&first], vec![&first, &second]),
+            (vec![&second], vec![&first, &second]),
+            (vec![], vec![&first, &second]),
+        ] {
+            let refused = capture(|| compare_program_read(&with_facts, &fact_free));
+            assert!(refused.is_empty(), "{refused:#?}");
+        }
+        let reordered = capture(|| compare_program_read(&[&second, &first], &[&first, &second]));
+        assert_eq!(reordered.len(), 1, "{reordered:#?}");
     }
 
     #[test]
@@ -550,7 +589,10 @@ int32 g(int32 x) {
             )
         };
         assert_eq!(cause(&[value("1")], &[value("1"), value("2")]), "prune");
-        assert_eq!(cause(&[value("1")], &[undefined.clone()]), "definedness");
+        assert_eq!(
+            cause(&[value("1")], std::slice::from_ref(&undefined)),
+            "definedness"
+        );
         assert_eq!(
             cause(
                 &[value("T { id: 3, fingerprint: 7 }")],

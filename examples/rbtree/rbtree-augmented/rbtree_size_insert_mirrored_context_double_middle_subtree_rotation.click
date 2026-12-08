@@ -315,12 +315,24 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     step(); // Enter the nonnull transferred-child branch.
                     unfold(sized_root_color_bit(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
                     have 1 == sized_root_color_bit(n_right.model) by close();
+                    // Retain the parent's complete word across the checked child-parent setter.
+                    unfold(parent_tag);
+                    have separate(n_right, memory(p->__rb_parent_color)) by close();
+                    mark before_inner_reparent_call;
                     let { after: dirty_middle } = step(insert::rb_set_parent_color, { tree: n_right });
                     unfold(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
                     have dirty_middle.model == SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right) by close();
                     let { metadata: m_size, right: m_right, left: m_left } = unfold(dirty_middle);
                     let p_left = fold(sized_at(m), { model: SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), metadata: m_size, right: m_right, left: m_left });
-                    unfold(parent_tag); unfold(parent_right); unfold(parent_left);
+                    unfold(parent_right); unfold(parent_left);
+                    have contains(at(before_inner_reparent_call, n_right), statement(1).statement(4).statement(12).statement(3).statement(0).footprint) by close();
+                    have separate(statement(1).statement(4).statement(12).statement(3).statement(0).footprint, memory(p->__rb_parent_color)) by {
+                        apply(click::separation::contains_refl(memory(p->__rb_parent_color)));
+                        apply(click::separation::separate_restrict(at(before_inner_reparent_call, n_right), memory(p->__rb_parent_color), statement(1).statement(4).statement(12).statement(3).statement(0).footprint, memory(p->__rb_parent_color)));
+                    }
+                    have p->__rb_parent_color == at(before_inner_reparent_call, p->__rb_parent_color) by {
+                        preserve(memory(p->__rb_parent_color), statement(1).statement(4).statement(12).statement(3).statement(0));
+                    }
                     have p->rb_left == m by close();
                     have sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p) == 1 by {
                         unfold(sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p)); close();

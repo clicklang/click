@@ -3,7 +3,7 @@ use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
 use crate::kernel::execution_value::storage_keys::{ScalarAtom, ScalarStorageKey};
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView};
 use crate::kernel::{ExecutionFactSource, ExecutionValue, RetainedProgramValue, StoredMemoryValue};
 
 use std::collections::BTreeSet;
@@ -13,13 +13,13 @@ use std::hash::Hash;
 /// by the terminal renderer under a different arena or assumption context.
 #[derive(Clone)]
 pub(crate) struct ReadResolutionDiagnostic {
-    pub read: OldMachineTerm,
+    pub query: StoredConditionTerm,
     pub producer: SharedMemory,
     /// The state the touch index names as the read's version, if any.
     pub version: Option<SharedMemory>,
     pub reason: &'static str,
     pub recovered: Option<ProgramValue>,
-    pub expected: OldMachineTerm,
+    pub expected: StoredMachineTerm,
     pub equal: bool,
 }
 
@@ -3043,10 +3043,137 @@ pub(super) fn typed_read_has_same_memory_source(
 /// DAG answer (the value comes off a derivation edge, compared structurally),
 /// so it stays inside the exact-facts-plus-edges determinism boundary.
 pub(crate) fn atomic_loads_equal_along_memory_derivations(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
 ) -> bool {
-    atomic_memory_load_equality_evidence(left, right).is_some()
+    let left_word;
+    let left = if let Some(read) = borrowed_named_atomic_read(left) {
+        read
+    } else {
+        left_word = left.read_source();
+        let Some(read) = left_word
+            .as_deref()
+            .and_then(|word| MachineOperandView::Old(word).read_point())
+        else {
+            return false;
+        };
+        read
+    };
+    let right_word;
+    let right = if let Some(read) = borrowed_named_atomic_read(right) {
+        read
+    } else {
+        right_word = right.read_source();
+        let Some(read) = right_word
+            .as_deref()
+            .and_then(|word| MachineOperandView::Old(word).read_point())
+        else {
+            return false;
+        };
+        read
+    };
+    atomic_memory_load_equality_parts(left, right).is_some()
+}
+
+/// Compare already-selected written reads without registering or constructing
+/// a compatibility load. An unselected read still needs the existing path
+/// which selects its version before asking the touch index.
+pub(crate) fn borrowed_atomic_load_equality(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Option<bool> {
+    let left = borrowed_named_atomic_read(left)?;
+    let right = borrowed_named_atomic_read(right)?;
+    Some(atomic_memory_load_equality_parts(left, right).is_some())
+}
+
+fn borrowed_named_atomic_read(
+    operand: MachineOperandView<'_>,
+) -> Option<(&ProgramPoint, &Address, LoadKind)> {
+    let read = operand.borrowed_written_read_parts()?;
+    read.0.read_version_id()?;
+    Some(read)
+}
+
+#[test]
+fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
+    use crate::kernel::{
+        ExecutionState, KernelTerm, KernelTermExport, KernelType, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(
+        "local:borrowed-atomic-reads".into(),
+        AddressOffset::constant(0),
+    );
+    // An unrecorded word32 read conservatively covers a pointer-width span.
+    let adjacent = cell.offset_by_bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let overlapping = cell.offset_by_bytes(4);
+    let value = |n| crate::kernel::int32(OldMachineTerm::constant(n));
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("local:borrowed-atomic-reads", 32))
+        .begin_function_entry_memory();
+    let write = |state: &ExecutionState, address, n| {
+        state
+            .clone()
+            .with_memory(state.memory().clone().store(address, value(n)))
+    };
+    let initial = write(&entry, cell.clone(), 21);
+    let partial = write(&initial, overlapping, 7);
+    let untouched = write(&initial, adjacent.clone(), 7);
+    let overwritten = write(&untouched, cell.clone(), 42);
+    let initial = initial.program_point().for_exact_read();
+    let untouched = untouched.program_point().for_exact_read();
+    let overwritten = overwritten.program_point().for_exact_read();
+    let format = MachineIntegerType::Int32;
+    let typed =
+        |point, address, kind| KernelMemoryRead::at(point, address).scalar_operand(format, kind);
+    let read = typed(initial.clone(), &cell, LoadKind::Int32);
+    let kept = typed(untouched.clone(), &cell, LoadKind::Int32);
+    let changed = typed(overwritten.clone(), &cell, LoadKind::Int32);
+    let partial = typed(
+        partial.program_point().for_exact_read(),
+        &cell,
+        LoadKind::Int32,
+    );
+    let neighbour = typed(untouched, &adjacent, LoadKind::Int32);
+    let other_kind = typed(initial.clone(), &cell, LoadKind::UInt32);
+    let symbolic = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(895025));
+    let expected_read =
+        OldMachineTerm::read_named(initial, Box::new(cell.clone()), LoadKind::Int32);
+    let expected_changed = OldMachineTerm::read_named(overwritten, Box::new(cell), LoadKind::Int32);
+    let exports = KernelTermExport::machine_export_count();
+    let source = MachineOperandView::Shared(&read);
+    let compatible = MachineOperandView::Old(&expected_read);
+
+    assert_eq!(
+        borrowed_atomic_load_equality(source, MachineOperandView::Shared(&kept)),
+        Some(true)
+    );
+    assert!(atomic_loads_equal_along_memory_derivations(
+        compatible,
+        MachineOperandView::Shared(&kept)
+    ));
+    for different in [&changed, &partial, &neighbour, &other_kind] {
+        assert_eq!(
+            borrowed_atomic_load_equality(source, MachineOperandView::Shared(different)),
+            Some(false)
+        );
+    }
+    assert!(atomic_memory_load_equality_evidence(&expected_read, &expected_changed).is_none());
+    assert_eq!(
+        borrowed_atomic_load_equality(source, MachineOperandView::Shared(&symbolic)),
+        None
+    );
+    assert!(!atomic_loads_equal_along_memory_derivations(
+        source,
+        MachineOperandView::Shared(&symbolic)
+    ));
+
+    for term in [&read, &kept, &changed, &partial, &neighbour, &other_kind] {
+        assert!(!term.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 /// Evidence-producing form of
@@ -4519,44 +4646,80 @@ pub(crate) fn wide_loads_have_same_canonical_value(
 /// Check a wide read against its recorded value under explicitly selected
 /// premises. The typed memory walk must preserve the complete eight-byte
 /// access across every effect; it cannot infer a value from a partial store.
-pub(crate) fn wide_read_has_recorded_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+pub(crate) fn wide_read_has_recorded_value<'a>(
+    left: impl Into<MachineOperandView<'a>>,
+    right: impl Into<MachineOperandView<'a>>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
+    let operands = [left.into(), right.into()];
+    let compatibility = operands.map(|operand| {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let plain_word = matches!(
+            root.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        );
+        let selected_read = operand
+            .written_read_parts()
+            .is_some_and(|(point, _, _)| point.read_version_id().is_some());
+        let atom = matches!(
+            root.node(),
+            KernelTermNode::Variable(_)
+                | KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::IntegerAddress { .. }
+        );
+        // Other expressions can hide a legacy head (for example, a captured
+        // call argument). Keep the existing projection for those producers.
+        (!(plain_word && (selected_read || atom))).then(|| operand.written_predicate_operand())
+    });
+    let [left, right] = std::array::from_fn(|i| {
+        compatibility[i]
+            .as_deref()
+            .map_or(operands[i], MachineOperandView::Old)
+    });
+    let written_read = |operand| match operand {
+        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
+            WrittenMachineRead::from_word(word.clone()).ok()
         }
-        OldMachineTerm::MemoryLoad(..) => crate::kernel::eval::scalar_read_observation(
-            crate::kernel::MachineOperandView::Old(term),
-        )
-        .map(|read| {
+        MachineOperandView::Old(_) => None,
+        MachineOperandView::Shared(root) => {
+            let (point, pointer, kind) = operand.written_read_parts()?;
+            let stored = StoredMachineTerm::from_root(root.clone())?;
+            if let Some((_, read)) = stored.exact_written_read() {
+                return Some(read.clone());
+            }
+            Some(crate::kernel::KernelMemoryRead::at(point.clone(), pointer).written_read(kind))
+        }
+    };
+    let origin = |operand: MachineOperandView<'_>| {
+        if let Some(variable) = operand.variable() {
+            return crate::kernel::eval::registered_load_origin_read_for_variable(variable);
+        }
+        let read = crate::kernel::eval::scalar_read_observation(operand)?;
+        Some(
             read.origin
                 .unwrap_or(read.point)
-                .symbolic_scalar_read(&read.pointer, read.kind)
-        }),
-        _ => None,
+                .symbolic_scalar_read_descriptor(&read.pointer, read.kind),
+        )
     };
+    let left_read = written_read(left);
+    let right_read = written_read(right);
     let left_origin = origin(left);
     let right_origin = origin(right);
     // A load identity can occur in several model arms. A producer records
     // the complete load expression it just named, independently of the name's
     // first live origin. Check those selected observations, then retain the
     // original route for facts whose earlier origin is the useful one.
-    let latest = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::latest_wide_load_observation(variable)
+    let latest = |operand: MachineOperandView<'_>, read| {
+        if let Some(variable) = operand.variable() {
+            return crate::kernel::eval::latest_wide_load_read(variable);
         }
-        OldMachineTerm::MemoryLoad(..) => {
-            crate::kernel::eval::latest_scalar_read_observation(term).or_else(|| Some(term.clone()))
-        }
-        _ => None,
+        let read = read?;
+        crate::kernel::eval::latest_scalar_read_observation(&read).or(Some(read))
     };
-    let latest_left = latest(left);
-    let latest_right = latest(right);
+    let latest_left = latest(left, left_read);
+    let latest_right = latest(right, right_read);
     if (latest_left
         .as_ref()
         .is_some_and(|load| Some(load) != left_origin.as_ref())
@@ -4583,10 +4746,10 @@ pub(crate) fn wide_read_has_recorded_value(
 }
 
 fn wide_read_observations_have_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    left_origin: Option<&OldMachineTerm>,
-    right_origin: Option<&OldMachineTerm>,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    left_origin: Option<&WrittenMachineRead>,
+    right_origin: Option<&WrittenMachineRead>,
     assumptions: &PureFactContext,
 ) -> bool {
     if left_origin.is_none() && right_origin.is_none() {
@@ -4595,7 +4758,7 @@ fn wide_read_observations_have_value(
     if left_origin
         .iter()
         .chain(right_origin.iter())
-        .any(|term| !matches!(term, OldMachineTerm::MemoryLoad(_, _, LoadKind::Bits64)))
+        .any(|read| read.written_read_parts().2 != LoadKind::Bits64)
     {
         return false;
     }
@@ -4605,34 +4768,31 @@ fn wide_read_observations_have_value(
     // A cached read may name an earlier state than its surface expression,
     // so a shared current state is sufficient but not necessary.
     if let (
-        Some(OldMachineTerm::MemoryLoad(left_memory, left_pointer, LoadKind::Bits64)),
-        Some(OldMachineTerm::MemoryLoad(right_memory, right_pointer, LoadKind::Bits64)),
-    ) = (left_origin, right_origin)
-        && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-            left_pointer,
-            right_pointer,
-            assumptions,
-        )
-        && (left_memory.point() == right_memory.point()
-            || wide_reads_share_a_version(
-                left_memory.point(),
-                left_pointer,
-                right_memory.point(),
-                right_pointer,
-            ))
+        Some((left_point, left_pointer, LoadKind::Bits64)),
+        Some((right_point, right_pointer, LoadKind::Bits64)),
+    ) = (
+        left_origin.map(WrittenMachineRead::written_read_parts),
+        right_origin.map(WrittenMachineRead::written_read_parts),
+    ) && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+        left_pointer,
+        right_pointer,
+        assumptions,
+    ) && (left_point == right_point
+        || wide_reads_share_a_version(left_point, left_pointer, right_point, right_pointer))
     {
         return true;
     }
-    let stored_value_matches = |read: Option<&OldMachineTerm>, other: &OldMachineTerm| {
-        let Some(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64)) = read else {
+    let stored_value_matches = |read: Option<&WrittenMachineRead>,
+                                other: MachineOperandView<'_>| {
+        let Some(read) = read else {
             return false;
         };
         // The touch index names the step that last changed the read's eight
         // bytes; only that step's complete store, or the shown cell, gives
         // the value. No older step is consulted.
-        let point = memory.point();
+        let (point, pointer, kind) = read.written_read_parts();
         let version = point.unchanged_since(pointer, 8);
-        let value = version_read_value(point, pointer, LoadKind::Bits64, 8, assumptions);
+        let value = version_read_value(point, pointer, kind, 8, assumptions);
         // Compare only a complete typed word in the current native-width graph.
         let equal = value
             .as_ref()
@@ -4650,13 +4810,26 @@ fn wide_read_observations_have_value(
                     return;
                 }
                 let reason = touch_version_reason(version.as_ref(), 8);
+                let query = StoredConditionTerm::written_read_equality(
+                    MachineIntegerType::Int64,
+                    read,
+                    other,
+                );
                 diagnostics.push(ReadResolutionDiagnostic {
-                    read: read.unwrap().clone(),
-                    producer: memory.seen_memory(),
+                    query,
+                    producer: point.seen_memory(),
                     version: version.map(|version| version.seen_memory()),
                     reason,
                     recovered: value,
-                    expected: other.clone(),
+                    expected: match other {
+                        MachineOperandView::Old(word) => {
+                            StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone())
+                        }
+                        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
+                            root.with_machine_observation_type(MachineIntegerType::UInt64),
+                        )
+                        .expect("admitted wide machine operand"),
+                    },
                     equal,
                 });
             }
@@ -4725,17 +4898,72 @@ fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static 
 /// from its touch-index version as the 64-bit rule above reads it, against the
 /// cited conditions only. The store a frame ends at must write the read's whole
 /// width: `t[j + 1] = 0` under a cited `j == 2` is the value `t[3]` reads.
-pub(crate) fn narrow_read_has_recorded_value(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+pub(crate) fn narrow_read_has_recorded_value<'a>(
+    left: impl Into<MachineOperandView<'a>>,
+    right: impl Into<MachineOperandView<'a>>,
     assumptions: &PureFactContext,
 ) -> bool {
+    let operands = [left.into(), right.into()];
+    let selected_read = |operand: MachineOperandView<'_>| {
+        operand
+            .written_read_parts()
+            .is_some_and(|(point, _, _)| point.read_version_id().is_some())
+    };
+    let compatibility = operands.map(|operand| {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let small_word = matches!(
+            root.ty(),
+            KernelType::Program(
+                ProgramType::Int8
+                    | ProgramType::UInt8
+                    | ProgramType::Int16
+                    | ProgramType::UInt16
+                    | ProgramType::Int32
+                    | ProgramType::UInt32
+            )
+        );
+        let atom = matches!(
+            root.node(),
+            KernelTermNode::Variable(_) | KernelTermNode::MachineLiteral(_)
+        );
+        // Other producers use their existing written projection.
+        let supported = small_word
+            && (atom
+                || selected_read(operand)
+                || operand
+                    .narrow_widening32_operand()
+                    .is_some_and(|(source, read)| {
+                        read.written_read_parts().is_some_and(|(point, _, kind)| {
+                            point.read_version_id().is_some()
+                                && LoadKind::of_type(source.program_type()) == Some(kind)
+                        })
+                    }));
+        (!supported).then(|| operand.written_predicate_operand())
+    });
+    let [mut left, mut right] = std::array::from_fn(|i| {
+        compatibility[i]
+            .as_deref()
+            .map_or(operands[i], MachineOperandView::Old)
+    });
     // Identical conversions preserve equality of the selected raw reads.
     // Signed narrow reads are represented by an unsigned read wrapped in
     // a machine conversion. Walk only the two explicitly named terms.
-    let (mut left, mut right) = (left, right);
+    fn unary(
+        operand: MachineOperandView<'_>,
+    ) -> Option<(BitvectorUnaryOp, MachineOperandView<'_>)> {
+        if let MachineOperandView::Old(word) = operand {
+            return word
+                .as_unary()
+                .map(|(op, child)| (op, MachineOperandView::Old(child)));
+        }
+        operand.cast().map(|(spelling, from, to, child)| {
+            (BitvectorUnaryOp::Cast { spelling, from, to }, child)
+        })
+    }
     while let (Some((left_op, left_value)), Some((right_op, right_value))) =
-        (left.as_unary(), right.as_unary())
+        (unary(left), unary(right))
     {
         if left_op != right_op {
             break;
@@ -4744,29 +4972,30 @@ pub(crate) fn narrow_read_has_recorded_value(
         left = left_value;
         right = right_value;
     }
-    let origin = |term: &OldMachineTerm| match term {
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
-        }
-        OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
-        _ => None,
-    };
     // A read compared through its 32-bit widening (as C promotes it) has
     // its stored value compared through the same widening.
-    let stored_value_matches = |term: &OldMachineTerm, other: &OldMachineTerm| {
-        let (term, widening) = match term {
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
+    let stored_value_matches = |term: MachineOperandView<'_>, other: MachineOperandView<'_>| {
+        let (term, widening) = match unary(term) {
+            Some((
+                BitvectorUnaryOp::Cast {
+                    spelling: MachineCastSpelling::Generic,
+                    from: source,
+                    to: destination,
+                },
                 value,
-                from: source,
-                to: destination,
-            } if source.format().bits() < 32 && destination.format().bits() == 32 => {
-                (value.as_ref(), Some((*source, *destination)))
+            )) if crate::kernel::is_narrow_widening32(source, destination) => {
+                (value, Some((source, destination)))
             }
-            term => (term, None),
+            _ => (term, None),
         };
-        let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) = origin(term) else {
+        let named = term
+            .variable()
+            .and_then(crate::kernel::eval::registered_load_origin_read_for_variable);
+        let Some((point, pointer, kind)) = named
+            .as_ref()
+            .map(WrittenMachineRead::written_read_parts)
+            .or_else(|| term.written_read_parts())
+        else {
             return false;
         };
         if !matches!(
@@ -4775,17 +5004,12 @@ pub(crate) fn narrow_read_has_recorded_value(
         ) {
             return false;
         }
-        let Some(value) = version_read_value(
-            memory.point(),
-            &pointer,
-            kind,
-            kind.byte_width(),
-            assumptions,
-        ) else {
+        let Some(value) = version_read_value(point, pointer, kind, kind.byte_width(), assumptions)
+        else {
             return false;
         };
         let word = match &value {
-            ProgramValue::Bool(word) => word.old_form().clone(),
+            ProgramValue::Bool(word) => word.operand_view(),
             value => {
                 let Some((format, operand)) = value.written_integer_operand() else {
                     return false;
@@ -4793,27 +5017,48 @@ pub(crate) fn narrow_read_has_recorded_value(
                 if format.format().bits() > 32 {
                     return false;
                 }
-                operand.written_predicate_operand().into_owned()
+                operand
             }
         };
-        // The comparison's format: the widening's, or a narrow read's own.
+        // The same promotion applies to the recovered word. Its source is
+        // narrower than 32 bits, so only a literal at the root can fold.
+        let widened;
         let (word, format) = match (widening, kind) {
-            (Some((source, destination)), _) => (
-                OldMachineTerm::machine_integer_cast(source, destination, word),
-                MachineIntegerType::Int32,
-            ),
+            (Some((source, destination)), _) => {
+                crate::instrumentation::record_deterministic_work(1);
+                widened = if let Some(constant) = word
+                    .written_literal()
+                    .and_then(|literal| literal.constant_at(source))
+                {
+                    KernelTerm::written_machine_literal(
+                        destination,
+                        constant.convert_modulo(destination.format()).bits(),
+                    )
+                } else {
+                    KernelTerm::machine_cast_shared(
+                        MachineCastSpelling::Generic,
+                        source,
+                        destination,
+                        KernelTerm::retained_machine_operand(source, word),
+                    )
+                };
+                (
+                    MachineOperandView::Shared(&widened),
+                    MachineIntegerType::Int32,
+                )
+            }
             (None, LoadKind::Int8) => (word, MachineIntegerType::Int8),
             (None, LoadKind::UInt8) => (word, MachineIntegerType::UInt8),
             (None, LoadKind::Int16) => (word, MachineIntegerType::Int16),
             (None, LoadKind::UInt16) => (word, MachineIntegerType::UInt16),
             (None, _) => (word, MachineIntegerType::Int32),
         };
-        &word == other
+        word.same_predicate_operand(other)
             || assumptions.decide_boolean_operand(
-                StoredConditionTerm::from_written_machine_comparison(
+                StoredConditionTerm::written_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    [&word, other],
+                    [word, other],
                 )
                 .producer_view(),
             ) == Some(true)
@@ -6649,7 +6894,11 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                                     .ok()
                                     .map(|word| word.into_owned())
                             })
-                            .or_else(|| assumptions.resolve_memory_load_term(&load));
+                            .or_else(|| {
+                                assumptions
+                                    .resolve_memory_load_operand(MachineOperandView::Old(&load))?
+                                    .into_compatibility_word()
+                            });
                         let Some(resolved) = resolved else {
                             active_loads.remove(&load);
                             results.push(load);
@@ -7699,6 +7948,43 @@ mod opaque_pointer_frame_tests {
     }
 
     #[test]
+    fn narrow_widening_checks_a_selected_read_without_exporting_it() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(192));
+        let state = after_store(
+            &crate::kernel::ExecutionState::new(),
+            field.clone(),
+            ProgramValue::UInt8(RetainedUInt8::literal(129)),
+        );
+        let source = MachineIntegerType::UInt8;
+        let destination = MachineIntegerType::Int32;
+        let read =
+            crate::kernel::KernelMemoryRead::at(state.program_point().for_exact_read(), &field)
+                .scalar_operand(source, LoadKind::UInt8);
+        let promoted = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            source,
+            destination,
+            read.clone(),
+        );
+        let context = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        for (bits, expected) in [(129, true), (7, false)] {
+            let value = KernelTerm::written_machine_literal(destination, bits);
+            assert_eq!(
+                narrow_read_has_recorded_value(
+                    MachineOperandView::Shared(&promoted),
+                    MachineOperandView::Shared(&value),
+                    &context,
+                ),
+                expected,
+            );
+        }
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn recovered_wide_word_uses_current_equality_closure() {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
@@ -7731,6 +8017,27 @@ mod opaque_pointer_frame_tests {
                 .expect("explicit UInt64 address projection"),
             ),
         );
+        let shared_read =
+            crate::kernel::KernelMemoryRead::at(state.program_point().for_exact_read(), &field)
+                .scalar_operand(MachineIntegerType::Int64, LoadKind::Bits64);
+        let shared_wanted = KernelTerm::written_machine_operand(MachineIntegerType::Int64, &wanted);
+        let left = MachineOperandView::Shared(&shared_read);
+        let right = MachineOperandView::Shared(&shared_wanted);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(wide_read_has_recorded_value(left, right, &context));
+        assert!(wide_read_has_recorded_value(right, left, &context));
+        let (proved, diagnostics) = capture_read_resolutions(|| {
+            wide_read_has_recorded_value(left, right, &PureFactContext::new())
+        });
+        assert!(!proved);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].expected,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, wanted.clone()),
+        );
+        assert!(!shared_read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
         let read = crate::kernel::OldMachineTerm::read_named(
             state.program_point(),
             field,
@@ -7747,7 +8054,18 @@ mod opaque_pointer_frame_tests {
         assert_eq!(diagnostic.reason, "a store of the whole cell");
         assert!(diagnostic.recovered.is_some());
         assert!(!diagnostic.equal);
-        assert_eq!(diagnostic.expected, wanted);
+        assert_eq!(
+            diagnostic.expected,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, wanted.clone()),
+        );
+        assert_eq!(
+            diagnostic.query,
+            StoredConditionTerm::written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::Equal,
+                [&read, &wanted].map(MachineOperandView::Old),
+            ),
+        );
         assert_eq!(diagnostic.version.as_ref(), Some(&diagnostic.producer));
         let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::ambient();
         let rendered = crate::surface::proof_diagnostics::render::render_read_resolution(

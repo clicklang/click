@@ -3306,7 +3306,7 @@ mod tests {
         use crate::instrumentation::measure_deterministic_work;
         use crate::kernel::{
             AlgebraicBitvectorMatchArm, AlgebraicTerm, AlgebraicTermNode, AlgebraicType,
-            AlgebraicValue, IntegerTerm, MachineIntegerType, ProgramValue, VerificationSession,
+            AlgebraicValue, IntegerTerm, MachineIntegerType, VerificationSession,
         };
         let _session = VerificationSession::enter();
         let observe = |term| IntegerTerm::from_machine(MachineIntegerType::Int32, term).unwrap();
@@ -3784,7 +3784,7 @@ mod tests {
         };
         use crate::kernel::{
             Address, AddressOffset, ExecutionState, IntegerRangeFoldIndex, IntegerTerm,
-            MachineIntegerType, ProgramValue, SharedIntegerRangeEndpoint, SymbolicMemory,
+            MachineIntegerType, SharedIntegerRangeEndpoint, SymbolicMemory,
         };
         type TestProof = ProofObject<
             (),

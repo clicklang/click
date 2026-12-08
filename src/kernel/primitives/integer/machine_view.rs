@@ -916,6 +916,28 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// Borrow the address of an explicit pointer-to-word operand.
+    pub(in crate::kernel) fn written_integer_address(self) -> Option<&'a Address> {
+        let word = match self {
+            Self::Old(word) => word,
+            Self::Shared(root) => {
+                if let KernelTermNode::IntegerAddress { address, .. } = root.node() {
+                    if let Some(address) = address.borrow_written_address() {
+                        return Some(address);
+                    }
+                    // Inline observation blocks still need their written identity.
+                    root.machine_conversion_leaf()?
+                } else {
+                    root.retained_machine_input()?
+                }
+            }
+        };
+        match word {
+            OldMachineTerm::IntegerAddress(address, _) => Some(address),
+            _ => None,
+        }
+    }
+
     /// Match the producer of a named read or address, including its written declaration.
     pub(crate) fn same_written_cell(self, other: Self) -> bool {
         if let Some((point, address, kind)) = self.written_read_parts() {
@@ -1262,6 +1284,20 @@ impl<'a> MachineOperandView<'a> {
             crate::kernel::KernelMemoryRead::at(point.clone(), address),
             kind,
         ))
+    }
+
+    /// Inspect a written read already carrying its address's written block
+    /// identity, without opening a compatibility word or interning a block.
+    pub(in crate::kernel) fn borrowed_written_read_parts(
+        self,
+    ) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
+        if let Self::Shared(root) = self {
+            let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+                return None;
+            };
+            address.borrow_written_address()?;
+        }
+        self.written_read_parts()
     }
 
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {

@@ -86,8 +86,9 @@ fn arithmetic_read_atoms_keep_state_identity_without_scanning_storage() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(charge_bitvector(&read));
             assert!(bitvector_equal(&read, &duplicate));
-            assert_eq!(bounded_term_hash(&read), bounded_term_hash(&duplicate));
-            assert!(bounded_term_hash(&read).is_some());
+            let hash = word_view::hash_index(Word::from(&read));
+            assert_eq!(hash, word_view::hash_index(Word::from(&duplicate)));
+            assert!(hash.is_some());
         });
         let changed = intern_memory(
             memory

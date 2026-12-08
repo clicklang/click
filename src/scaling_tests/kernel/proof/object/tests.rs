@@ -84,8 +84,7 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
         ExecutionFrontier, ExecutionProofCore, ExecutionRegionKind, FrontierPosition,
     };
     use crate::kernel::{
-        ComparisonOperator, ExecutionState, LoopInvariantCheck, ProgramValue, SpecExpression,
-        SpecProposition,
+        ComparisonOperator, ExecutionState, LoopInvariantCheck, SpecExpression, SpecProposition,
     };
     type TestProof =
         ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ProofExecutionState<()>>;
@@ -245,8 +244,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         ExecutionFrontier, ExecutionProofCore, ExecutionRegionKind, FrontierPosition,
     };
     use crate::kernel::{
-        ComparisonOperator, ExecutionState, LoopInvariantCheck, ProgramValue, SpecExpression,
-        SpecProposition,
+        ComparisonOperator, ExecutionState, LoopInvariantCheck, SpecExpression, SpecProposition,
     };
     type TestProof =
         ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ProofExecutionState<()>>;
@@ -681,7 +679,7 @@ fn known_computation_work_ignores_related_and_unrelated_facts() {
 fn literal_constructor_field_known_work_scales_with_the_goal() {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, ProgramType, ProgramValue, VerificationSession,
+        AlgebraicValueType, AlgebraicVariantType, ProgramType, VerificationSession,
     };
     let mut costs = Vec::new();
     for count in [4, 16, 64] {
@@ -1711,7 +1709,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
 fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
     use crate::kernel::{
         AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
-        CompareRelation, KernelMatch, MachineIntegerType, ProgramType, ProgramValue,
+        CompareRelation, KernelMatch, MachineIntegerType, ProgramType,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let payload = OldMachineTerm::var(Variable(986_001));

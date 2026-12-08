@@ -2557,26 +2557,40 @@ fn bounded_uint64_indices<'a>(
                 return None;
             }
             let (relation, [lower, upper]) = directed_machine_comparison(relation, operands, value);
-            // The written unsigned reader also recognizes selected constant
-            // expressions. Read only this operand until the bound is admitted.
-            let limit = match relation {
-                Relation::LessEqual => upper.written_predicate_operand().uint64_as_const()?,
-                Relation::Less => upper
-                    .written_predicate_operand()
-                    .uint64_as_const()?
-                    .checked_sub(1)?,
+            let strict = match relation {
+                Relation::LessEqual => false,
+                Relation::Less => true,
                 _ => return None,
             };
-            (limit <= i32::MAX as u64).then(|| {
-                let lower = lower.written_predicate_operand();
-                if let Some(variable) = lower.written_variable() {
-                    BoundedIndexKey::Variable(*variable)
-                } else {
-                    BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
-                        MachineIntegerType::Int64,
-                        lower.into_owned(),
-                    ))
-                }
+            // Match the written unsigned constant reading, including the
+            // selected arm of a conditional. Other spellings can still use
+            // the compatibility reader.
+            let limit = upper.written_unsigned64_constant().or_else(|| {
+                upper
+                    .try_written_predicate_operand()
+                    .ok()?
+                    .uint64_as_const()
+            })?;
+            let limit = if strict { limit.checked_sub(1)? } else { limit };
+            if limit > i32::MAX as u64 {
+                return None;
+            }
+            if let Some(variable) = lower.variable() {
+                return Some(BoundedIndexKey::Variable(*variable));
+            }
+            if let Some(index) =
+                SharedMachineIntegerTerm::plain_arithmetic_index(MachineIntegerType::Int64, lower)
+            {
+                return Some(BoundedIndexKey::Term(index));
+            }
+            let lower = lower.written_predicate_operand();
+            Some(if let Some(variable) = lower.written_variable() {
+                BoundedIndexKey::Variable(*variable)
+            } else {
+                BoundedIndexKey::Term(SharedMachineIntegerTerm::index(
+                    MachineIntegerType::Int64,
+                    lower.into_owned(),
+                ))
             })
         })
         .collect()
@@ -7087,6 +7101,12 @@ impl<'a> TermRewrite<'a> {
     }
     fn index_bits(&mut self, value: &SharedMachineIntegerTerm) -> SharedMachineIntegerTerm {
         let operand = value.operand_view();
+        if let MachineOperandView::Shared(root) = operand
+            && self.bitvector.is_none()
+            && let Some(index) = self.rewrite_plain_index_atom(value.ty(), root)
+        {
+            return index;
+        }
         // Root atoms retain the cheap native rewrite path without exporting.
         if let Some(atom) = operand
             .literal()
@@ -7107,6 +7127,64 @@ impl<'a> TermRewrite<'a> {
         SharedMachineIntegerTerm::index(value.ty(), self.bits(value.value()))
     }
 
+    fn rewrite_plain_index_atom(
+        &mut self,
+        format: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<SharedMachineIntegerTerm> {
+        let variable = match root.node() {
+            KernelTermNode::MachineLiteral(_) => None,
+            KernelTermNode::Variable(variable)
+                if variable.counted_slice().is_none()
+                    && !crate::kernel::is_load_variable(variable)
+                    && self.typed_variables.is_none() =>
+            {
+                Some(*variable)
+            }
+            _ => return None,
+        };
+        let mapped =
+            variable.and_then(|variable| self.scope.program_values.get(&variable).copied());
+        let renamed = mapped.or(variable);
+        if renamed
+            .as_ref()
+            .is_some_and(crate::kernel::is_load_variable)
+        {
+            return None;
+        }
+
+        // Keep the work charged by opening the literal or building the
+        // variable, and reserve the same source names before the rewrite visit.
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            if variables.visit()
+                && let Some(variable) = variable
+            {
+                collect_machine_variable_carriers(variable, &mut variables);
+            }
+            self.reserve_source_variables(variables);
+        }
+        if !self.checked_work_exhausted() {
+            self.visit();
+        }
+        let rewritten = if self.checked_work_exhausted() {
+            KernelTerm::written_machine_literal(MachineIntegerType::Int32, 0)
+                .with_machine_observation_type(format)
+        } else if let Some(variable) = renamed {
+            if mapped.is_some() {
+                crate::instrumentation::record_deterministic_work(1);
+            }
+            KernelTerm::variable(KernelType::Program(format.program_type()), variable)
+        } else {
+            root.with_machine_observation_type(format)
+        };
+        Some(
+            SharedMachineIntegerTerm::from_shared(format, rewritten)
+                .expect("rewritten index atom retains its machine carrier"),
+        )
+    }
+
     fn rebuilt_index(
         &self,
         value: SharedMachineIntegerTerm,
@@ -7120,6 +7198,11 @@ impl<'a> TermRewrite<'a> {
             };
         }
         let view = value.operand_view();
+        if self.resolve_registered_loads
+            && let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide)
+        {
+            return offset;
+        }
         // Native input and fixed-size leaves use the existing constant policy.
         let native = view
             .literal()
@@ -9582,6 +9665,68 @@ mod tests {
     }
 
     #[test]
+    fn bounded_uint64_index_keeps_plain_compound_key_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(989_103),
+        );
+        let add = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [variable, KernelTerm::machine_word(format, 6)],
+        );
+        let index = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, add);
+        let root = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [index, KernelTerm::machine_word(format, 7)],
+        );
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let keys = bounded_uint64_indices(std::iter::once((&bound, &true)));
+        let mut keys = keys.iter();
+        let Some(BoundedIndexKey::Term(key)) = keys.next() else {
+            panic!("compound bound key");
+        };
+        assert!(keys.next().is_none());
+        assert!(key.retained_written_operand().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+
+        let (_, _, [lower, _]) = bound.written_comparison_operands().unwrap();
+        let expected = SharedMachineIntegerTerm::index(MachineIntegerType::Int64, lower.clone());
+        assert_eq!(key, &expected);
+    }
+
+    #[test]
+    fn bounded_uint64_index_borrows_the_selected_limit_and_variable() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let variable = Variable(989_102);
+        let index = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        let word = |bits| KernelTerm::machine_word(format, bits);
+        let limit = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::boolean_literal(true),
+                word(i32::MAX as u128),
+                word(u64::MAX as u128),
+            ],
+        );
+        let root =
+            KernelTerm::boolean_comparison_raw(format, CompareRelation::LessEqual, [index, limit]);
+        let bound = StoredConditionTerm::from_root(root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let keys = bounded_uint64_indices(std::iter::once((&bound, &true)));
+        assert_eq!(keys.len(), 1);
+        assert!(keys.contains(&BoundedIndexKey::Variable(variable)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(root.cached_predicate_operands().is_none());
+    }
+
+    #[test]
     fn bounded_uint64_index_refuses_an_oversized_bound_without_opening_the_index() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
@@ -10353,6 +10498,96 @@ mod tests {
         }),) if matches!(value.as_ref(), IntegerTerm::Machine(machine)
             if machine.value() == &OldMachineTerm::var(Variable(881)))))
         );
+    }
+
+    #[test]
+    fn plain_index_atoms_rewrite_cold_with_the_existing_scope_rules() {
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let _session = VerificationSession::enter();
+        for (i, format) in [Int32, UInt32, Int64, UInt64].into_iter().enumerate() {
+            let literal = KernelTerm::machine_word(format, 0x1937);
+            let literal = SharedMachineIntegerTerm::from_shared(format, literal).unwrap();
+            assert_eq!(TermRewrite::empty().index_bits(&literal), literal);
+            assert!(!literal.has_boxed_operand());
+
+            let variable = Variable(3_105_900 + i as u64);
+            let renamed = Variable(3_105_910 + i as u64);
+            let root = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+            let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+            let mut unchanged = TermRewrite::empty();
+            assert_eq!(unchanged.index_bits(&index), index);
+            assert!(!index.has_boxed_operand());
+
+            let rewrite = || {
+                let mut rewrite = TermRewrite::empty();
+                rewrite.scope.program_values.insert(variable, renamed);
+                rewrite
+            };
+            let mut retained = rewrite();
+            let actual = retained.index_bits(&index);
+            assert_eq!(actual.operand_view().variable(), Some(&renamed));
+            assert!(!actual.has_boxed_operand());
+            let mut reference = rewrite();
+            let expected = SharedMachineIntegerTerm::index(
+                format,
+                reference.bits(&OldMachineTerm::var(variable)),
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(retained.refusal(), reference.refusal());
+            assert_eq!(retained.changed, reference.changed);
+        }
+    }
+
+    #[test]
+    fn retained_offset_literal_folding_matches_written_scale_rules() {
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let _session = VerificationSession::enter();
+        let empty = HashMap::new();
+        for (format, bits, wide, width) in [
+            (Int32, u32::MAX as u128, None, 4),
+            (UInt32, u32::MAX as u128, None, 4),
+            (Int64, u64::MAX as u128, Some(false), 8),
+            (UInt64, 3, Some(true), 8),
+            (UInt64, i64::MAX as u128, Some(true), 8),
+            (UInt64, 1 << 63, Some(true), 0),
+        ] {
+            let root = KernelTerm::machine_word(format, bits);
+            let native = root.retained_machine_leaf().unwrap();
+            let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+            let expected = match wide {
+                None => AddressOffset::scale_int32(native.clone(), width),
+                Some(unsigned) => AddressOffset::scale_int64(native.clone(), width, unsigned),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                crate::kernel::memory_history::rebuild_scaled_pointer_index(
+                    index.clone(),
+                    width,
+                    wide,
+                ),
+                expected,
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            for resolve_reads in [false, true] {
+                let mut rewrite = TermRewrite::for_conditions(&empty);
+                if resolve_reads {
+                    rewrite.enable_registered_load_resolution();
+                }
+                let expected = match (wide, resolve_reads) {
+                    (None, true) => AddressOffset::scale_int32(native.clone(), width),
+                    (None, false) => AddressOffset::scaled_int32_node(native.clone(), width),
+                    (Some(unsigned), true) => {
+                        AddressOffset::scale_int64(native.clone(), width, unsigned)
+                    }
+                    (Some(unsigned), false) => {
+                        AddressOffset::scaled_int64_node(native.clone(), width, unsigned)
+                    }
+                };
+                assert_eq!(rewrite.rebuilt_index(index.clone(), width, wide), expected);
+            }
+        }
     }
 
     #[test]

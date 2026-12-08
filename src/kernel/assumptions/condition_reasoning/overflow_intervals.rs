@@ -1,3 +1,4 @@
+use super::memory_conditions::ResolvedMemoryLoad;
 use super::*;
 use crate::kernel::MachineCastSpelling;
 #[cfg(test)]
@@ -913,24 +914,25 @@ impl PureFactContext {
     /// `term` only; each indexed bound costs a bounded number of exact fact
     /// lookups. `int32` and `int64` share this selection and differ only in
     /// the order index read and the comparison constructors.
-    pub(crate) fn signed_constant_bound_facts(
+    pub(crate) fn signed_constant_bound_facts<'a>(
         &self,
         width: SignedDefinedWidth,
-        term: &OldMachineTerm,
+        term: impl Into<MachineOperandView<'a>>,
     ) -> Vec<Proposition> {
         use crate::kernel::proof::arithmetic_special::exact_signed_equality_constant;
+        let term = term.into();
         let mut facts = Vec::new();
         let index = match width {
             SignedDefinedWidth::Int32 => &self.signed_order_bounds,
             SignedDefinedWidth::Int64 => &self.int64_signed_order_bounds,
         };
-        if let Some(bounds) = index.get(term) {
+        if let Some(bounds) = index.get_operand(term) {
             use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
             let format = match width {
                 SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
                 SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
             };
-            let queried = Key::for_format(format, MachineOperandView::Old(term));
+            let queried = Key::for_format(format, term);
             for (endpoint, other, _, _, source) in bounds.sourced_operands() {
                 crate::instrumentation::record_deterministic_work(1);
                 let constant = match width {
@@ -1193,12 +1195,21 @@ impl PureFactContext {
             let (c, d) = self.signed_interval_view(right)?;
             return Some((a.min(c), b.max(d)));
         }
-        if let MachineOperandView::Old(term) = term
-            && let Some(resolved) = self.resolve_memory_load_term(term)
-            && resolved != *term
-            && let Some((lo, hi)) = self
-                .checked_order_bounds
-                .interval_with_strict(&crate::kernel::eval::canonical_term(&resolved))
+        if (matches!(term, MachineOperandView::Old(_))
+            || term
+                .written_read_parts()
+                .is_some_and(|(_, _, kind)| kind.is_word32()))
+            && let Some(resolved) = self.resolve_memory_load_operand(term)
+            && let Some((lo, hi)) = match resolved {
+                ResolvedMemoryLoad::Retained(root) => self
+                    .checked_order_bounds
+                    .interval_with_strict_view(MachineOperandView::Shared(&root)),
+                ResolvedMemoryLoad::Native(word) => self
+                    .checked_order_bounds
+                    .interval_with_strict_view(MachineOperandView::Old(
+                        &crate::kernel::eval::canonical_term(&word),
+                    )),
+            }
         {
             lower = lower.max(lo);
             upper = upper.min(hi);

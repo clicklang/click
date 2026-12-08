@@ -2735,7 +2735,7 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 #[test]
 fn writing_region_index_upkeep_is_constant_per_region() {
     use crate::instrumentation::measure_deterministic_work;
-    use crate::kernel::{Address, OldMachineTerm, ProgramValue, SymbolicMemory, Variable};
+    use crate::kernel::{Address, OldMachineTerm, SymbolicMemory, Variable};
     let point = |index, kind| {
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -7876,8 +7876,8 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
 #[test]
 fn atomic_load_dependencies_ignore_other_state_cells() {
     use crate::kernel::{
-        Address, AddressOffset, OldMachineTerm, ProgramValue, Proposition, PureFactContext,
-        SymbolicMemory, Variable,
+        Address, AddressOffset, OldMachineTerm, Proposition, PureFactContext, SymbolicMemory,
+        Variable,
     };
 
     let index_cell = Address::new("selected-index".into(), AddressOffset::constant(0));
@@ -12881,7 +12881,6 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
 
 #[test]
 fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
-    use crate::kernel::Variable;
     use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {
         let mut recorded_states = RecordedStates::new();
@@ -12931,6 +12930,151 @@ fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow(
         assert_eq!(found, Some(head_point));
         assert!(work <= 4, "{size}: lookup {work}");
     }
+}
+
+/// An author's mark names the proof-step mints its path made since the state
+/// recorded before it, where the mark's state still holds the instance of
+/// that very mint: one made again before the mark is not named. Recording
+/// the mark costs the mints made since that state and finding a mint's mark
+/// is one lookup, however many statements, mints and instances came before.
+#[test]
+fn a_mark_names_the_proof_step_mints_it_holds_in_work_of_the_mints_since() {
+    use crate::kernel::model_fields::{MintId, ModelFieldOrigin, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, InstanceId, InstanceIntroduction, IntegerTerm, Resource, ResourceContext,
+        ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance, Variable,
+    };
+    let id = |n: u64| InstanceId::from_variable(Variable(n));
+    let by_step = ModelMint::Produced {
+        callee: "retag".into(),
+        by_proof_step: true,
+    };
+    let instance = |identity: InstanceId, mint: Option<MintId>, step: &ModelMint| {
+        let held = ResourceInstance::new(
+            identity,
+            "box".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::constant_i64(0))].into(),
+        )
+        .unwrap();
+        match mint {
+            Some(mint) => held.introduced(InstanceIntroduction::at(
+                ExecutionState::new().program_point().id(),
+                step,
+                Some(mint),
+            )),
+            None => held,
+        }
+    };
+    let origin = |identity: InstanceId, variable: u64, mint: MintId| {
+        (
+            Variable(variable),
+            ModelFieldOrigin {
+                identity,
+                field: "tag".into(),
+                field_index: 0,
+                minted_by: by_step.clone(),
+                minted_at: None,
+                mint_id: Some(mint),
+                holder: None,
+            },
+        )
+    };
+    let mark = ProgramPointSelector::Mark("before".into());
+    let mut samples = Vec::new();
+    let mut lookups = Vec::new();
+    for unrelated in [16u64, 64, 256] {
+        let mut recorded_states = RecordedStates::new();
+        let mut context = ResourceContext::new();
+        let mut state = ExecutionState::new();
+        // Unrelated statements, each with a call that mints an instance the
+        // path keeps holding.
+        for index in 0..unrelated {
+            let mint = MintId::for_test(700_000 + index);
+            context = context.unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                id(710_000 + index),
+                Some(mint),
+                &ModelMint::LoopHead,
+            ))));
+            state.record_mint(
+                Some(mint),
+                [origin(id(710_000 + index), 720_000 + index, mint)],
+            );
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index as usize),
+                    kind: ProgramPointKind::Exit,
+                },
+                state.clone().with_resource_context(context.clone()),
+            );
+        }
+        // Three tactic calls: one re-makes `kept`, the next re-makes
+        // `remade` twice, so only its second mint is still held.
+        let (kept, remade) = (id(730_000), id(730_001));
+        let (first, second, third) = (
+            MintId::for_test(740_000),
+            MintId::for_test(740_001),
+            MintId::for_test(740_002),
+        );
+        state.record_mint(Some(first), [origin(kept, 750_000, first)]);
+        state.record_mint(Some(second), [origin(remade, 750_001, second)]);
+        state.record_mint(Some(third), [origin(remade, 750_002, third)]);
+        context = context
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                kept,
+                Some(first),
+                &by_step,
+            ))))
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                remade,
+                Some(third),
+                &by_step,
+            ))));
+        let marked = state.with_resource_context(context);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(mark.clone(), marked.clone());
+        });
+        let introduced = |mint| crate::kernel::IntroducedAt {
+            point: ExecutionState::new()
+                .program_point()
+                .id()
+                .expect("a fresh state names its point"),
+            minted_by: by_step.clone(),
+            mint_id: Some(mint),
+            binding: None,
+        };
+        let (found, lookup) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states
+                .mint_point(kept, &introduced(first))
+                .map(|(selector, _)| selector)
+        });
+        assert_eq!(found, Some(mark.clone()), "{unrelated}");
+        lookups.push(lookup);
+        assert_eq!(
+            recorded_states
+                .mint_point(remade, &introduced(third))
+                .map(|(selector, _)| selector),
+            Some(mark.clone()),
+            "{unrelated}: the mint the mark holds"
+        );
+        assert!(
+            recorded_states
+                .mint_point(remade, &introduced(second))
+                .is_none(),
+            "{unrelated}: a mint made again before the mark"
+        );
+        samples.push(work);
+    }
+    assert_eq!(
+        samples,
+        [3, 3, 3],
+        "recording the mark costs one per mint made since the state before it"
+    );
+    assert!(
+        lookups.windows(2).all(|pair| pair[0] == pair[1]),
+        "finding a mint's mark grew with unrelated statements: {lookups:?}"
+    );
 }
 
 /// A byte view of a call result or an allocation is typed from that one

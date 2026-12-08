@@ -3685,7 +3685,7 @@ pub(in crate::surface) fn loadable_base_and_bytes(
 /// padding. `None` is every byte, which a range whose length is not a
 /// constant gets.
 pub(in crate::surface) fn contract_segment_value_runs(
-    parameters: &[crate::languages::interface::ImportedParameter],
+    _parameters: &[crate::languages::interface::ImportedParameter],
     segment: &ContractSegment,
 ) -> Option<std::sync::Arc<[(u32, u32)]>> {
     const OBJECT_LIMIT: u32 = 4096;
@@ -3762,12 +3762,20 @@ pub(in crate::surface) fn segment_cell_type(
 }
 
 /// A range elaboration gave no cell type: its base points to no scalar or
-/// pointer.
+/// pointer, such as a function pointer, whose target is code.
 fn untyped_segment(segment: &ContractSegment) -> ClickError {
-    ClickError::new(format!(
-        "`{}` has no element type: its base does not point to an integer, float or pointer",
+    ClickError::new(untyped_range_message(segment)).with_kind(crate::surface::ClickErrorKind::Type)
+}
+
+/// Why a range whose base points to no scalar or pointer cell names no
+/// cells, and what to write instead.
+pub(in crate::surface) fn untyped_range_message(segment: &ContractSegment) -> String {
+    format!(
+        "`{}` has no element type: its base does not point to an integer, float or pointer, \
+         so the range names no cells (a function pointer points to code); name the pointer's \
+         own cell, as in `memory(s->f)`, or cast the base to a typed pointer",
         crate::surface::diagnostics::describe_contract_segment(segment)
-    ))
+    )
 }
 
 pub(in crate::surface) fn set_resource_record_layout(
@@ -3997,8 +4005,7 @@ fn requirement_proposition_and_facts_with_assumptions(
         proposition,
         spec_definitions,
         globals,
-    )
-    .map_err(ClickError::new)?;
+    )?;
     let (lowered, facts, obligations, _) =
         crate::kernel::program_lower_spec_proposition_with_checked_obligations(
             lowering_state,
@@ -4512,6 +4519,7 @@ mod segment_cell_tests {
             "{}",
             width.message
         );
+        assert_eq!(width.kind(), crate::surface::ClickErrorKind::Type);
         assert!(segment_cell_type(&untyped).is_err());
         let bytes = range(Some(ProgramType::UInt8));
         assert_eq!(segment_cell_width(&bytes).unwrap(), 1);

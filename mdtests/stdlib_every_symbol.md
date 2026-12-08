@@ -263,6 +263,15 @@ it, `integer::uint64_or_low_bits_bit`, `integer::uint64_or_low_bits_step`,
 the final law is applied in
 [`an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md`](an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md).
 
+The shift laws `integer::uint32_shift_left_bits`,
+`integer::uint32_shift_right_bits`, `integer::uint64_shift_left_bits` and
+`integer::uint64_shift_right_bits` restate C's unsigned shifts and are checked
+against native shifts by the shift oracle; `integer::uint32_shift_left_exact`
+and `integer::uint64_shift_left_exact` are proved from them, and
+`integer::uint32_or_low_bits` from `integer::uint32_or_widen`, and
+`integer::uint32_and_low_mask` from `integer::uint32_and_widen`. They are applied in
+[`shifts_are_power_of_two_products_and_quotients.md`](shifts_are_power_of_two_products_and_quotients.md).
+
 ```c filename=stdlib_every_symbol.c
 int32 docs_identity(int32 value) {
     return value;

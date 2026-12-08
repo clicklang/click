@@ -65,8 +65,8 @@ fn charon_extern_block_calls_meet_their_extern_contract() {
 #[ignore = "nightly: 1.4s in the parallel gate"]
 fn charon_extern_function_tools_recheck_expanded_certificates() {
     let p = extern_function_project();
-    for command in ["verify", "profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["verify", "profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     assert_cli(
         &p,

@@ -1382,6 +1382,19 @@ impl SharedMachineIntegerTerm {
         Self::with_exact_word(identity, value)
     }
 
+    /// Use the same structural index key as a native arithmetic import
+    /// without reconstructing the written word at the boundary.
+    pub(in crate::kernel) fn plain_arithmetic_index(
+        ty: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        let MachineOperandView::Shared(root) = operand else {
+            return None;
+        };
+        let term = KernelTermImport::default().plain_index_operator(ty, root)?;
+        Self::from_shared(ty, term)
+    }
+
     fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
@@ -2070,6 +2083,23 @@ impl SharedMachineIntegerTerm {
     pub fn ty(&self) -> MachineIntegerType {
         self.0.ty
     }
+    /// A native spelling supplied during import, independent of whether a
+    /// compatibility reader has since materialized the retained producer.
+    pub(in crate::kernel) fn supplied_written_operand(&self) -> Option<&OldMachineTerm> {
+        match &self.0.operand {
+            MachineIntegerOperand::Shared { native_source, .. } => match native_source.get()? {
+                MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(slot)) => {
+                    Some(slot.written())
+                }
+                _ => None,
+            },
+            MachineIntegerOperand::ExactShared { producer, .. } => {
+                producer.supplied_written_operand()
+            }
+            _ => None,
+        }
+    }
+
     /// An exact read can supply its atom directly before this observation
     /// has a separate written spelling. Prefer an established spelling.
     pub(in crate::kernel) fn unexported_read_leaf(&self) -> Option<&OldMachineTerm> {

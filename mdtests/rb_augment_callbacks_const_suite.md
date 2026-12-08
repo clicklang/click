@@ -111,9 +111,9 @@ void erase_augmented(struct node* node, struct node* parent,
     views callback_suite(augment);
     requires node != 0;
     requires parent != 0;
-    requires separate(memory(augment->propagate[0..1]), memory(*parent));
-    requires separate(memory(augment->copy[0..1]), memory(*parent));
-    requires separate(memory(augment->rotate[0..1]), memory(*parent));
+    requires separate(memory(augment->propagate), memory(*parent));
+    requires separate(memory(augment->copy), memory(*parent));
+    requires separate(memory(augment->rotate), memory(*parent));
     views parent->left;
     views parent->right;
     ensures parent->left == old(parent->left);
@@ -127,9 +127,9 @@ void erase_dummy(struct node* node, struct node* parent) {
     views dummy_callbacks.propagate;
     views dummy_callbacks.copy;
     views dummy_callbacks.rotate;
-    requires separate(memory(dummy_callbacks.propagate[0..1]), memory(*parent));
-    requires separate(memory(dummy_callbacks.copy[0..1]), memory(*parent));
-    requires separate(memory(dummy_callbacks.rotate[0..1]), memory(*parent));
+    requires separate(memory(dummy_callbacks.propagate), memory(*parent));
+    requires separate(memory(dummy_callbacks.copy), memory(*parent));
+    requires separate(memory(dummy_callbacks.rotate), memory(*parent));
     requires node != 0;
     requires parent != 0;
     views parent->left;

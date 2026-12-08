@@ -2038,7 +2038,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let left = condition(retained_leaf(7));
         let right = condition(retained_leaf(7));
-        assert_ne!(left, right, "exercise distinct producer IDs");
+        // Two fresh copies of one retained payload are one written leaf: its
+        // identity comes from its content, not from a per-copy counter.
+        assert_eq!(left, right);
         let exports = KernelTermExport::machine_export_count();
         assert!(conditions_equal(&left, &right));
         let left = Proposition::condition_is(left, true);

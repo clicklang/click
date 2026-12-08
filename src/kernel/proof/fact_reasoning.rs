@@ -601,11 +601,11 @@ fn normalize_condition_selection(
         && let Some((format, CompareRelation::Equal, operands)) = field.producer_view().comparison()
         && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
     {
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        let [left, right] = operands;
         let recorded = if format == MachineIntegerType::Int64 {
-            crate::kernel::memory_history::wide_read_has_recorded_value(&left, &right, &selected)
+            crate::kernel::memory_history::wide_read_has_recorded_value(left, right, &selected)
         } else {
-            crate::kernel::memory_history::narrow_read_has_recorded_value(&left, &right, &selected)
+            crate::kernel::memory_history::narrow_read_has_recorded_value(left, right, &selected)
         };
         if recorded {
             return Ok(());
@@ -2883,8 +2883,7 @@ mod tests {
     use crate::kernel::proof::facts::PureFactStore;
     use crate::kernel::proof::quantified_equivalence_index_key;
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, ProgramValue, Resource, SymbolicMemory, Variable,
-        intern_memory,
+        Address, AddressOffset, MemoryRange, Resource, SymbolicMemory, Variable, intern_memory,
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
@@ -3874,8 +3873,8 @@ mod integer_reflexivity_tests {
     use crate::kernel::proof::PureFactStore;
     use crate::kernel::{
         Address, AddressOffset, IntegerRangeFoldIndex, IntegerTerm, MachineIntegerType,
-        OldMachineTerm, ProgramValue, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm,
-        SymbolicMemory, Variable,
+        OldMachineTerm, SharedIntegerRangeEndpoint, SharedMachineIntegerTerm, SymbolicMemory,
+        Variable,
     };
 
     #[test]

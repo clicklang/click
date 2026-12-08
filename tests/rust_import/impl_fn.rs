@@ -80,8 +80,8 @@ fn charon_impl_fn_arguments_meet_named_contracts() {
 #[ignore = "nightly: 11.9s in the parallel gate"]
 fn charon_impl_fn_tools_recheck_expanded_certificates() {
     let p = impl_fn_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "requires Increments(f);\n    requires 0 <= x and x <= 2000;\n    ‸ensures result == x + 1;",

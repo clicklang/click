@@ -571,20 +571,28 @@ impl PureFactContext {
         let Some((
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
-            _,
+            [left, right],
         )) = condition.producer_view().comparison()
         else {
             return false;
         };
+        let atomic = crate::kernel::api::borrowed_atomic_load_equality(left, right);
+        if atomic == Some(true) {
+            return true;
+        }
         let Some((_, [left, right])) = condition.written_machine_predicate_operands() else {
             return false;
         };
-        // Query the memory DAG first. Deep canonicalization can discard stores the
-        // terms no longer record, so equality by that route also needs the history check.
-        crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
-            || crate::kernel::api::canonicalize_atomic_loads(left)
-                == crate::kernel::api::canonicalize_atomic_loads(right)
-                && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
+        // Deep canonicalization can discard stores the terms no longer record,
+        // so equality by that route also needs the history check.
+        atomic.unwrap_or_else(|| {
+            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                left.into(),
+                right.into(),
+            )
+        }) || crate::kernel::api::canonicalize_atomic_loads(left)
+            == crate::kernel::api::canonicalize_atomic_loads(right)
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
     fn proves_atomic_without_search_in(&self, proposition: &Proposition, premises: bool) -> bool {

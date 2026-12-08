@@ -646,7 +646,7 @@ pub(super) fn describe_pure_facts_for_diagnostic_spelled(
     use crate::surface::proof_diagnostics::render;
     let mut labels = render::MemoryStateLabels::naming(parameter_binding);
     let text = describe_bounded_list(pure_facts, |fact| {
-        (!render::renders_exactly(fact, &mut labels))
+        (!render::renders_exactly(fact, &labels))
             .then(|| spelling(fact))
             .flatten()
             .unwrap_or_else(|| render::render_proposition_labeled(fact, &mut labels))
@@ -6680,7 +6680,16 @@ fn describe_machine_word(
         return describe_machine_operand(word, names);
     }
     let describe = |child| describe_machine_word(child, format, names);
-    if let Some((_, operator, [left, right])) = word.binary() {
+    if let Some((binary_format, operator, [left, right])) = word.binary() {
+        if (binary_format, operator)
+            == (
+                MachineIntegerType::Int64,
+                crate::kernel::MachineBinaryOp::Subtract,
+            )
+            && let Some(difference) = describe_parameter_pointer_difference(left, right, names)
+        {
+            return difference;
+        }
         return format!(
             "({} {} {})",
             describe(left),
@@ -6701,6 +6710,58 @@ fn describe_machine_word(
         );
     }
     crate::surface::proof_diagnostics::render::render_machine_word(word, format, names)
+}
+
+/// `(e - p)` for the difference of two pointer parameters' `int32` element
+/// coordinates at one element width: the term C pointer subtraction lowers to.
+fn describe_parameter_pointer_difference(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    let parameter = |view: MachineOperandView<'_>| {
+        let (crate::kernel::MachineCastSpelling::Int64From32, _, _, child) = view.cast()? else {
+            return None;
+        };
+        let (name, address) = parameter_pointer_with_coordinate(*child.variable()?, names)?;
+        let crate::kernel::OffsetView::Int32Scaled { byte_width, .. } =
+            crate::kernel::OffsetTree::view(&address.offset)
+        else {
+            return None;
+        };
+        Some((name, byte_width))
+    };
+    let (left, left_width) = parameter(left)?;
+    let (right, right_width) = parameter(right)?;
+    (left_width == right_width).then(|| format!("({left} - {right})"))
+}
+
+/// The pointer parameter whose argument address has `variable` as its
+/// `int32` element coordinate, with that address.
+pub(crate) fn parameter_pointer_with_coordinate<'n>(
+    variable: crate::kernel::Variable,
+    names: ParameterBinding<'n>,
+) -> Option<(&'n str, &'n Address)> {
+    if let Some(naming) = names.naming {
+        let address = naming.pointer_with_coordinate(variable)?;
+        let (parameter, _) = naming.pointer_source(address)?;
+        return Some((parameter.name(), address));
+    }
+    names
+        .parameters
+        .iter()
+        .zip(names.arguments)
+        .find_map(|(parameter, argument)| {
+            let address = argument.pointer_literal()?.address();
+            let crate::kernel::OffsetView::Int32Scaled { index, .. } =
+                crate::kernel::OffsetTree::view(&address.offset)
+            else {
+                return None;
+            };
+            (address.base == crate::kernel::AddressBase::ExternalArgument
+                && index.operand_view().variable() == Some(&variable))
+            .then(|| (parameter.name(), address))
+        })
 }
 
 fn describe_program_bool_word(
@@ -8343,6 +8404,14 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
     let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = base.as_ref() else {
         return None;
     };
+    // A member resolved against its base's declared layout is narrowed to
+    // the member (`Subobject`) and is read as `b.items[i]`, which reparses.
+    // Its base may be a struct object, whose lowered field pointer is the
+    // object itself: a byte view would print the object's value, not its
+    // address.
+    if matches!(pointer.as_ref(), ProgramExpression::Subobject { .. }) {
+        return None;
+    }
     // A generated call argument can carry only a scalar pointer type. Its
     // captured field still knows the array type, but the printed field name
     // cannot recover that layout when the certificate is parsed again.
@@ -11025,5 +11094,48 @@ mod program_binding_spelling_tests {
         );
         assert_eq!(spell(declared(&function, "count")), "count");
         assert_eq!(spell(BindingName::ContractResult), "result");
+    }
+}
+
+#[cfg(test)]
+mod member_array_element_tests {
+    use super::*;
+    use crate::kernel::BindingName;
+
+    /// An element of a struct object's array member is spelled through the
+    /// member, as the source reads it. The member's lowered pointer is the
+    /// object itself; a byte view of it would print the object's value where
+    /// its address is meant, which no frontend lowers back.
+    #[test]
+    fn a_struct_local_member_element_is_spelled_through_its_member() {
+        // `b_vec.0[1]` as the parser lowers it for a Rust struct object: the
+        // member's address is the object itself, narrowed to the member.
+        let object = ProgramExpression::Variable(BindingName::Named("b_vec".into()));
+        let read = SyntaxTerm::Index(
+            Box::new(SyntaxTerm::Field {
+                pointee_struct: None,
+                base: Box::new(SyntaxTerm::ProgramExpression(object.clone())),
+                field: "_0".into(),
+                field_type: None,
+                lowered: ProgramExpression::TypedLoad {
+                    pointer: Box::new(ProgramExpression::Subobject {
+                        pointer: Box::new(object),
+                        width: 16,
+                    }),
+                    value_type: ProgramType::UInt32Array(4),
+                    volatile: false,
+                    pointee_constant: false,
+                    access_class: None,
+                    source: Default::default(),
+                },
+                offset_bytes: 0u32.into(),
+            }),
+            Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::int32(1),
+            ))),
+        );
+        let printed = describe_contract_expression(&read);
+        assert!(printed.ends_with("_0[1]"), "{printed}");
+        assert!(!printed.contains("load<"), "{printed}");
     }
 }

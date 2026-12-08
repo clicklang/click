@@ -117,7 +117,7 @@ fn compound_guard_values_settle_each_part_once() {
         let middle = low + (high - low) / 2;
         let left = Box::new(balanced(low, middle, depth + 1, leaf));
         let right = Box::new(balanced(middle, high, depth + 1, leaf));
-        if depth % 2 == 0 {
+        if depth.is_multiple_of(2) {
             Proposition::Or(left, right)
         } else {
             Proposition::And(left, right)

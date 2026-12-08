@@ -46,9 +46,13 @@ fn indexed_constant_arithmetic_premises(
     let canonical = crate::kernel::canonical_condition_fact(goal);
     let mut selected = BTreeSet::new();
     for variable in crate::kernel::proposition_variables(&canonical) {
+        let root = crate::kernel::KernelTerm::variable(
+            crate::kernel::KernelType::Program(MachineIntegerType::Int32.program_type()),
+            variable,
+        );
         selected.extend(assumptions.signed_constant_bound_facts(
             crate::kernel::SignedDefinedWidth::Int32,
-            &OldMachineTerm::var(variable),
+            crate::kernel::MachineOperandView::Shared(&root),
         ));
     }
     selected.into_iter().collect()

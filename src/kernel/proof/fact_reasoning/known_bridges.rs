@@ -38,7 +38,7 @@ fn comparison_premise_holds(
             .written_integer_comparison()
             .and_then(|(op, operands, truth)| {
                 structural_comparison_from_integer_operands(op, operands.each_ref(), truth)?
-                    .boxed_condition()
+                    .canonical_condition()
             })
             .is_some_and(|(condition, truth)| {
                 holds(&Proposition::condition_is(condition, truth), available)

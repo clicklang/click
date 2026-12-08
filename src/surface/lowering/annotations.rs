@@ -3198,7 +3198,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
     proposition: &SyntaxProposition,
     spec_definitions: SpecDefinitions<'_>,
     global_declarations: crate::languages::interface::GlobalDeclarations,
-) -> Result<SpecProposition, String> {
+) -> Result<SpecProposition, ClickError> {
     // A requirement reads only the parameters it names: with the binding's
     // index, the parameter tables hold those alone.
     let parameters: Vec<&crate::languages::interface::ImportedParameter> =
@@ -3286,10 +3286,11 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         },
         ..lowerer.elaborator()
     };
-    let (surface, _elaboration_failure) = declared.elaborate_contract_clause(proposition, &context);
+    let (surface, elaboration_failure) = declared.elaborate_contract_clause(proposition, &context);
     #[cfg(debug_assertions)]
     elaborator::check_stored_elaboration(&lowerer, &surface, proposition, &context);
-    lowerer.lower_surface_proposition(&surface, &context)
+    // Classified as the contract summary classifies the same clause.
+    lowerer.lower_elaborated_contract_proposition(&surface, elaboration_failure, &context)
 }
 
 /// The block with each frontier loop clause resolved through the proof scope
@@ -6966,7 +6967,7 @@ impl AnnotationLowerer<'_> {
                     end: self
                         .lower_program_expression_to_spec(&segment.end, &segment_environment)?,
                     element_width: self
-                        .contract_segment_element_width(segment, &segment_environment)?,
+                        .typed_segment_element_width(segment, &segment_environment)?,
                 })
             }
             SyntaxProposition::Defined { expression } => {
@@ -9790,11 +9791,29 @@ impl AnnotationLowerer<'_> {
         }
     }
 
+    /// A lowered range's element width. A range whose base points to no
+    /// cell type is a type error in the clause, not a lowering failure.
+    fn typed_segment_element_width(
+        &mut self,
+        segment: &ContractSegment,
+        environment: &SpecElaborationContext,
+    ) -> Result<u32, String> {
+        self.contract_segment_element_width(segment, environment)
+            .map_err(|error| match error {
+                SegmentWidthError::Untyped => {
+                    let message = super::resource_lowering::untyped_range_message(segment);
+                    self.type_inference_failure = Some(message.clone());
+                    message
+                }
+                SegmentWidthError::Lowering(message) => message,
+            })
+    }
+
     pub(super) fn contract_segment_element_width(
         &self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, SegmentWidthError> {
         // Whole-object bounds were prepared in four-byte coordinates, as
         // in `ContractSegment::cell_width`.
         // Instantiating a typed declaration must not reinterpret those bounds
@@ -9811,12 +9830,7 @@ impl AnnotationLowerer<'_> {
         // Whole-object and field syntax has already lowered its storage
         // size to the carrier's coordinates. Only an element range still
         // needs the instantiated generic pointee's physical stride.
-        let untyped = || {
-            format!(
-                "`{}` has no element type: its base does not point to an integer, float or pointer",
-                crate::surface::diagnostics::describe_contract_segment(segment)
-            )
-        };
+        let untyped = || SegmentWidthError::Untyped;
         if !matches!(segment.surface, ContractSegmentSurface::Range { .. }) {
             return self
                 .program_expression_array_element_type(
@@ -9829,7 +9843,10 @@ impl AnnotationLowerer<'_> {
         // A range steps by its base's element, as elaboration reads it: a
         // parameter's declared width, or what the pointer the base names
         // steps by (`PointerElement::of_name`).
-        match self.program_expression_array_element_width(&segment.base, environment)? {
+        match self
+            .program_expression_array_element_width(&segment.base, environment)
+            .map_err(SegmentWidthError::Lowering)?
+        {
             Some(width) => Ok(width),
             None => self
                 .program_expression_array_element_type(
@@ -9937,7 +9954,7 @@ impl AnnotationLowerer<'_> {
                     base: self.lower_contract_segment_base_to_spec(&segment.base, &environment)?,
                     start: self.lower_program_expression_to_spec(&segment.start, &environment)?,
                     end: self.lower_program_expression_to_spec(&segment.end, &environment)?,
-                    element_width: self.contract_segment_element_width(segment, &environment)?,
+                    element_width: self.typed_segment_element_width(segment, &environment)?,
                 })
             }
             ResourceSubject::Declared {
@@ -13256,4 +13273,13 @@ fn resource_derived_loop_entry_error(refusal: Option<String>, function: &str) ->
             "could not construct the resource-derived loop entry for `{function}`"
         )),
     }
+}
+
+/// Why a contract segment has no element width.
+pub(super) enum SegmentWidthError {
+    /// The base points to no integer, float or pointer cell, so the range
+    /// names no cells: a type error in the clause.
+    Untyped,
+    /// The base itself did not lower.
+    Lowering(String),
 }

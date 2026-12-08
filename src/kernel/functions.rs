@@ -5,7 +5,7 @@ use super::borrows::{
     CompositeProjectionEvidence, StableViewTransferPlan, append_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence, plan_stable_view_transfer_with_protocol_effect,
 };
-use super::model_fields::{ModelFieldOrigin, ModelMint, algebraic_value_variable};
+use super::model_fields::{ModelMint, algebraic_value_variable};
 use super::population_authority::storage_creation::CreationEvents;
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, spec_tree_all};
@@ -3070,6 +3070,56 @@ fn selected_call_binder_application(
     ResourceCallApplication::bind(parameters, bindings, caller_state).map(Some)
 }
 
+/// The held instances a reference binding's transition moves.
+enum ReferenceBindingHolds {
+    /// An acquisition's held binders, each with the caller instance it
+    /// consumes.
+    Acquired(std::sync::Arc<[(std::sync::Arc<str>, InstanceId)]>),
+    /// What the acquisition retained on the view instance a release
+    /// consumes.
+    Released(std::sync::Arc<[(std::sync::Arc<str>, InstanceId)]>),
+}
+
+/// What a reference binding's transition retains about the caller's held
+/// instances: an acquisition names each instance bound to one of its named
+/// instance binders; a release reads what its acquisition retained on the
+/// instances it consumes. One binding lookup per binder the contract
+/// declares, and one instance lookup per consumed binder.
+fn reference_binding_holds(
+    binding: &ReferenceBindingContract,
+    interface: &FunctionContractInterface,
+    bindings: Option<&ResourceBindings>,
+    caller_state: &ExecutionState,
+) -> Option<ReferenceBindingHolds> {
+    let bindings = bindings?;
+    let consumed = interface.resource_requires().iter().filter_map(|required| {
+        crate::instrumentation::record_deterministic_work(1);
+        Some((required, bindings.instance(required.instance_identity()?)?))
+    });
+    if binding.kind().is_release() {
+        return consumed.into_iter().find_map(|(_, instance)| {
+            match caller_state
+                .resources()
+                .owned_instance(instance)?
+                .introduction()?
+                .binding
+                .as_ref()?
+            {
+                BindingProvenance::Holds(holds) => {
+                    Some(ReferenceBindingHolds::Released(holds.clone()))
+                }
+                BindingProvenance::Continues(_) => None,
+            }
+        });
+    }
+    let holds = consumed
+        .filter_map(|(required, instance)| {
+            Some((std::sync::Arc::from(required.binding_name()?), instance))
+        })
+        .collect::<Vec<_>>();
+    (!holds.is_empty()).then(|| ReferenceBindingHolds::Acquired(holds.into()))
+}
+
 /// The name a call's produced instance takes when the call continues one
 /// instance of the caller's: the callee consumes exactly one instance binder
 /// of the produced binder's shape (family and arity) and produces exactly
@@ -4360,6 +4410,14 @@ fn execute_verified_function_applications_with_suspension(
         // and are computed once. Entry arguments use entry_contract_state.
         let mut produced_argument_state: Option<ExecutionState> = None;
         let mut prepared_outputs = Vec::new();
+        let binding_holds = reference_binding.and_then(|binding| {
+            reference_binding_holds(
+                binding,
+                interface,
+                selected_bindings.as_deref(),
+                caller_state,
+            )
+        });
         for resource in interface.resource_ensures() {
             let Some(identity) = resource.instance_identity() else {
                 continue;
@@ -4474,7 +4532,25 @@ fn execute_verified_function_applications_with_suspension(
             };
             let (fields, origins) =
                 fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
-            let introduction = site.introduction();
+            let introduction = match &binding_holds {
+                Some(ReferenceBindingHolds::Acquired(holds)) => site
+                    .introduction()
+                    .with_binding(BindingProvenance::Holds(holds.clone())),
+                Some(ReferenceBindingHolds::Released(holds)) => {
+                    match resource.binding_name().and_then(|name| {
+                        holds
+                            .iter()
+                            .find(|(held, _)| held.as_ref() == name)
+                            .map(|(_, owner)| *owner)
+                    }) {
+                        Some(owner) => site
+                            .introduction()
+                            .with_binding(BindingProvenance::Continues(owner)),
+                        None => site.introduction(),
+                    }
+                }
+                None => site.introduction(),
+            };
             post_state.record_mint(Some(site.mint_id), origins);
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
@@ -12032,6 +12108,66 @@ fn composite_definition_facts_hold(
     Ok(true)
 }
 
+/// The string-literal address argument `index` names: its written address
+/// when that is a literal's, or else the one literal address a stated fact
+/// makes it equal to, read by that written address from the literal-alias
+/// index. A read of a table entry the facts select keeps its written term
+/// and states the entry's literal as a side equation; the literal's bytes
+/// decide the composite either way. Two different literals name none.
+fn string_literal_argument(
+    arguments: &ResourceFieldValues,
+    index: usize,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let written = written_pointer_argument(arguments, index)?;
+    if matches!(written.base, AddressBase::StringLiteral { .. }) {
+        return Some(written);
+    }
+    string_literal_alias(&written, assumptions)
+}
+
+fn written_pointer_argument(arguments: &ResourceFieldValues, index: usize) -> Option<Address> {
+    let argument = arguments.program_value(index)?;
+    argument
+        .shared_pointer()?
+        .node()
+        .address
+        .written()
+        .ok()
+        .cloned()
+}
+
+/// The one literal address a stated fact makes `written` equal to.
+fn string_literal_alias(written: &Address, assumptions: &PureFactContext) -> Option<Address> {
+    assumptions
+        .equality_graph
+        .unique_string_literal_alias(written)
+        .cloned()
+}
+
+/// `arguments` with each pointer that is not itself a literal's but that a
+/// stated fact makes equal to one ([`string_literal_alias`]) replaced by that
+/// literal address, so the definition's facts are decided by its bytes.
+fn string_literal_instance_fields(
+    arguments: &ResourceFieldValues,
+    assumptions: &PureFactContext,
+) -> Vec<StoredResourceField> {
+    (0..arguments.len())
+        .map(|index| {
+            written_pointer_argument(arguments, index)
+                .filter(|written| !matches!(written.base, AddressBase::StringLiteral { .. }))
+                .and_then(|written| string_literal_alias(&written, assumptions))
+                .zip(arguments.program_value(index))
+                .map(|(literal, argument)| {
+                    StoredResourceField::from_program(
+                        ProgramValue::typed_pointer(literal, argument.program_type()).into(),
+                    )
+                })
+                .unwrap_or_else(|| arguments.stored_field(index).expect("resource field"))
+        })
+        .collect()
+}
+
 /// The values of the instance parameter at `position` for which a composite
 /// over a string literal holds, its other arguments fixed: for `cstr_at(p,
 /// len)` with `p` into a literal, the one `len` its bytes give. A literal has
@@ -12056,8 +12192,7 @@ fn string_literal_instance_values(
         return Ok(Vec::new());
     }
     let Some(remaining) = (0..arguments.len()).find_map(|index| {
-        let argument = arguments.program_value(index)?;
-        let pointer = argument.shared_pointer()?.node().address.written().ok()?;
+        let pointer = string_literal_argument(arguments, index, assumptions)?;
         let AddressBase::StringLiteral { bytes, .. } = &pointer.base else {
             return None;
         };
@@ -12069,9 +12204,7 @@ fn string_literal_instance_values(
         return Ok(Vec::new());
     };
     let mut values = Vec::new();
-    let mut fields: Vec<_> = (0..arguments.len())
-        .map(|index| arguments.stored_field(index).expect("resource field"))
-        .collect();
+    let mut fields = string_literal_instance_fields(arguments, assumptions);
     for value in 0..remaining {
         crate::instrumentation::record_deterministic_work(1);
         let Some(candidate) = string_literal_instance_constant(parameter_type, value) else {
@@ -12137,6 +12270,8 @@ fn string_literal_composite_holds(
     {
         return Ok(false);
     }
+    let arguments =
+        ResourceFieldValues::from_stored(string_literal_instance_fields(arguments, assumptions));
     let literal_pointer = |argument: ResourceFieldValue<'_>| {
         matches!(argument.as_program_value(), Some(ProgramValue::Pointer(pointer))
             if matches!(pointer.address().base, AddressBase::StringLiteral { .. }))
@@ -12148,7 +12283,10 @@ fn string_literal_composite_holds(
     if !pointers_are_literal || !arguments.iter().any(literal_pointer) {
         return Ok(false);
     }
-    let owned = ResourceFact::own(fact.resource().clone());
+    let owned = ResourceFact::own(Resource::Composite {
+        name: name.clone(),
+        arguments: arguments.clone(),
+    });
     let Some(frontier) = checked_one_level_frontier(&owned, definitions, state, assumptions) else {
         return Ok(false);
     };
@@ -12174,7 +12312,14 @@ fn string_literal_composite_holds(
     if !within_literals {
         return Ok(false);
     }
-    composite_definition_facts_hold(definition, arguments, state, assumptions, budget, &mut None)
+    composite_definition_facts_hold(
+        definition,
+        &arguments,
+        state,
+        assumptions,
+        budget,
+        &mut None,
+    )
 }
 
 /// The pieces of a viewed composite whose checked one-level expansion is
@@ -23962,6 +24107,8 @@ mod population_creation_frame_tests;
 
 #[cfg(test)]
 mod provisional_ensure_obligation_tests;
+#[cfg(test)]
+mod reference_binding_holds_tests;
 
 mod call_initialization;
 #[cfg(test)]

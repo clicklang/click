@@ -3,7 +3,7 @@ use super::*;
 use crate::kernel::execution_value::{WrittenLeafBinary, WrittenOperandLeaf};
 use std::sync::OnceLock;
 
-mod compound;
+pub(super) mod compound;
 mod exact_call;
 mod exact_key;
 mod predicate;
@@ -220,9 +220,19 @@ impl From<OldMachineTerm> for WrittenWordSlot {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
             }
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+                let slots: Box<[ApplicationSlot]> =
+                    arguments.into_iter().map(ApplicationSlot::new).collect();
+                // Import each algebraic argument's key root now, so the
+                // leaf's key compares roots and never imports while hashed.
+                for slot in &slots {
+                    if let ApplicationSlot::Input(PureFunctionArgument::Algebraic(argument)) = slot
+                    {
+                        argument.key_root();
+                    }
+                }
                 Self::MixedCall(WrittenMixedCall {
                     name,
-                    slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
+                    slots,
                     native: OnceLock::new(),
                 })
             }
@@ -348,7 +358,7 @@ impl KernelTermNode {
     fn written_word_input(&self) -> Option<&WrittenWordInput> {
         Some(match self {
             KernelTermNode::WrittenMachine(KernelWrittenMachine {
-                source: WrittenMachineSource::Expression { value, .. },
+                source: WrittenMachineSource::Expression(value),
                 ..
             }) => value,
             KernelTermNode::ImportedScalar(KernelImportedScalar {

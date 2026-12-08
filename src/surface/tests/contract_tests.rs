@@ -3711,7 +3711,7 @@ fn a_loop_exit_model_does_not_raise_as_a_later_case_binder() {
 }
 
 /// A fact that raised keeps no reason from a raising route it did not need.
-/// The segment copy's invariant goal raises `old(*&src[..])` after the
+/// The segment copy's invariant goal raises `old(src[..])` after the
 /// pointer route for `src + i` gave up, and its audit row used to carry that
 /// route's "pointer unspelled" note although the goal round-tripped.
 #[test]
@@ -3730,7 +3730,7 @@ fn a_raised_fact_keeps_no_note_from_an_unneeded_route() {
         .filter(|line| line.starts_with("same\t") || line.starts_with("differs\t"))
         .collect::<Vec<_>>();
     assert!(
-        raised.iter().any(|line| line.contains("old(*&src[")),
+        raised.iter().any(|line| line.contains("old(src[")),
         "the invariant goal is audited: {lines:#?}"
     );
     for line in &raised {

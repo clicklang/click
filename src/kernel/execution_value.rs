@@ -128,6 +128,56 @@ impl From<KernelTerm> for ExecutionValue {
         Self::Shared(value)
     }
 }
+
+impl LoadKind {
+    /// Decode a terminal integer cell through 64 bits without opening its word.
+    /// A symbolic sign cast, complete pointer word, or compound value needs
+    /// its existing decoding path.
+    pub(in crate::kernel) fn read_retained_integer_cell(
+        self,
+        stored: &ExecutionValue,
+    ) -> Option<KernelTerm> {
+        if stored.is_pointer_integer() {
+            return None;
+        }
+        let (source, MachineOperandView::Shared(operand)) = stored.written_machine()? else {
+            return None;
+        };
+        if stored.program_type() != source.program_type() || source.format().bits() > 64 {
+            return None;
+        }
+        let decoding = if Self::of_type(source.program_type()) == Some(self) {
+            // Bits64 reads preserve the signedness of the stored carrier.
+            source
+        } else if matches!(
+            self,
+            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 | Self::Int32 | Self::UInt32
+        ) {
+            let destination = self.written_integer_format()?;
+            if source.format().width() != destination.format().width() {
+                return None;
+            }
+            destination
+        } else {
+            return None;
+        };
+        match operand.node() {
+            KernelTermNode::MachineLiteral(_) if source == decoding => Some(operand.clone()),
+            KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(
+                stored,
+                decoding,
+                crate::kernel::IntegerCastMode::Modulo,
+            ),
+            KernelTermNode::Variable(variable)
+                if source == decoding && !crate::kernel::is_load_variable(variable) =>
+            {
+                Some(operand.clone())
+            }
+            _ => None,
+        }
+    }
+}
+
 impl ExecutionValue {
     pub fn shared(&self) -> Option<&KernelTerm> {
         match self {
@@ -1216,15 +1266,6 @@ impl StoredKey {
             return Self::for_value(payload.value());
         };
         let root = match written {
-            WrittenMachineProducer::Leaf(
-                WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf),
-            ) => Some(leaf.root().with_machine_observation_type(*carrier)),
-            WrittenMachineProducer::Leaf(WrittenOperandLeaf::Variable(variable))
-                if crate::kernel::registered_load_kind_for_variable(variable.variable())
-                    .is_none() =>
-            {
-                Some(variable.root().with_machine_observation_type(*carrier))
-            }
             WrittenMachineProducer::Word(slot) => match slot.as_ref() {
                 WrittenWordSlot::Read(read, _) => read.producer(*carrier),
                 WrittenWordSlot::Count(application, _) => Some(
@@ -2035,7 +2076,6 @@ impl WrittenPointerInteger {
 
 #[derive(Debug)]
 enum WrittenMachineProducer {
-    Leaf(WrittenOperandLeaf),
     Read {
         read: WrittenMachineRead,
         root: std::sync::OnceLock<Option<KernelTerm>>,
@@ -2045,6 +2085,88 @@ enum WrittenMachineProducer {
     Binary(WrittenLeafBinary),
     Word(Box<crate::kernel::primitives::WrittenWordSlot>),
     IntegerConversion(SharedIntegerTerm, MachineIntegerType),
+}
+
+/// A retained scalar's written identity, borrowed from its payload: its
+/// shared root, or its carrier and written producer, or a pointer-integer's
+/// numeric part and pointer. A written leaf's key compares these instead of
+/// the scalar's storage key, which does not keep the written spelling.
+pub(in crate::kernel) enum RetainedScalarKey<'a> {
+    Root(&'a KernelTerm),
+    Machine(MachineIntegerType, WrittenProducerView<'a>),
+    PointerInteger(
+        &'a RetainedProgramValue,
+        &'a Pointer,
+        &'a PointerIntegerKind,
+    ),
+    Value(&'a ExecutionValue, &'a ProgramStorageKey),
+}
+
+/// The written producer of a retained machine scalar.
+pub(in crate::kernel) enum WrittenProducerView<'a> {
+    Read(&'a WrittenMachineRead),
+    Address(&'a Address, &'a AddressObjectClass),
+    MixedCall(&'a SharedPureApplication),
+    Binary(&'a WrittenLeafBinary),
+    Word(&'a crate::kernel::primitives::WrittenWordSlot),
+    IntegerConversion(&'a SharedIntegerTerm, MachineIntegerType),
+}
+
+/// The written root a retained C number keeps beside its value: the
+/// producer its own spelling names, which its value equality ignores.
+fn retained_operand_root(value: &ProgramValue) -> Option<&KernelTerm> {
+    Some(match value {
+        ProgramValue::Int8(word) => word.operand_root(),
+        ProgramValue::Int16(word) => word.operand_root(),
+        ProgramValue::Int32(word) => word.operand_root(),
+        ProgramValue::UInt8(word) => word.operand_root(),
+        ProgramValue::UInt16(word) => word.operand_root(),
+        ProgramValue::UInt32(word) => word.operand_root(),
+        ProgramValue::Int64(word) => word.operand_root(),
+        ProgramValue::UInt64(word) => word.operand_root(),
+        ProgramValue::Int128(word) => word.operand_root(),
+        ProgramValue::UInt128(word) => word.operand_root(),
+        ProgramValue::Float32(word) => word.root(),
+        ProgramValue::Float64(word) => word.root(),
+        _ => return None,
+    })
+}
+
+impl RetainedProgramValue {
+    pub(in crate::kernel) fn scalar_key(&self) -> RetainedScalarKey<'_> {
+        if let Some(root) = self.root() {
+            return RetainedScalarKey::Root(root);
+        }
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                carrier, written, ..
+            } => RetainedScalarKey::Machine(
+                *carrier,
+                match written {
+                    WrittenMachineProducer::Read { read, .. } => WrittenProducerView::Read(read),
+                    WrittenMachineProducer::Address(address, class) => {
+                        WrittenProducerView::Address(address, class)
+                    }
+                    WrittenMachineProducer::MixedCall(call) => WrittenProducerView::MixedCall(call),
+                    WrittenMachineProducer::Binary(binary) => WrittenProducerView::Binary(binary),
+                    WrittenMachineProducer::Word(slot) => WrittenProducerView::Word(slot),
+                    WrittenMachineProducer::IntegerConversion(value, format) => {
+                        WrittenProducerView::IntegerConversion(value, *format)
+                    }
+                },
+            ),
+            StoredProgramPayload::PointerInteger { word, .. } => {
+                RetainedScalarKey::PointerInteger(&word.numeric, &word.pointer, &word.kind)
+            }
+            StoredProgramPayload::Value(value) => match value {
+                ExecutionValue::Native(native) => match retained_operand_root(native) {
+                    Some(root) => RetainedScalarKey::Root(root),
+                    None => RetainedScalarKey::Value(value, self.storage_key()),
+                },
+                _ => RetainedScalarKey::Value(value, self.storage_key()),
+            },
+        }
+    }
 }
 
 /// An exact binary spelling whose two selected operands are machine leaves.
@@ -2116,6 +2238,17 @@ impl WrittenOperandLeaf {
 }
 
 impl WrittenLeafBinary {
+    /// The operator, format and both operand leaves: the binary's own key.
+    pub(in crate::kernel) fn parts(
+        &self,
+    ) -> (
+        MachineBinaryOp,
+        MachineIntegerType,
+        &[WrittenOperandLeaf; 2],
+    ) {
+        (self.op, self.format, &self.operands)
+    }
+
     pub(in crate::kernel) fn from_word(word: &OldMachineTerm) -> Option<Self> {
         let OldMachineTerm::RetainedBinary {
             op,
@@ -2246,7 +2379,6 @@ impl WrittenMachineProducer {
 
     fn legacy_word(&self) -> OldMachineTerm {
         match self {
-            Self::Leaf(leaf) => leaf.word(),
             Self::Binary(operation) => operation.word(),
             Self::Word(slot) => slot.word().clone(),
             Self::MixedCall(call) => call.native_call().clone(),
@@ -2296,7 +2428,6 @@ impl WrittenMachineProducer {
     fn key(&self) -> storage_keys::ScalarStorageKey {
         use storage_keys::{ScalarAtom, ScalarStorageKey};
         match self {
-            Self::Leaf(leaf) => ScalarStorageKey::from_atom(ScalarAtom::written(leaf.leaf())),
             Self::Read { read, .. } => {
                 let (load, kind) = read.identity();
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
@@ -2558,10 +2689,6 @@ impl StoredProgramPayload {
 
     fn written_leaf(&self) -> Option<WrittenMachineLeaf> {
         match self {
-            Self::Machine {
-                written: WrittenMachineProducer::Leaf(leaf),
-                ..
-            } => Some(leaf.leaf()),
             Self::Machine {
                 written: WrittenMachineProducer::Word(slot),
                 ..
@@ -2845,9 +2972,7 @@ impl RetainedProgramValue {
                     .map(|root| root.with_machine_observation_type(*carrier)),
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
-                WrittenMachineProducer::MixedCall(_)
-                | WrittenMachineProducer::Binary(_)
-                | WrittenMachineProducer::Leaf(_) => None,
+                WrittenMachineProducer::MixedCall(_) | WrittenMachineProducer::Binary(_) => None,
                 WrittenMachineProducer::IntegerConversion(value, destination) => {
                     KernelTerm::integer_to_machine(*destination, value.root().clone())
                         .ok()

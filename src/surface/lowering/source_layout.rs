@@ -2065,6 +2065,14 @@ impl SourceExecutionLayout {
             .copied()
     }
 
+    /// Whether `region` is a reference binding's release: one lookup.
+    pub(in crate::surface) fn is_reference_release(&self, region: usize) -> bool {
+        self.data
+            .reference_binding_sites
+            .get(&region)
+            .is_some_and(|&(_, _, release)| release)
+    }
+
     /// The call region and reference parameter an acquisition region binds:
     /// the inverse of [`Self::reference_parameter_binding`].
     pub(in crate::surface) fn reference_parameter_at(
@@ -2239,6 +2247,51 @@ impl SourceExecutionLayout {
                 crate::surface::diagnostics::describe_code_region_ref(
                     &crate::surface::CodeRegionRef::Path(steps.to_vec()),
                 )
+            )
+        })
+    }
+
+    /// The call region `region` names and the local it assigns its result
+    /// to: what `<region>.result` reads, from the program alone.
+    pub(in crate::surface) fn region_result_local(
+        &self,
+        region: &crate::surface::CodeRegionRef,
+    ) -> Result<(usize, &crate::kernel::BindingName), String> {
+        let index = match region {
+            crate::surface::CodeRegionRef::Path(steps) => {
+                self.source_path_region(steps, crate::surface::ProgramPointKind::Exit)?
+            }
+            crate::surface::CodeRegionRef::Region(index) => *index,
+            _ => return Err("`.result` names a call's region".to_string()),
+        };
+        let local = self.call_result_local(index).ok_or_else(|| {
+            format!(
+                "`{}` is not a call that produces a result, so it has no `.result`",
+                crate::surface::diagnostics::describe_code_region_ref(region)
+            )
+        })?;
+        Ok((index, local))
+    }
+
+    /// The object the call `region` names receives as its by-value
+    /// parameter `name`, and that object's layout: what
+    /// `<region>.parameter(name)` reads, from the program alone.
+    pub(in crate::surface) fn region_parameter_object(
+        &self,
+        region: &crate::surface::CodeRegionRef,
+        name: &str,
+    ) -> Result<(&crate::kernel::BindingName, &crate::kernel::AggregateLayout), String> {
+        let index = match region {
+            crate::surface::CodeRegionRef::Path(steps) => {
+                self.source_path_region(steps, crate::surface::ProgramPointKind::Exit)?
+            }
+            crate::surface::CodeRegionRef::Region(index) => *index,
+            _ => return Err("`.parameter(name)` names a call's region".to_string()),
+        };
+        self.call_parameter_object(index, name).ok_or_else(|| {
+            format!(
+                "the call at `{}` has no by-value aggregate or reference parameter `{name}`",
+                crate::surface::diagnostics::describe_code_region_ref(region)
             )
         })
     }

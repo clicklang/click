@@ -51,6 +51,24 @@ fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
     .then_some(NATIVE_SEQUENCE_VALUE)
 }
 
+/// A form no checked clause reaches with a type elaboration cannot find,
+/// refused as the internal error it would be.
+fn unelaborated(form: &str) -> SurfaceTerm {
+    SurfaceTerm::Refused {
+        message: format!("internal error: elaboration could not type this {form}"),
+    }
+}
+
+/// Whether `region` names a volatile read's event, whose `.result` the
+/// execution records apart from any local.
+fn reads_volatile_event(region: &crate::surface::CodeRegionRef) -> bool {
+    matches!(
+        region,
+        crate::surface::CodeRegionRef::Path(steps)
+            if matches!(steps.last(), Some(crate::surface::SourcePathStep::ReadEvent(_)))
+    )
+}
+
 /// Whether `term` is an algebraic constructor or variable, read now or at
 /// entry: a term native lowering refuses with `ALGEBRAIC_AS_NATIVE`.
 fn algebraic_value(term: &SyntaxTerm) -> bool {
@@ -2631,13 +2649,12 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => {
-                        self.refused_algebraic(&scrutinee, typing)
-                            .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
-                                scrutinee,
-                                arms,
-                            }))
-                    }
+                    // The checker rejects a match with missing, repeated or
+                    // misbound arms, and generic bodies are instantiated
+                    // first, so only a scrutinee lowering refuses is left.
+                    None => self
+                        .refused_algebraic(&scrutinee, typing)
+                        .unwrap_or_else(|| unelaborated("`match`")),
                 }
             }
             // An Integer conditional: its condition a clause, its branches
@@ -3489,13 +3506,12 @@ impl Elaborator<'_> {
                         ),
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
-                    None => {
-                        self.refused_algebraic(&scrutinee, typing)
-                            .unwrap_or(SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch {
-                                scrutinee,
-                                arms,
-                            }))
-                    }
+                    // The checker rejects a match with missing, repeated or
+                    // misbound arms, and generic bodies are instantiated
+                    // first, so only a scrutinee lowering refuses is left.
+                    None => self
+                        .refused_algebraic(&scrutinee, typing)
+                        .unwrap_or_else(|| unelaborated("`match`")),
                 }
             }
             // A C-valued fold: its endpoints, seed and body native terms,
@@ -3578,6 +3594,35 @@ impl Elaborator<'_> {
                     Ok(value) => SurfaceTerm::RegionAllocation {
                         region,
                         ty: value.program_type(),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
+            // Before an execution, as a contract clause is elaborated, a
+            // call's result is at the declared type of the local the program
+            // assigns it to, and a by-value parameter at its object's: the
+            // program, not an execution, gives each its type. A volatile
+            // read's result, which no local holds, and one whose local has
+            // no scalar type stay `Untyped`.
+            SyntaxTerm::RegionResult(region)
+                if !reads_volatile_event(&region)
+                    && let Some(layout) = self.statement_layout() =>
+            {
+                match layout.region_result_local(&region) {
+                    Ok((_, local)) => match self.declarations.c_variable_type(local.clone()) {
+                        Some(ty) => SurfaceTerm::RegionResult { region, ty },
+                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionResult(region)),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
+            SyntaxTerm::RegionParameter { region, name }
+                if let Some(layout) = self.statement_layout() =>
+            {
+                match layout.region_parameter_object(&region, &name) {
+                    Ok((object, _)) => match self.declarations.c_variable_type(object.clone()) {
+                        Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
+                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionParameter { region, name }),
                     },
                     Err(message) => SurfaceTerm::Refused { message },
                 }

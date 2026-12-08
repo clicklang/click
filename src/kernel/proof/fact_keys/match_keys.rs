@@ -239,7 +239,7 @@ pub(crate) fn retained_alpha_equivalent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AlgebraicBitvectorMatchArm, AlgebraicValue, ProgramValue};
+    use crate::kernel::{AlgebraicBitvectorMatchArm, AlgebraicValue};
 
     fn selected_match(bound: u64, count: usize) -> OldMachineTerm {
         OldMachineTerm::AlgebraicMatch {

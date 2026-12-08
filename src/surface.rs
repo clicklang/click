@@ -1987,7 +1987,7 @@ pub(crate) struct RustSignatureSpelling(
 );
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(
+    pub(in crate::surface) fn rust(
         slice_parameters: Vec<String>,
         declared_values: BTreeMap<String, parser::DeclaredRustType>,
     ) -> Self {
@@ -3937,7 +3937,7 @@ type ReadEventNames<T> =
 fn written_program_bool(
     value: &crate::kernel::ExecutionValue,
 ) -> Option<crate::kernel::MachineOperandView<'_>> {
-    use crate::kernel::{ExecutionValue, MachineOperandView};
+    use crate::kernel::ExecutionValue;
 
     match value {
         ExecutionValue::Native(ProgramValue::Bool(word)) => Some(word.operand_view()),
@@ -4094,6 +4094,12 @@ struct RecordedStates {
     /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
     /// points that share an id cannot take each other's mints.
     mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
+    /// The author's mark each proof-step mint is spelled at: the mark
+    /// recorded next after the mint on its path, where the mark's state
+    /// still holds the instance of that very mint
+    /// ([`Self::name_marked_proof_mints`]). A tactic or lemma call runs no
+    /// statement, so no program point names its mint.
+    mark_mints: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
     /// The instance each recorded reference binding of a named parameter
     /// produced, by the binding's acquisition region: what
     /// `R.parameter(name)` names for a reference parameter. Written where
@@ -4333,11 +4339,6 @@ impl ProofScopeNames {
         self.names.lookup_comparisons(&name.to_string())
     }
 
-    #[cfg(test)]
-    pub(crate) fn binder_lookup_comparisons(&self, identity: crate::kernel::InstanceId) -> usize {
-        self.binders.lookup_comparisons(&identity)
-    }
-
     /// The comparisons `shadowed(k, name)` makes in the history maps.
     #[cfg(test)]
     pub(crate) fn shadowed_lookup_comparisons(&self, k: u32, name: &str) -> usize {
@@ -4409,6 +4410,7 @@ impl Default for RecordedStates {
             exit_spans: imbl::HashMap::new(),
             region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
+            mark_mints: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
@@ -4447,6 +4449,18 @@ struct RecordedStateNode {
     left: Option<std::sync::Arc<RecordedStateNode>>,
     right: Option<std::sync::Arc<RecordedStateNode>>,
     height: u8,
+}
+
+/// Whether `state` holds instance `identity` as made by `mint`: one lookup.
+fn holds_mint(
+    state: &ExecutionState,
+    identity: crate::kernel::InstanceId,
+    mint: crate::kernel::model_fields::MintId,
+) -> bool {
+    state
+        .resource_instance_at_path(identity, &[])
+        .and_then(crate::kernel::ResourceInstance::introduction)
+        .is_some_and(|held| held.mint_id == Some(mint))
 }
 
 /// One persistent map mutation. Proof branches share their complete prefix;
@@ -4930,19 +4944,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.result` names a call's region".to_string()),
-        };
-        let local = layout.call_result_local(index).ok_or_else(|| {
-            format!(
-                "`{}` is not a call that produces a result, so it has no `.result`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (index, local) = layout.region_result_local(region)?;
         Ok((
             ProgramPointRef {
                 region: CodeRegionRef::Region(index),
@@ -5450,19 +5452,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.parameter(name)` names a call's region".to_string()),
-        };
-        let (object, aggregate) = layout.call_parameter_object(index, name).ok_or_else(|| {
-            format!(
-                "the call at `{}` has no by-value aggregate or reference parameter `{name}`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (object, aggregate) = layout.region_parameter_object(region, name)?;
         Ok((object.clone(), aggregate.clone()))
     }
 
@@ -5982,7 +5972,13 @@ impl RecordedStates {
         instance: &crate::kernel::ResourceInstance,
         current: Option<&ExecutionState>,
     ) -> Option<ProgramPointSelector> {
-        let (selector, state) = self.mint_point(instance.identity(), instance.introduction()?)?;
+        let introduced = instance.introduction()?;
+        // A mark names a proof step's mint after the fact, not where it was
+        // introduced.
+        if introduced.minted_by.proof_step_callee().is_some() {
+            return None;
+        }
+        let (selector, state) = self.mint_point(instance.identity(), introduced)?;
         point_instance(state, current, instance.identity().into())
             .is_ok_and(|held| held.is_same_value(instance))
             .then_some(selector)
@@ -5991,10 +5987,14 @@ impl RecordedStates {
     /// The recorded point where the mint that introduced instance `identity`
     /// is named, with its state: one lookup each way.
     ///
-    /// A mint a proof step made at a recorded point (a tactic or lemma call,
-    /// an interface join) is named by that point: the state recorded at the
-    /// point it was introduced at holds the instance of this very mint. A
-    /// mint a program transition made is named by that transition
+    /// A mint a proof step made (a tactic or lemma call) is named by no
+    /// program point, since the step runs no statement: only the author's
+    /// mark recorded next after it on its path names it, where that mark's
+    /// state still holds the instance of this very mint
+    /// ([`Self::name_marked_proof_mints`]). A mint made at a recorded point,
+    /// such as an interface join, is named by that point: the state
+    /// recorded there holds the instance of this very mint. A mint a
+    /// program transition made is named by that transition
     /// ([`Self::minted_point`]): a call's mint is introduced at the call's
     /// entry, whose recorded state precedes the call and holds no instance of
     /// it.
@@ -6003,17 +6003,15 @@ impl RecordedStates {
         identity: crate::kernel::InstanceId,
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
-        // A proof step's mint is named by no program point.
-        if introduced.minted_by.proof_step_callee().is_some() {
-            return None;
-        }
         let mint = introduced.mint_id?;
+        if introduced.minted_by.proof_step_callee().is_some() {
+            let selector = self.mark_mints.get(&mint)?;
+            let state = self.get(selector)?;
+            return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
+        }
         if let Some(selector) = self.point_name(introduced.point)
             && let Some(state) = self.get(selector)
-            && state
-                .resource_instance_at_path(identity, &[])
-                .and_then(crate::kernel::ResourceInstance::introduction)
-                .is_some_and(|held| held.mint_id == Some(mint))
+            && holds_mint(state, identity, mint)
         {
             return Some((selector.clone(), state));
         }
@@ -6061,6 +6059,63 @@ impl RecordedStates {
             loop_point,
             region_index,
         );
+        if !loop_point {
+            self.name_released_instances(selector, region_index, &entry_log, state);
+        }
+    }
+
+    /// At a reference binding's release, `region`, puts each held instance
+    /// it produced in the proof scope under the name of the instance its
+    /// acquisition consumed under the same held binder, which the release
+    /// recorded as the instance it continues. The point `selector` names
+    /// the scope with them, so `at(release.exit, name.field)` reads the
+    /// released instance. An owner no name binds here gets no name. Costs
+    /// the mints the release made.
+    fn name_released_instances(
+        &mut self,
+        selector: &ProgramPointSelector,
+        region: usize,
+        entry_log: &crate::kernel::MintLog,
+        state: &ExecutionState,
+    ) {
+        if self
+            .source_layout
+            .as_ref()
+            .is_none_or(|layout| !layout.is_reference_release(region))
+        {
+            return;
+        }
+        let log = state.mint_log();
+        let start = entry_log.len();
+        if log.len() <= start || !log.continues(entry_log) {
+            return;
+        }
+        let mut renamed = false;
+        for &mint in log.made_in(start..log.len()) {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            let Some(crate::kernel::BindingProvenance::Continues(owner)) = state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .and_then(|introduced| introduced.binding.as_ref())
+            else {
+                continue;
+            };
+            let Some(name) = self.scope_names.name_of(*owner).map(str::to_string) else {
+                continue;
+            };
+            let Some((_, resource)) = self.scope_names.get(&name).cloned() else {
+                continue;
+            };
+            self.bind_scope_name(&name, identity, &resource);
+            renamed = true;
+        }
+        if renamed {
+            self.scope_at
+                .insert(selector.clone(), self.scope_names.clone());
+        }
     }
 
     /// Names the points a statement's path passed on its way to the point
@@ -6142,6 +6197,47 @@ impl RecordedStates {
                 continue;
             };
             self.name_mints_since(&point, entry.mint_log(), &log, true, 0);
+        }
+    }
+
+    /// At an author's mark, names the proof-step mints its path made since
+    /// the state recorded just before it, where the mark's state still holds
+    /// the instance of that very mint: one consumed or produced again since
+    /// is another mint, so the mark does not name it. A mark another path
+    /// recorded just before spans nothing of this one. Costs the mints made
+    /// since that state.
+    fn name_marked_proof_mints(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        if !matches!(selector, ProgramPointSelector::Mark(_)) {
+            return;
+        }
+        let Some(before) = self
+            .version
+            .history
+            .as_ref()
+            .and_then(|change| self.get(&change.selector))
+        else {
+            return;
+        };
+        let start = before.mint_log().len();
+        let log = state.mint_log();
+        if log.len() <= start || !log.continues(before.mint_log()) {
+            return;
+        }
+        let mints = log.made_in(start..log.len()).copied().collect::<Vec<_>>();
+        for mint in mints {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(identity) = log.instance(mint) else {
+                continue;
+            };
+            if state
+                .resource_instance_at_path(identity, &[])
+                .and_then(crate::kernel::ResourceInstance::introduction)
+                .is_some_and(|held| {
+                    held.mint_id == Some(mint) && held.minted_by.proof_step_callee().is_some()
+                })
+            {
+                self.mark_mints.insert(mint, selector.clone());
+            }
         }
     }
 
@@ -6631,6 +6727,7 @@ impl RecordedStates {
         self.name_span_region(&selector, &state);
         self.name_mints(&selector, &state);
         self.name_loop_mints_from_entry(&selector, &state);
+        self.name_marked_proof_mints(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());
@@ -7524,11 +7621,6 @@ impl ContractSegment {
             ContractSegmentSurface::Range { .. } => self.element_type.map(ProgramType::byte_width),
             ContractSegmentSurface::Object(_) | ContractSegmentSurface::ObjectPlace { .. } => None,
         }
-    }
-
-    /// The cell type elaboration gave a plain range's base, where it ran.
-    pub(crate) fn elaborated_element_type(&self) -> Option<ProgramType> {
-        self.element_type
     }
 
     /// This range with the cell type elaboration gave its base.
@@ -9405,13 +9497,6 @@ pub(in crate::surface) enum FixedStateResult<'a> {
 }
 
 impl<'a> FixedStateResult<'a> {
-    fn program_type(self) -> ProgramType {
-        match self {
-            Self::Native(value) => value.program_type(),
-            Self::Retained(value) => value.program_type(),
-        }
-    }
-
     fn pointer(self) -> Option<&'a crate::kernel::Pointer> {
         match self {
             Self::Retained(value) => value.pointer(),
@@ -9468,6 +9553,7 @@ impl<'a> ParameterBinding<'a> {
     }
 
     /// This binding describing the terms of `state`'s path.
+    #[cfg(test)]
     pub(crate) fn with_mints_of(self, state: &'a ExecutionState) -> Self {
         Self {
             mints: Some(state.mint_log()),
@@ -9619,6 +9705,10 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments at an external-argument base by the variable of
+    /// their `int32` element coordinate: the term a C pointer difference
+    /// subtracts.
+    pointer_coordinates: BTreeMap<Variable, usize>,
     /// Pointer arguments by block and sorted symbolic offset summands, in
     /// parameter order: the arguments a pointer can be a constant distance
     /// from.
@@ -9640,6 +9730,7 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut pointer_coordinates = BTreeMap::new();
         let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
         let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
         for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
@@ -9684,6 +9775,14 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if pointer.address().base == AddressBase::ExternalArgument
+                        && let crate::kernel::OffsetView::Int32Scaled {
+                            index: coordinate, ..
+                        } = crate::kernel::OffsetTree::view(&pointer.address().offset)
+                        && let Some(variable) = coordinate.operand_view().variable()
+                    {
+                        pointer_coordinates.entry(*variable).or_insert(index);
+                    }
                     if let Some(summands) = pointer.address().symbolic_offset_summands() {
                         pointer_roots
                             .entry((pointer.address().base.clone(), summands))
@@ -9716,6 +9815,7 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            pointer_coordinates,
             pointer_roots,
             slice_data_sources,
             machine_sources,
@@ -9839,6 +9939,13 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.pointer_sources.get(pointer)?;
         Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// The pointer argument whose `int32` element coordinate is `variable`.
+    pub(crate) fn pointer_with_coordinate(&self, variable: Variable) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_coordinates.get(&variable)?;
+        Some(self.arguments.get(index)?.pointer_literal()?.address())
     }
 }
 
@@ -10895,6 +11002,10 @@ struct ReportDetail {
     /// The step a proof search planned that the checker refused, as
     /// `click expand` writes it.
     planned_step: Option<proof::PlannedStep>,
+    /// The refused operation has several checked successors. A linear step
+    /// reports the split so a planner can route the proof at this frontier.
+    path_case_split: Option<PathCaseSplit>,
+    timing_tactic: Option<TimingTacticContext>,
     /// A selected source location names no proof: a mistake in the
     /// command, not a verifier failure.
     location_selection: bool,
@@ -10906,16 +11017,19 @@ impl ReportDetail {
         let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let contract_value_parameters = printing::contract_value_parameters_in_scope();
         let implicit_step = proof_trace::implicit_step();
+        let timing_tactic = current_timing_tactic();
         (model_accessors.is_some()
             || c_library_pointers.is_some()
             || contract_value_parameters.is_some()
-            || implicit_step.is_some())
+            || implicit_step.is_some()
+            || timing_tactic.is_some())
         .then(|| {
             std::sync::Arc::new(Self {
                 model_accessors,
                 c_library_pointers,
                 contract_value_parameters,
                 implicit_step,
+                timing_tactic,
                 ..Self::default()
             })
         })
@@ -10988,14 +11102,12 @@ pub struct ClickError {
     /// Report detail few errors carry, shared behind one pointer so the
     /// error stays small enough to return by value.
     report_detail: Option<std::sync::Arc<ReportDetail>>,
-    /// The refused operation has several checked successors. A linear step
-    /// reports the split so a planner can route the proof at this frontier.
-    path_case_split: Option<std::sync::Arc<PathCaseSplit>>,
-    timing_tactic: Option<Box<TimingTacticContext>>,
     /// The thread state this error's lazily rendered report reads, taken
     /// where the error leaves a verification entry point.
     report_context: Option<std::sync::Arc<ReportRenderContext>>,
 }
+
+const _: () = assert!(std::mem::size_of::<ClickError>() < 128);
 
 /// How to split the checked successors of an operation that refused a linear step.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12949,8 +13061,6 @@ impl ClickError {
             search_failures: None,
             unresolved_requirement: None,
             report_detail: ReportDetail::capture(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
             report_context: None,
         }
     }
@@ -12980,8 +13090,6 @@ impl ClickError {
             search_failures: None,
             unresolved_requirement: None,
             report_detail: ReportDetail::capture(),
-            path_case_split: None,
-            timing_tactic: current_timing_tactic().map(Box::new),
             report_context: None,
         }
     }
@@ -13742,23 +13850,31 @@ impl ClickError {
     /// Marks a refusal whose statement or condition has path cases that a
     /// case split on their facts would separate.
     pub(crate) fn with_path_case_split(mut self) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Unspelled));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Unspelled);
         self
     }
 
     /// Whether this refusal is a simple tactic declining to split path cases.
     pub(crate) fn is_path_case_split(&self) -> bool {
-        self.path_case_split.is_some() && !self.requires_call_outcomes()
+        self.report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+            .is_some()
+            && !self.requires_call_outcomes()
     }
 
     pub(crate) fn with_call_outcomes_split(mut self) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::CallOutcomes));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::CallOutcomes);
         self
     }
 
     pub(crate) fn requires_call_outcomes(&self) -> bool {
         matches!(
-            self.path_case_split.as_deref(),
+            self.report_detail
+                .as_ref()
+                .and_then(|detail| detail.path_case_split.as_ref()),
             Some(PathCaseSplit::CallOutcomes)
         )
     }
@@ -13766,14 +13882,19 @@ impl ClickError {
     /// Records the condition a proof-level case split separates this
     /// refusal's path cases on first.
     pub(crate) fn with_path_case_condition(mut self, condition: SyntaxProposition) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Condition(condition)));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Condition(condition));
         self
     }
 
     /// The condition a proof-level case split separates this refusal's path
     /// cases on first, when one has a Click spelling.
     pub(crate) fn path_case_condition(&self) -> Option<&SyntaxProposition> {
-        match self.path_case_split.as_deref() {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Condition(condition)) => Some(condition),
             _ => None,
         }
@@ -13782,14 +13903,19 @@ impl ClickError {
     /// Records the proof `match` that separates this refusal's path cases:
     /// the variants of an enum value a Rust `match` selects among.
     pub(crate) fn with_path_case_match(mut self, split: ProofMatch) -> Self {
-        self.path_case_split = Some(std::sync::Arc::new(PathCaseSplit::Match(split)));
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).path_case_split =
+            Some(PathCaseSplit::Match(split));
         self
     }
 
     /// The proof `match` that separates this refusal's path cases, when they
     /// are an enum value's variants.
     pub(crate) fn path_case_match(&self) -> Option<&ProofMatch> {
-        match self.path_case_split.as_deref() {
+        match self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.path_case_split.as_ref())
+        {
             Some(PathCaseSplit::Match(split)) => Some(split),
             _ => None,
         }
@@ -14090,8 +14216,6 @@ impl ClickError {
             search_failures: self.search_failures,
             unresolved_requirement: self.unresolved_requirement,
             report_detail: self.report_detail,
-            path_case_split: self.path_case_split,
-            timing_tactic: self.timing_tactic,
             report_context: self.report_context,
         }
     }
@@ -14100,7 +14224,11 @@ impl ClickError {
         if !instrumentation::enabled() {
             return;
         }
-        if let Some(tactic) = &self.timing_tactic {
+        if let Some(tactic) = self
+            .report_detail
+            .as_ref()
+            .and_then(|detail| detail.timing_tactic.as_ref())
+        {
             instrumentation::emit(VerificationEvent::TacticFailed(TacticEvent {
                 source_tactic_path: tactic.source_tactic_path.clone(),
                 claim: tactic.claim_label.clone(),
@@ -14127,8 +14255,6 @@ impl Clone for ClickError {
             search_failures: self.search_failures.clone(),
             unresolved_requirement: self.unresolved_requirement.clone(),
             report_detail: self.report_detail.clone(),
-            path_case_split: self.path_case_split.clone(),
-            timing_tactic: self.timing_tactic.clone(),
             report_context: self.report_context.clone(),
         }
     }
@@ -14145,8 +14271,6 @@ impl PartialEq for ClickError {
             && self.search_failures == other.search_failures
             && self.unresolved_requirement == other.unresolved_requirement
             && self.report_detail == other.report_detail
-            && self.path_case_split == other.path_case_split
-            && self.timing_tactic == other.timing_tactic
     }
 }
 

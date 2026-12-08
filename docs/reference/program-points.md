@@ -113,6 +113,13 @@ Unchained `assignment(local, N).entry` and `read(N).entry` are refused in
 `R.argument(j).binding` or `R.receiver.binding`, and its transfer back,
 `.binding.release`, are `step` targets
 ([calls with binder maps](tactics/index.md#calls-with-binder-maps)).
+Their `.entry` and `.exit` are points. At `.binding.release.exit`, a name
+that bound a held instance the binding consumed, such as the caller's
+`owns state: cell(boxed.slot)`, names the instance the release produced for
+it, so `at(call(put, 0).argument(0).binding.release.exit, state.value)` reads
+`state` after the call, not before it
+(`mdtests/cpp_a_release_exit_names_the_held_instance_the_release_restores.md`,
+`mdtests/cpp_a_release_exit_does_not_name_the_instance_the_binding_consumed.md`).
 
 A statement's `.entry` is before its first atomic region, its own or a
 child's. Its `.exit` is after its `if` or loop region when it is one, after its
@@ -375,6 +382,13 @@ instance's value, not a resource the proof holds
 (`mdtests/a_consumed_resource_instance_is_named_at_a_mark.md`,
 `mdtests/at_a_point_reads_the_last_value_of_an_instance_retired_before_it.md`,
 `mdtests/at_a_point_before_an_instance_exists_names_where_it_is_introduced.md`).
+
+An instance a tactic or lemma call made runs no statement, so no program
+point names it. A fact about it after the path retires it is shown as
+`at(m, name)` when the author's `mark m;` comes after the call, with no other
+recorded point between them, and its state still holds the instance that call
+made; an instance the proof consumed or produced again before the mark is not
+named there (`mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md`).
 
 A bare `name.field` in a `have` reads the current point the same way: the
 instance the state holds, or, where the path has retired it, the value it last

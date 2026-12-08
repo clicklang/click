@@ -18,7 +18,7 @@ pub(in crate::kernel::primitives) use retained_match_word::RetainedMatchWord;
 pub struct StoredMachineTerm(RetainedProgramValue);
 
 /// A typed integer producer with its exact written storage identity.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RetainedWrittenInteger<const SIGNED: bool, const BITS: u8> {
     root: KernelTerm,
     written: std::sync::OnceLock<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
@@ -185,6 +185,26 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         }
         StoredMachineTerm::from_root(self.root).expect("retained machine producer")
     }
+}
+
+/// `written` memoizes a function of `root`, so it is not part of the value.
+/// Debug omits it; whether it is filled must not change the printed value.
+impl<const SIGNED: bool, const BITS: u8> std::fmt::Debug for RetainedWrittenInteger<SIGNED, BITS> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RetainedWrittenInteger")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
+#[test]
+fn retained_written_integer_debug_ignores_its_written_key_memo() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let value = RetainedInt32::variable(Variable(801_033));
+    let before = format!("{value:?}");
+    value.written_key();
+    assert_eq!(format!("{value:?}"), before);
 }
 
 impl<const SIGNED: bool, const BITS: u8> PartialEq for RetainedWrittenInteger<SIGNED, BITS> {
@@ -2774,6 +2794,25 @@ impl StoredConditionTerm {
         ))
     }
 
+    pub(in crate::kernel) fn written_read_equality(
+        format: MachineIntegerType,
+        read: &WrittenMachineRead,
+        other: MachineOperandView<'_>,
+    ) -> Self {
+        let (_, address, _) = read.written_read_parts();
+        let operand = if address.base.block_payload().is_none() {
+            read.producer(format)
+        } else {
+            None
+        }
+        .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, read.clone()));
+        Self::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [MachineOperandView::Shared(&operand), other],
+        )
+    }
+
     /// Store an exact comparison without folding, retaining structure when the
     /// arithmetic importer can round-trip both operands.
     pub fn from_written_machine_comparison(
@@ -2966,6 +3005,7 @@ impl StoredConditionTerm {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn int64_signed_multiply_overflows(
         left: OldMachineTerm,
         right: OldMachineTerm,

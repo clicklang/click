@@ -5082,14 +5082,28 @@ fn rewritten_constructor_payload_expands_to_known() {
     }
 }
 
+/// Swaps each case's result in its `== result by` claim. The expanded proof
+/// reduces the match on its constructor scrutinee without a `rewrite`, so
+/// the swapped result is refused at `close()`.
 fn assert_constructor_matches_expand_to_known(fixture: &str, cases: &[(&str, &str, &str)]) {
-    assert_constructor_case_expansions(fixture, cases, |result| format!("== {result} by"));
+    assert_constructor_case_expansions(
+        fixture,
+        cases,
+        |result| format!("== {result} by"),
+        "could not establish",
+    );
 }
+
+/// A swapped scrutinee constructor is refused at the expansion's
+/// `rewrite` of the scrutinee to that constructor.
+const SCRUTINEE_REWRITE_REFUSAL: &str =
+    "`rewrite` requires its equality to be an exact available fact";
 
 fn assert_constructor_case_expansions(
     fixture: &str,
     cases: &[(&str, &str, &str)],
     replacement: impl Fn(&str) -> String,
+    refusal: &str,
 ) {
     let (source, _) = mdtest_sources(fixture);
     for &(clause, result, wrong_result) in cases {
@@ -5115,12 +5129,7 @@ fn assert_constructor_case_expansions(
         let mut wrong = expanded.clone();
         wrong.replace_range(start..end, &wrong_proof);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
-        // The expansion rewrites the scrutinee to its constructor before
-        // closing, so the swapped value is refused at that `rewrite`.
-        assert!(
-            error.contains("`rewrite` requires its equality to be an exact available fact"),
-            "{error}"
-        );
+        assert!(error.contains(refusal), "{error}");
     }
 }
 
@@ -5382,6 +5391,7 @@ fn two_constructor_match_results_expand_to_known() {
             ),
         ],
         str::to_owned,
+        SCRUTINEE_REWRITE_REFUSAL,
     );
 }
 
@@ -5444,6 +5454,7 @@ fn constructor_matches_with_bound_guards_expand_to_known() {
             ),
         ],
         str::to_owned,
+        SCRUTINEE_REWRITE_REFUSAL,
     );
 }
 
@@ -8904,7 +8915,7 @@ fn cpp_local_record_call_requirement_expands_and_replays() {
         &claim_in_expanded_project(
             &project,
             source,
-            &crate::surface::ProgramInputs::Program(import.clone().into()),
+            &crate::surface::ProgramInputs::Program(import.clone()),
             claim,
         ),
         true,
@@ -8950,7 +8961,7 @@ fn cpp_templated_method_call_branch_expands_and_replays() {
         &claim_in_expanded_project(
             &project,
             source,
-            &crate::surface::ProgramInputs::Program(import.clone().into()),
+            &crate::surface::ProgramInputs::Program(import.clone()),
             claim,
         ),
         || {
@@ -21238,6 +21249,36 @@ fn qualified_function_statics_verify_and_expand() {
     }
 }
 
+/// A smart closer that spells a static array read at a loop-computed index
+/// names the index as the source does: the expansion has no `…` and
+/// verifies again.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 7.6s in the parallel gate"]
+fn a_static_array_read_at_a_loop_index_expands_and_reverifies() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("mdtests")
+        .join("a_static_array_read_at_a_loop_index_expands.md");
+    let fixture = crate::cli::read_mdtest(&path).unwrap();
+    let source = fixture.click_source.as_deref().unwrap();
+    let sources = fixture
+        .c_sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect::<Vec<_>>();
+    let verified_for_expansion = verify_c_sources(source, &sources).unwrap();
+    let mut expanded_any = false;
+    for (_, expanded) in
+        expand_checked_grouped_claims(source, &verified_for_expansion, ["round_up"])
+    {
+        expanded_any = true;
+        assert!(!expanded.contains('…'), "{expanded}");
+        verify_c_sources(&expanded, &sources)
+            .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    }
+    assert!(expanded_any);
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_65")]
 fn qualified_function_statics_reject_invalid_declarations() {
@@ -28134,16 +28175,21 @@ fn selected_alias_condition_and_read_validity_expand_without_search() {
             "requires p == q;",
         ),
     ] {
-        verify_click_theorems(source).expect("alias goal should verify");
+        verify_click_theorems(source)
+            .unwrap_or_else(|error| panic!("{name}: alias goal should verify: {}", error.report()));
         let expanded = expand_c_claim_source_by_label(
             source,
             &[],
             &crate::surface::claim_labels::claim(source, &[], "ensures"),
         )
-        .expect("alias goal should expand");
-        assert!(!expanded.contains("solve("), "{expanded}");
-        without_implicit_solve(|| verify_click_theorems(&expanded))
-            .expect("explicit alias proof must check");
+        .unwrap_or_else(|error| panic!("{name}: alias goal should expand: {}", error.report()));
+        assert!(!expanded.contains("solve("), "{name}: {expanded}");
+        without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap_or_else(|error| {
+            panic!(
+                "{name}: explicit alias proof must check: {}",
+                error.report()
+            )
+        });
         let missing = expanded.replace(premise, "");
         assert_ne!(missing, expanded);
         assert!(without_implicit_solve(|| verify_click_theorems(&missing)).is_err());
@@ -31592,7 +31638,7 @@ fn initialized_input_and_preserved_reads_expand_without_legacy_transport() {
             "{fixture}: {expanded}"
         );
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, &claim),
+            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
@@ -32086,7 +32132,10 @@ fn row_pointer_declaration_keeps_later_local_ordinals() {
 #[ignore = "nightly: saved-memory and member-address expansion with cold replay"]
 fn specification_member_addresses_expand_and_recheck() {
     for (fixture, claim) in [
-        ("saved_memory_field_address_keeps_state", "mark before;"),
+        (
+            "saved_memory_field_address_keeps_state",
+            "requires separate(memory(r->ptr->value), memory(q->value));\n} ‸by",
+        ),
         ("struct_field_address", "ensures result == 7;"),
         (
             "struct_scalar_array_element_address",

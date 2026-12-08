@@ -242,14 +242,21 @@ impl super::ProofSearch<PureFactContext> {
                                 {
                                     return false;
                                 }
+                                let [left, right] = operands;
+                                let atomic = borrowed_atomic_load_equality(left, right);
+                                if atomic == Some(true) {
+                                    return true;
+                                }
                                 let [left, right] = operands.map(
                                     crate::kernel::MachineOperandView::written_predicate_operand,
                                 );
-                                // Try the bounded memory derivation before walking
-                                // both operands to canonicalize every load.
-                                atomic_loads_equal_along_memory_derivations(&left, &right)
-                                    || canonicalize_atomic_loads(&left)
-                                        == canonicalize_atomic_loads(&right)
+                                atomic.unwrap_or_else(|| {
+                                    atomic_loads_equal_along_memory_derivations(
+                                        (&*left).into(),
+                                        (&*right).into(),
+                                    )
+                                }) || canonicalize_atomic_loads(&left)
+                                    == canonicalize_atomic_loads(&right)
                             })
                     || context.proves_condition_from_facts(SearchPermission::new(), view, *value)
             }

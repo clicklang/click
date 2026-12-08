@@ -15,17 +15,7 @@ enum Word64Equality {
 }
 
 fn written_alignment(masked: MachineOperandView<'_>) -> Option<(&Address, u64)> {
-    use MachineOperandView as V;
-    masked.pointer_alignment(|word| {
-        let native = match word {
-            V::Old(native) => native,
-            V::Shared(root) => root.machine_conversion_leaf()?,
-        };
-        match native {
-            OldMachineTerm::IntegerAddress(pointer, _) => Some(pointer.as_ref()),
-            _ => None,
-        }
-    })
+    masked.pointer_alignment(MachineOperandView::written_integer_address)
 }
 
 pub(in crate::kernel) fn word64_alignment(
@@ -688,6 +678,7 @@ impl OldMachineTerm {
 impl OldMachineTerm {
     /// Keep pointer-to-integer casts canonical when checked rewriting turns
     /// a symbolic pointer into null, just as C cast evaluation does.
+    #[cfg(test)]
     pub(crate) fn integer_address(pointer: Address) -> Self {
         if let Some(bits) = pointer.integer_address_bits() {
             return bits.clone();
@@ -695,6 +686,7 @@ impl OldMachineTerm {
         Self::object_pointer_address(pointer, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn object_pointer_address(
         pointer: Address,
         class: Option<crate::kernel::effective_type::CAccessClass>,
@@ -3763,10 +3755,9 @@ impl ProgramType {
                     &value,
                     destination,
                     crate::kernel::IntegerCastMode::Modulo,
-                ) {
-                    if let Some(value) = ProgramValue::from_word32_root(&root) {
-                        return Some(value);
-                    }
+                ) && let Some(value) = ProgramValue::from_word32_root(&root)
+                {
+                    return Some(value);
                 }
                 let word = operand.try_written_predicate_operand().ok()?.into_owned();
                 wrap_exact_machine_value(
