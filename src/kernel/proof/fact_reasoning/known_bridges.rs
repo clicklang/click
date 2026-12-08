@@ -590,7 +590,7 @@ fn adjacent_range_separation(
     second: &MemoryRange,
     available: &impl Fn(&Proposition) -> bool,
 ) -> bool {
-    first.wide_bounds().is_none()
+    !first.has_wide_bounds()
         && first.end_pointer() == second.start_pointer()
         && comparison_holds(
             StoredConditionTerm::signed_less_equal(first.start().clone(), first.end().clone()),

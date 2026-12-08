@@ -73,7 +73,7 @@ fn wide_resource_body_loadability_preserves_native_span() {
     .unwrap();
     assert!(opened.state.resources().facts().iter().any(|fact| {
         fact.memory_range()
-            .is_some_and(|range| range.wide_bounds().is_some())
+            .is_some_and(|range| range.has_wide_bounds())
     }));
     let composite = ResourceFact::own(Resource::Composite {
         name: "wide".into(),

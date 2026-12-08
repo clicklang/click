@@ -29,7 +29,7 @@ fn retained_range_and_allocation_handoffs_ignore_growing_operand_dags() {
                 let bytes = AllocationSize::from_value(root.clone().into()).unwrap();
                 let token = ResourceFact::own_designated_allocation(pointer.clone(), &bytes);
                 if ty == MachineIntegerType::Int32 {
-                    assert!(range.wide_bounds().is_none());
+                    assert!(!range.has_wide_bounds());
                     let end = KernelTerm::machine_word(MachineIntegerType::UInt64, 10);
                     let mixed = MemoryRange::from_retained_bounds(
                         &pointer,

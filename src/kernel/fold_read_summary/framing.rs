@@ -686,7 +686,7 @@ fn range_misses_interval(
         return true;
     }
     // Same-block arithmetic uses signed indices; native spans are undecided.
-    if written.wide_bounds().is_some() {
+    if written.has_wide_bounds() {
         return false;
     }
     if written.element_width() == interval.element_width
@@ -753,7 +753,7 @@ fn range_contains_interval(
     assumptions: &PureFactContext,
 ) -> bool {
     // This arithmetic rule uses signed 32-bit indices; wide ranges are undecided.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return false;
     }
     range.element_width() == interval.element_width
@@ -780,7 +780,7 @@ fn range_contains_access(
     assumptions: &PureFactContext,
 ) -> bool {
     // This arithmetic rule uses signed 32-bit indices; wide ranges are undecided.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return false;
     }
     let width = range.element_width();
@@ -809,7 +809,7 @@ fn range_contains_range(
     assumptions: &PureFactContext,
 ) -> bool {
     // This arithmetic rule uses signed 32-bit indices; wide ranges are undecided.
-    if outer.wide_bounds().is_some() || inner.wide_bounds().is_some() {
+    if outer.has_wide_bounds() || inner.has_wide_bounds() {
         return false;
     }
     outer.element_width() == inner.element_width()

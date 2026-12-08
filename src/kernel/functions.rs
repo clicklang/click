@@ -1544,7 +1544,7 @@ fn candidate_memory_ranges_proven_separate(
     assumptions: &PureFactContext,
 ) -> bool {
     // This arithmetic rule uses signed 32-bit indices; wide ranges are undecided.
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return false;
     }
     if left.element_width() != right.element_width() {
@@ -1723,27 +1723,24 @@ fn candidate_memory_ranges_relation_by_bounds(
         };
     }
     // Wide intervals cannot be normalized to a signed 32-bit byte count.
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     }
-    // Different bases. `byte_footprint` puts each range's first element in
-    // the block's own coordinates through `offset_by_elements`, which
-    // sign-extends, so the two starts are already signed numbers. The byte
-    // counts stay `u32`: a count that is negative as an `int32` reads as a
-    // range longer than the address space, which can only report *less*
-    // separation, never more.
-    let (left_base, left_bytes) = left.byte_footprint();
-    let (right_base, right_bytes) = right.byte_footprint();
+    // Starting addresses use sign-extended element offsets. The lengths
+    // stay unsigned, so a count negative as int32 cannot prove separation
+    // for a shorter range.
+    let left_base = left.start_pointer();
+    let right_base = right.start_pointer();
     let Some(left_start) = left_base.offset.as_const() else {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     };
     let Some(right_start) = right_base.offset.as_const() else {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     };
-    let Some(left_length) = left_bytes.as_const() else {
+    let Some(left_length) = left.constant_byte_count() else {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     };
-    let Some(right_length) = right_bytes.as_const() else {
+    let Some(right_length) = right.constant_byte_count() else {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     };
     let Some(left_end) = left_start.checked_add(i64::from(left_length)) else {
@@ -8760,12 +8757,10 @@ fn storage_write_within_owned_footprint(
     owned.iter().any(|range| {
         // A wide range has no 32-bit byte footprint; it is read in its own
         // element coordinates only.
-        if range.wide_bounds().is_some() {
+        if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
             return storage_write_within_owned_elements(pointer, write_bytes, range, assumptions);
         }
-        let (base, bytes) = range.byte_footprint();
-        let owned_bytes =
-            MemoryRange::new_with_element_width(base, OldMachineTerm::constant(0), bytes, 1);
+        let owned_bytes = range.byte_normalized();
         super::assumptions::memory_range_shallowly_contained_with_facts(
             &write,
             &owned_bytes,
@@ -8806,7 +8801,7 @@ fn storage_write_within_owned_elements(
     // such an index too: the bounds are the same numbers in either reading,
     // and they keep the index's byte offset exact.
     if write_bytes == width {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return assumptions.pointer_access_in_wide_range(pointer, width, range);
         }
         if let (Some(start), Some(end)) =
@@ -8834,7 +8829,7 @@ fn storage_write_within_owned_elements(
             }
         }
     }
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return false;
     }
     let Some(delta) = pointer.exact_element_delta_from_base(range.base(), width, Some(assumptions))
@@ -12297,11 +12292,11 @@ fn string_literal_composite_holds(
             let Some(range) = piece.memory_range() else {
                 return false;
             };
-            let (base, bytes) = range.byte_footprint();
+            let base = range.start_pointer();
             let AddressBase::StringLiteral { bytes: literal, .. } = &base.base else {
                 return false;
             };
-            match (base.offset.as_const(), bytes.as_const()) {
+            match (base.offset.as_const(), range.constant_byte_count()) {
                 (Some(start), Some(length)) => {
                     start >= 0
                         && start
@@ -14079,11 +14074,7 @@ fn initialize_produced_memory(
         let Resource::Memory(range) = fact.resource() else {
             continue;
         };
-        let byte_span = if range.wide_bounds().is_some() {
-            None
-        } else {
-            range.byte_footprint().1.as_const()
-        };
+        let byte_span = range.constant_byte_count();
         if byte_span == Some(0) {
             continue;
         }

@@ -7929,7 +7929,7 @@ pub(super) fn synthesize_surface_resource_subject(
     // the parameter at its own element width.
     if let SyntaxTerm::Add(element_base, index) = &surface_base
         && contract_expression_to_program_expression(index).is_none()
-        && range.wide_bounds().is_none()
+        && !range.has_wide_bounds()
         && let (start, end) = range.bound_terms()
         && start.as_const() == Some(0)
         && end.as_const() == Some(1)
@@ -8006,7 +8006,7 @@ pub(super) fn synthesize_surface_resource_subject(
         };
     // A wide range reads its bounds as uint64. A point-named word read
     // carries the bits, so the range supplies the interpretation.
-    let wide = range.wide_bounds().is_some();
+    let wide = range.has_wide_bounds();
     let raise_bound = |bound: &OldMachineTerm| {
         if wide
             && let OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Bits64) = bound
@@ -8072,7 +8072,7 @@ fn synthesize_member_array_range(
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<ResourceSubject> {
     let within = range.member_carrier_within()?;
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return None;
     }
     let width = range.element_width();
@@ -13832,7 +13832,7 @@ fn prepared_parameter_place(pointer: &Address) -> Option<SyntaxTerm> {
 /// allocation of it holds, which that spelling lowers to.
 fn prepared_parameter_memory(range: &crate::kernel::MemoryRange) -> Option<ResourceSubject> {
     let (start, end) = range.bound_terms();
-    if range.wide_bounds().is_some() || start.as_const() != Some(0) || end.as_const() != Some(1) {
+    if range.has_wide_bounds() || start.as_const() != Some(0) || end.as_const() != Some(1) {
         return None;
     }
     let SyntaxTerm::RegionParameter { region, name } = prepared_parameter_object(range.base())?

@@ -2089,7 +2089,7 @@ pub(in crate::kernel) fn typed_range_disjoint_from_pointer_evidence(
     // Native footprints need native separation evidence, never a signed
     // forward-offset certificate. Distinct blocks and exact facts above
     // already retain their complete typed spans.
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return None;
     }
     let element_width = range.element_width();
