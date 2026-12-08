@@ -35,8 +35,8 @@ contract int32* Forward(int32* p) {
 theorem transfer_is_forward(callback: int32* (*)(int32*)) {
     requires Transfer(callback);
     ensures Forward(callback) by {
-        unfold(Transfer(callback));
-        unfold(Forward(callback));
+        reveal(Transfer(callback));
+        reveal(Forward(callback));
         close();
     }
 }

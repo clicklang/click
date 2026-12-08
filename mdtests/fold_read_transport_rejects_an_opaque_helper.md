@@ -31,8 +31,8 @@ theorem same_through(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
     ensures through(p, lo, hi) == through(q, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(through(p, lo, hi));
-            unfold(through(q, lo, hi));
+            apply(integer_range_fold_empty(through(p, lo, hi)));
+            apply(integer_range_fold_empty(through(q, lo, hi)));
             close();
         } else {
             have lo < hi;
@@ -45,8 +45,10 @@ theorem same_through(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
             have lo <= (hi - 1) and (hi - 1) < n;
             instantiate(forall (k: int32) { lo <= k and k < n implies p[k] == q[k] }, hi - 1);
             have to_integer(hi - 1) < 2147483647 by { close(); }
-            unfold(through(p, lo, hi));
-            unfold(through(q, lo, hi));
+            apply(integer_range_fold_append(through(p, lo, hi - 1)));
+            rewrite(through(p, lo, hi), through(p, lo, hi - 1) + cell(p, (hi - 1)));
+            apply(integer_range_fold_append(through(q, lo, hi - 1)));
+            rewrite(through(q, lo, hi), through(q, lo, hi - 1) + cell(q, (hi - 1)));
             reveal(cell(p, hi - 1));
             rewrite(cell(p, (hi - 1)), (to_integer(p[((hi - 1) as int32)]) : Integer));
             reveal(cell(q, hi - 1));

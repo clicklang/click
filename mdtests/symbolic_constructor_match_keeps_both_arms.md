@@ -7,12 +7,12 @@ function choose(c: Color) -> Color {
 }
 theorem unknown(c: Color) {
     ensures choose(c) == Color::Red by {
-        unfold(choose(c));
+        reveal(choose(c));
         close();
     }
 }
 ```
 
 ```expect
-fail: could not establish `match c
+fail: choose(c) == match c { Black => Color::Red, Red => Color::Black }
 ```

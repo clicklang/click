@@ -10,8 +10,8 @@ int32 main() {
     have out.write_history == List::Cons(
         WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
         List<WriteAttempt>::Nil) by close();
-    unfold(write_requests(List<WriteAttempt>::Nil));
-    unfold(write_requests(List::Cons(
+    reveal(write_requests(List<WriteAttempt>::Nil));
+    reveal(write_requests(List::Cons(
         WriteAttempt::Attempt(format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text), statement(0).result),
         List<WriteAttempt>::Nil)));
     have format_output(main.string_literal(0), 0u64, 13, List<VarArg>::Nil, FormatState::Text) == b"hello, world\n" by close();

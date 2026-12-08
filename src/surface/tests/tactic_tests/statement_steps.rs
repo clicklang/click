@@ -39,7 +39,7 @@ fn proof_step_supports_explicit_preservation() {
                 owns p[0..2];
                 ensures result == 7;
             } by {
-                unfold(first_is_seven(p));
+                reveal(first_is_seven(p));
                 step();
                 have separate(statement(0).footprint, memory(p[0])) by { close(); }
                 have p[0] == old(p[0]) by { preserve(memory(p[0]), statement(0)); }
@@ -90,7 +90,7 @@ fn explicit_preservation_can_use_a_derived_source() {
                 owns p[0..3];
                 ensures result >= 0;
             } by {
-                unfold(ordered(p));
+                reveal(ordered(p));
                 step();
                 have 0 <= old(p[1]) by {
                     deduce(0 <= old(p[0]), old(p[0]) <= old(p[1]));
@@ -114,7 +114,7 @@ fn explicit_preservation_can_use_a_derived_source() {
     assert!(
         planning_transitions
             .iter()
-            .all(|(claim, tactic, name)| claim != "unfold(ordered(p));"
+            .all(|(claim, tactic, name)| claim != "reveal(ordered(p));"
                 || *tactic != 1
                 || name != "step"),
         "the selected raw-memory step must search on a checked Proof descendant: \
@@ -168,7 +168,7 @@ fn smart_step_starts_each_source_tactic_with_an_empty_step_delta() {
                 owns p[0..3];
                 ensures result >= 0;
             } by {
-                unfold(ordered(p));
+                reveal(ordered(p));
                 step();
                 step();
                 close();
@@ -863,7 +863,7 @@ fn execute_step_omits_materialization_only_transport() {
                 requires first_is_seven(p);
                 owns p[0..2];
             } by {
-                unfold(first_is_seven(p));
+                reveal(first_is_seven(p));
                 have p[0] == 7 by {
                     close();
                 }
@@ -880,7 +880,7 @@ fn execute_step_omits_materialization_only_transport() {
     assert!(
         planning_transitions
             .iter()
-            .all(|(claim, _, tactic)| claim != "unfold(first_is_seven(p));" || tactic != "step"),
+            .all(|(claim, _, tactic)| claim != "reveal(first_is_seven(p));" || tactic != "step"),
         "resource-sensitive smart steps must search only on checked Proof descendants: \
          {planning_transitions:#?}"
     );
@@ -935,7 +935,7 @@ fn execute_step_omits_materialized_mixed_state_transport() {
                 requires first_less_than_second(p);
                 owns p[0..2];
             } by {
-                unfold(first_less_than_second(p));
+                reveal(first_less_than_second(p));
                 step();
                 step();
                 close();
@@ -998,7 +998,7 @@ fn execute_step_omits_materialization_transport_across_statements() {
                 owns p[0..2];
                 owns q[0..1];
             } by {
-                unfold(first_less_than_second(p));
+                reveal(first_less_than_second(p));
                 step();
                 step();
                 step();
@@ -1488,7 +1488,7 @@ int32 caller(int32 a, int32 b) {
 } by {
     step() {
         requires positive(a) == 1 by {
-            unfold(positive(a)); deduce(a > 0);
+            reveal(positive(a)); deduce(a > 0);
         }
     }
     step(); close();

@@ -64,9 +64,8 @@ remains supported.
   [Proposition reasoning](#proposition-reasoning).
 - `apply(theorem(args))`: use a verified theorem, proving its premises. See
   [Proposition reasoning](#proposition-reasoning).
-- `unfold(...)`: open one layer of a pure function, a predicate, or an owned
-  resource. See [Proposition reasoning](#proposition-reasoning) and
-  [Resources and transport](#resources-and-transport).
+- `reveal(...)`: add a pure definition fact. See [Revealing definitions](#revealing-definitions).
+- `unfold(...)`: open an owned resource. See [Resources and transport](#resources-and-transport).
 - `fold(resource)`: close an owned resource from its body. See
   [Resources and transport](#resources-and-transport).
 - `if P { ... } else { ... }`: split the proof on a proposition you choose.
@@ -251,7 +250,7 @@ such as a `match` arm's `up.model == Context::Left(..)`, is replaced by it:
 the fact is first restated as a `have` by rewriting with that equation. The
 expanded proof uses `close()` if the goal already holds. When it needs to split a
 condition before reaching the goal, it writes a proof `if`. At each end, expansion proves an equation between the application and
-the selected branch's literal using `unfold`, selected arm equations and
+the selected branch's literal using `reveal`, selected arm equations and
 `close()`. It rewrites the claimed value comparison with the equation and
 closes the branch from `false`. At most 16
 connected function facts are read, each up to 16 ends; a `match` that its
@@ -527,7 +526,7 @@ The step produces one successor state:
   stop the script and let the implicit tail split it.
 - A branch condition the kernel does not decide, because it needs a
   disjunction, an implication, a folded predicate, or a quantifier: state it
-  first with `have`, `unfold` the predicate, or split with a proof `if` or
+  first with `have`, reveal the predicate, or split with a proof `if` or
   `cases`. A requirement the implicit closer misses: prove the printed `goal:`
   with `have` before the step or in `step() by { ... }`.
 - A call whose callee declares instance binders while the caller holds more
@@ -1223,7 +1222,6 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `apply(fact)` | simple | Core | Apply an established implication, proving its antecedents. | [Reference](#fact-application) |
 | `apply(theorem(args))` | simple | Core | Apply a theorem and prove any open prerequisites. | [Reference](#theorem-application) |
 | `reveal(f(args))` | simple | Core | Add one defining equality. | [Reference](#revealing-definitions) |
-| `unfold(function(args))` | simple | Compatibility | Unfold a pure function in the goal. | [Reference](#legacy-unfolding-of-pure-functions) |
 | `match value [ensuring { ... }] { Type::Variant(fields) => { ... } ... }` | control | Core | Prove each constructor case of an algebraic value. | [Reference](#constructor-matches) |
 | `let ih = induct(value)` | simple | Core | Introduce scalar or structural induction. | [Reference](#proposition-reasoning) |
 | `apply(ih(m))` | simple | Core | Apply an induction hypothesis, looking up its premises. | [Reference](#induction-hypothesis-application) |
@@ -1482,7 +1480,7 @@ retains those `have` proofs and closes the domain with `close()`; it emits no
 signed-definedness ordinary arithmetic proof.
 
 A recursive specification function applied to a known constructor is
-evaluated: `close()` unfolds it, then keeps unfolding the recursive calls the
+evaluated: `close()` reveals its definition, then keeps revealing the recursive calls the
 definition exposes while their arguments select one arm, rewriting an argument
 by a constructor equation (a supplied premise or a connected fact such as
 `u == Tree::Node(..)`) when that exposes one, for at most eight checked steps.
@@ -1494,14 +1492,14 @@ constant `if` guards select, with the next call's constant arguments
 evaluated; a guard may compare a string literal's byte at a constant index,
 which is a constant since the literal is read-only. `close()` proves one
 `have` for the call's value, and inside it one `have` per level, `call ==
-arm`, by `unfold` and `close()`. Only the
+arm`, by `reveal` and `close()`. Only the
 value joins the proof, so the work grows linearly with the depth, at most
 1024 levels. A call a fact names inside `at(point, ...)`, as a postcondition
 names it at the call's entry, is evaluated at that point, with
-`unfold(at(point, call))`. Expansion writes the `have`s
+`reveal(at(point, call))`. Expansion writes the `have`s
 (`mdtests/a_recursive_byte_function_evaluates_automatically.md`,
 `mdtests/a_long_recursion_over_constants_is_evaluated_one_level_at_a_time.md`).
-A bottom-up proof, one `have` per call by `unfold` and `close()`, states the
+A bottom-up proof, one `have` per call by `reveal` and `close()`, states the
 same levels by hand
 (`mdtests/a_recursive_byte_function_evaluates_a_string_literal.md`).
 An argument nothing fixes stays folded
@@ -1726,7 +1724,7 @@ theorem closes_by_search(x: int32) {
 ### Available facts
 
 The direct check in `close()` also handles computational leaves after a
-rewrite or unfold and inside logical proofs. Use
+rewrite or reveal and inside logical proofs. Use
 `click verify --checked-only` to require replay without search.
 
 **Accepts** a goal that is available, where an atomic proposition is
@@ -1807,7 +1805,7 @@ A machine-valued range fold whose step returns its accumulator equals its
 initial value. This check reads only the accumulator binding and the initial
 value.
 
-After an explicit `unfold`, `close()` can check values and bounds of machine
+After an explicit `reveal`, `close()` can check values and bounds of machine
 expressions such as decimal lengths and their padded lengths. It follows a
 decided guard and otherwise bounds both arms. Its arithmetic uses only the
 operands in the goal, with a bounded walk and checked machine ranges.
@@ -2453,7 +2451,7 @@ postcondition. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   of them is substituted there, as under a quantifier
   (`mdtests/rewrite_enters_a_fold_or_arm_body_whose_binders_it_does_not_mention.md`).
   A pointer equality under such a binder, and an integer equality with a
-  composite left side under the binder of a `match` arm: `unfold` or `match`
+  composite left side under the binder of a `match` arm: `match`
   first. An unfolded `match` the rewrite cannot enter is left exactly as it
   was.
 - Rewriting a fact rather than the goal: rewrite a goal that restates it,
@@ -2744,83 +2742,6 @@ obligations.
 [reveal at function entry](https://github.com/clicklang/click/blob/master/mdtests/unfold_at_a_point_opens_a_pure_function_there.md),
 [empty fold](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_function_empty_range.md),
 [append over memory](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_memory_body_append.md).
-
-### Legacy unfolding of pure functions
-
-**Form:** `unfold(function(args))`, or `unfold(at(point, function(args)))`
-
-**Core.** Expose one defining equation for the exact pure-function call at the
-current proof state and refresh the current goal through that one layer.
-Library field accessors such as `slice::len` and `slice::as_ptr` follow the
-same rule as locally defined functions: a constructor argument alone does
-not unfold the call.
-Integer arguments resolve in their lexical proof scope, including `intro` and
-`obtain` binders; a proof local shadows a same-named theorem parameter.
-
-**Accepts** a call of a known pure function with the declared number of
-arguments, each of the parameter's type or exactly convertible to it, whose
-names are in scope, and:
-
-- Adds `function(args) == body`, the body with the arguments substituted for
-  the parameters and with a `match` on a constructor reduced to its arm. That
-  is one layer: calls in the body, including recursive ones and calls of
-  other pure functions, stay folded.
-- Rewrites every occurrence of that call in the goal, matched as written or,
-  failing that, as the same typed kernel term (`unfold(f(2))` rewrites
-  `f(1 + 1)`), including occurrences under a binder whose variable the
-  arguments do not mention. Calls at other arguments are unchanged, and facts
-  are not rewritten; the added equation relates them. A call that does not
-  occur leaves the goal unchanged and is not refused.
-- Lowers the rewritten goal again, which evaluates constant subterms the
-  substitution exposed: a constant `if` condition selects its arm, and width
-  conversions of constants fold, so `(uint64)` of an `int32` constant becomes
-  a `uint64` constant. Nothing else is normalized.
-- Leaves the refreshed goal open. A following tactic sees the goal even when
-  it is already an available fact. An explicit `close()` or the block's
-  implicit closer can discharge it.
-- At a C execution frontier, adds the equation and leaves the frontier.
-- With `at(point, ...)`, adds `at(point, function(args)) == at(point, body)`:
-  the defining equation with the arguments' array contents read at `point`,
-  and rewrites occurrences of `at(point, function(args))`
-  (`mdtests/unfold_at_a_point_opens_a_pure_function_there.md`). `close()`
-  evaluates a call that a fact names at a point, such as a postcondition at
-  the call's entry, with this form.
-- For an `Integer` range-fold body, a decided empty range exposes its initial
-  value; a decided nonempty range exposes its append-last-cell equation over
-  the same function at the predecessor endpoint. The whole-call and predecessor
-  defining equations remain available alongside that law. An available exact
-  predecessor-range guard also selects the append form, including `Integer`
-  index folds. Any missing law guards
-  are ordinary obligations, proved by the implicit solver and retained by expansion.
-  The append form requires the end to be a function parameter that its start,
-  initial value, and body do not read. When the
-  range case is undecided (including no available predecessor guard), or that
-  form cannot name a predecessor call, ordinary
-  unfolding retains the raw defining equation; split the range case or prove
-  the needed equation explicitly. A goal that already states the defining
-  equation continues to unfold that definition directly.
-
-**Outside it**, with what to write instead:
-
-- A call whose arguments mention a quantifier's binder before it is
-  introduced: `intro()` first.
-- More than one layer: `unfold` again at the exposed call.
-- A `using` list: state supporting facts before `unfold`; its remaining guards
-  are ordinary obligations.
-
-The refreshed goal can also come out further simplified, as the lowering of
-the rewritten goal does: `n + k - k` over `int32` reduced to `n` in one probe.
-Use `close()` or cite needed facts with `deduce(...)`.
-
-**Failure, checking, and tools:**
-
-An unknown function ("unknown pure function `h` in `unfold`") or an argument
-count mismatch fails; an argument that does not lower at this point fails with
-"could not lower defining equation". Expansion retains any generated guard proofs before the checked `unfold`;
-replay needs no implicit solver. Profiling charges the arguments, one body
-layer, and any implicit guard proofs.
-
-**Checked examples:** [`library_field_accessors_unfold_after_a_constructor_rewrite.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_unfold_after_a_constructor_rewrite.md), [`library_field_accessors_need_their_defining_equation.md`](https://github.com/clicklang/click/blob/master/mdtests/library_field_accessors_need_their_defining_equation.md), [`unfold_fold_integer_callback_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_integer_callback_uses_ordinary_obligations.md), [`unfold_fold_empty_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_empty_uses_ordinary_obligations.md), [`unfold_fold_int32_uses_ordinary_obligations.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_fold_int32_uses_ordinary_obligations.md), [`pure_function_unfold.md`](https://github.com/clicklang/click/blob/master/mdtests/pure_function_unfold.md), [`unfold_rewrites_each_occurrence_of_the_exact_call.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rewrites_each_occurrence_of_the_exact_call.md), [`normalize_evaluates_a_substituted_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/normalize_evaluates_a_substituted_conversion.md), [`unfold_keeps_the_refreshed_goal_open.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_keeps_the_refreshed_goal_open.md), [`unfold_function_after_integer_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_after_integer_intro.md), [`unfold_function_integer_shadow.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_function_integer_shadow.md), [`unfold_rejects_using_list.md`](https://github.com/clicklang/click/blob/master/mdtests/unfold_rejects_using_list.md)
 
 ### Constructor matches
 
@@ -3404,7 +3325,6 @@ mathematical product.
 | Form | Class | Audience | Purpose | Details |
 | --- | --- | --- | --- | --- |
 | `reveal(P(args))` | simple | Core | Add one defining equivalence. | [Reference](#revealing-definitions) |
-| `unfold(predicate(args))` | simple | Compatibility | Expose a predicate body. | [Reference](#unfolding-predicates) |
 | `unfold(resource(args))` | simple | Core | Open an owned resource instance. | [Reference](#unfolding-resources) |
 | `fold(resource)` | simple | Core | Assemble a composite or create an ordinary token at return. | [Reference](#folding-resources) |
 | `release_view(range)` | simple | Specialized | Give up one directly held produced view. | [Reference](#releasing-a-view) |
@@ -3418,7 +3338,7 @@ mathematical product.
 | `observe(resource)` | simple | Specialized | Read a resource's persistent observations. | [Reference](#observing-resources) |
 
 Predicate calls are opaque to framing until their definitions are unfolded.
-To carry such a fact across C execution, unfold the selected application before the relevant
+To carry such a fact across C execution, reveal the selected application before the relevant
 steps and prove that the unfolded definition still holds.
 
 ### Fact transport
@@ -3431,29 +3351,6 @@ use `preserve` to obtain a read equality, and use `rewrite` to relate
 the reads.
 
 **Checked example:** [`known_value_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/known_value_transport_expansion.md).
-
-### Unfolding predicates
-
-**Form:** `unfold(predicate(args))`
-
-**Core.** Open one layer of the selected predicate application at the current
-state. Click adds its definition equivalence as an ordinary fact. If the
-application is already available, its body becomes available too. The current
-goal stays as written. To prove the predicate by hand, prove the body in a
-`have` block and use the reverse implication with `apply`. The closer can
-also construct these steps.
-
-Other applications stay opaque. A predicate called by the body also stays
-opaque until another unfold step opens it.
-
-Use `unfold(at(mark, predicate(args)))` to select an application at a saved
-snapshot. An explicitly written quantified proposition or named fact can also
-select a quantified application without introducing free binder names.
-
-Bare predicate names are rejected. Owned resource bindings keep their existing
-`unfold(binding)` form; pure functions use `unfold(function(args))`.
-
-**Checked examples:** [`proving_a_predicate_from_its_body.md`](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md), [`sorted_predicate.md`](https://github.com/clicklang/click/blob/master/mdtests/sorted_predicate.md), [`simple_statement_step_explicit_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/simple_statement_step_explicit_transport.md)
 
 ### Unfolding resources
 

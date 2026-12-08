@@ -18,7 +18,7 @@ fn generic_result_type_fixture() -> (&'static str, &'static str) {
         } by {
             step_until(function.exit);
             have select(p, result) == p by {
-                unfold(select(p, result));
+                reveal(select(p, result));
                 close();
             }
             close();
@@ -1821,7 +1821,7 @@ fn explicit_store_step_with_unfolded_resource_facts_verifies() {
             ensures owner->data[index] == value;
         } by {
             unfold(owned_string(owner));
-            unfold(terminated_at(owner->data, owner->len));
+            reveal(terminated_at(owner->data, owner->len));
             have index != owner->len by { close(); }
             have separate(memory(owner->data[index]), memory(owner->data[owner->len])) by {
                 apply(click::separation::separate_elements(owner->data, index, owner->len));
@@ -1932,7 +1932,7 @@ fn expanded_read_step_uses_contextual_range_separation() {
             have owner->len - 1 < owner->len by close();
             step_until(function.exit);
             have terminated_at(owner->data, owner->len) by {
-                unfold(terminated_at(owner->data, owner->len));
+                reveal(terminated_at(owner->data, owner->len));
                 close();
             }
             have 0 <= owner->len by close();

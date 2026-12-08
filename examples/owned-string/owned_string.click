@@ -118,7 +118,7 @@ int32 owned_string_init(
     have owner->len == 0;
     have data[0] == 0;
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at(owner->data, owner->len));
+        reveal(terminated_at(owner->data, owner->len));
         have owner->data[owner->len] == 0 by {
             rewrite(owner->data, data);
             rewrite(owner->len, 0);
@@ -177,7 +177,7 @@ int32 owned_string_set(
     ensures owner->data[index] == value;
 } by {
     unfold(owned_string(owner));
-    unfold(terminated_at(owner->data, owner->len));
+    reveal(terminated_at(owner->data, owner->len));
     have index != owner->len by { close(); }
     have separate(memory(owner->data[index]), memory(owner->data[owner->len])) by {
         apply(click::separation::separate_elements(owner->data, index, owner->len));
@@ -258,7 +258,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         close();
     }
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at(owner->data, owner->len));
+        reveal(terminated_at(owner->data, owner->len));
         close();
     }
     fold(owned_string(owner));
@@ -317,7 +317,7 @@ int32 owned_string_pop(struct owned_string* owner) {
     step();
     step();
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at(owner->data, owner->len));
+        reveal(terminated_at(owner->data, owner->len));
         close();
     }
     fold(owned_string(owner));

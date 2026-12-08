@@ -1,21 +1,22 @@
-# Unfold rejects a using list
+# Resource unfold rejects a using list
 
-Ordinary `unfold` uses facts from the current proof context and emits normal
-obligations for missing guards. It does not take a tactic-specific premise list.
+Resource unfolding uses facts from the current proof context. The tactic
+accepts a resource target and its guards are ordinary proof obligations.
+
+```c filename=unfold_rejects_using_list.c
+void noop(void) {}
+```
 
 ```click
-function icount(p: int32[], lo: int32, hi: int32) -> Integer {
-    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })
-}
+verifying "unfold_rejects_using_list.c";
 
-theorem icount_empty(p: int32[], lo: int32, hi: int32) {
-    requires hi <= lo;
-    ensures icount(p, lo, hi) == 0 by {
-        unfold(icount(p, lo, hi)) using {
-            hi <= lo;
-        };
-        close();
-    }
+resource token() {}
+
+void noop() {
+    owns token();
+} by {
+    unfold(token()) using { true; };
+    close();
 }
 ```
 

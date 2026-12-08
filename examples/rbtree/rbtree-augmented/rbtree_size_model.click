@@ -106,14 +106,14 @@ theorem sized_child_descent(identity: struct rb_node*, parent: struct rb_node*, 
     }
     ensures rb_subtree_size(sized_shape(left)) < rb_subtree_size(sized_shape(SizedTree::Node(identity, parent, color, value, left, right))) by {
         apply(rb_subtree_size_nonnegative(sized_shape(right)));
-        unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
-        unfold(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
+        reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
+        reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
         deduce(rb_subtree_size(sized_shape(right)) >= 0);
     }
     ensures rb_subtree_size(sized_shape(right)) < rb_subtree_size(sized_shape(SizedTree::Node(identity, parent, color, value, left, right))) by {
         apply(rb_subtree_size_nonnegative(sized_shape(left)));
-        unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
-        unfold(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
+        reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
+        reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
         deduce(rb_subtree_size(sized_shape(left)) >= 0);
     }
 }
@@ -133,14 +133,14 @@ tactic certify_size(p: struct rb_node*) {
             have checked.model == old(tree.model);
             have sized_counts_valid(checked.model) == 1 by {
                 rewrite(checked.model, SizedTree::Empty);
-                unfold(sized_counts_valid(SizedTree::Empty));
+                reveal(sized_counts_valid(SizedTree::Empty));
                 close();
             }
             have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
                 rewrite(checked.model, SizedTree::Empty);
-                unfold(sized_value(SizedTree::Empty));
-                unfold(sized_shape(SizedTree::Empty));
-                unfold(rb_subtree_size(RbTree::Empty));
+                reveal(sized_value(SizedTree::Empty));
+                reveal(sized_shape(SizedTree::Empty));
+                reveal(rb_subtree_size(RbTree::Empty));
                 close();
             }
         },
@@ -149,8 +149,8 @@ tactic certify_size(p: struct rb_node*) {
             apply(sized_child_descent(identity, parent, color, value, left_model, right_model));
             have rb_subtree_size(sized_shape(old(tree.model))) == rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1 by {
                 rewrite(old(tree.model), SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                unfold(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
+                reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
                 close();
             }
             have 0 <= rb_subtree_size(sized_shape(left.model)) by {
@@ -195,7 +195,7 @@ tactic certify_size(p: struct rb_node*) {
             have checked.model == old(tree.model);
             have sized_counts_valid(checked.model) == 1 by {
                 rewrite(checked.model, SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_counts_valid(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
+                reveal(sized_counts_valid(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                 deduce(
                     to_integer(value) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                     sized_counts_valid(left_model) == 1,
@@ -204,7 +204,7 @@ tactic certify_size(p: struct rb_node*) {
             }
             have to_integer(sized_value(checked.model)) == rb_subtree_size(sized_shape(checked.model)) by {
                 rewrite(checked.model, SizedTree::Node(identity, parent, color, value, left_model, right_model));
-                unfold(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
+                reveal(sized_value(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
                 rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), old(tree.model));
                 close();
             }
@@ -218,15 +218,15 @@ theorem sized_parent_is_shape(tree: SizedTree, parent: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             SizedTree::Empty => {
-                unfold(sized_parent_is(SizedTree::Empty, parent));
-                unfold(sized_shape(SizedTree::Empty));
-                unfold(rb_parent_is(RbTree::Empty, parent));
+                reveal(sized_parent_is(SizedTree::Empty, parent));
+                reveal(sized_shape(SizedTree::Empty));
+                reveal(rb_parent_is(RbTree::Empty, parent));
                 close();
             },
             SizedTree::Node(identity, before, color, value, left, right) => {
-                unfold(sized_parent_is(SizedTree::Node(identity, before, color, value, left, right), parent));
-                unfold(sized_shape(SizedTree::Node(identity, before, color, value, left, right)));
-                unfold(rb_parent_is(RbTree::Node(identity, before, color, sized_shape(left), sized_shape(right)), parent));
+                reveal(sized_parent_is(SizedTree::Node(identity, before, color, value, left, right), parent));
+                reveal(sized_shape(SizedTree::Node(identity, before, color, value, left, right)));
+                reveal(rb_parent_is(RbTree::Node(identity, before, color, sized_shape(left), sized_shape(right)), parent));
                 close();
             },
         }

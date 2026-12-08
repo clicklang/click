@@ -14,7 +14,7 @@ verifying "cstr_dynamic_choose_extract_wrong_epoch.c";
 uint64 read_terminator(uint8 bytes[]) {
     requires click::c::string::readable(bytes);
     ensures result < 18446744073709551615u64 by {
-        unfold(click::c::string::readable(bytes));
+        reveal(click::c::string::readable(bytes));
         step_until(region(1).entry);
         have exists (len: uint64) {
             len < 18446744073709551615u64 and

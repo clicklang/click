@@ -119,7 +119,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         true => {
             have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
                 witness(Path::Here);
-                unfold(walk(old(left), old(right), cur, Path::Here));
+                reveal(walk(old(left), old(right), cur, Path::Here));
                 close();
             }
             step();
@@ -319,7 +319,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
                 walk(at(statement(3).entry, left), at(statement(3).entry, right), at(statement(3).entry, left[cur]), rest) == to
             });
             have walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)) == to by {
-                unfold(walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)));
+                reveal(walk(at(statement(3).entry, left), at(statement(3).entry, right), cur, Path::Left(rest)));
                 close();
             }
             apply(walk_frame(old(left), old(right), at(statement(3).entry, left), at(statement(3).entry, right), n, cur, Path::Left(rest)));
@@ -464,7 +464,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
             walk(at(statement(4).entry, left), at(statement(4).entry, right), at(statement(4).entry, right[cur]), right_rest) == to
         });
         have walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)) == to by {
-            unfold(walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)));
+            reveal(walk(at(statement(4).entry, left), at(statement(4).entry, right), cur, Path::Right(right_rest)));
             close();
         }
         apply(walk_frame(old(left), old(right), at(statement(4).entry, left), at(statement(4).entry, right), n, cur, Path::Right(right_rest)));

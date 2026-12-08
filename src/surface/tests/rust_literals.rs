@@ -42,7 +42,7 @@ fn rust_integer_literals_preserve_native_types_and_signed_boundaries() {
     // In particular, explicit i64 must retain its type even at the i32 boundary.
     prove(
         "function large() -> i64 { -2147483648i64 }
-           theorem width() { ensures large() == -2147483648i64 by { unfold(large()); close(); } }",
+           theorem width() { ensures large() == -2147483648i64 by { reveal(large()); close(); } }",
     )
     .unwrap();
 }

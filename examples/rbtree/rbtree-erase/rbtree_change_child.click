@@ -77,7 +77,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             have links.parent_count == 1 by close();
             have erase_context_is_right(links.model) == 0 by {
                 rewrite(links.model, Context::Left(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model)));
+                reveal(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model)));
                 close();
             }
             have links.model != Context::Top and erase_context_is_right(links.model) == 0 by close();
@@ -102,7 +102,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             have links.parent_count == 1 by close();
             have erase_context_is_right(links.model) == 1 by {
                 rewrite(links.model, Context::Right(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model)));
+                reveal(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model)));
                 close();
             }
             have address(links.sibling_ptr) != address(old) by {
@@ -237,7 +237,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             have parent == 0 by {
                 rewrite(parent, ctx_identity(before.model));
                 rewrite(before.model, Context::Top);
-                unfold(ctx_identity(Context::Top)); close();
+                reveal(ctx_identity(Context::Top)); close();
             }
             unfold(before);
             let frame = fold(erase_change_frame(parent, root), {
@@ -249,7 +249,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             });
             have erase_context_is_right(links.model) == 0 by {
                 rewrite(links.model, Context::Top);
-                unfold(erase_context_is_right(Context::Top)); close();
+                reveal(erase_context_is_right(Context::Top)); close();
             }
             have links.model == Context::Top implies parent == 0 and links.root_count == 1 and links.parent_count == 0 by {
                 intro() {
@@ -294,7 +294,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             have parent == identity by {
                 rewrite(parent, ctx_identity(before.model));
                 rewrite(before.model, Context::Left(identity, grandparent, color, sibling_model, outer_model));
-                unfold(ctx_identity(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(ctx_identity(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             let { sibling: sibling, up: outer } = unfold(before);
             have parent != 0 by { rewrite(parent, identity); close(); }
@@ -314,7 +314,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             });
             have erase_context_is_right(links.model) == 0 by {
                 rewrite(links.model, Context::Left(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             have links.model == Context::Top implies parent == 0 and links.root_count == 1 and links.parent_count == 0 by {
                 intro() {
@@ -360,7 +360,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             have parent == identity by {
                 rewrite(parent, ctx_identity(before.model));
                 rewrite(before.model, Context::Right(identity, grandparent, color, sibling_model, outer_model));
-                unfold(ctx_identity(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(ctx_identity(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             let { sibling: sibling, up: outer } = unfold(before);
             have parent != 0 by { rewrite(parent, identity); close(); }
@@ -381,7 +381,7 @@ tactic detach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             });
             have erase_context_is_right(links.model) == 1 by {
                 rewrite(links.model, Context::Right(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             have links.model == Context::Top implies parent == 0 and links.root_count == 1 and links.parent_count == 0 by {
                 intro() {
@@ -457,7 +457,7 @@ tactic attach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             have links.model == Context::Left(identity, grandparent, color, sibling_model, outer_model) by close();
             have erase_context_is_right(links.model) == 0 by {
                 rewrite(links.model, Context::Left(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(erase_context_is_right(Context::Left(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             have links.model != Context::Top by { rewrite(links.model, Context::Left(identity, grandparent, color, sibling_model, outer_model)); close(); }
             apply(links.model != Context::Top and erase_context_is_right(links.model) == 0
@@ -487,7 +487,7 @@ tactic attach_erase_links(focus: struct rb_node*, parent: struct rb_node*, root:
             have links.model != Context::Top by { rewrite(links.model, Context::Right(identity, grandparent, color, sibling_model, outer_model)); close(); }
             have erase_context_is_right(links.model) == 1 by {
                 rewrite(links.model, Context::Right(identity, grandparent, color, sibling_model, outer_model));
-                unfold(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
+                reveal(erase_context_is_right(Context::Right(identity, grandparent, color, sibling_model, outer_model))); close();
             }
             apply(erase_context_is_right(links.model) == 1
                 implies parent->rb_right == focus and parent->rb_left == links.sibling_ptr);

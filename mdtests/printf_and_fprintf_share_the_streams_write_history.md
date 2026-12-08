@@ -29,7 +29,7 @@ import click::c::stdio::{stream, write_requests};
 theorem prepend_write(bytes: List<uint8>, status: int32, history: List<WriteAttempt>) {
     ensures write_requests(List::Cons(WriteAttempt::Attempt(bytes, status), history))
         == List::Cons(bytes, write_requests(history)) by {
-        unfold(write_requests(List::Cons(WriteAttempt::Attempt(bytes, status), history)));
+        reveal(write_requests(List::Cons(WriteAttempt::Attempt(bytes, status), history)));
         close();
     }
 }
@@ -56,7 +56,7 @@ int32 main() {
         List::Cons('%', List::Nil),
         List::Cons(List::Cons('a', List::Nil), List::Nil));
 } by {
-    unfold(write_requests(List<WriteAttempt>::Nil));
+    reveal(write_requests(List<WriteAttempt>::Nil));
 }
 ```
 

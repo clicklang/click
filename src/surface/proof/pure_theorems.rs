@@ -1798,11 +1798,7 @@ fn verify_contract_refinement_theorem(
     // Compare the lowered applications, including callback and value arguments.
     let selected_application = |tactic: &ProofTactic| -> Result<Option<Proposition>, ClickError> {
         let target = match tactic {
-            ProofTactic::Reveal(target) | ProofTactic::UnfoldProposition(target) => target.clone(),
-            ProofTactic::UnfoldFunction(application) => SyntaxProposition::PredicateCall {
-                name: application.name.clone(),
-                arguments: application.arguments.clone(),
-            },
+            ProofTactic::Reveal(target) => target.clone(),
             _ => return Ok(None),
         };
         lower(&target).map(Some)
@@ -1810,7 +1806,7 @@ fn verify_contract_refinement_theorem(
     let count = if source_contract.is_some() { 2 } else { 1 };
     let Some((prefix, proof_tactics)) = tactics.split_at_checked(count) else {
         return Err(ClickError::new(format!(
-            "`{claim_label}`: contract refinement must begin by unfolding its selected contract applications"
+            "`{claim_label}`: contract refinement must begin by revealing its selected contract applications"
         )).with_proof_refusal(ProofRefusal::IncompleteProof));
     };
     let mut expected = vec![goal.clone()];
@@ -1824,7 +1820,7 @@ fn verify_contract_refinement_theorem(
     for tactic in prefix {
         let Some(selected) = selected_application(tactic)? else {
             return Err(ClickError::new(format!(
-                "`{claim_label}`: contract refinement requires explicit `unfold(contract(callback))` applications"
+                "`{claim_label}`: contract refinement requires explicit `reveal(contract(callback))` applications"
             )).with_proof_refusal(ProofRefusal::Tactic).with_failed_tactic(tactic_name(tactic)));
         };
         let Some(index) = expected
@@ -1832,7 +1828,7 @@ fn verify_contract_refinement_theorem(
             .position(|value| crate::kernel::proof::propositions_are_alpha_equal(value, &selected))
         else {
             return Err(ClickError::new(format!(
-                "`{claim_label}`: unfold selects a different contract application"
+                "`{claim_label}`: reveal selects a different contract application"
             ))
             .with_proof_refusal(ProofRefusal::Tactic)
             .with_failed_tactic(tactic_name(tactic)));

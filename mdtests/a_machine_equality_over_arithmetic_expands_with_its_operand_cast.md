@@ -1,6 +1,6 @@
 # A machine equality over arithmetic expands with its operand cast
 
-`unfold(two(size))` gives the `uint64` equality
+`reveal(two(size))` gives the `uint64` equality
 `two(size) == 1u64 + (if size < 10u64 { 0u64 } else { 1u64 })` between C
 words. A comparison whose operand does arithmetic reads as an exact Integer
 comparison, so the expansion of the `close()` that rewrites by it writes the

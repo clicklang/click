@@ -59,7 +59,7 @@ int32 f(int32 (*helper)(int32), int32 n) {
 }
 
 theorem spin_has_One() {
-    ensures One(&spin) by { unfold(One(&spin)); close(); }
+    ensures One(&spin) by { reveal(One(&spin)); close(); }
 }
 
 int32 caller(int32 n) {

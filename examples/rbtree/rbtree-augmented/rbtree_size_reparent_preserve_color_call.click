@@ -30,7 +30,7 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
             have color == color_bit(shade) by {
                 rewrite(color, sized_root_color_bit(tree.model));
                 rewrite(tree.model, SizedTree::Node(identity, before, shade, value, left_model, right_model));
-                unfold(sized_root_color_bit(SizedTree::Node(identity, before, shade, value, left_model, right_model)));
+                reveal(sized_root_color_bit(SizedTree::Node(identity, before, shade, value, left_model, right_model)));
                 close();
             }
             match shade {
@@ -38,7 +38,7 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
                     have color == 1 by {
                         rewrite(color, color_bit(shade));
                         rewrite(shade, Color::Black);
-                        unfold(color_bit(Color::Black)); close();
+                        reveal(color_bit(Color::Black)); close();
                     }
                     let { metadata: metadata, left: left, right: right } = unfold(tree);
                     have 0 <= color by { rewrite(color, 1); close(); }
@@ -72,19 +72,19 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
                         rewrite((rb->__rb_parent_color & 1), 1);
                         close();
                     }
-                    unfold(color_bit(Color::Black));
+                    reveal(color_bit(Color::Black));
                     let after = fold(sized_recompute_at(rb), {
                         model: SizedTree::Node(identity, p, Color::Black, value, left_model, right_model),
                         metadata: metadata, left: left, right: right
                     });
-                    unfold(sized_reparent(SizedTree::Node(identity, before, shade, value, left_model, right_model), p));
+                    reveal(sized_reparent(SizedTree::Node(identity, before, shade, value, left_model, right_model), p));
                     step_until(function.exit);
                 },
                 Color::Red => {
                     have color == 0 by {
                         rewrite(color, color_bit(shade));
                         rewrite(shade, Color::Red);
-                        unfold(color_bit(Color::Red)); close();
+                        reveal(color_bit(Color::Red)); close();
                     }
                     let { metadata: metadata, left: left, right: right } = unfold(tree);
                     have 0 <= color by { rewrite(color, 0); close(); }
@@ -116,12 +116,12 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
                         rewrite((rb->__rb_parent_color & 1), 0);
                         close();
                     }
-                    unfold(color_bit(Color::Red));
+                    reveal(color_bit(Color::Red));
                     let after = fold(sized_recompute_at(rb), {
                         model: SizedTree::Node(identity, p, Color::Red, value, left_model, right_model),
                         metadata: metadata, left: left, right: right
                     });
-                    unfold(sized_reparent(SizedTree::Node(identity, before, shade, value, left_model, right_model), p));
+                    reveal(sized_reparent(SizedTree::Node(identity, before, shade, value, left_model, right_model), p));
                     step_until(function.exit);
                 },
             }

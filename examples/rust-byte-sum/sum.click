@@ -11,7 +11,7 @@ fn sum(bytes: &[u8]) -> i32 {
 } by {
     step_until(loop(0).entry);
     have prefix(bytes, i) == 0 by {
-        unfold(prefix(bytes, i)); close();
+        reveal(prefix(bytes, i)); close();
     }
     loop {
         decreases bytes.len() - i;
@@ -22,7 +22,7 @@ fn sum(bytes: &[u8]) -> i32 {
             step_until(read(0).entry); step();
             have i < 18446744073709551615u64;
             have prefix(bytes, i + 1u64) == prefix(bytes, i) + to_integer(bytes[i] as i32) by {
-                unfold(prefix(bytes, i + 1u64));
+                reveal(prefix(bytes, i + 1u64));
                 close();
             }
             step_until(assignment(i, 1).entry);

@@ -64,8 +64,8 @@ uint32 low_ten(uint32 code) {
     step_until(function.exit);
     have integer::power_of_two(8) == 256 by { close(); }
     have integer::power_of_two(10) == 1024 by {
-        unfold(integer::power_of_two(10));
-        unfold(integer::power_of_two(9));
+        reveal(integer::power_of_two(10));
+        reveal(integer::power_of_two(9));
         close();
     }
     apply(integer::uint32_and_low_mask(code, 1023u32, 10));

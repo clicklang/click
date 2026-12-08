@@ -2178,7 +2178,7 @@ by {step(); have defined(pool->capacity - 1) by close();}
                 requires pair->low < pair->high;
                 owns *pair;
                 ensures ordered_pair(pair);
-            } by { unfold(ordered_pair(pair)); step_until(function.exit); close(); }
+            } by { reveal(ordered_pair(pair)); step_until(function.exit); close(); }
         "#;
         let expanded = crate::surface::expand_c_claim_source(
             source,

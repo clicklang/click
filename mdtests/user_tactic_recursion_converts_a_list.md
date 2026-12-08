@@ -39,12 +39,13 @@ theorem links_len_is_nonnegative(m: Links) {
         let ih = induct(m);
         match m {
             Links::Nil => {
-                unfold(links_len(Links::Nil));
+                reveal(links_len(Links::Nil));
                 close();
             }
             Links::Cons(rest) => {
                 apply(ih(rest));
-                unfold(links_len(Links::Cons(rest)));
+                reveal(links_len(Links::Cons(rest)));
+                rewrite(links_len(Links::Cons(rest)), links_len(rest) + 1);
                 deduce(0 <= links_len(rest));
             }
         }
@@ -98,7 +99,7 @@ tactic convert(p: struct node*) {
             }
             have links_len(old(x.model)) == links_len(rest_model) + 1 by {
                 rewrite(old(x.model), Links::Cons(rest_model));
-                unfold(links_len(Links::Cons(rest_model)));
+                reveal(links_len(Links::Cons(rest_model)));
                 close();
             }
             have links_len(r.model) < links_len(old(x.model)) by {

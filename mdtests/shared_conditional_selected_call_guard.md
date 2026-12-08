@@ -21,7 +21,8 @@ theorem selected(x: Payload) {
     requires flag(wrapped(x)) == flag(x);
     requires value(wrapped(x)) == value(x);
     ensures joined(wrapped(x)) == 1 by {
-        unfold(joined(wrapped(x)));
+        reveal(joined(wrapped(x)));
+        rewrite(joined(wrapped(x)), if flag(wrapped(x)) == 1 { value(wrapped(x)) } else { 0 });
         rewrite(flag(wrapped(x)), flag(x));
         rewrite(value(wrapped(x)), value(x));
         deduce(flag(x) == 1, value(x) == 1);

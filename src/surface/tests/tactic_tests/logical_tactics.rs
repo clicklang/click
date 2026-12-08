@@ -1161,7 +1161,7 @@ fn unfolds_predicate_requirement_to_prove_consequence() {
                 requires sorted_pair(p);
                 ensures consequence: p[0] <= p[1] by {
                     step_until(function.exit);
-                    unfold(sorted_pair(p));
+                    reveal(sorted_pair(p));
                     close();
                 }
             }
@@ -1176,7 +1176,7 @@ fn unfolds_predicate_requirement_to_prove_consequence() {
         Some(
             [
                 ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT),
-                ProofTactic::UnfoldFunction(ClickFunctionApplication {
+                ProofTactic::Reveal(SyntaxProposition::PredicateCall {
                     name: "sorted_pair".into(),
                     arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         "p".into()
@@ -1215,7 +1215,7 @@ fn unfolds_predicate_goal_to_prove_compare_swap_sorted() {
             int32 compare_swap2(int32* p) {
                 consumes p[0..2];
                 ensures sorted: sorted_pair(p) by {
-                    unfold(sorted_pair(p));
+                    reveal(sorted_pair(p));
                 }
             }
         "#;
@@ -1255,7 +1255,7 @@ fn unfolds_general_sorted_predicate() {
                 requires sorted(p, n);
                 ensures still_sorted: sorted(p, n) by {
                     step_until(function.exit);
-                    unfold(sorted(p, n));
+                    reveal(sorted(p, n));
                     close();
                 }
             }
@@ -1963,7 +1963,7 @@ fn pure_unfold_then_solve_retains_the_checked_proof_path() {
 
         theorem unfold_reflexive(x: int32) {
             ensures reflexive(x) by {
-                unfold(reflexive(x));
+                reveal(reflexive(x));
                 close();
             }
         }
@@ -2966,7 +2966,7 @@ fn outcome_predecessor_upper_bound_writes_a_rewritten_nonnegative_leg() {
 
             ensures ordered_pair(pair);
         } by {
-            unfold(ordered_pair(pair));
+            reveal(ordered_pair(pair));
             step_until(function.exit);
             close();
         }
@@ -3845,11 +3845,11 @@ fn local_predicate_unfold_opens_only_the_selected_application() {
         predicate positive(x: int32) { x > 0 }
         theorem selected() {
             requires positive(1);
-            ensures 1 > 0 by { unfold(positive(1)); close(); }
+            ensures 1 > 0 by { reveal(positive(1)); close(); }
         }
         theorem goal(x: int32) {
             requires x > 0;
-            ensures positive(x) by { unfold(positive(x)); close(); }
+            ensures positive(x) by { reveal(positive(x)); close(); }
         }
     "#;
     without_implicit_solve(|| verify_click_theorems(source)).unwrap();
@@ -3857,7 +3857,7 @@ fn local_predicate_unfold_opens_only_the_selected_application() {
         predicate positive(x: int32) { x > 0 }
         theorem later() {
             ensures true by {
-                unfold(positive(1));
+                reveal(positive(1));
                 have positive(2) by { close(); }
                 close();
             }
@@ -3877,18 +3877,18 @@ fn local_predicate_unfold_is_one_layer_and_keeps_other_applications_opaque() {
         theorem selected(x: int32) {
             requires wrapped(x);
             ensures x > 0 by {
-                unfold((wrapped(x)));
-                unfold(positive(x));
+                reveal((wrapped(x)));
+                reveal(positive(x));
                 close();
             }
         }
     "#;
     verify_c_sources(source, &[]).expect("two local layers should expose the consequence");
-    let one_layer = source.replace("unfold(positive(x));", "");
+    let one_layer = source.replace("reveal(positive(x));", "");
     assert!(verify_c_sources(&one_layer, &[]).is_err());
-    let other_application = source.replace("unfold((wrapped(x)))", "unfold(wrapped(1))");
+    let other_application = source.replace("reveal((wrapped(x)))", "reveal(wrapped(1))");
     assert!(verify_c_sources(&other_application, &[]).is_err());
-    assert!(parse(&source.replace("unfold((wrapped(x)))", "unfold(wrapped)")).is_err());
+    assert!(parse(&source.replace("reveal((wrapped(x)))", "unfold(wrapped)")).is_err());
 }
 
 #[test]
@@ -3898,7 +3898,7 @@ fn local_predicate_unfold_accepts_an_explicit_quantified_target() {
         theorem selected() {
             requires forall (x: int32) { x > 0 };
             ensures forall (x: int32) { positive(x) } by {
-                unfold(forall (x: int32) { positive(x) });
+                reveal(forall (x: int32) { positive(x) });
                 close();
             }
         }
@@ -3917,7 +3917,7 @@ fn local_predicate_unfold_selects_an_explicit_snapshot_and_expands() {
             requires positive(x);
             ensures x > 0 by {
                 step_until(function.exit);
-                unfold(at(function.entry, positive(x)));
+                reveal(at(function.entry, positive(x)));
                 close();
             }
         }
@@ -3947,8 +3947,8 @@ fn local_predicate_unfold_keeps_heap_snapshots_distinct() {
             requires zero(p);
             ensures zero(p) by {
                 step_until(function.exit);
-                unfold(at(function.entry, zero(p)));
-                unfold(zero(p));
+                reveal(at(function.entry, zero(p)));
+                reveal(zero(p));
                 close();
             }
         }
@@ -3968,15 +3968,11 @@ fn local_predicate_unfold_preserves_proposition_values() {
         theorem selected(x: int32) {
             requires x > 0;
             ensures prop { positive(x) and x == x } by {
-                unfold(positive(x));
-                close();
-            }
-            ensures prop { positive(x) and x == x } by {
-                unfold(prop { positive(x) and x == x });
+                reveal(positive(x));
                 close();
             }
             ensures prop { prop { positive(x) } and true } by {
-                unfold(positive(x));
+                reveal(positive(x));
                 close();
             }
         }

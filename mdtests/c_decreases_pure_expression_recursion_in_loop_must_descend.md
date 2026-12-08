@@ -49,7 +49,7 @@ int32 walk(int32 n) {
         initialize by close();
         maintain by {
             have 0 <= level(n) by {
-                unfold(level(n));
+                reveal(level(n));
                 close();
             }
             step();

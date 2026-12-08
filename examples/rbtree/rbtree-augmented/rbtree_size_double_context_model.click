@@ -14,8 +14,8 @@ theorem sized_double_context_counts(ctx: SizedContext, g: struct rb_node*, p: st
     ensures sized_counts_valid(sized_plug(ctx, sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle))) == 1 by {
         apply(sized_double_preserves_counts(g, p, node, above, nv, pv, gv, pc, gc, far, ml, mr, uncle));
         have sized_value(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle)) == gv by {
-            unfold(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
-            unfold(sized_value(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle))));
+            reveal(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+            reveal(sized_value(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle))));
             close();
         }
         apply(sized_context_early_stop(ctx, sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), gv));
@@ -48,8 +48,8 @@ theorem sized_mirrored_double_context_counts(ctx: SizedContext, g: struct rb_nod
     ensures sized_counts_valid(sized_plug(ctx, sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle))) == 1 by {
         apply(sized_mirrored_double_preserves_counts(g, p, node, above, nv, pv, gv, pc, gc, far, ml, mr, uncle));
         have sized_value(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle)) == gv by {
-            unfold(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
-            unfold(sized_value(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))));
+            reveal(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+            reveal(sized_value(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))));
             close();
         }
         apply(sized_context_early_stop(ctx, sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), gv));

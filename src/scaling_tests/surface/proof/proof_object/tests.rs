@@ -3259,7 +3259,7 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
             );
             let (successor, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let step = if quantified {
-                    ProofStep::UnfoldProposition(selected_surface.clone())
+                    ProofStep::Reveal(selected_surface.clone())
                 } else {
                     ProofStep::Reveal(selected_surface.clone())
                 };

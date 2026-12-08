@@ -479,7 +479,7 @@ void replace_node_with_children(struct rb_node* victim, struct rb_node* new_node
     have separate(memory(victim->rb_right), memory(new_node->rb_right));
     have separate(memory(victim->rb_right), memory(left_child->__rb_parent_color));
     have color_bit(Color::Black) == 1 by {
-        unfold(color_bit(Color::Black));
+        reveal(color_bit(Color::Black));
         close();
     }
     have (victim->__rb_parent_color & 1u64) == (color_bit(Color::Black) as uint64) by close();
@@ -503,7 +503,7 @@ void replace_node_with_children(struct rb_node* victim, struct rb_node* new_node
         close();
     }
     have color_bit(Color::Red) == 0 by {
-        unfold(color_bit(Color::Red));
+        reveal(color_bit(Color::Red));
         close();
     }
     have (color_bit(Color::Red) as uint64) == 0u64 by {
@@ -559,14 +559,14 @@ void replace_node_with_children(struct rb_node* victim, struct rb_node* new_node
         rewrite(old(t.model), RbTree::Node(victim, parent, Color::Black,
             RbTree::Node(left_child, victim, Color::Red, RbTree::Empty, RbTree::Empty),
             RbTree::Node(right_child, victim, Color::Red, RbTree::Empty, RbTree::Empty)));
-        unfold(rb_substitute(RbTree::Node(victim, parent, Color::Black,
+        reveal(rb_substitute(RbTree::Node(victim, parent, Color::Black,
             RbTree::Node(left_child, victim, Color::Red, RbTree::Empty, RbTree::Empty),
             RbTree::Node(right_child, victim, Color::Red, RbTree::Empty, RbTree::Empty)),
             new_node));
-        unfold(rb_reparent(
+        reveal(rb_reparent(
             RbTree::Node(left_child, victim, Color::Red, RbTree::Empty, RbTree::Empty),
             new_node));
-        unfold(rb_reparent(
+        reveal(rb_reparent(
             RbTree::Node(right_child, victim, Color::Red, RbTree::Empty, RbTree::Empty),
             new_node));
         close();

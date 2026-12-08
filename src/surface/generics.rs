@@ -1167,26 +1167,6 @@ fn instantiate_theorem_application(
     })
 }
 
-fn instantiate_function_application(
-    application: &ClickFunctionApplication,
-    substitution: &TypeSubstitution,
-    algebraic_parameters: &BTreeMap<String, SyntaxTerm>,
-) -> Result<ClickFunctionApplication, String> {
-    Ok(ClickFunctionApplication {
-        name: application.name.clone(),
-        arguments: application
-            .arguments
-            .iter()
-            .map(|argument| {
-                substitute_contract_expression(
-                    &instantiate_expression(argument, substitution)?,
-                    algebraic_parameters,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-    })
-}
-
 fn instantiate_proof_tactics(
     tactics: &[ProofTactic],
     substitution: &TypeSubstitution,
@@ -1242,9 +1222,6 @@ fn instantiate_proof_tactic(
                 .collect::<Result<_, String>>()?,
         })),
         ProofTactic::Reveal(target) => ProofTactic::Reveal(proposition(target)?),
-        ProofTactic::UnfoldFunction(application) => ProofTactic::UnfoldFunction(
-            instantiate_function_application(application, substitution, algebraic_parameters)?,
-        ),
         ProofTactic::ApplyInduction {
             hypothesis,
             arguments,

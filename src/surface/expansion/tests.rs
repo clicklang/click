@@ -461,19 +461,19 @@ function first(nodes: Nodes) -> List<struct node*> decreases nodes {
 theorem first_null() {
     ensures first(Nodes::Link(0, Nodes::Empty))
         == List<struct node*>::Cons(0, List<struct node*>::Nil) by {
-            unfold(first(Nodes::Link(0, Nodes::Empty)));
+            reveal(first(Nodes::Link(0, Nodes::Empty)));
             close();
         }
 }
 theorem singleton_null() {
     ensures singleton(0) == List<struct node*>::Cons(0, List<struct node*>::Nil)
-        by { unfold(singleton(0)); close(); }
+        by { reveal(singleton(0)); close(); }
 }
 theorem singleton_return_same(node: struct node*) {
     ensures singleton_return(node) == singleton(node) by {
-        unfold(singleton_return(node));
-        unfold(singleton(node));
-        unfold(keep_node(node));
+        reveal(singleton_return(node));
+        reveal(singleton(node));
+        reveal(keep_node(node));
         close();
     }
 }
@@ -893,7 +893,7 @@ void dummy_rotate(struct root* root) {
 } by { step_until(function.exit); close(); }
 
 theorem dummy_rotate_contract() {
-    ensures Rotate(&dummy_rotate) by { unfold(Rotate(&dummy_rotate)); close(); }
+    ensures Rotate(&dummy_rotate) by { reveal(Rotate(&dummy_rotate)); close(); }
 }
 
 int produce(struct root* root, const struct callbacks* augment) {
@@ -920,13 +920,13 @@ void use(struct root* root) {
     match out.model {
         Out::Done(v) => {
             have out_value(Out::Done(v)) == old(cell.model) by { rewrite(Out::Done(v), out.model); close(); }
-            have v == old(cell.model) by { unfold(out_value(Out::Done(v))); close(); }
+            have v == old(cell.model) by { reveal(out_value(Out::Done(v))); close(); }
             let { whole: whole } = unfold(out);
             step_until(function.exit); close();
         },
         Out::Pending(v) => {
             have out_value(Out::Pending(v)) == old(cell.model) by { rewrite(Out::Pending(v), out.model); close(); }
-            have v == old(cell.model) by { unfold(out_value(Out::Pending(v))); close(); }
+            have v == old(cell.model) by { reveal(out_value(Out::Pending(v))); close(); }
             let { pending: whole } = unfold(out);
             step_until(function.exit); close();
         },
@@ -1162,7 +1162,7 @@ function successor(z: Integer) -> Integer {
 
 theorem successor_expansion(z: Integer) {
     ensures successor(z) == z + 1 by {
-        unfold(successor(z));
+        reveal(successor(z));
         close();
     }
 }
@@ -1245,16 +1245,16 @@ fn successive_constructor_unfolds_retain_a_checked_goal() {
     let source = r#"
 theorem add_two(n: Nat) {
     ensures nat::add(Nat::Succ(Nat::Succ(Nat::Zero)), n) == Nat::Succ(Nat::Succ(n)) by {
-        unfold(nat::add(Nat::Succ(Nat::Succ(Nat::Zero)), n));
-        unfold(nat::add(Nat::Succ(Nat::Zero), n));
-        unfold(nat::add(Nat::Zero, n));
+        reveal(nat::add(Nat::Succ(Nat::Succ(Nat::Zero)), n));
+        reveal(nat::add(Nat::Succ(Nat::Zero), n));
+        reveal(nat::add(Nat::Zero, n));
         close();
     }
 }
 theorem singleton<T>(x: T) {
     ensures list::length(List<T>::Cons(x, List<T>::Nil)) == Nat::Succ(Nat::Zero) by {
-        unfold(list::length(List<T>::Cons(x, List<T>::Nil)));
-        unfold(list::length(List<T>::Nil));
+        reveal(list::length(List<T>::Cons(x, List<T>::Nil)));
+        reveal(list::length(List<T>::Nil));
         close();
     }
 }
@@ -2540,7 +2540,7 @@ int32 f(int32* p) {
     ensures result == 0;
 } by {
     step_until(function.exit);
-    have reflexive(p) == 1 by { unfold(reflexive(p)); close(); }
+    have reflexive(p) == 1 by { reveal(reflexive(p)); close(); }
     let out = fold(Cell(p), { tag: 1 });
     close();
 }
@@ -2674,7 +2674,7 @@ int32 inspect(struct box* owner) {
     ensures result == 0;
 } by {
     unfold(owned_box(owner));
-    unfold(terminated_at(owner->data, owner->len));
+    reveal(terminated_at(owner->data, owner->len));
     step();
     step_until(function.exit);
     close();
@@ -2751,7 +2751,7 @@ int32 contains(uint8 p[], int32 n) {
     requires bytes::contains(p, 0, n as uint64, 'x');
     ensures bytes::contains(p, 0, n as uint64, 'x') by {
         step_until(function.exit);
-        unfold(bytes::contains(p, 0, n as uint64, 'x'));
+        reveal(bytes::contains(p, 0, n as uint64, 'x'));
         let found = obtain(exists (found: uint64) {
             0u64 <= found and found < n as uint64 and p[found] == 'x'
         });
@@ -3666,7 +3666,7 @@ void set_one_if_active(int32 active, int32* cell) {
 
 theorem set_one_is_make_positive() {
     ensures MakePositive(&set_one_if_active) by {
-        unfold(MakePositive(&set_one_if_active));
+        reveal(MakePositive(&set_one_if_active));
         if active != 0 {
             close();
         } else {
@@ -3890,7 +3890,7 @@ fn smart_inventory_keeps_refinement_proofs_named_like_arithmetic_axioms() {
     let source = r#"
 contract int32 Identity(int32 x) { ensures result == x; }
 theorem int32_le_antisymmetric() {
-    ensures Identity(&identity) by { unfold(Identity(&identity)); close(); }
+    ensures Identity(&identity) by { reveal(Identity(&identity)); close(); }
 }
 "#;
     let sites = c_smart_tactic_source_sites(source, &[]).unwrap();
@@ -5266,7 +5266,7 @@ theorem append_tally(lo: int32, hi: int32) {
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {
-        unfold(tally(lo, hi));
+        apply(integer_range_fold_append(tally(lo, hi - 1)));
         close();
     }
 }
@@ -5303,7 +5303,7 @@ function tally(end: int32) -> Integer { (0..end).fold(0, |acc, k| { acc + 1 }) }
 theorem fold_case(end: int32) {
     requires end <= 0;
     ensures tally(end) == 0 by {
-        unfold(tally(end));
+        apply(integer_range_fold_empty(tally(end)));
         close();
     }
 }
@@ -5314,7 +5314,7 @@ theorem fold_case(lo: int32, hi: int32) {
     requires lo <= hi;
     requires hi < 2147483647;
     ensures tally(lo, hi + 1) == tally(lo, hi) + 1 by {
-        unfold(tally(lo, hi + 1));
+        apply(integer_range_fold_append(tally(lo, hi)));
         close();
     }
 }
@@ -5325,7 +5325,7 @@ theorem fold_case(lo: uint64, hi: uint64) {
     requires lo <= hi;
     requires hi < 18446744073709551615u64;
     ensures tally(lo, hi + 1u64) == tally(lo, hi) + 1 by {
-        unfold(tally(lo, hi + 1u64));
+        apply(integer_range_fold_append(tally(lo, hi)));
         close();
     }
 }
@@ -5342,7 +5342,7 @@ theorem fold_case(lo: Integer, hi: Integer) {
         have lo <= hi + 1 - 1 by close();
         have tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi + 1)
             == tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi) + hi by {
-            unfold(tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi + 1));
+            apply(integer_range_fold_append(tally(|acc: Integer, k: Integer| -> Integer { acc + k }, lo, hi)));
             close();
         }
         close();
@@ -5353,7 +5353,7 @@ theorem fold_case(lo: Integer, hi: Integer) {
         let selected_claim = crate::surface::claim_labels::claim(source, &[], "ensures tally(");
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .expect("ordinary fold should expand");
-        assert!(expanded.contains("unfold(tally("), "{expanded}");
+        assert!(expanded.contains("apply(integer_range_fold_"), "{expanded}");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("ordinary unfold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
@@ -5368,7 +5368,7 @@ theorem fold_case(lo: Integer, hi: Integer) {
             ),
         )
         .expect("ordinary expansion should remain expandable");
-        assert!(repeated.contains("unfold(tally("), "{repeated}");
+        assert!(repeated.contains("apply(integer_range_fold_"), "{repeated}");
     }
 }
 
@@ -5380,7 +5380,7 @@ function tally(end: int32) -> Integer { (0..end).fold(0, |acc, k| { acc + 1 }) }
 theorem fold_case(end: int32) {
     requires end <= 0;
     ensures tally(end) == 0 by {
-        unfold(tally(end));
+        apply(integer_range_fold_empty(tally(end)));
         close();
     }
 }
@@ -5396,14 +5396,17 @@ theorem fold_case(end: int32) {
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&invalid, &[]))
         .expect_err("unfold cannot retain the empty law without its range guard");
     let nested = source.replace(
-        "unfold(tally(end));\n        close();",
-        "have tally(end) == 0 by { unfold(tally(end)); close(); }\n        close();",
+        "apply(integer_range_fold_empty(tally(end)));\n        close();",
+        "have tally(end) == 0 by { apply(integer_range_fold_empty(tally(end))); close(); }\n        close();",
     );
     assert_ne!(nested, source);
     let position = position_at_offset(&nested, nested.find("have tally").unwrap());
     let selected = expand_c_tactic_source_at(&nested, &[], position.line, position.column)
         .expect("a selected smart have expands its nested fold");
-    assert!(selected.contains("unfold(tally(end));"), "{selected}");
+    assert!(
+        selected.contains("apply(integer_range_fold_empty(tally(end)));"),
+        "{selected}"
+    );
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&selected, &[]))
         .expect("selected expansion replays without implicit solving");
 }
@@ -5423,7 +5426,10 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
         "ensures icount(a, 0, n) == icount(a, 0, n - 1) + to_integer(a[n - 1]) by {",
     );
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
-    assert!(expanded.contains("unfold(icount(a, 0, n));"), "{expanded}");
+    assert!(
+        expanded.contains("apply(integer_range_fold_append(icount(a, 0, n - 1));"),
+        "{expanded}"
+    );
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(
             source,
@@ -5446,11 +5452,11 @@ theorem fold_case(end: int32) {
     ensures tally(end) == 0 and 0 <= tally(end) by {
         all {
             tally(end) == 0 => {
-                unfold(tally(end));
+                apply(integer_range_fold_empty(tally(end)));
                 close();
             }
             0 <= tally(end) => {
-                unfold(tally(end));
+                apply(integer_range_fold_empty(tally(end)));
                 close();
             }
         }

@@ -2025,7 +2025,6 @@ fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet
                 collect_script_referenced_names(&arm.tactics, names)
             }),
             ProofTactic::ApplyFact(fact)
-            | ProofTactic::UnfoldProposition(fact)
             | ProofTactic::Rewrite(fact)
             | ProofTactic::Preserve(fact) => {
                 proposition(fact, names);

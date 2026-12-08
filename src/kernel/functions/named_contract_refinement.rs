@@ -10,7 +10,7 @@ use super::*;
 /// uses — the target's proof parameters, the implementation's binders, and
 /// the implementation's C parameter list — so the printed obligation cannot
 /// drift from the one that was refused. A target with no proof parameters
-/// gets the `unfold(Name(&function))` form, which is the route that already exists.
+/// gets the `reveal(Name(&function))` form, which is the route that already exists.
 ///
 /// `declared_parameter_spellings` carries, per parameter position, the C
 /// spelling the caller's source declaration uses where this interface cannot

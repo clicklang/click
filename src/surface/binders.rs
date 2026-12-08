@@ -680,10 +680,10 @@ mod tests {
             "theorem check() { ensures forall (value: Integer) { value == value } by { intro(other) { close(); } } }",
             "theorem check() { ensures (|i: Integer| -> Integer { i + 1 })(41) == 42 by close(); }",
             "theorem check() { ensures (|i: uint64| -> uint64 { i + 1u64 })(41u64) == 42u64 by close(); }",
-            "spec enum Boxed { Value(Integer) } function unpack(b: Boxed) -> Integer { match b { Boxed::Value(value) => value } } theorem check() { ensures unpack(Boxed::Value(42)) == 42 by { unfold(unpack(Boxed::Value(42))); close(); } }",
+            "spec enum Boxed { Value(Integer) } function unpack(b: Boxed) -> Integer { match b { Boxed::Value(value) => value } } theorem check() { ensures unpack(Boxed::Value(42)) == 42 by { reveal(unpack(Boxed::Value(42))); close(); } }",
             "theorem check() { ensures (let value: fn(Integer) -> Integer = |x: Integer| -> Integer { x + 1 }; value(41)) == 42 by close(); }",
             "theorem check(lo: int32, hi: int32) { requires lo < hi; ensures (lo..hi).all(|i| { i < hi }) by { intro() { close(); } } }",
-            "function apply(x: Integer, y: Integer) -> Integer { (|y: Integer| -> Integer { x + y })(0) } theorem check(y: Integer) { ensures apply(y, 99) == y by { unfold(apply(y, 99)); close(); } }",
+            "function apply(x: Integer, y: Integer) -> Integer { (|y: Integer| -> Integer { x + y })(0) } theorem check(y: Integer) { ensures apply(y, 99) == y by { reveal(apply(y, 99)); close(); } }",
             "theorem check(__click_binder_0: Integer, __lambda_0: Integer, __click_lambda_0: Integer) { ensures (|x: Integer| -> Integer { x + __click_binder_0 })(__lambda_0) == __lambda_0 + __click_binder_0 by close(); }",
         ] {
             crate::surface::verify_c_sources(source, &[])

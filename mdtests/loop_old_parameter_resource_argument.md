@@ -42,12 +42,14 @@ void advance(int32* rb, int32* stop) {
         initialize by close();
         maintain by {
             have remaining(rb, stop) == 1 by {
-                unfold(remaining(rb, stop));
+                reveal(remaining(rb, stop));
+                rewrite(remaining(rb, stop), if address(rb) == address(stop) { 0 } else { 1 });
                 deduce(address(rb) != address(stop));
             }
             step();
             have remaining(rb, stop) == 0 by {
-                unfold(remaining(rb, stop));
+                reveal(remaining(rb, stop));
+                rewrite(remaining(rb, stop), if address(rb) == address(stop) { 0 } else { 1 });
                 deduce(address(rb) == address(stop));
             }
         }

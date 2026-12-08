@@ -16,7 +16,7 @@ theorem sized_recolor_preserves_model_fields(before: SizedTree, after: SizedTree
         rewrite(parent, previous_parent);
         rewrite(sized_recolor(before, Color::Black),
             sized_recolor(SizedTree::Node(identity, previous_parent, Color::Red, value, left, right), Color::Black));
-        unfold(sized_recolor(SizedTree::Node(identity, previous_parent, Color::Red, value, left, right), Color::Black));
+        reveal(sized_recolor(SizedTree::Node(identity, previous_parent, Color::Red, value, left, right), Color::Black));
         close();
     }
 }
@@ -41,7 +41,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
     ensures tree.model == sized_recolor(old(tree.model), Color::Black);
 } by {
     let { metadata: metadata, left: left, right: right } = unfold(tree);
-    unfold(color_bit(Color::Red));
+    reveal(color_bit(Color::Red));
     have (node->__rb_parent_color & 1) == 0 by {
         rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
         rewrite(color_bit(Color::Red), 0);
@@ -87,7 +87,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
             have node->__rb_parent_color == 1 by close();
             have (node->__rb_parent_color & 1) == color_bit(Color::Black) by {
                 rewrite(node->__rb_parent_color, 1u64);
-                unfold(color_bit(Color::Black));
+                reveal(color_bit(Color::Black));
                 close();
             }
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == 0 by {

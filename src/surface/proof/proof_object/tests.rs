@@ -3080,21 +3080,19 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
         );
         assert!(
             root.driver()
-                .apply_step(ProofStep::UnfoldProposition(
-                    SyntaxProposition::PredicateCall {
-                        name: "missing".into(),
-                        arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                            int32(7)
-                        ))]
-                    }
-                ))
+                .apply_step(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                    name: "missing".into(),
+                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        int32(7)
+                    ))]
+                }))
                 .is_err(),
             "an unknown predicate must reject transactionally"
         );
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
 
-        let unfold = ProofStep::UnfoldProposition(SyntaxProposition::PredicateCall {
+        let unfold = ProofStep::Reveal(SyntaxProposition::PredicateCall {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32(7),
@@ -3201,7 +3199,7 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
         &[],
     );
     let certificate = ProofCertificate::from_steps(vec![
-        ProofStep::UnfoldProposition(SyntaxProposition::PredicateCall {
+        ProofStep::Reveal(SyntaxProposition::PredicateCall {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32(7),
@@ -3237,19 +3235,17 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
         let retained_root = root.clone();
         assert!(
             root.driver()
-                .apply_step(ProofStep::UnfoldProposition(
-                    SyntaxProposition::PredicateCall {
-                        name: "missing".into(),
-                        arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                            int32(7)
-                        ))]
-                    }
-                ))
+                .apply_step(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                    name: "missing".into(),
+                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        int32(7)
+                    ))]
+                }))
                 .is_err()
         );
         assert!(root.state.shares_state_with(&retained_root.state));
 
-        let step = ProofStep::UnfoldProposition(SyntaxProposition::PredicateCall {
+        let step = ProofStep::Reveal(SyntaxProposition::PredicateCall {
             name: "selected".into(),
             arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32(7),
@@ -9959,14 +9955,12 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
         let before = fact_node_allocations();
         let successor = root
             .driver()
-            .apply_step(ProofStep::UnfoldProposition(
-                SyntaxProposition::PredicateCall {
-                    name: "selected".into(),
-                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        int32(7),
-                    ))],
-                },
-            ))
+            .apply_step(ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                name: "selected".into(),
+                arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    int32(7),
+                ))],
+            }))
             .expect("the exact selected predicate should unfold");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
@@ -9986,14 +9980,12 @@ fn execution_unfold_forks_persistently_and_ignores_unrelated_facts() {
         assert_eq!(root.certificate().steps(), &[]);
         assert_eq!(
             successor.certificate().steps(),
-            &[ProofStep::UnfoldProposition(
-                SyntaxProposition::PredicateCall {
-                    name: "selected".into(),
-                    arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                        int32(7)
-                    ))]
-                }
-            )]
+            &[ProofStep::Reveal(SyntaxProposition::PredicateCall {
+                name: "selected".into(),
+                arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                    int32(7)
+                ))]
+            })]
         );
         assert!(successor.facts().to_vec().len() > root.facts().to_vec().len());
         let root_execution = root.execution().expect("root execution state");

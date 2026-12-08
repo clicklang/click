@@ -215,9 +215,7 @@ fn initialize_script_layout<'a>(
     let helper_end = tactics
         .iter()
         .position(|tactic| match tactic {
-            ProofTactic::Reveal(_)
-            | ProofTactic::UnfoldProposition(_)
-            | ProofTactic::UnfoldFunction(_) => false,
+            ProofTactic::Reveal(_) => false,
             ProofTactic::Have(_) => names_an_invariant(tactic),
             _ => true,
         })

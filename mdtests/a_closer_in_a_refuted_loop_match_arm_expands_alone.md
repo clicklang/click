@@ -52,7 +52,8 @@ theorem length_nonnegative(xs: CellList) {
             }
             CellList::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(CellList::Cons(value, rest)));
+                reveal(length(CellList::Cons(value, rest)));
+                rewrite(length(CellList::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }
@@ -88,7 +89,7 @@ void walk(struct cell* p) {
                 CellList::Nil => { close(); },
                 CellList::Cons(value, rest) => {
                     let { tail: t } = unfold(l);
-                    unfold(length(CellList::Cons(value, rest)));
+                    reveal(length(CellList::Cons(value, rest)));
                     apply(length_nonnegative(rest));
                     have 0 <= length(t.model) by close();
                     have length(t.model) < length(CellList::Cons(value, rest)) by deduce(

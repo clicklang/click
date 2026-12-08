@@ -13,7 +13,7 @@ verifying "inline_callback.c";
 contract void Quiet() { ensures 1 == 1; }
 void quiet() { ensures 1 == 1; } by { step_until(function.exit); close(); }
 theorem quiet_contract() {
-    ensures Quiet(&quiet) by { unfold(Quiet(&quiet)); close(); }
+    ensures Quiet(&quiet) by { reveal(Quiet(&quiet)); close(); }
 }
 theorem quiet_by_execution() executes quiet() {
     ensures Quiet(&quiet) by { step_until(function.exit); close(); }

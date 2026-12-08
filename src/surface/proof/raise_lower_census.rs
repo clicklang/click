@@ -1152,7 +1152,7 @@ void keep(int32* p) {
     match before.items {
         List::Nil => { step_until(function.exit); close(); },
         List::Cons(value, tail_items) => {
-            unfold(is_cons(List::Cons(value, tail_items)));
+            reveal(is_cons(List::Cons(value, tail_items)));
             step_until(function.exit);
             close();
         },
@@ -1359,12 +1359,12 @@ theorem only_element(v: int32, x: int32) {
     }
 
     #[test]
-    fn an_obligation_probe_does_not_duplicate_the_unfold_census() {
+    fn an_obligation_probe_does_not_duplicate_the_reveal_census() {
         let source = r#"
             predicate positive(x: int32) { x > 0 }
             theorem from_positive(x: int32) {
                 requires positive(x);
-                ensures x > 0 by { unfold(positive(x)); close(); }
+                ensures x > 0 by { reveal(positive(x)); close(); }
             }
         "#;
         let checked = capture(|| {
@@ -1378,7 +1378,7 @@ theorem only_element(v: int32, x: int32) {
         assert!(
             checked
                 .iter()
-                .any(|line| line.split('\t').nth(4) == Some("unfold"))
+                .any(|line| line.split('\t').nth(4) == Some("reveal"))
         );
         assert_eq!(probed, checked, "probing is not another accepted operation");
     }
@@ -1504,7 +1504,7 @@ void pack(struct node* p, struct node* id) {
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 2.1s in the parallel gate"]
     fn a_rewritten_goal_with_no_written_template_is_spelled() {
-        // `unfold(Adds(&add3))` opens a contract's obligation, which no written
+        // `reveal(Adds(&add3))` opens a contract's obligation, which no written
         // proposition spells; the goals the rewrites inside `close()` leave are
         // spelled from the kernel goal instead.
         let c = "int32 add3(int32 x) { return x + 3; }";
@@ -1524,7 +1524,7 @@ int32 add3(int32 x) {
 
 theorem add3_adds_four() {
     ensures Adds(&add3, { amount: 4 }) by {
-        unfold(Adds(&add3, { amount: 4 }));
+        reveal(Adds(&add3, { amount: 4 }));
         close();
     }
 }

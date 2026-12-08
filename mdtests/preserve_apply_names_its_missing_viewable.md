@@ -43,7 +43,7 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
         let ih = induct(fuel);
         match fuel {
             Nat::Zero => {
-                unfold(walk(next, from, Nat::Zero));
+                reveal(walk(next, from, Nat::Zero));
                 close();
             }
             Nat::Succ(previous) => {
@@ -128,7 +128,7 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
     step();
     have exists (fuel: Nat) { walk(next, from, fuel) == cur } by {
         witness(Nat::Zero);
-        unfold(walk(next, from, Nat::Zero));
+        reveal(walk(next, from, Nat::Zero));
         close();
     }
     loop {

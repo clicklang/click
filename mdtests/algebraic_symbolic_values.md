@@ -79,7 +79,7 @@ theorem maybe_match_rebuilds(m: Maybe<int32>) {
 
 theorem algebraic_function_result(value: int32) {
     ensures wrap(value) == Maybe<int32>::Some(value) by {
-        unfold(wrap(value));
+        reveal(wrap(value));
         close();
     }
     ensures wrap(value) == wrap(value) by close();
@@ -88,7 +88,7 @@ theorem algebraic_function_result(value: int32) {
 theorem algebraic_lets_are_first_class(value: int32, fallback: int32) {
     ensures inferred_let(value) == Maybe<int32>::Some(value) by {
         reveal(inferred_let(value)); rewrite(inferred_let(value), (let m = wrap(value); m));
-        unfold(wrap(value));
+        reveal(wrap(value));
         close();
     }
     ensures annotated_let(value) == Maybe<int32>::Some(value) by {
@@ -97,12 +97,12 @@ theorem algebraic_lets_are_first_class(value: int32, fallback: int32) {
     }
     ensures chained_let(value) == Maybe<int32>::Some(value) by {
         reveal(chained_let(value)); rewrite(chained_let(value), (let first = wrap(value); (let second = first; second)));
-        unfold(wrap(value));
+        reveal(wrap(value));
         close();
     }
     ensures match_through_let(value, fallback) == value by {
         reveal(match_through_let(value, fallback)); rewrite(match_through_let(value, fallback), ((let m = wrap(value); match m { Maybe::None() => fallback, Maybe::Some(inner) => inner }) as int32));
-        unfold(wrap(value));
+        reveal(wrap(value));
         close();
     }
 }

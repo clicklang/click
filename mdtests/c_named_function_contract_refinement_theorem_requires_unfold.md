@@ -30,5 +30,5 @@ theorem increment_implements_increment() {
 ```
 
 ```expect
-fail: contract refinement requires explicit `unfold(contract(callback))` applications
+fail: contract refinement requires explicit `reveal(contract(callback))` applications
 ```

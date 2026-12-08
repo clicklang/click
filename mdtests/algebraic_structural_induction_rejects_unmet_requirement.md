@@ -21,21 +21,21 @@ theorem rev_onto_length_transport(xs: List<int32>, a: List<int32>, b: List<int32
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(rev_onto(List<int32>::Nil, a));
-                unfold(rev_onto(List<int32>::Nil, b));
+                reveal(rev_onto(List<int32>::Nil, a));
+                reveal(rev_onto(List<int32>::Nil, b));
                 close();
             }
             List::Cons(head, tail) => {
                 have list::length(List<int32>::Cons(head, a))
                     == list::length(List<int32>::Cons(head, b)) by {
-                    unfold(list::length(List<int32>::Cons(head, a)));
-                    unfold(list::length(List<int32>::Cons(head, b)));
+                    reveal(list::length(List<int32>::Cons(head, a)));
+                    reveal(list::length(List<int32>::Cons(head, b)));
                     rewrite(list::length(a), list::length(b));
                     close();
                 }
                 apply(ih(tail, List<int32>::Cons(head, a), b));
-                unfold(rev_onto(List<int32>::Cons(head, tail), a));
-                unfold(rev_onto(List<int32>::Cons(head, tail), b));
+                reveal(rev_onto(List<int32>::Cons(head, tail), a));
+                reveal(rev_onto(List<int32>::Cons(head, tail), b));
                 close();
             }
         }

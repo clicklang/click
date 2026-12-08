@@ -52,8 +52,8 @@ theorem preserving_used_preserves_available(
 ) {
     requires PreserveUsed(callback);
     ensures PreserveAvailable(callback) by {
-        unfold(PreserveUsed(callback));
-        unfold(PreserveAvailable(callback));
+        reveal(PreserveUsed(callback));
+        reveal(PreserveAvailable(callback));
         close();
     }
 }
@@ -75,7 +75,7 @@ void invoke_preserving(
 
 theorem keep_used_satisfies_PreserveAvailable() {
     ensures PreserveAvailable(&keep_used) by {
-        unfold(PreserveAvailable(&keep_used));
+        reveal(PreserveAvailable(&keep_used));
         close();
     }
 }

@@ -141,14 +141,16 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
         SizedContextFlipPhase::After(g, p, u) => {
             have sized_context_flip_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedContextFlipPhase::After(g, p, u));
-                unfold(sized_context_flip_pending(SizedContextFlipPhase::After(g, p, u))); close();
+                reveal(sized_context_flip_pending(SizedContextFlipPhase::After(g, p, u)));
+                rewrite(sized_context_flip_pending(SizedContextFlipPhase::After(g, p, u)), (0 as int32)); close();
             }
             close();
         },
         SizedContextFlipPhase::Done(g, p, u) => {
             have sized_context_flip_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedContextFlipPhase::Done(g, p, u));
-                unfold(sized_context_flip_pending(SizedContextFlipPhase::Done(g, p, u))); close();
+                reveal(sized_context_flip_pending(SizedContextFlipPhase::Done(g, p, u)));
+                rewrite(sized_context_flip_pending(SizedContextFlipPhase::Done(g, p, u)), (0 as int32)); close();
             }
             close();
         },
@@ -160,7 +162,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
             have to_integer(sized_value(old(state.seed))) ==
                 1 + to_integer(sized_value(sized_left(old(state.seed)))) +
                     to_integer(sized_value(sized_right(old(state.seed)))) by close();
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have node->__rb_parent_color == address(p) by {
                 rewrite(node->__rb_parent_color, address(p) + (node->__rb_parent_color & 1));
                 rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
@@ -203,7 +205,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         SizedContextFlipPhase::Done(x, y, z) => {
                             have not (sized_context_flip_running(state.phase) == 1) by {
                                 rewrite(state.phase, SizedContextFlipPhase::Done(x, y, z));
-                                unfold(sized_context_flip_running(SizedContextFlipPhase::Done(x, y, z))); close();
+                                reveal(sized_context_flip_running(SizedContextFlipPhase::Done(x, y, z)));
+                                rewrite(sized_context_flip_running(SizedContextFlipPhase::Done(x, y, z)), (0 as int32)); close();
                             }
                             close();
                         },
@@ -211,14 +214,16 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent == sized_context_parent(at(iteration,state.outer),0) by {
                                 rewrite(parent, sized_context_flip_parent(state.phase,at(iteration,state.outer)));
                                 rewrite(state.phase, SizedContextFlipPhase::After(x,y,z));
-                                unfold(sized_context_flip_parent(SizedContextFlipPhase::After(x,y,z),at(iteration,state.outer))); close();
+                                reveal(sized_context_flip_parent(SizedContextFlipPhase::After(x,y,z),at(iteration,state.outer))); close();
                             }
                             have node == x by {
                                 rewrite(node, sized_context_flip_focus(state.phase,old(node)));
                                 rewrite(state.phase, SizedContextFlipPhase::After(x,y,z));
-                                unfold(sized_context_flip_focus(SizedContextFlipPhase::After(x,y,z),old(node))); close();
+                                reveal(sized_context_flip_focus(SizedContextFlipPhase::After(x,y,z),old(node)));
+                                rewrite(sized_context_flip_focus(SizedContextFlipPhase::After(x,y,z),old(node)), x); close();
                             }
-                            unfold(sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)));
+                            reveal(sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)));
+                            rewrite(sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)), SizedContextFlipPhase::Done(x, y, z));
                             have SizedContextFlipPhase::Done(x,y,z) == sized_context_flip_finish(old(state.phase)) by {
                                 rewrite(SizedContextFlipPhase::Done(x,y,z), sized_context_flip_finish(SizedContextFlipPhase::After(x,y,z)));
                                 rewrite(SizedContextFlipPhase::After(x,y,z), state.phase); close();
@@ -228,18 +233,19 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 SizedContext::Top => {
                                     have not (sized_context_flip_black(at(iteration,state.outer)) == 1) by {
                                         rewrite(at(iteration,state.outer), SizedContext::Top);
-                                        unfold(sized_context_flip_black(SizedContext::Top)); close();
+                                        reveal(sized_context_flip_black(SizedContext::Top));
+                                        rewrite(sized_context_flip_black(SizedContext::Top), (0 as int32)); close();
                                     }
                                     close();
                                 },
                                 SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model) => {
-                                    unfold(sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0));
+                                    reveal(sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0));
                                     have parent == a by {
                                         rewrite(parent, sized_context_parent(at(iteration,state.outer),0));
                                         rewrite(at(iteration,state.outer), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model));
                                         rewrite(sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0), a); close();
                                     }
-                                    unfold(sized_context_flip_black(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model)));
+                                    reveal(sized_context_flip_black(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model)));
                                     have color_bit(shade) == 1 by {
                                         rewrite(color_bit(shade), sized_context_flip_black(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model)));
                                         rewrite(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), at(iteration,state.outer)); close();
@@ -254,17 +260,19 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     step();
                                     have sized_value(focus.model) == old(state.grand_value) by {
                                         rewrite(focus.model, SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
-                                        unfold(sized_value(SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))))); close();
+                                        reveal(sized_value(SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))))); close();
                                     }
                                     have sized_parent_is(focus.model,sized_context_parent(path.model,0)) == 1 by {
                                         rewrite(focus.model, SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
                                         rewrite(path.model, SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model));
                                         rewrite(at(iteration,state.outer), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model));
-                                        unfold(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0))); close();
+                                        reveal(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0)));
+                                        rewrite(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model),0)), ((if sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0) == sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0) { 1 } else { 0 }) as int32)); close();
                                     }
                                     let { whole: whole } = restore_sized_context(x,root->rb_node,0,cached_total, { path: path, sub: focus });
                                     have whole.model == sized_plug(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by {
-                                        unfold(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))); close();
+                                        reveal(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle)));
+                                        rewrite(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle)), SizedTree::Node(x, sized_context_parent(SizedContext::Left(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red(), (old(state.grand_value) as int32), SizedTree::Node(y, x, Color::Black(), (old(state.parent_value) as int32), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black(), sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))))); close();
                                     }
                                     have whole.model == sized_plug(old(state.outer), sized_context_flip_subtree(sized_context_flip_finish(old(state.phase)), old(node), old(state.outer), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by {
                                         rewrite(sized_context_flip_finish(old(state.phase)), SizedContextFlipPhase::Done(x,y,z));
@@ -279,13 +287,13 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     step();
                                 },
                                 SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model) => {
-                                    unfold(sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0));
+                                    reveal(sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0));
                                     have parent == a by {
                                         rewrite(parent, sized_context_parent(at(iteration,state.outer),0));
                                         rewrite(at(iteration,state.outer), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model));
                                         rewrite(sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0), a); close();
                                     }
-                                    unfold(sized_context_flip_black(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model)));
+                                    reveal(sized_context_flip_black(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model)));
                                     have color_bit(shade) == 1 by {
                                         rewrite(color_bit(shade), sized_context_flip_black(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model)));
                                         rewrite(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), at(iteration,state.outer)); close();
@@ -300,17 +308,19 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     step();
                                     have sized_value(focus.model) == old(state.grand_value) by {
                                         rewrite(focus.model, SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
-                                        unfold(sized_value(SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))))); close();
+                                        reveal(sized_value(SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))))); close();
                                     }
                                     have sized_parent_is(focus.model,sized_context_parent(path.model,0)) == 1 by {
                                         rewrite(focus.model, SizedTree::Node(x, sized_context_parent(at(iteration,state.outer), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
                                         rewrite(path.model, SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model));
                                         rewrite(at(iteration,state.outer), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model));
-                                        unfold(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0))); close();
+                                        reveal(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0)));
+                                        rewrite(sized_parent_is(SizedTree::Node(x, sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red, old(state.grand_value), SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))),sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model),0)), ((if sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0) == sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0) { 1 } else { 0 }) as int32)); close();
                                     }
                                     let { whole: whole } = restore_sized_context(x,root->rb_node,0,cached_total, { path: path, sub: focus });
                                     have whole.model == sized_plug(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by {
-                                        unfold(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))); close();
+                                        reveal(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle)));
+                                        rewrite(sized_context_flip_subtree(SizedContextFlipPhase::Done(x,y,z), old(node), SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle)), SizedTree::Node(x, sized_context_parent(SizedContext::Right(a, ancestor, shade, value, sibling_model, up_model), 0), Color::Red(), (old(state.grand_value) as int32), SizedTree::Node(y, x, Color::Black(), (old(state.parent_value) as int32), old(state.seed), old(state.other)), SizedTree::Node(z, x, Color::Black(), sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))))); close();
                                     }
                                     have whole.model == sized_plug(old(state.outer), sized_context_flip_subtree(sized_context_flip_finish(old(state.phase)), old(node), old(state.outer), old(state.seed), old(state.parent_value), old(state.grand_value), old(state.other), old(state.uncle))) by {
                                         rewrite(sized_context_flip_finish(old(state.phase)), SizedContextFlipPhase::Done(x,y,z));
@@ -330,12 +340,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent == y by {
                                 rewrite(parent, sized_context_flip_parent(state.phase, state.outer));
                                 rewrite(state.phase, SizedContextFlipPhase::Before(x, y, z));
-                                unfold(sized_context_flip_parent(SizedContextFlipPhase::Before(x, y, z),state.outer)); close();
+                                reveal(sized_context_flip_parent(SizedContextFlipPhase::Before(x, y, z),state.outer));
+                                rewrite(sized_context_flip_parent(SizedContextFlipPhase::Before(x, y, z),state.outer), y); close();
                             }
                             have node == old(node) by {
                                 rewrite(node, sized_context_flip_focus(state.phase,old(node)));
                                 rewrite(state.phase, SizedContextFlipPhase::Before(x, y, z));
-                                unfold(sized_context_flip_focus(SizedContextFlipPhase::Before(x, y, z),old(node))); close();
+                                reveal(sized_context_flip_focus(SizedContextFlipPhase::Before(x, y, z),old(node)));
+                                rewrite(sized_context_flip_focus(SizedContextFlipPhase::Before(x, y, z),old(node)), old(node)); close();
                             }
                             let { focus: focus, path: path, grand_value: cached_total } = unfold(state);
                             let { metadata: p_size, sibling: p_right, up: g_path } = unfold(path);
@@ -347,7 +359,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have x->rb_right != x by close();
                             have z->rb_right != z by close();
                             have z->rb_left != z by close();
-                            unfold(color_bit(Color::Red)); unfold(color_bit(Color::Black));
+                            reveal(color_bit(Color::Red)); reveal(color_bit(Color::Black));
                             have y->__rb_parent_color == address(x) by {
                                 rewrite(y->__rb_parent_color, address(x) + (y->__rb_parent_color & 1));
                                 rewrite((y->__rb_parent_color & 1), color_bit(Color::Red));
@@ -447,27 +459,30 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have sized_parent_is(focus.model,y) == 1 by {
                                 rewrite(focus.model, old(state.seed));
                                 rewrite(old(state.seed), SizedTree::Node(old(node), y, Color::Red, sized_value(old(state.seed)), sized_left(old(state.seed)), sized_right(old(state.seed))));
-                                unfold(sized_parent_is(SizedTree::Node(old(node), y, Color::Red, sized_value(old(state.seed)), sized_left(old(state.seed)), sized_right(old(state.seed))),y)); close();
+                                reveal(sized_parent_is(SizedTree::Node(old(node), y, Color::Red, sized_value(old(state.seed)), sized_left(old(state.seed)), sized_right(old(state.seed))),y));
+                                rewrite(sized_parent_is(SizedTree::Node(old(node), y, Color::Red, sized_value(old(state.seed)), sized_left(old(state.seed)), sized_right(old(state.seed))),y), ((if y == y { 1 } else { 0 }) as int32)); close();
                             }
                             have sized_parent_is(old(state.other),y) == 1 by {
                                 rewrite(old(state.other), at(iteration,state.other)); close();
                             }
-                            unfold(sized_value(old(state.seed)));
+                            reveal(sized_value(old(state.seed)));
                             have to_integer(old(state.parent_value)) == 1 + to_integer(sized_value(old(state.seed))) + to_integer(sized_value(old(state.other))) by {
                                 close();
                             }
                             let p_tree = fold(sized_at(y), { model: SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)), metadata: p_size, left: focus, right: p_right });
                             have sized_parent_is(p_tree.model,x) == 1 by {
                                 rewrite(p_tree.model, SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)));
-                                unfold(sized_parent_is(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)),x)); close();
+                                reveal(sized_parent_is(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)),x));
+                                rewrite(sized_parent_is(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)),x), ((if x == x { 1 } else { 0 }) as int32)); close();
                             }
                             have sized_parent_is(u_tree.model,x) == 1 by {
                                 rewrite(u_tree.model, SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))));
-                                unfold(sized_parent_is(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))),x)); close();
+                                reveal(sized_parent_is(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))),x));
+                                rewrite(sized_parent_is(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))),x), ((if x == x { 1 } else { 0 }) as int32)); close();
                             }
-                            unfold(sized_value(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other))));
-                            unfold(sized_value(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
-                            unfold(sized_value(old(state.uncle)));
+                            reveal(sized_value(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other))));
+                            reveal(sized_value(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle)))));
+                            reveal(sized_value(old(state.uncle)));
                             have to_integer(old(state.grand_value)) == 1 + to_integer(sized_value(SizedTree::Node(y, x, Color::Black, old(state.parent_value), old(state.seed), old(state.other)))) + to_integer(sized_value(SizedTree::Node(z, x, Color::Black, sized_value(old(state.uncle)), sized_left(old(state.uncle)), sized_right(old(state.uncle))))) by {
                                 close();
                             }
@@ -478,22 +493,23 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have sized_context_depth(state.context) < sized_context_depth(at(iteration,state.context)) by {
                                 rewrite(state.context, at(iteration,state.outer));
                                 rewrite(at(iteration,state.context), SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
-                                unfold(sized_context_depth(SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))));
-                                unfold(sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
+                                reveal(sized_context_depth(SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))));
+                                reveal(sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
                                 deduce();
                             }
-                            unfold(sized_context_flip_focus(SizedContextFlipPhase::After(x, y, z),old(node)));
-                            unfold(sized_context_flip_parent(SizedContextFlipPhase::After(x, y, z),state.outer));
-                            unfold(sized_context_flip_finish(SizedContextFlipPhase::Before(x, y, z)));
+                            reveal(sized_context_flip_focus(SizedContextFlipPhase::After(x, y, z),old(node)));
+                            reveal(sized_context_flip_parent(SizedContextFlipPhase::After(x, y, z),state.outer));
+                            reveal(sized_context_flip_finish(SizedContextFlipPhase::Before(x, y, z)));
                             have sized_context_flip_finish(state.phase) == sized_context_flip_finish(old(state.phase)) by {
                                 rewrite(state.phase, SizedContextFlipPhase::After(x, y, z));
-                                unfold(sized_context_flip_finish(SizedContextFlipPhase::After(x, y, z)));
+                                reveal(sized_context_flip_finish(SizedContextFlipPhase::After(x, y, z)));
                                 rewrite(SizedContextFlipPhase::Done(x, y, z), sized_context_flip_finish(SizedContextFlipPhase::Before(x, y, z)));
                                 rewrite(SizedContextFlipPhase::Before(x, y, z), at(iteration,state.phase)); close();
                             }
                             have sized_context_flip_running(state.phase) == 1 by {
                                 rewrite(state.phase, SizedContextFlipPhase::After(x, y, z));
-                                unfold(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z))); close();
+                                reveal(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)));
+                                rewrite(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)), (1 as int32)); close();
                             }
                             step();
                         },
@@ -505,7 +521,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedContextFlipPhase::Before(x, y, z) => {
                     have sized_context_flip_running(state.phase) == 1 by {
                         rewrite(state.phase, SizedContextFlipPhase::Before(x, y, z));
-                        unfold(sized_context_flip_running(SizedContextFlipPhase::Before(x, y, z)));
+                        reveal(sized_context_flip_running(SizedContextFlipPhase::Before(x, y, z)));
+                        rewrite(sized_context_flip_running(SizedContextFlipPhase::Before(x, y, z)), (1 as int32));
                         close();
                     }
                     close();
@@ -513,7 +530,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedContextFlipPhase::After(x, y, z) => {
                     have sized_context_flip_running(state.phase) == 1 by {
                         rewrite(state.phase, SizedContextFlipPhase::After(x, y, z));
-                        unfold(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)));
+                        reveal(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)));
+                        rewrite(sized_context_flip_running(SizedContextFlipPhase::After(x, y, z)), (1 as int32));
                         close();
                     }
                     close();
@@ -521,7 +539,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedContextFlipPhase::Done(x, y, z) => {
                     have state.phase == sized_context_flip_finish(state.phase) by {
                         rewrite(state.phase, SizedContextFlipPhase::Done(x, y, z));
-                        unfold(sized_context_flip_finish(SizedContextFlipPhase::Done(x, y, z)));
+                        reveal(sized_context_flip_finish(SizedContextFlipPhase::Done(x, y, z)));
+                        rewrite(sized_context_flip_finish(SizedContextFlipPhase::Done(x, y, z)), SizedContextFlipPhase::Done(x, y, z));
                         close();
                     }
                     have state.phase == sized_context_flip_finish(old(state.phase)) by {

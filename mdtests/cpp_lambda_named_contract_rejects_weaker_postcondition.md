@@ -26,7 +26,7 @@ int caller.statement(0).call(0).argument(0)(int y) {
     ensures result >= y;
 }
 theorem proposed_lambda_doubles() {
-    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { unfold(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
+    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { reveal(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
 }
 int caller(int x) {
     requires 0 <= x and x <= 1000;

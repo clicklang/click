@@ -31,12 +31,13 @@ theorem length_nonnegative(xs: List<int32>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
+                reveal(length(List<int32>::Nil));
                 close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }
@@ -75,7 +76,7 @@ void Stack<int>::push(int value) {
 } by {
     step_until(function.exit);
     let after = fold(nodes(this->head), { items: List::Cons(value, old(before.items)), tail: before });
-    unfold(length(List::Cons(value, old(before.items))));
+    reveal(length(List::Cons(value, old(before.items))));
     have to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
     have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by {
         rewrite(to_integer(old(this->count) + 1u64), to_integer(old(this->count)) + to_integer(1u64));
@@ -102,24 +103,24 @@ bool Stack<int>::pop(int& out) {
             unfold(before);
             step_until(function.exit);
             let after = fold(nodes(this->head), { items: List<int32>::Nil });
-            unfold(length(List<int32>::Nil));
+            reveal(length(List<int32>::Nil));
             reveal(is_cons(List<int32>::Nil));
             reveal(first_or(List<int32>::Nil, old(out)));
             reveal(rest(List<int32>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
-            unfold(length(List::Cons(value, tail_items)));
+            reveal(length(List::Cons(value, tail_items)));
             apply(length_nonnegative(tail_items));
             step_until(function.exit);
-            unfold(is_cons(List::Cons(value, tail_items)));
-            unfold(first_or(List::Cons(value, tail_items), old(out)));
-            unfold(rest(List::Cons(value, tail_items)));
+            reveal(is_cons(List::Cons(value, tail_items)));
+            reveal(first_or(List::Cons(value, tail_items), old(out)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let after = fold(nodes(this->head), { items: List<int32>::Nil });
-                    unfold(length(List<int32>::Nil));
+                    reveal(length(List<int32>::Nil));
                     have length(tail_items) == 0 by close();
                     have to_integer(old(this->count)) == 1 by deduce(
                         to_integer(old(this->count)) == length(List::Cons(value, tail_items)),
@@ -167,7 +168,7 @@ Stack<int>::~Stack() {
                 List::Nil => { close(); },
                 List::Cons(value, rest) => {
                     let { tail: tail } = unfold(list);
-                    unfold(length(List::Cons(value, rest)));
+                    reveal(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
                     have 0 <= length(tail.items) by close();
                     have length(tail.items) < length(List::Cons(value, rest)) by deduce(
@@ -210,7 +211,7 @@ int round_trip(int x) {
 } by {
     step_until(region(3).entry);
     let empty = fold(nodes(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
+    reveal(length(List<int32>::Nil));
     have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     let { after: pushed } = step(Stack<int>::push, { before: empty }) {
         requires length(empty.items) < 1000000 by close();
@@ -233,7 +234,7 @@ unsigned long pushed_size(int x) {
 } by {
     step_until(region(2).entry);
     let empty = fold(nodes(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
+    reveal(length(List<int32>::Nil));
     have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     step_until(region(3).entry);
     reveal(length(List<int32>::Cons(x, List<int32>::Nil)));

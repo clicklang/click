@@ -48,16 +48,21 @@ theorem rb_member_is_inorder_membership(tree: RbTree, target: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_member(RbTree::Empty, target));
-                unfold(rb_inorder(RbTree::Empty));
-                unfold(list::contains(List::Nil, target));
+                reveal(rb_member(RbTree::Empty, target));
+                rewrite(rb_member(RbTree::Empty, target), false);
+                reveal(rb_inorder(RbTree::Empty));
+                rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+                reveal(list::contains(List::Nil, target));
+                rewrite(list::contains(List::Nil, target), false);
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 apply(ih(left, target));
                 apply(ih(right, target));
-                unfold(rb_member(RbTree::Node(node, parent, color, left, right), target));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_member(RbTree::Node(node, parent, color, left, right), target));
+                rewrite(rb_member(RbTree::Node(node, parent, color, left, right), target), (if node == target { true } else { (if rb_member(left, target) == true { true } else { rb_member(right, target) }) }));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 apply(list::contains_append(rb_inorder(left),
                     List::Cons(node, rb_inorder(right)), target));
                 rewrite(list::contains(list::append(rb_inorder(left),
@@ -195,13 +200,17 @@ theorem rb_reparent_preserves_inorder(tree: RbTree, new_parent: struct rb_node*)
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
-                unfold(rb_inorder(RbTree::Node(node, new_parent, color, left, right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
+                reveal(rb_inorder(RbTree::Node(node, new_parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, new_parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 close();
             }
         }
@@ -213,13 +222,17 @@ theorem rb_reparent_preserves_is_rb(tree: RbTree, new_parent: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
-                unfold(is_rb(RbTree::Node(node, new_parent, color, left, right)));
-                unfold(is_rb(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
+                reveal(is_rb(RbTree::Node(node, new_parent, color, left, right)));
+                rewrite(is_rb(RbTree::Node(node, new_parent, color, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { match color { Color::Red() => (if rb_root_black(left) == 1 { rb_root_black(right) } else { 0 }), Color::Black() => 1 } } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+                reveal(is_rb(RbTree::Node(node, parent, color, left, right)));
+                rewrite(is_rb(RbTree::Node(node, parent, color, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { match color { Color::Red() => (if rb_root_black(left) == 1 { rb_root_black(right) } else { 0 }), Color::Black() => 1 } } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                 close();
             }
         }
@@ -231,13 +244,17 @@ theorem rb_reparent_preserves_black_height(tree: RbTree, new_parent: struct rb_n
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
-                unfold(black_height(RbTree::Node(node, new_parent, color, left, right)));
-                unfold(black_height(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
+                reveal(black_height(RbTree::Node(node, new_parent, color, left, right)));
+                rewrite(black_height(RbTree::Node(node, new_parent, color, left, right)), match color { Color::Red() => black_height(left), Color::Black() => Nat::Succ(black_height(left)) });
+                reveal(black_height(RbTree::Node(node, parent, color, left, right)));
+                rewrite(black_height(RbTree::Node(node, parent, color, left, right)), match color { Color::Red() => black_height(left), Color::Black() => Nat::Succ(black_height(left)) });
                 close();
             }
         }
@@ -249,13 +266,17 @@ theorem rb_reparent_preserves_rb_root_black(tree: RbTree, new_parent: struct rb_
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
-                unfold(rb_root_black(RbTree::Node(node, new_parent, color, left, right)));
-                unfold(rb_root_black(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
+                reveal(rb_root_black(RbTree::Node(node, new_parent, color, left, right)));
+                rewrite(rb_root_black(RbTree::Node(node, new_parent, color, left, right)), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
+                reveal(rb_root_black(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_root_black(RbTree::Node(node, parent, color, left, right)), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
                 close();
             }
         }
@@ -294,21 +315,33 @@ theorem rb_rotate_left_node_preserves_inorder(node: struct rb_node*, parent: str
         let ih = induct(right);
         match right {
             RbTree::Empty => {
-                unfold(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                reveal(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                rewrite(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)), RbTree::Node(node, parent, color, left, RbTree::Empty()));
                 close();
             }
             RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right) => {
-                unfold(rb_rotate_left(RbTree::Node(node, parent, color, left,
+                reveal(rb_rotate_left(RbTree::Node(node, parent, color, left,
                     RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))));
-                unfold(rb_inorder(RbTree::Node(pivot, parent, pivot_color,
+                rewrite(rb_rotate_left(RbTree::Node(node, parent, color, left,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))), RbTree::Node(pivot, parent, pivot_color, RbTree::Node(node, pivot, color, left, rb_reparent(middle, node)), far_right));
+                reveal(rb_inorder(RbTree::Node(pivot, parent, pivot_color,
                     RbTree::Node(node, pivot, color, left, rb_reparent(middle, node)),
                     far_right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left,
+                rewrite(rb_inorder(RbTree::Node(pivot, parent, pivot_color,
+                    RbTree::Node(node, pivot, color, left, rb_reparent(middle, node)),
+                    far_right)), click::list::append(rb_inorder(RbTree::Node(node, pivot, color, left, rb_reparent(middle, node))), List<struct rb_node*>::Cons(pivot, rb_inorder(far_right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left,
                     RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))));
-                unfold(rb_inorder(RbTree::Node(node, pivot, color, left,
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right)))));
+                reveal(rb_inorder(RbTree::Node(node, pivot, color, left,
                     rb_reparent(middle, node))));
-                unfold(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
+                rewrite(rb_inorder(RbTree::Node(node, pivot, color, left,
+                    rb_reparent(middle, node))), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(rb_reparent(middle, node)))));
+                reveal(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
                     middle, far_right)));
+                rewrite(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
+                    middle, far_right)), click::list::append(rb_inorder(middle), List<struct rb_node*>::Cons(pivot, rb_inorder(far_right))));
                 apply(rb_reparent_preserves_inorder(middle, node));
                 rewrite(rb_inorder(rb_reparent(middle, node)), rb_inorder(middle));
                 apply(list::append_associative(rb_inorder(left),
@@ -319,8 +352,10 @@ theorem rb_rotate_left_node_preserves_inorder(node: struct rb_node*, parent: str
                     List::Cons(pivot, rb_inorder(far_right))), list::append(rb_inorder(left),
                         list::append(List::Cons(node, rb_inorder(middle)),
                             List::Cons(pivot, rb_inorder(far_right)))));
-                unfold(list::append(List::Cons(node, rb_inorder(middle)),
+                reveal(list::append(List::Cons(node, rb_inorder(middle)),
                     List::Cons(pivot, rb_inorder(far_right))));
+                rewrite(list::append(List::Cons(node, rb_inorder(middle)),
+                    List::Cons(pivot, rb_inorder(far_right))), List<struct rb_node*>::Cons(node, click::list::append(rb_inorder(middle), List<struct rb_node*>::Cons(pivot, rb_inorder(far_right)))));
                 close();
             }
         }
@@ -332,7 +367,8 @@ theorem rb_rotate_left_preserves_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_left(RbTree::Empty));
+                reveal(rb_rotate_left(RbTree::Empty));
+                rewrite(rb_rotate_left(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -350,20 +386,31 @@ theorem rb_rotate_right_node_preserves_inorder(node: struct rb_node*, parent: st
         let ih = induct(left);
         match left {
             RbTree::Empty => {
-                unfold(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                reveal(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)), RbTree::Node(node, parent, color, RbTree::Empty(), right));
                 close();
             }
             RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle) => {
-                unfold(rb_rotate_right(RbTree::Node(node, parent, color,
+                reveal(rb_rotate_right(RbTree::Node(node, parent, color,
                     RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)));
-                unfold(rb_inorder(RbTree::Node(pivot, parent, pivot_color, far_left,
+                rewrite(rb_rotate_right(RbTree::Node(node, parent, color,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)), RbTree::Node(pivot, parent, pivot_color, far_left, RbTree::Node(node, pivot, color, rb_reparent(middle, node), right)));
+                reveal(rb_inorder(RbTree::Node(pivot, parent, pivot_color, far_left,
                     RbTree::Node(node, pivot, color, rb_reparent(middle, node), right))));
-                unfold(rb_inorder(RbTree::Node(node, parent, color,
+                rewrite(rb_inorder(RbTree::Node(pivot, parent, pivot_color, far_left,
+                    RbTree::Node(node, pivot, color, rb_reparent(middle, node), right))), click::list::append(rb_inorder(far_left), List<struct rb_node*>::Cons(pivot, rb_inorder(RbTree::Node(node, pivot, color, rb_reparent(middle, node), right)))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color,
                     RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)));
-                unfold(rb_inorder(RbTree::Node(node, pivot, color,
+                rewrite(rb_inorder(RbTree::Node(node, parent, color,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)), click::list::append(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle)), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, pivot, color,
                     rb_reparent(middle, node), right)));
-                unfold(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
+                rewrite(rb_inorder(RbTree::Node(node, pivot, color,
+                    rb_reparent(middle, node), right)), click::list::append(rb_inorder(rb_reparent(middle, node)), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
                     far_left, middle)));
+                rewrite(rb_inorder(RbTree::Node(pivot, pivot_parent, pivot_color,
+                    far_left, middle)), click::list::append(rb_inorder(far_left), List<struct rb_node*>::Cons(pivot, rb_inorder(middle))));
                 apply(rb_reparent_preserves_inorder(middle, node));
                 rewrite(rb_inorder(rb_reparent(middle, node)), rb_inorder(middle));
                 apply(list::append_associative(rb_inorder(far_left),
@@ -374,8 +421,10 @@ theorem rb_rotate_right_node_preserves_inorder(node: struct rb_node*, parent: st
                     List::Cons(node, rb_inorder(right))), list::append(rb_inorder(far_left),
                         list::append(List::Cons(pivot, rb_inorder(middle)),
                             List::Cons(node, rb_inorder(right)))));
-                unfold(list::append(List::Cons(pivot, rb_inorder(middle)),
+                reveal(list::append(List::Cons(pivot, rb_inorder(middle)),
                     List::Cons(node, rb_inorder(right))));
+                rewrite(list::append(List::Cons(pivot, rb_inorder(middle)),
+                    List::Cons(node, rb_inorder(right))), List<struct rb_node*>::Cons(pivot, click::list::append(rb_inorder(middle), List<struct rb_node*>::Cons(node, rb_inorder(right)))));
                 close();
             }
         }
@@ -387,7 +436,8 @@ theorem rb_rotate_right_preserves_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_right(RbTree::Empty));
+                reveal(rb_rotate_right(RbTree::Empty));
+                rewrite(rb_rotate_right(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -443,13 +493,17 @@ theorem rb_recolor_preserves_inorder(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor(RbTree::Empty, color));
+                reveal(rb_recolor(RbTree::Empty, color));
+                rewrite(rb_recolor(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
-                unfold(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                reveal(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, color, left, right));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, old_color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 close();
             }
         }
@@ -461,14 +515,19 @@ theorem rb_recolor_left_preserves_inorder(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor_left(RbTree::Empty, color));
+                reveal(rb_recolor_left(RbTree::Empty, color));
+                rewrite(rb_recolor_left(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
-                unfold(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color));
-                unfold(rb_inorder(RbTree::Node(node, parent, old_color,
+                reveal(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, old_color, rb_recolor(left, color), right));
+                reveal(rb_inorder(RbTree::Node(node, parent, old_color,
                     rb_recolor(left, color), right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, old_color,
+                    rb_recolor(left, color), right)), click::list::append(rb_inorder(rb_recolor(left, color)), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, old_color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 apply(rb_recolor_preserves_inorder(left, color));
                 rewrite(rb_inorder(rb_recolor(left, color)), rb_inorder(left));
                 close();
@@ -482,15 +541,21 @@ theorem rb_recolor_right_preserves_inorder(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor_right(RbTree::Empty, color));
+                reveal(rb_recolor_right(RbTree::Empty, color));
+                rewrite(rb_recolor_right(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
-                unfold(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right),
+                reveal(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right),
                     color));
-                unfold(rb_inorder(RbTree::Node(node, parent, old_color, left,
+                rewrite(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right),
+                    color), RbTree::Node(node, parent, old_color, left, rb_recolor(right, color)));
+                reveal(rb_inorder(RbTree::Node(node, parent, old_color, left,
                     rb_recolor(right, color))));
-                unfold(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, old_color, left,
+                    rb_recolor(right, color))), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(rb_recolor(right, color)))));
+                reveal(rb_inorder(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, old_color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 apply(rb_recolor_preserves_inorder(right, color));
                 rewrite(rb_inorder(rb_recolor(right, color)), rb_inorder(right));
                 close();
@@ -504,13 +569,17 @@ theorem rb_rotate_left_at_left_preserves_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_left_at_left(RbTree::Empty));
+                reveal(rb_rotate_left_at_left(RbTree::Empty));
+                rewrite(rb_rotate_left_at_left(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_rotate_left_at_left(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, rb_rotate_left(left), right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_rotate_left_at_left(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_rotate_left_at_left(RbTree::Node(node, parent, color, left, right)), RbTree::Node(node, parent, color, rb_rotate_left(left), right));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, rb_rotate_left(left), right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, rb_rotate_left(left), right)), click::list::append(rb_inorder(rb_rotate_left(left)), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 apply(rb_rotate_left_preserves_inorder(left));
                 rewrite(rb_inorder(rb_rotate_left(left)), rb_inorder(left));
                 close();
@@ -524,14 +593,19 @@ theorem rb_rotate_right_at_right_preserves_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_right_at_right(RbTree::Empty));
+                reveal(rb_rotate_right_at_right(RbTree::Empty));
+                rewrite(rb_rotate_right_at_right(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_rotate_right_at_right(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left,
+                reveal(rb_rotate_right_at_right(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_rotate_right_at_right(RbTree::Node(node, parent, color, left, right)), RbTree::Node(node, parent, color, left, rb_rotate_right(right)));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left,
                     rb_rotate_right(right))));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left,
+                    rb_rotate_right(right))), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(rb_rotate_right(right)))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 apply(rb_rotate_right_preserves_inorder(right));
                 rewrite(rb_inorder(rb_rotate_right(right)), rb_inorder(right));
                 close();
@@ -544,7 +618,8 @@ theorem black_height_black_node(node: struct rb_node*, parent: struct rb_node*,
                                 left: RbTree, right: RbTree) {
     ensures black_height(RbTree::Node(node, parent, Color::Black, left, right))
         == Nat::Succ(black_height(left)) by {
-        unfold(black_height(RbTree::Node(node, parent, Color::Black, left, right)));
+        reveal(black_height(RbTree::Node(node, parent, Color::Black, left, right)));
+        rewrite(black_height(RbTree::Node(node, parent, Color::Black, left, right)), Nat::Succ(black_height(left)));
         close();
     }
 }
@@ -553,7 +628,8 @@ theorem black_height_red_node(node: struct rb_node*, parent: struct rb_node*,
                               left: RbTree, right: RbTree) {
     ensures black_height(RbTree::Node(node, parent, Color::Red, left, right))
         == black_height(left) by {
-        unfold(black_height(RbTree::Node(node, parent, Color::Red, left, right)));
+        reveal(black_height(RbTree::Node(node, parent, Color::Red, left, right)));
+        rewrite(black_height(RbTree::Node(node, parent, Color::Red, left, right)), black_height(left));
         close();
     }
 }
@@ -561,7 +637,8 @@ theorem black_height_red_node(node: struct rb_node*, parent: struct rb_node*,
 theorem rb_root_black_black_node(node: struct rb_node*, parent: struct rb_node*,
                                  left: RbTree, right: RbTree) {
     ensures rb_root_black(RbTree::Node(node, parent, Color::Black, left, right)) == 1 by {
-        unfold(rb_root_black(RbTree::Node(node, parent, Color::Black, left, right)));
+        reveal(rb_root_black(RbTree::Node(node, parent, Color::Black, left, right)));
+        rewrite(rb_root_black(RbTree::Node(node, parent, Color::Black, left, right)), (1 as int32));
         close();
     }
 }
@@ -569,7 +646,8 @@ theorem rb_root_black_black_node(node: struct rb_node*, parent: struct rb_node*,
 theorem rb_root_black_red_node(node: struct rb_node*, parent: struct rb_node*,
                                left: RbTree, right: RbTree) {
     ensures rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)) == 0 by {
-        unfold(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)));
+        reveal(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)));
+        rewrite(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)), (0 as int32));
         close();
     }
 }
@@ -581,7 +659,8 @@ theorem is_rb_black_node(node: struct rb_node*, parent: struct rb_node*,
     requires black_height(left) == black_height(right);
 
     ensures is_rb(RbTree::Node(node, parent, Color::Black, left, right)) == 1 by {
-        unfold(is_rb(RbTree::Node(node, parent, Color::Black, left, right)));
+        reveal(is_rb(RbTree::Node(node, parent, Color::Black, left, right)));
+        rewrite(is_rb(RbTree::Node(node, parent, Color::Black, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { match Color::Black() { Color::Red() => (if rb_root_black(left) == 1 { rb_root_black(right) } else { 0 }), Color::Black() => 1 } } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(is_rb(left), 1);
         rewrite(is_rb(right), 1);
         rewrite(black_height(left), black_height(right));
@@ -598,7 +677,8 @@ theorem is_rb_red_node(node: struct rb_node*, parent: struct rb_node*,
     requires rb_root_black(right) == 1;
 
     ensures is_rb(RbTree::Node(node, parent, Color::Red, left, right)) == 1 by {
-        unfold(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
+        reveal(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
+        rewrite(is_rb(RbTree::Node(node, parent, Color::Red, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { match Color::Red() { Color::Red() => (if rb_root_black(left) == 1 { rb_root_black(right) } else { 0 }), Color::Black() => 1 } } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(rb_root_black(right), 1);
         deduce(
             is_rb(left) == 1,
@@ -684,7 +764,8 @@ theorem almost_rb_insert_node(node: struct rb_node*, parent: struct rb_node*, co
     requires black_height(left) == black_height(right);
 
     ensures almost_rb_insert(RbTree::Node(node, parent, color, left, right)) == 1 by {
-        unfold(almost_rb_insert(RbTree::Node(node, parent, color, left, right)));
+        reveal(almost_rb_insert(RbTree::Node(node, parent, color, left, right)));
+        rewrite(almost_rb_insert(RbTree::Node(node, parent, color, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(is_rb(left), 1);
         rewrite(is_rb(right), 1);
         rewrite(black_height(left), black_height(right));
@@ -720,7 +801,8 @@ theorem is_rb_is_almost_rb_insert(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(almost_rb_insert(RbTree::Empty));
+                reveal(almost_rb_insert(RbTree::Empty));
+                rewrite(almost_rb_insert(RbTree::Empty), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -754,10 +836,14 @@ theorem rb_blacken_root_restores_rb(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor(RbTree::Empty, Color::Black));
-                unfold(is_rb_root(RbTree::Empty));
-                unfold(is_rb(RbTree::Empty));
-                unfold(rb_root_black(RbTree::Empty));
+                reveal(rb_recolor(RbTree::Empty, Color::Black));
+                rewrite(rb_recolor(RbTree::Empty, Color::Black), RbTree::Empty());
+                reveal(is_rb_root(RbTree::Empty));
+                rewrite(is_rb_root(RbTree::Empty), ((if is_rb(RbTree::Empty()) == 1 { rb_root_black(RbTree::Empty()) } else { 0 }) as int32));
+                reveal(is_rb(RbTree::Empty));
+                rewrite(is_rb(RbTree::Empty), (1 as int32));
+                reveal(rb_root_black(RbTree::Empty));
+                rewrite(rb_root_black(RbTree::Empty), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -766,8 +852,10 @@ theorem rb_blacken_root_restores_rb(tree: RbTree) {
                 apply(almost_rb_insert_node_black_heights(node, parent, color, left, right));
                 apply(is_rb_black_node(node, parent, left, right));
                 apply(rb_root_black_black_node(node, parent, left, right));
-                unfold(rb_recolor(RbTree::Node(node, parent, color, left, right), Color::Black));
-                unfold(is_rb_root(RbTree::Node(node, parent, Color::Black, left, right)));
+                reveal(rb_recolor(RbTree::Node(node, parent, color, left, right), Color::Black));
+                rewrite(rb_recolor(RbTree::Node(node, parent, color, left, right), Color::Black), RbTree::Node(node, parent, Color::Black(), left, right));
+                reveal(is_rb_root(RbTree::Node(node, parent, Color::Black, left, right)));
+                rewrite(is_rb_root(RbTree::Node(node, parent, Color::Black, left, right)), ((if is_rb(RbTree::Node(node, parent, Color::Black(), left, right)) == 1 { rb_root_black(RbTree::Node(node, parent, Color::Black(), left, right)) } else { 0 }) as int32));
                 rewrite(rb_root_black(RbTree::Node(node, parent, Color::Black, left, right)), 1);
                 close();
             }
@@ -780,7 +868,8 @@ theorem almost_rb_erase_node(tree: RbTree, required: Nat) {
     requires Nat::Succ(black_height(tree)) == required;
 
     ensures almost_rb_erase(tree, required) == 1 by {
-        unfold(almost_rb_erase(tree, required));
+        reveal(almost_rb_erase(tree, required));
+        rewrite(almost_rb_erase(tree, required), ((if is_rb(tree) == 1 { (if Nat::Succ(black_height(tree)) == required { 1 } else { 0 }) } else { 0 }) as int32));
         rewrite(is_rb(tree), 1);
         rewrite(Nat::Succ(black_height(tree)), required);
         close();
@@ -822,7 +911,8 @@ function rb_insert_fix_outer_right(tree: RbTree) -> RbTree {
 
 theorem rb_insert_fix_recolor_preserves_inorder(tree: RbTree) {
     ensures rb_inorder(rb_insert_fix_recolor(tree)) == rb_inorder(tree) by {
-        unfold(rb_insert_fix_recolor(tree));
+        reveal(rb_insert_fix_recolor(tree));
+        rewrite(rb_insert_fix_recolor(tree), rb_recolor(rb_recolor_left(rb_recolor_right(tree, Color::Black()), Color::Black()), Color::Red()));
         apply(rb_recolor_preserves_inorder(
             rb_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black), Color::Red));
         rewrite(rb_inorder(rb_recolor(
@@ -837,7 +927,8 @@ theorem rb_insert_fix_recolor_preserves_inorder(tree: RbTree) {
 
 theorem rb_insert_fix_inner_left_preserves_inorder(tree: RbTree) {
     ensures rb_inorder(rb_insert_fix_inner_left(tree)) == rb_inorder(tree) by {
-        unfold(rb_insert_fix_inner_left(tree));
+        reveal(rb_insert_fix_inner_left(tree));
+        rewrite(rb_insert_fix_inner_left(tree), rb_rotate_left_at_left(tree));
         apply(rb_rotate_left_at_left_preserves_inorder(tree));
         close();
     }
@@ -845,7 +936,8 @@ theorem rb_insert_fix_inner_left_preserves_inorder(tree: RbTree) {
 
 theorem rb_insert_fix_inner_right_preserves_inorder(tree: RbTree) {
     ensures rb_inorder(rb_insert_fix_inner_right(tree)) == rb_inorder(tree) by {
-        unfold(rb_insert_fix_inner_right(tree));
+        reveal(rb_insert_fix_inner_right(tree));
+        rewrite(rb_insert_fix_inner_right(tree), rb_rotate_right_at_right(tree));
         apply(rb_rotate_right_at_right_preserves_inorder(tree));
         close();
     }
@@ -853,7 +945,8 @@ theorem rb_insert_fix_inner_right_preserves_inorder(tree: RbTree) {
 
 theorem rb_insert_fix_outer_left_preserves_inorder(tree: RbTree) {
     ensures rb_inorder(rb_insert_fix_outer_left(tree)) == rb_inorder(tree) by {
-        unfold(rb_insert_fix_outer_left(tree));
+        reveal(rb_insert_fix_outer_left(tree));
+        rewrite(rb_insert_fix_outer_left(tree), rb_recolor(rb_recolor_right(rb_rotate_right(tree), Color::Red()), Color::Black()));
         apply(rb_recolor_preserves_inorder(
             rb_recolor_right(rb_rotate_right(tree), Color::Red), Color::Black));
         rewrite(rb_inorder(rb_recolor(
@@ -867,7 +960,8 @@ theorem rb_insert_fix_outer_left_preserves_inorder(tree: RbTree) {
 
 theorem rb_insert_fix_outer_right_preserves_inorder(tree: RbTree) {
     ensures rb_inorder(rb_insert_fix_outer_right(tree)) == rb_inorder(tree) by {
-        unfold(rb_insert_fix_outer_right(tree));
+        reveal(rb_insert_fix_outer_right(tree));
+        rewrite(rb_insert_fix_outer_right(tree), rb_recolor(rb_recolor_left(rb_rotate_left(tree), Color::Red()), Color::Black()));
         apply(rb_recolor_preserves_inorder(
             rb_recolor_left(rb_rotate_left(tree), Color::Red), Color::Black));
         rewrite(rb_inorder(rb_recolor(
@@ -896,24 +990,42 @@ theorem rb_insert_fix_recolor_propagates(grandparent: struct rb_node*,
         RbTree::Node(grandparent, above, Color::Black,
             RbTree::Node(parent, grandparent, Color::Red, a, b),
             RbTree::Node(uncle, grandparent, Color::Red, c, d)))) == 1 by {
-        unfold(rb_insert_fix_recolor(
+        reveal(rb_insert_fix_recolor(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red, a, b),
                 RbTree::Node(uncle, grandparent, Color::Red, c, d))));
-        unfold(rb_recolor_right(
+        rewrite(rb_insert_fix_recolor(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red, a, b),
+                RbTree::Node(uncle, grandparent, Color::Red, c, d))), rb_recolor(rb_recolor_left(rb_recolor_right(RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(parent, grandparent, Color::Red(), a, b), RbTree::Node(uncle, grandparent, Color::Red(), c, d)), Color::Black()), Color::Black()), Color::Red()));
+        reveal(rb_recolor_right(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red, a, b),
                 RbTree::Node(uncle, grandparent, Color::Red, c, d)), Color::Black));
-        unfold(rb_recolor(RbTree::Node(uncle, grandparent, Color::Red, c, d), Color::Black));
-        unfold(rb_recolor_left(
+        rewrite(rb_recolor_right(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red, a, b),
+                RbTree::Node(uncle, grandparent, Color::Red, c, d)), Color::Black), RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(parent, grandparent, Color::Red(), a, b), rb_recolor(RbTree::Node(uncle, grandparent, Color::Red(), c, d), Color::Black())));
+        reveal(rb_recolor(RbTree::Node(uncle, grandparent, Color::Red, c, d), Color::Black));
+        rewrite(rb_recolor(RbTree::Node(uncle, grandparent, Color::Red, c, d), Color::Black), RbTree::Node(uncle, grandparent, Color::Black(), c, d));
+        reveal(rb_recolor_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red, a, b),
                 RbTree::Node(uncle, grandparent, Color::Black, c, d)), Color::Black));
-        unfold(rb_recolor(RbTree::Node(parent, grandparent, Color::Red, a, b), Color::Black));
-        unfold(rb_recolor(
+        rewrite(rb_recolor_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red, a, b),
+                RbTree::Node(uncle, grandparent, Color::Black, c, d)), Color::Black), RbTree::Node(grandparent, above, Color::Black(), rb_recolor(RbTree::Node(parent, grandparent, Color::Red(), a, b), Color::Black()), RbTree::Node(uncle, grandparent, Color::Black(), c, d)));
+        reveal(rb_recolor(RbTree::Node(parent, grandparent, Color::Red, a, b), Color::Black));
+        rewrite(rb_recolor(RbTree::Node(parent, grandparent, Color::Red, a, b), Color::Black), RbTree::Node(parent, grandparent, Color::Black(), a, b));
+        reveal(rb_recolor(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Black, a, b),
                 RbTree::Node(uncle, grandparent, Color::Black, c, d)), Color::Red));
+        rewrite(rb_recolor(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Black, a, b),
+                RbTree::Node(uncle, grandparent, Color::Black, c, d)), Color::Red), RbTree::Node(grandparent, above, Color::Red(), RbTree::Node(parent, grandparent, Color::Black(), a, b), RbTree::Node(uncle, grandparent, Color::Black(), c, d)));
         apply(is_rb_black_node(parent, grandparent, a, b));
         apply(is_rb_black_node(uncle, grandparent, c, d));
         apply(black_height_black_node(parent, grandparent, a, b));
@@ -955,28 +1067,50 @@ theorem rb_insert_fix_outer_left_restores(grandparent: struct rb_node*,
             RbTree::Node(parent, grandparent, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, a, b), c),
             d))) == 1 by {
-        unfold(rb_insert_fix_outer_left(
+        reveal(rb_insert_fix_outer_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, a, b), c),
                 d)));
-        unfold(rb_rotate_right(
+        rewrite(rb_insert_fix_outer_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, a, b), c),
+                d)), rb_recolor(rb_recolor_right(rb_rotate_right(RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(parent, grandparent, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), c), d)), Color::Red()), Color::Black()));
+        reveal(rb_rotate_right(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, a, b), c),
                 d)));
-        unfold(rb_recolor_right(
+        rewrite(rb_rotate_right(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, a, b), c),
+                d)), RbTree::Node(parent, above, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), RbTree::Node(grandparent, parent, Color::Black(), rb_reparent(c, grandparent), d)));
+        reveal(rb_recolor_right(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, a, b),
                 RbTree::Node(grandparent, parent, Color::Black,
                     rb_reparent(c, grandparent), d)), Color::Red));
-        unfold(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
+        rewrite(rb_recolor_right(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(cursor, parent, Color::Red, a, b),
+                RbTree::Node(grandparent, parent, Color::Black,
+                    rb_reparent(c, grandparent), d)), Color::Red), RbTree::Node(parent, above, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), rb_recolor(RbTree::Node(grandparent, parent, Color::Black(), rb_reparent(c, grandparent), d), Color::Red())));
+        reveal(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
             rb_reparent(c, grandparent), d), Color::Red));
-        unfold(rb_recolor(
+        rewrite(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
+            rb_reparent(c, grandparent), d), Color::Red), RbTree::Node(grandparent, parent, Color::Red(), rb_reparent(c, grandparent), d));
+        reveal(rb_recolor(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, a, b),
                 RbTree::Node(grandparent, parent, Color::Red,
                     rb_reparent(c, grandparent), d)), Color::Black));
+        rewrite(rb_recolor(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(cursor, parent, Color::Red, a, b),
+                RbTree::Node(grandparent, parent, Color::Red,
+                    rb_reparent(c, grandparent), d)), Color::Black), RbTree::Node(parent, above, Color::Black(), RbTree::Node(cursor, parent, Color::Red(), a, b), RbTree::Node(grandparent, parent, Color::Red(), rb_reparent(c, grandparent), d)));
         apply(rb_reparent_preserves_is_rb(c, grandparent));
         apply(rb_reparent_preserves_black_height(c, grandparent));
         apply(rb_reparent_preserves_rb_root_black(c, grandparent));
@@ -1026,25 +1160,44 @@ theorem rb_insert_fix_outer_right_restores(grandparent: struct rb_node*,
         RbTree::Node(grandparent, above, Color::Black, a,
             RbTree::Node(parent, grandparent, Color::Red, b,
                 RbTree::Node(cursor, parent, Color::Red, c, d))))) == 1 by {
-        unfold(rb_insert_fix_outer_right(
+        reveal(rb_insert_fix_outer_right(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red, b,
                     RbTree::Node(cursor, parent, Color::Red, c, d)))));
-        unfold(rb_rotate_left(
+        rewrite(rb_insert_fix_outer_right(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red, b,
+                    RbTree::Node(cursor, parent, Color::Red, c, d)))), rb_recolor(rb_recolor_left(rb_rotate_left(RbTree::Node(grandparent, above, Color::Black(), a, RbTree::Node(parent, grandparent, Color::Red(), b, RbTree::Node(cursor, parent, Color::Red(), c, d)))), Color::Red()), Color::Black()));
+        reveal(rb_rotate_left(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red, b,
                     RbTree::Node(cursor, parent, Color::Red, c, d)))));
-        unfold(rb_recolor_left(
+        rewrite(rb_rotate_left(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red, b,
+                    RbTree::Node(cursor, parent, Color::Red, c, d)))), RbTree::Node(parent, above, Color::Red(), RbTree::Node(grandparent, parent, Color::Black(), a, rb_reparent(b, grandparent)), RbTree::Node(cursor, parent, Color::Red(), c, d)));
+        reveal(rb_recolor_left(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(grandparent, parent, Color::Black, a,
                     rb_reparent(b, grandparent)),
                 RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Red));
-        unfold(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
+        rewrite(rb_recolor_left(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(grandparent, parent, Color::Black, a,
+                    rb_reparent(b, grandparent)),
+                RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Red), RbTree::Node(parent, above, Color::Red(), rb_recolor(RbTree::Node(grandparent, parent, Color::Black(), a, rb_reparent(b, grandparent)), Color::Red()), RbTree::Node(cursor, parent, Color::Red(), c, d)));
+        reveal(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
             rb_reparent(b, grandparent)), Color::Red));
-        unfold(rb_recolor(
+        rewrite(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
+            rb_reparent(b, grandparent)), Color::Red), RbTree::Node(grandparent, parent, Color::Red(), a, rb_reparent(b, grandparent)));
+        reveal(rb_recolor(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(grandparent, parent, Color::Red, a, rb_reparent(b, grandparent)),
                 RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Black));
+        rewrite(rb_recolor(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(grandparent, parent, Color::Red, a, rb_reparent(b, grandparent)),
+                RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Black), RbTree::Node(parent, above, Color::Black(), RbTree::Node(grandparent, parent, Color::Red(), a, rb_reparent(b, grandparent)), RbTree::Node(cursor, parent, Color::Red(), c, d)));
         apply(rb_reparent_preserves_is_rb(b, grandparent));
         apply(rb_reparent_preserves_black_height(b, grandparent));
         apply(rb_reparent_preserves_rb_root_black(b, grandparent));
@@ -1086,19 +1239,32 @@ theorem rb_insert_fix_inner_left_becomes_outer(grandparent: struct rb_node*,
             RbTree::Node(cursor, grandparent, Color::Red,
                 RbTree::Node(parent, cursor, Color::Red, a, rb_reparent(b, parent)), c),
             d) by {
-        unfold(rb_insert_fix_inner_left(
+        reveal(rb_insert_fix_inner_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red, a,
                     RbTree::Node(cursor, parent, Color::Red, b, c)),
                 d)));
-        unfold(rb_rotate_left_at_left(
+        rewrite(rb_insert_fix_inner_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red, a,
+                    RbTree::Node(cursor, parent, Color::Red, b, c)),
+                d)), rb_rotate_left_at_left(RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(parent, grandparent, Color::Red(), a, RbTree::Node(cursor, parent, Color::Red(), b, c)), d)));
+        reveal(rb_rotate_left_at_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red, a,
                     RbTree::Node(cursor, parent, Color::Red, b, c)),
                 d)));
-        unfold(rb_rotate_left(
+        rewrite(rb_rotate_left_at_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red, a,
+                    RbTree::Node(cursor, parent, Color::Red, b, c)),
+                d)), RbTree::Node(grandparent, above, Color::Black(), rb_rotate_left(RbTree::Node(parent, grandparent, Color::Red(), a, RbTree::Node(cursor, parent, Color::Red(), b, c))), d));
+        reveal(rb_rotate_left(
             RbTree::Node(parent, grandparent, Color::Red, a,
                 RbTree::Node(cursor, parent, Color::Red, b, c))));
+        rewrite(rb_rotate_left(
+            RbTree::Node(parent, grandparent, Color::Red, a,
+                RbTree::Node(cursor, parent, Color::Red, b, c))), RbTree::Node(cursor, grandparent, Color::Red(), RbTree::Node(parent, cursor, Color::Red(), a, rb_reparent(b, parent)), c));
         close();
     }
 }
@@ -1115,17 +1281,28 @@ theorem rb_insert_fix_inner_right_becomes_outer(grandparent: struct rb_node*,
         == RbTree::Node(grandparent, above, Color::Black, a,
             RbTree::Node(cursor, grandparent, Color::Red, b,
                 RbTree::Node(parent, cursor, Color::Red, rb_reparent(c, parent), d))) by {
-        unfold(rb_insert_fix_inner_right(
+        reveal(rb_insert_fix_inner_right(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, b, c), d))));
-        unfold(rb_rotate_right_at_right(
+        rewrite(rb_insert_fix_inner_right(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, b, c), d))), rb_rotate_right_at_right(RbTree::Node(grandparent, above, Color::Black(), a, RbTree::Node(parent, grandparent, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), b, c), d))));
+        reveal(rb_rotate_right_at_right(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, b, c), d))));
-        unfold(rb_rotate_right(
+        rewrite(rb_rotate_right_at_right(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, b, c), d))), RbTree::Node(grandparent, above, Color::Black(), a, rb_rotate_right(RbTree::Node(parent, grandparent, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), b, c), d))));
+        reveal(rb_rotate_right(
             RbTree::Node(parent, grandparent, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, b, c), d)));
+        rewrite(rb_rotate_right(
+            RbTree::Node(parent, grandparent, Color::Red,
+                RbTree::Node(cursor, parent, Color::Red, b, c), d)), RbTree::Node(cursor, grandparent, Color::Red(), b, RbTree::Node(parent, cursor, Color::Red(), rb_reparent(c, parent), d)));
         close();
     }
 }
@@ -1226,7 +1403,8 @@ function list_tail<T>(xs: List<T>) -> List<T> {
 
 theorem list_tail_cons<T>(head: T, tail: List<T>) {
     ensures list_tail(List::Cons(head, tail)) == tail by {
-        unfold(list_tail(List::Cons(head, tail)));
+        reveal(list_tail(List::Cons(head, tail)));
+        rewrite(list_tail(List::Cons(head, tail)), tail);
         close();
     }
 }
@@ -1262,7 +1440,8 @@ theorem rb_inorder_node_splits(node: struct rb_node*, parent: struct rb_node*, c
     ensures rb_inorder(RbTree::Node(node, parent, color, left, right))
         == list::append(rb_inorder(left),
             List::Cons(node, rb_inorder(right))) by {
-        unfold(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+        reveal(rb_inorder(RbTree::Node(node, parent, color, left, right)));
+        rewrite(rb_inorder(RbTree::Node(node, parent, color, left, right)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(node, rb_inorder(right))));
         close();
     }
 }
@@ -1271,10 +1450,14 @@ theorem rb_erase_no_left_child(erased: struct rb_node*, parent: struct rb_node*,
                                right: RbTree) {
     ensures rb_inorder(RbTree::Node(erased, parent, color, RbTree::Empty, right))
         == List::Cons(erased, rb_inorder(right)) by {
-        unfold(rb_inorder(RbTree::Node(erased, parent, color, RbTree::Empty, right)));
-        unfold(rb_inorder(RbTree::Empty));
-        unfold(list::append(List::Nil,
+        reveal(rb_inorder(RbTree::Node(erased, parent, color, RbTree::Empty, right)));
+        rewrite(rb_inorder(RbTree::Node(erased, parent, color, RbTree::Empty, right)), click::list::append(rb_inorder(RbTree::Empty()), List<struct rb_node*>::Cons(erased, rb_inorder(right))));
+        reveal(rb_inorder(RbTree::Empty));
+        rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+        reveal(list::append(List::Nil,
             List::Cons(erased, rb_inorder(right))));
+        rewrite(list::append(List::Nil,
+            List::Cons(erased, rb_inorder(right))), List<struct rb_node*>::Cons(erased, rb_inorder(right)));
         close();
     }
 }
@@ -1284,8 +1467,10 @@ theorem rb_erase_no_right_child(erased: struct rb_node*, parent: struct rb_node*
     ensures rb_inorder(RbTree::Node(erased, parent, color, left, RbTree::Empty))
         == list::append(rb_inorder(left),
             List::Cons(erased, List::Nil)) by {
-        unfold(rb_inorder(RbTree::Node(erased, parent, color, left, RbTree::Empty)));
-        unfold(rb_inorder(RbTree::Empty));
+        reveal(rb_inorder(RbTree::Node(erased, parent, color, left, RbTree::Empty)));
+        rewrite(rb_inorder(RbTree::Node(erased, parent, color, left, RbTree::Empty)), click::list::append(rb_inorder(left), List<struct rb_node*>::Cons(erased, rb_inorder(RbTree::Empty()))));
+        reveal(rb_inorder(RbTree::Empty));
+        rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
         close();
     }
 }
@@ -1301,33 +1486,55 @@ theorem rb_min_list_splits_node(node: struct rb_node*, parent: struct rb_node*, 
         let ih = induct(left);
         match left {
             RbTree::Empty => {
-                unfold(rb_min_list(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                reveal(rb_min_list(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_min_list(RbTree::Node(node, parent, color, RbTree::Empty, right)), List<struct rb_node*>::Cons(node, List<struct rb_node*>::Nil()));
+                reveal(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)), rb_reparent(right, parent));
                 apply(rb_reparent_preserves_inorder(right, parent));
                 rewrite(rb_inorder(rb_reparent(right, parent)), rb_inorder(right));
-                unfold(rb_inorder(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                unfold(rb_inorder(RbTree::Empty));
-                unfold(list::append(List::Nil,
+                reveal(rb_inorder(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color, RbTree::Empty, right)), click::list::append(rb_inorder(RbTree::Empty()), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Empty));
+                rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+                reveal(list::append(List::Nil,
                     List::Cons(node, rb_inorder(right))));
-                unfold(list::append(List::Cons(node,
+                rewrite(list::append(List::Nil,
+                    List::Cons(node, rb_inorder(right))), List<struct rb_node*>::Cons(node, rb_inorder(right)));
+                reveal(list::append(List::Cons(node,
                     List::Nil), rb_inorder(right)));
-                unfold(list::append(List::Nil, rb_inorder(right)));
+                rewrite(list::append(List::Cons(node,
+                    List::Nil), rb_inorder(right)), List<struct rb_node*>::Cons(node, click::list::append(List<struct rb_node*>::Nil(), rb_inorder(right))));
+                reveal(list::append(List::Nil, rb_inorder(right)));
+                rewrite(list::append(List::Nil, rb_inorder(right)), rb_inorder(right));
                 close();
             }
             RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right) => {
-                unfold(rb_min_list(RbTree::Node(node, parent, color,
+                reveal(rb_min_list(RbTree::Node(node, parent, color,
                     RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
                     right)));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color,
+                rewrite(rb_min_list(RbTree::Node(node, parent, color,
+                    RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
+                    right)), rb_min_list(RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right)));
+                reveal(rb_remove_min(RbTree::Node(node, parent, color,
                     RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
                     right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color,
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color,
+                    RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
+                    right)), RbTree::Node(node, parent, color, rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right)), right));
+                reveal(rb_inorder(RbTree::Node(node, parent, color,
                     RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
                     right)));
-                unfold(rb_inorder(RbTree::Node(node, parent, color,
+                rewrite(rb_inorder(RbTree::Node(node, parent, color,
+                    RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
+                    right)), click::list::append(rb_inorder(RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right)), List<struct rb_node*>::Cons(node, rb_inorder(right))));
+                reveal(rb_inorder(RbTree::Node(node, parent, color,
                     rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color,
                         inner_left, inner_right)),
                     right)));
+                rewrite(rb_inorder(RbTree::Node(node, parent, color,
+                    rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color,
+                        inner_left, inner_right)),
+                    right)), click::list::append(rb_inorder(rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right))), List<struct rb_node*>::Cons(node, rb_inorder(right))));
                 rewrite(rb_inorder(RbTree::Node(inner_node, inner_parent, inner_color,
                         inner_left, inner_right)), list::append(
                         rb_min_list(RbTree::Node(inner_node, inner_parent, inner_color,
@@ -1354,10 +1561,14 @@ theorem rb_min_list_splits_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_min_list(RbTree::Empty));
-                unfold(rb_remove_min(RbTree::Empty));
-                unfold(rb_inorder(RbTree::Empty));
-                unfold(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil));
+                reveal(rb_min_list(RbTree::Empty));
+                rewrite(rb_min_list(RbTree::Empty), List<struct rb_node*>::Nil());
+                reveal(rb_remove_min(RbTree::Empty));
+                rewrite(rb_remove_min(RbTree::Empty), RbTree::Empty());
+                reveal(rb_inorder(RbTree::Empty));
+                rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+                reveal(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil));
+                rewrite(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil), List<struct rb_node*>::Nil());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -1378,10 +1589,14 @@ theorem rb_remove_min_drops_head(tree: RbTree, minimum: struct rb_node*) {
         apply(rb_min_list_splits_inorder(tree));
         rewrite(rb_inorder(tree), list::append(rb_min_list(tree), rb_inorder(rb_remove_min(tree))));
         rewrite(rb_min_list(tree), List::Cons(minimum, List::Nil));
-        unfold(list::append(
+        reveal(list::append(
             List::Cons(minimum, List::Nil),
             rb_inorder(rb_remove_min(tree))));
-        unfold(list::append(List::Nil, rb_inorder(rb_remove_min(tree))));
+        rewrite(list::append(
+            List::Cons(minimum, List::Nil),
+            rb_inorder(rb_remove_min(tree))), List<struct rb_node*>::Cons(minimum, click::list::append(List<struct rb_node*>::Nil(), rb_inorder(rb_remove_min(tree)))));
+        reveal(list::append(List::Nil, rb_inorder(rb_remove_min(tree))));
+        rewrite(list::append(List::Nil, rb_inorder(rb_remove_min(tree))), rb_inorder(rb_remove_min(tree)));
         close();
     }
 }
@@ -1393,8 +1608,10 @@ theorem rb_remove_min_is_inorder_tail(tree: RbTree, minimum: struct rb_node*) {
     ensures rb_inorder(rb_remove_min(tree)) == list_tail(rb_inorder(tree)) by {
         apply(rb_remove_min_drops_head(tree, minimum));
         rewrite(rb_inorder(tree), List::Cons(minimum, rb_inorder(rb_remove_min(tree))));
-        unfold(list_tail(List::Cons(minimum,
+        reveal(list_tail(List::Cons(minimum,
             rb_inorder(rb_remove_min(tree)))));
+        rewrite(list_tail(List::Cons(minimum,
+            rb_inorder(rb_remove_min(tree)))), rb_inorder(rb_remove_min(tree)));
         close();
     }
 }
@@ -1409,9 +1626,12 @@ theorem rb_erase_two_child_splice(erased: struct rb_node*, successor: struct rb_
             rb_reparent(left, successor),
             rb_reparent(rb_remove_min(right), successor)))
         == list::append(rb_inorder(left), rb_inorder(right)) by {
-        unfold(rb_inorder(RbTree::Node(successor, parent, color,
+        reveal(rb_inorder(RbTree::Node(successor, parent, color,
             rb_reparent(left, successor),
             rb_reparent(rb_remove_min(right), successor))));
+        rewrite(rb_inorder(RbTree::Node(successor, parent, color,
+            rb_reparent(left, successor),
+            rb_reparent(rb_remove_min(right), successor))), click::list::append(rb_inorder(rb_reparent(left, successor)), List<struct rb_node*>::Cons(successor, rb_inorder(rb_reparent(rb_remove_min(right), successor)))));
         apply(rb_reparent_preserves_inorder(left, successor));
         rewrite(rb_inorder(rb_reparent(left, successor)), rb_inorder(left));
         apply(rb_reparent_preserves_inorder(rb_remove_min(right), successor));
@@ -1419,10 +1639,14 @@ theorem rb_erase_two_child_splice(erased: struct rb_node*, successor: struct rb_
         apply(rb_min_list_splits_inorder(right));
         rewrite(rb_inorder(right), list::append(rb_min_list(right), rb_inorder(rb_remove_min(right))));
         rewrite(rb_min_list(right), List::Cons(successor, List::Nil));
-        unfold(list::append(
+        reveal(list::append(
             List::Cons(successor, List::Nil),
             rb_inorder(rb_remove_min(right))));
-        unfold(list::append(List::Nil, rb_inorder(rb_remove_min(right))));
+        rewrite(list::append(
+            List::Cons(successor, List::Nil),
+            rb_inorder(rb_remove_min(right))), List<struct rb_node*>::Cons(successor, click::list::append(List<struct rb_node*>::Nil(), rb_inorder(rb_remove_min(right)))));
+        reveal(list::append(List::Nil, rb_inorder(rb_remove_min(right))));
+        rewrite(list::append(List::Nil, rb_inorder(rb_remove_min(right))), rb_inorder(rb_remove_min(right)));
         close();
     }
 }
@@ -1463,7 +1687,8 @@ function rb_leaf(node: struct rb_node*, parent: struct rb_node*) -> RbTree {
 
 theorem rb_node_is_reflexive(a: struct rb_node*) {
     ensures rb_node_is(a, a) == 1 by {
-        unfold(rb_node_is(a, a));
+        reveal(rb_node_is(a, a));
+        rewrite(rb_node_is(a, a), ((if a == a { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -1472,7 +1697,8 @@ theorem rb_node_is_equal(a: struct rb_node*, b: struct rb_node*) {
     requires a == b;
 
     ensures rb_node_is(a, b) == 1 by {
-        unfold(rb_node_is(a, b));
+        reveal(rb_node_is(a, b));
+        rewrite(rb_node_is(a, b), ((if a == b { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -1487,8 +1713,10 @@ theorem rb_parent_is_node_is(node: struct rb_node*, parent: struct rb_node*, col
                              left: RbTree, right: RbTree, p: struct rb_node*) {
     ensures rb_parent_is(RbTree::Node(node, parent, color, left, right), p)
         == rb_node_is(parent, p) by {
-        unfold(rb_parent_is(RbTree::Node(node, parent, color, left, right), p));
-        unfold(rb_node_is(parent, p));
+        reveal(rb_parent_is(RbTree::Node(node, parent, color, left, right), p));
+        rewrite(rb_parent_is(RbTree::Node(node, parent, color, left, right), p), ((if parent == p { 1 } else { 0 }) as int32));
+        reveal(rb_node_is(parent, p));
+        rewrite(rb_node_is(parent, p), ((if parent == p { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -1498,12 +1726,15 @@ theorem rb_reparent_parent_is(tree: RbTree, p: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, p));
-                unfold(rb_parent_is(RbTree::Empty, p));
+                reveal(rb_reparent(RbTree::Empty, p));
+                rewrite(rb_reparent(RbTree::Empty, p), RbTree::Empty());
+                reveal(rb_parent_is(RbTree::Empty, p));
+                rewrite(rb_parent_is(RbTree::Empty, p), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), p));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), p));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), p), RbTree::Node(node, p, color, left, right));
                 apply(rb_parent_is_node_is(node, p, color, left, right, p));
                 apply(rb_node_is_reflexive(p));
                 rewrite(rb_parent_is(RbTree::Node(node, p, color, left, right), p), rb_node_is(p, p));
@@ -1515,7 +1746,8 @@ theorem rb_reparent_parent_is(tree: RbTree, p: struct rb_node*) {
 
 theorem rb_parent_consistent_empty(p: struct rb_node*) {
     ensures rb_parent_consistent(RbTree::Empty, p) == 1 by {
-        unfold(rb_parent_consistent(RbTree::Empty, p));
+        reveal(rb_parent_consistent(RbTree::Empty, p));
+        rewrite(rb_parent_consistent(RbTree::Empty, p), (1 as int32));
         close();
     }
 }
@@ -1527,7 +1759,8 @@ theorem rb_parent_consistent_node(node: struct rb_node*, parent: struct rb_node*
     requires rb_parent_consistent(right, node) == 1;
 
     ensures rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p) == 1 by {
-        unfold(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p));
+        reveal(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p));
+        rewrite(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p), ((if rb_parent_consistent(left, node) == 1 { (if rb_parent_consistent(right, node) == 1 { (if rb_node_is(parent, p) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(rb_node_is(parent, p), 1);
         rewrite(rb_parent_consistent(left, node), 1);
         rewrite(rb_parent_consistent(right, node), 1);
@@ -1568,7 +1801,8 @@ theorem rb_reparent_parent_consistent_at(tree: RbTree, p: struct rb_node*,
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_reparent(RbTree::Empty, new_parent));
+                reveal(rb_reparent(RbTree::Empty, new_parent));
+                rewrite(rb_reparent(RbTree::Empty, new_parent), RbTree::Empty());
                 apply(rb_parent_consistent_empty(q));
                 close();
             }
@@ -1576,7 +1810,8 @@ theorem rb_reparent_parent_consistent_at(tree: RbTree, p: struct rb_node*,
                 apply(rb_parent_consistent_node_left(node, parent, color, left, right, p));
                 apply(rb_parent_consistent_node_right(node, parent, color, left, right, p));
                 apply(rb_parent_consistent_node(node, new_parent, color, left, right, q));
-                unfold(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent));
+                rewrite(rb_reparent(RbTree::Node(node, parent, color, left, right), new_parent), RbTree::Node(node, new_parent, color, left, right));
                 close();
             }
         }
@@ -1604,7 +1839,8 @@ theorem rb_rotate_left_node_parent_consistent(node: struct rb_node*, parent: str
         let ih = induct(right);
         match right {
             RbTree::Empty => {
-                unfold(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                reveal(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                rewrite(rb_rotate_left(RbTree::Node(node, parent, color, left, RbTree::Empty)), RbTree::Node(node, parent, color, left, RbTree::Empty()));
                 close();
             }
             RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right) => {
@@ -1625,8 +1861,10 @@ theorem rb_rotate_left_node_parent_consistent(node: struct rb_node*, parent: str
                 apply(rb_parent_consistent_node(pivot, parent, pivot_color,
                     RbTree::Node(node, pivot, color, left, rb_reparent(middle, node)),
                     far_right, p));
-                unfold(rb_rotate_left(RbTree::Node(node, parent, color, left,
+                reveal(rb_rotate_left(RbTree::Node(node, parent, color, left,
                     RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))));
+                rewrite(rb_rotate_left(RbTree::Node(node, parent, color, left,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, middle, far_right))), RbTree::Node(pivot, parent, pivot_color, RbTree::Node(node, pivot, color, left, rb_reparent(middle, node)), far_right));
                 close();
             }
         }
@@ -1640,7 +1878,8 @@ theorem rb_rotate_left_parent_consistent(tree: RbTree, p: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_left(RbTree::Empty));
+                reveal(rb_rotate_left(RbTree::Empty));
+                rewrite(rb_rotate_left(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -1661,7 +1900,8 @@ theorem rb_rotate_right_node_parent_consistent(node: struct rb_node*, parent: st
         let ih = induct(left);
         match left {
             RbTree::Empty => {
-                unfold(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                reveal(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_rotate_right(RbTree::Node(node, parent, color, RbTree::Empty, right)), RbTree::Node(node, parent, color, RbTree::Empty(), right));
                 close();
             }
             RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle) => {
@@ -1681,8 +1921,10 @@ theorem rb_rotate_right_node_parent_consistent(node: struct rb_node*, parent: st
                     rb_reparent(middle, node), right, pivot));
                 apply(rb_parent_consistent_node(pivot, parent, pivot_color, far_left,
                     RbTree::Node(node, pivot, color, rb_reparent(middle, node), right), p));
-                unfold(rb_rotate_right(RbTree::Node(node, parent, color,
+                reveal(rb_rotate_right(RbTree::Node(node, parent, color,
                     RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)));
+                rewrite(rb_rotate_right(RbTree::Node(node, parent, color,
+                    RbTree::Node(pivot, pivot_parent, pivot_color, far_left, middle), right)), RbTree::Node(pivot, parent, pivot_color, far_left, RbTree::Node(node, pivot, color, rb_reparent(middle, node), right)));
                 close();
             }
         }
@@ -1696,7 +1938,8 @@ theorem rb_rotate_right_parent_consistent(tree: RbTree, p: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_rotate_right(RbTree::Empty));
+                reveal(rb_rotate_right(RbTree::Empty));
+                rewrite(rb_rotate_right(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -1714,7 +1957,8 @@ theorem rb_recolor_parent_consistent(tree: RbTree, color: Color, p: struct rb_no
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor(RbTree::Empty, color));
+                reveal(rb_recolor(RbTree::Empty, color));
+                rewrite(rb_recolor(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
@@ -1722,7 +1966,8 @@ theorem rb_recolor_parent_consistent(tree: RbTree, color: Color, p: struct rb_no
                 apply(rb_parent_consistent_node_right(node, parent, old_color, left, right, p));
                 apply(rb_parent_consistent_node_parent(node, parent, old_color, left, right, p));
                 apply(rb_parent_consistent_node(node, parent, color, left, right, p));
-                unfold(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
+                reveal(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, color, left, right));
                 close();
             }
         }
@@ -1735,7 +1980,8 @@ theorem rb_leaf_parent_consistent(node: struct rb_node*, parent: struct rb_node*
         apply(rb_node_is_reflexive(parent));
         apply(rb_parent_consistent_node(node, parent, Color::Red, RbTree::Empty, RbTree::Empty,
             parent));
-        unfold(rb_leaf(node, parent));
+        reveal(rb_leaf(node, parent));
+        rewrite(rb_leaf(node, parent), RbTree::Node(node, parent, Color::Red(), RbTree::Empty(), RbTree::Empty()));
         close();
     }
 }
@@ -1788,7 +2034,8 @@ theorem rb_remove_min_node_parent_consistent(node: struct rb_node*, parent: stru
                 apply(rb_parent_consistent_node_parent(node, parent, color, RbTree::Empty,
                     right, p));
                 apply(rb_reparent_parent_consistent_at(right, node, parent, p));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                reveal(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color, RbTree::Empty, right)), rb_reparent(right, parent));
                 close();
             }
             RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right) => {
@@ -1802,9 +2049,12 @@ theorem rb_remove_min_node_parent_consistent(node: struct rb_node*, parent: stru
                     rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color,
                         inner_left, inner_right)),
                     right, p));
-                unfold(rb_remove_min(RbTree::Node(node, parent, color,
+                reveal(rb_remove_min(RbTree::Node(node, parent, color,
                     RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
                     right)));
+                rewrite(rb_remove_min(RbTree::Node(node, parent, color,
+                    RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right),
+                    right)), RbTree::Node(node, parent, color, rb_remove_min(RbTree::Node(inner_node, inner_parent, inner_color, inner_left, inner_right)), right));
                 close();
             }
         }
@@ -1818,7 +2068,8 @@ theorem rb_remove_min_parent_consistent(tree: RbTree, p: struct rb_node*) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_remove_min(RbTree::Empty));
+                reveal(rb_remove_min(RbTree::Empty));
+                rewrite(rb_remove_min(RbTree::Empty), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -1884,22 +2135,30 @@ theorem plug_ctx_concat(inner: Context, outer: Context, sub: RbTree) {
         let ih = induct(inner);
         match inner {
             Context::Top => {
-                unfold(ctx_concat(Context::Top, outer));
-                unfold(plug(Context::Top, sub));
+                reveal(ctx_concat(Context::Top, outer));
+                rewrite(ctx_concat(Context::Top, outer), outer);
+                reveal(plug(Context::Top, sub));
+                rewrite(plug(Context::Top, sub), sub);
                 close();
             }
             Context::Left(id, parent, color, sibling, up) => {
                 apply(ih(up, outer, RbTree::Node(id, parent, color, sub, sibling)));
-                unfold(ctx_concat(Context::Left(id, parent, color, sibling, up), outer));
-                unfold(plug(Context::Left(id, parent, color, sibling, ctx_concat(up, outer)), sub));
-                unfold(plug(Context::Left(id, parent, color, sibling, up), sub));
+                reveal(ctx_concat(Context::Left(id, parent, color, sibling, up), outer));
+                rewrite(ctx_concat(Context::Left(id, parent, color, sibling, up), outer), Context::Left(id, parent, color, sibling, ctx_concat(up, outer)));
+                reveal(plug(Context::Left(id, parent, color, sibling, ctx_concat(up, outer)), sub));
+                rewrite(plug(Context::Left(id, parent, color, sibling, ctx_concat(up, outer)), sub), plug(ctx_concat(up, outer), RbTree::Node(id, parent, color, sub, sibling)));
+                reveal(plug(Context::Left(id, parent, color, sibling, up), sub));
+                rewrite(plug(Context::Left(id, parent, color, sibling, up), sub), plug(up, RbTree::Node(id, parent, color, sub, sibling)));
                 close();
             }
             Context::Right(id, parent, color, sibling, up) => {
                 apply(ih(up, outer, RbTree::Node(id, parent, color, sibling, sub)));
-                unfold(ctx_concat(Context::Right(id, parent, color, sibling, up), outer));
-                unfold(plug(Context::Right(id, parent, color, sibling, ctx_concat(up, outer)), sub));
-                unfold(plug(Context::Right(id, parent, color, sibling, up), sub));
+                reveal(ctx_concat(Context::Right(id, parent, color, sibling, up), outer));
+                rewrite(ctx_concat(Context::Right(id, parent, color, sibling, up), outer), Context::Right(id, parent, color, sibling, ctx_concat(up, outer)));
+                reveal(plug(Context::Right(id, parent, color, sibling, ctx_concat(up, outer)), sub));
+                rewrite(plug(Context::Right(id, parent, color, sibling, ctx_concat(up, outer)), sub), plug(ctx_concat(up, outer), RbTree::Node(id, parent, color, sibling, sub)));
+                reveal(plug(Context::Right(id, parent, color, sibling, up), sub));
+                rewrite(plug(Context::Right(id, parent, color, sibling, up), sub), plug(up, RbTree::Node(id, parent, color, sibling, sub)));
                 close();
             }
         }
@@ -1953,46 +2212,64 @@ theorem plug_inorder_transport(ctx: Context, a: RbTree, b: RbTree) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, a));
-                unfold(plug(Context::Top, b));
+                reveal(plug(Context::Top, a));
+                rewrite(plug(Context::Top, a), a);
+                reveal(plug(Context::Top, b));
+                rewrite(plug(Context::Top, b), b);
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 have rb_inorder(RbTree::Node(identity, grandparent, color, a, sibling_model))
                     == rb_inorder(RbTree::Node(identity, grandparent, color, b, sibling_model)) by {
-                    unfold(rb_inorder(
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, a, sibling_model)));
-                    unfold(rb_inorder(
+                    rewrite(rb_inorder(
+                        RbTree::Node(identity, grandparent, color, a, sibling_model)), click::list::append(rb_inorder(a), List<struct rb_node*>::Cons(identity, rb_inorder(sibling_model))));
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, b, sibling_model)));
+                    rewrite(rb_inorder(
+                        RbTree::Node(identity, grandparent, color, b, sibling_model)), click::list::append(rb_inorder(b), List<struct rb_node*>::Cons(identity, rb_inorder(sibling_model))));
                     rewrite(rb_inorder(a), rb_inorder(b));
                     close();
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, a, sibling_model),
                     RbTree::Node(identity, grandparent, color, b, sibling_model)));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     a));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    a), plug(up_model, RbTree::Node(identity, grandparent, color, a, sibling_model)));
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     b));
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    b), plug(up_model, RbTree::Node(identity, grandparent, color, b, sibling_model)));
                 close();
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 have rb_inorder(RbTree::Node(identity, grandparent, color, sibling_model, a))
                     == rb_inorder(RbTree::Node(identity, grandparent, color, sibling_model, b)) by {
-                    unfold(rb_inorder(
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, sibling_model, a)));
-                    unfold(rb_inorder(
+                    rewrite(rb_inorder(
+                        RbTree::Node(identity, grandparent, color, sibling_model, a)), click::list::append(rb_inorder(sibling_model), List<struct rb_node*>::Cons(identity, rb_inorder(a))));
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, sibling_model, b)));
+                    rewrite(rb_inorder(
+                        RbTree::Node(identity, grandparent, color, sibling_model, b)), click::list::append(rb_inorder(sibling_model), List<struct rb_node*>::Cons(identity, rb_inorder(b))));
                     rewrite(rb_inorder(a), rb_inorder(b));
                     close();
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sibling_model, a),
                     RbTree::Node(identity, grandparent, color, sibling_model, b)));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     a));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    a), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, a)));
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     b));
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    b), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, b)));
                 close();
             }
         }
@@ -2009,7 +2286,8 @@ theorem ctx_consistent_top_frame(sub: RbTree, root_parent: struct rb_node*) {
     requires rb_parent_consistent(sub, root_parent) == 1;
 
     ensures ctx_consistent(Context::Top, sub, root_parent) == 1 by {
-        unfold(ctx_consistent(Context::Top, sub, root_parent));
+        reveal(ctx_consistent(Context::Top, sub, root_parent));
+        rewrite(ctx_consistent(Context::Top, sub, root_parent), ((if rb_parent_consistent(sub, root_parent) == 1 { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -2055,9 +2333,12 @@ theorem ctx_consistent_left_up(identity: struct rb_node*, grandparent: struct rb
             have ctx_consistent(
                 Context::Left(identity, grandparent, color, sibling_model, up_model),
                 sub, root_parent) != 1 by {
-                unfold(ctx_consistent(
+                reveal(ctx_consistent(
                     Context::Left(identity, grandparent, color, sibling_model, up_model),
                     sub, root_parent));
+                rewrite(ctx_consistent(
+                    Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    sub, root_parent), ((if rb_parent_consistent(sub, identity) == 1 { (if rb_parent_consistent(sibling_model, identity) == 1 { (if ctx_consistent(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model), root_parent) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                 rewrite(rb_parent_consistent(sub, identity), 1);
                 rewrite(rb_parent_consistent(sibling_model, identity), 1);
                 have (if ctx_consistent(up_model,
@@ -2084,9 +2365,12 @@ theorem ctx_consistent_left_frame(identity: struct rb_node*, grandparent: struct
     ensures ctx_consistent(
         Context::Left(identity, grandparent, color, sibling_model, up_model),
         sub, root_parent) == 1 by {
-        unfold(ctx_consistent(
+        reveal(ctx_consistent(
             Context::Left(identity, grandparent, color, sibling_model, up_model),
             sub, root_parent));
+        rewrite(ctx_consistent(
+            Context::Left(identity, grandparent, color, sibling_model, up_model),
+            sub, root_parent), ((if rb_parent_consistent(sub, identity) == 1 { (if rb_parent_consistent(sibling_model, identity) == 1 { (if ctx_consistent(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model), root_parent) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         deduce(
             rb_parent_consistent(sub, identity) == 1,
             rb_parent_consistent(sibling_model, identity) == 1,
@@ -2138,9 +2422,12 @@ theorem ctx_consistent_right_up(identity: struct rb_node*, grandparent: struct r
             have ctx_consistent(
                 Context::Right(identity, grandparent, color, sibling_model, up_model),
                 sub, root_parent) != 1 by {
-                unfold(ctx_consistent(
+                reveal(ctx_consistent(
                     Context::Right(identity, grandparent, color, sibling_model, up_model),
                     sub, root_parent));
+                rewrite(ctx_consistent(
+                    Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    sub, root_parent), ((if rb_parent_consistent(sub, identity) == 1 { (if rb_parent_consistent(sibling_model, identity) == 1 { (if ctx_consistent(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub), root_parent) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                 rewrite(rb_parent_consistent(sub, identity), 1);
                 rewrite(rb_parent_consistent(sibling_model, identity), 1);
                 have (if ctx_consistent(up_model,
@@ -2167,9 +2454,12 @@ theorem ctx_consistent_right_frame(identity: struct rb_node*, grandparent: struc
     ensures ctx_consistent(
         Context::Right(identity, grandparent, color, sibling_model, up_model),
         sub, root_parent) == 1 by {
-        unfold(ctx_consistent(
+        reveal(ctx_consistent(
             Context::Right(identity, grandparent, color, sibling_model, up_model),
             sub, root_parent));
+        rewrite(ctx_consistent(
+            Context::Right(identity, grandparent, color, sibling_model, up_model),
+            sub, root_parent), ((if rb_parent_consistent(sub, identity) == 1 { (if rb_parent_consistent(sibling_model, identity) == 1 { (if ctx_consistent(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub), root_parent) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         deduce(
             rb_parent_consistent(sub, identity) == 1,
             rb_parent_consistent(sibling_model, identity) == 1,
@@ -2189,7 +2479,8 @@ theorem plug_parent_consistent_transport(ctx: Context, sub: RbTree,
         match ctx {
             Context::Top => {
                 apply(ctx_consistent_top(sub, root_parent));
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
+                rewrite(plug(Context::Top, sub), sub);
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
@@ -2198,8 +2489,10 @@ theorem plug_parent_consistent_transport(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sub, sibling_model),
                     root_parent));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     sub));
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    sub), plug(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model)));
                 close();
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
@@ -2208,8 +2501,10 @@ theorem plug_parent_consistent_transport(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sibling_model, sub),
                     root_parent));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     sub));
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    sub), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub)));
                 close();
             }
         }
@@ -2285,13 +2580,13 @@ theorem plug_parent_consistent_ctx(ctx: Context, sub: RbTree, root_parent: struc
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
                 have rb_parent_consistent(sub, root_parent) == 1;
                 apply(ctx_consistent_top_frame(sub, root_parent));
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     sub));
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sub, sibling_model),
@@ -2303,7 +2598,7 @@ theorem plug_parent_consistent_ctx(ctx: Context, sub: RbTree, root_parent: struc
                 close();
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     sub));
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sibling_model, sub),
@@ -2452,28 +2747,32 @@ function node_color_ok(color: Color, left_color: Color, right_color: Color) -> i
 
 theorem color_black_red() {
     ensures color_black(Color::Red) == 0 by {
-        unfold(color_black(Color::Red));
+        reveal(color_black(Color::Red));
+        rewrite(color_black(Color::Red), (0 as int32));
         close();
     }
 }
 
 theorem color_black_black() {
     ensures color_black(Color::Black) == 1 by {
-        unfold(color_black(Color::Black));
+        reveal(color_black(Color::Black));
+        rewrite(color_black(Color::Black), (1 as int32));
         close();
     }
 }
 
 theorem frame_black_height_red(bh: Nat) {
     ensures frame_black_height(Color::Red, bh) == bh by {
-        unfold(frame_black_height(Color::Red, bh));
+        reveal(frame_black_height(Color::Red, bh));
+        rewrite(frame_black_height(Color::Red, bh), bh);
         close();
     }
 }
 
 theorem frame_black_height_black(bh: Nat) {
     ensures frame_black_height(Color::Black, bh) == Nat::Succ(bh) by {
-        unfold(frame_black_height(Color::Black, bh));
+        reveal(frame_black_height(Color::Black, bh));
+        rewrite(frame_black_height(Color::Black, bh), Nat::Succ(bh));
         close();
     }
 }
@@ -2483,15 +2782,21 @@ theorem rb_root_black_is_color_black(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_root_black(RbTree::Empty));
-                unfold(rb_color(RbTree::Empty));
-                unfold(color_black(Color::Black));
+                reveal(rb_root_black(RbTree::Empty));
+                rewrite(rb_root_black(RbTree::Empty), (1 as int32));
+                reveal(rb_color(RbTree::Empty));
+                rewrite(rb_color(RbTree::Empty), Color::Black());
+                reveal(color_black(Color::Black));
+                rewrite(color_black(Color::Black), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_root_black(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_color(RbTree::Node(node, parent, color, left, right)));
-                unfold(color_black(color));
+                reveal(rb_root_black(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_root_black(RbTree::Node(node, parent, color, left, right)), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
+                reveal(rb_color(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
+                reveal(color_black(color));
+                rewrite(color_black(color), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
                 close();
             }
         }
@@ -2503,15 +2808,21 @@ theorem color_black_of_rb_color(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_root_black(RbTree::Empty));
-                unfold(rb_color(RbTree::Empty));
-                unfold(color_black(Color::Black));
+                reveal(rb_root_black(RbTree::Empty));
+                rewrite(rb_root_black(RbTree::Empty), (1 as int32));
+                reveal(rb_color(RbTree::Empty));
+                rewrite(rb_color(RbTree::Empty), Color::Black());
+                reveal(color_black(Color::Black));
+                rewrite(color_black(Color::Black), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_root_black(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_color(RbTree::Node(node, parent, color, left, right)));
-                unfold(color_black(color));
+                reveal(rb_root_black(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_root_black(RbTree::Node(node, parent, color, left, right)), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
+                reveal(rb_color(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
+                reveal(color_black(color));
+                rewrite(color_black(color), ((match color { Color::Red() => 0, Color::Black() => 1 }) as int32));
                 close();
             }
         }
@@ -2522,8 +2833,10 @@ theorem black_height_node_frame(node: struct rb_node*, parent: struct rb_node*, 
                                 left: RbTree, right: RbTree) {
     ensures black_height(RbTree::Node(node, parent, color, left, right))
         == frame_black_height(color, black_height(left)) by {
-        unfold(black_height(RbTree::Node(node, parent, color, left, right)));
-        unfold(frame_black_height(color, black_height(left)));
+        reveal(black_height(RbTree::Node(node, parent, color, left, right)));
+        rewrite(black_height(RbTree::Node(node, parent, color, left, right)), match color { Color::Red() => black_height(left), Color::Black() => Nat::Succ(black_height(left)) });
+        reveal(frame_black_height(color, black_height(left)));
+        rewrite(frame_black_height(color, black_height(left)), match color { Color::Red() => black_height(left), Color::Black() => Nat::Succ(black_height(left)) });
         close();
     }
 }
@@ -2531,14 +2844,16 @@ theorem black_height_node_frame(node: struct rb_node*, parent: struct rb_node*, 
 theorem rb_color_node(node: struct rb_node*, parent: struct rb_node*, color: Color,
                       left: RbTree, right: RbTree) {
     ensures rb_color(RbTree::Node(node, parent, color, left, right)) == color by {
-        unfold(rb_color(RbTree::Node(node, parent, color, left, right)));
+        reveal(rb_color(RbTree::Node(node, parent, color, left, right)));
+        rewrite(rb_color(RbTree::Node(node, parent, color, left, right)), color);
         close();
     }
 }
 
 theorem node_color_ok_black(left_color: Color, right_color: Color) {
     ensures node_color_ok(Color::Black, left_color, right_color) == 1 by {
-        unfold(node_color_ok(Color::Black, left_color, right_color));
+        reveal(node_color_ok(Color::Black, left_color, right_color));
+        rewrite(node_color_ok(Color::Black, left_color, right_color), (1 as int32));
         close();
     }
 }
@@ -2548,7 +2863,8 @@ theorem node_color_ok_red(left_color: Color, right_color: Color) {
     requires color_black(right_color) == 1;
 
     ensures node_color_ok(Color::Red, left_color, right_color) == 1 by {
-        unfold(node_color_ok(Color::Red, left_color, right_color));
+        reveal(node_color_ok(Color::Red, left_color, right_color));
+        rewrite(node_color_ok(Color::Red, left_color, right_color), ((if color_black(left_color) == 1 { (if color_black(right_color) == 1 { 1 } else { 0 }) } else { 0 }) as int32));
         deduce(
             color_black(left_color) == 1,
             color_black(right_color) == 1
@@ -2577,7 +2893,8 @@ theorem is_rb_red_node_value(node: struct rb_node*, parent: struct rb_node*,
 
     ensures rb_root_black(right)
         == is_rb(RbTree::Node(node, parent, Color::Red, left, right)) by {
-        unfold(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
+        reveal(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
+        rewrite(is_rb(RbTree::Node(node, parent, Color::Red, left, right)), ((if is_rb(left) == 1 { (if is_rb(right) == 1 { (if black_height(left) == black_height(right) { match Color::Red() { Color::Red() => (if rb_root_black(left) == 1 { rb_root_black(right) } else { 0 }), Color::Black() => 1 } } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         deduce(
             is_rb(left) == 1,
             is_rb(right) == 1,
@@ -2660,7 +2977,8 @@ theorem is_rb_root_from_parts(tree: RbTree) {
     requires rb_root_black(tree) == 1;
 
     ensures is_rb_root(tree) == 1 by {
-        unfold(is_rb_root(tree));
+        reveal(is_rb_root(tree));
+        rewrite(is_rb_root(tree), ((if is_rb(tree) == 1 { rb_root_black(tree) } else { 0 }) as int32));
         rewrite(rb_root_black(tree), 1);
         close();
     }
@@ -2717,7 +3035,8 @@ theorem ctx_rb_top_frame(bh: Nat, focus_color: Color) {
     requires color_black(focus_color) == 1;
 
     ensures ctx_rb(Context::Top, bh, focus_color) == 1 by {
-        unfold(ctx_rb(Context::Top, bh, focus_color));
+        reveal(ctx_rb(Context::Top, bh, focus_color));
+        rewrite(ctx_rb(Context::Top, bh, focus_color), ((if color_black(focus_color) == 1 { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -2759,8 +3078,10 @@ theorem ctx_rb_left_value(identity: struct rb_node*, grandparent: struct rb_node
     ensures ctx_rb(up_model, frame_black_height(color, bh), color)
         == ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color) by {
-        unfold(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
+        reveal(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
+        rewrite(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
+            bh, focus_color), ((if is_rb(sibling_model) == 1 { (if bh == black_height(sibling_model) { (if node_color_ok(color, focus_color, rb_color(sibling_model)) == 1 { ctx_rb(up_model, frame_black_height(color, bh), color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         deduce(
             is_rb(sibling_model) == 1,
             bh == black_height(sibling_model),
@@ -2800,8 +3121,10 @@ theorem ctx_rb_left_frame(identity: struct rb_node*, grandparent: struct rb_node
 
     ensures ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
         bh, focus_color) == 1 by {
-        unfold(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
+        reveal(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
+        rewrite(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
+            bh, focus_color), ((if is_rb(sibling_model) == 1 { (if bh == black_height(sibling_model) { (if node_color_ok(color, focus_color, rb_color(sibling_model)) == 1 { ctx_rb(up_model, frame_black_height(color, bh), color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(ctx_rb(up_model, frame_black_height(color, bh), color), 1);
         deduce(
             is_rb(sibling_model) == 1,
@@ -2848,8 +3171,10 @@ theorem ctx_rb_right_value(identity: struct rb_node*, grandparent: struct rb_nod
     ensures ctx_rb(up_model, frame_black_height(color, bh), color)
         == ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color) by {
-        unfold(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
+        reveal(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
+        rewrite(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
+            bh, focus_color), ((if is_rb(sibling_model) == 1 { (if black_height(sibling_model) == bh { (if node_color_ok(color, rb_color(sibling_model), focus_color) == 1 { ctx_rb(up_model, frame_black_height(color, bh), color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         deduce(
             is_rb(sibling_model) == 1,
             black_height(sibling_model) == bh,
@@ -2889,8 +3214,10 @@ theorem ctx_rb_right_frame(identity: struct rb_node*, grandparent: struct rb_nod
 
     ensures ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
         bh, focus_color) == 1 by {
-        unfold(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
+        reveal(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
+        rewrite(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
+            bh, focus_color), ((if is_rb(sibling_model) == 1 { (if black_height(sibling_model) == bh { (if node_color_ok(color, rb_color(sibling_model), focus_color) == 1 { ctx_rb(up_model, frame_black_height(color, bh), color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(ctx_rb(up_model, frame_black_height(color, bh), color), 1);
         deduce(
             is_rb(sibling_model) == 1,
@@ -2934,7 +3261,8 @@ function ctx_rb_between(ctx: Context, bh: Nat, focus_color: Color,
 
 theorem ctx_rb_between_top(bh: Nat, color: Color) {
     ensures ctx_rb_between(Context::Top, bh, color, bh, color) == 1 by {
-        unfold(ctx_rb_between(Context::Top, bh, color, bh, color));
+        reveal(ctx_rb_between(Context::Top, bh, color, bh, color));
+        rewrite(ctx_rb_between(Context::Top, bh, color, bh, color), ((if bh == bh { (if color == color { 1 } else { 0 }) } else { 0 }) as int32));
         close();
     }
 }
@@ -2950,8 +3278,10 @@ theorem ctx_rb_between_left_frame(id: struct rb_node*, parent: struct rb_node*,
 
     ensures ctx_rb_between(Context::Left(id, parent, color, sibling, up),
         bh, focus_color, boundary_bh, boundary_color) == 1 by {
-        unfold(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+        reveal(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
             bh, focus_color, boundary_bh, boundary_color));
+        rewrite(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+            bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if bh == black_height(sibling) { (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(ctx_rb_between(up, frame_black_height(color, bh), color,
             boundary_bh, boundary_color), 1);
         deduce( is_rb(sibling) == 1, bh == black_height(sibling),
@@ -2970,8 +3300,10 @@ theorem ctx_rb_between_right_frame(id: struct rb_node*, parent: struct rb_node*,
 
     ensures ctx_rb_between(Context::Right(id, parent, color, sibling, up),
         bh, focus_color, boundary_bh, boundary_color) == 1 by {
-        unfold(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+        reveal(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
             bh, focus_color, boundary_bh, boundary_color));
+        rewrite(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+            bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if black_height(sibling) == bh { (if node_color_ok(color, rb_color(sibling), focus_color) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
         rewrite(ctx_rb_between(up, frame_black_height(color, bh), color,
             boundary_bh, boundary_color), 1);
         deduce( is_rb(sibling) == 1, black_height(sibling) == bh,
@@ -2990,15 +3322,18 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
             Context::Top => {
                 if bh == boundary_bh {
                     if focus_color == boundary_color {
-                        unfold(ctx_concat(Context::Top, outer));
+                        reveal(ctx_concat(Context::Top, outer));
+                        rewrite(ctx_concat(Context::Top, outer), outer);
                         rewrite(bh, boundary_bh);
                         rewrite(focus_color, boundary_color);
                         close();
                     } else {
                         have ctx_rb_between(Context::Top, bh, focus_color,
                             boundary_bh, boundary_color) != 1 by {
-                            unfold(ctx_rb_between(Context::Top, bh, focus_color,
+                            reveal(ctx_rb_between(Context::Top, bh, focus_color,
                                 boundary_bh, boundary_color));
+                            rewrite(ctx_rb_between(Context::Top, bh, focus_color,
+                                boundary_bh, boundary_color), ((if bh == boundary_bh { (if focus_color == boundary_color { 1 } else { 0 }) } else { 0 }) as int32));
                             rewrite(bh, boundary_bh);
                             have (if focus_color == boundary_color { 1 } else { 0 }) == 0 by close();
                             rewrite((if focus_color == boundary_color { 1 } else { 0 }), 0);
@@ -3009,8 +3344,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                 } else {
                     have ctx_rb_between(Context::Top, bh, focus_color,
                         boundary_bh, boundary_color) != 1 by {
-                        unfold(ctx_rb_between(Context::Top, bh, focus_color,
+                        reveal(ctx_rb_between(Context::Top, bh, focus_color,
                             boundary_bh, boundary_color));
+                        rewrite(ctx_rb_between(Context::Top, bh, focus_color,
+                            boundary_bh, boundary_color), ((if bh == boundary_bh { (if focus_color == boundary_color { 1 } else { 0 }) } else { 0 }) as int32));
                         have (if bh == boundary_bh {
                             if focus_color == boundary_color { 1 } else { 0 }
                         } else { 0 }) == 0 by close();
@@ -3030,8 +3367,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                                     bh, focus_color, boundary_bh, boundary_color)
                                 == ctx_rb_between(up, frame_black_height(color, bh), color,
                                     boundary_bh, boundary_color) by {
-                                unfold(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                                reveal(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                                     bh, focus_color, boundary_bh, boundary_color));
+                                rewrite(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                                    bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if bh == black_height(sibling) { (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                                 have (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 {
                                     ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color)
                                 } else { 0 }) == ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) by close();
@@ -3063,13 +3402,16 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                                 boundary_bh, boundary_color));
                             apply(ctx_rb_left_frame(id, parent, color, sibling,
                                 ctx_concat(up, outer), bh, focus_color));
-                            unfold(ctx_concat(Context::Left(id, parent, color, sibling, up), outer));
+                            reveal(ctx_concat(Context::Left(id, parent, color, sibling, up), outer));
+                            rewrite(ctx_concat(Context::Left(id, parent, color, sibling, up), outer), Context::Left(id, parent, color, sibling, ctx_concat(up, outer)));
                             close();
                         } else {
                             have ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                                 bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                                unfold(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                                reveal(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                                     bh, focus_color, boundary_bh, boundary_color));
+                                rewrite(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                                    bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if bh == black_height(sibling) { (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                                 rewrite(is_rb(sibling), 1);
                                 rewrite(black_height(sibling), bh);
                                 have (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 {
@@ -3087,8 +3429,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                     } else {
                         have ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                             bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                            unfold(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                            reveal(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                                 bh, focus_color, boundary_bh, boundary_color));
+                            rewrite(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                                bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if bh == black_height(sibling) { (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                             rewrite(is_rb(sibling), 1);
                             have (if bh == black_height(sibling) {
                                 if node_color_ok(color, focus_color, rb_color(sibling)) == 1 {
@@ -3109,8 +3453,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                 } else {
                     have ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                         bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                        unfold(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                        reveal(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
                             bh, focus_color, boundary_bh, boundary_color));
+                        rewrite(ctx_rb_between(Context::Left(id, parent, color, sibling, up),
+                            bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if bh == black_height(sibling) { (if node_color_ok(color, focus_color, rb_color(sibling)) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                         have (if is_rb(sibling) == 1 {
                             if bh == black_height(sibling) {
                                 if node_color_ok(color, focus_color, rb_color(sibling)) == 1 {
@@ -3140,8 +3486,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                                     bh, focus_color, boundary_bh, boundary_color)
                                 == ctx_rb_between(up, frame_black_height(color, bh), color,
                                     boundary_bh, boundary_color) by {
-                                unfold(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                                reveal(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                                     bh, focus_color, boundary_bh, boundary_color));
+                                rewrite(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                                    bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if black_height(sibling) == bh { (if node_color_ok(color, rb_color(sibling), focus_color) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                                 have (if node_color_ok(color, rb_color(sibling), focus_color) == 1 {
                                     ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color)
                                 } else { 0 }) == ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) by close();
@@ -3173,13 +3521,16 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                                 boundary_bh, boundary_color));
                             apply(ctx_rb_right_frame(id, parent, color, sibling,
                                 ctx_concat(up, outer), bh, focus_color));
-                            unfold(ctx_concat(Context::Right(id, parent, color, sibling, up), outer));
+                            reveal(ctx_concat(Context::Right(id, parent, color, sibling, up), outer));
+                            rewrite(ctx_concat(Context::Right(id, parent, color, sibling, up), outer), Context::Right(id, parent, color, sibling, ctx_concat(up, outer)));
                             close();
                         } else {
                             have ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                                 bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                                unfold(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                                reveal(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                                     bh, focus_color, boundary_bh, boundary_color));
+                                rewrite(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                                    bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if black_height(sibling) == bh { (if node_color_ok(color, rb_color(sibling), focus_color) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                                 rewrite(is_rb(sibling), 1);
                                 rewrite(black_height(sibling), bh);
                                 have (if node_color_ok(color, rb_color(sibling), focus_color) == 1 {
@@ -3197,8 +3548,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                     } else {
                         have ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                             bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                            unfold(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                            reveal(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                                 bh, focus_color, boundary_bh, boundary_color));
+                            rewrite(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                                bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if black_height(sibling) == bh { (if node_color_ok(color, rb_color(sibling), focus_color) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                             rewrite(is_rb(sibling), 1);
                             have (if black_height(sibling) == bh {
                                 if node_color_ok(color, rb_color(sibling), focus_color) == 1 {
@@ -3219,8 +3572,10 @@ theorem ctx_rb_concat(inner: Context, outer: Context, bh: Nat, focus_color: Colo
                 } else {
                     have ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                         bh, focus_color, boundary_bh, boundary_color) != 1 by {
-                        unfold(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                        reveal(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
                             bh, focus_color, boundary_bh, boundary_color));
+                        rewrite(ctx_rb_between(Context::Right(id, parent, color, sibling, up),
+                            bh, focus_color, boundary_bh, boundary_color), ((if is_rb(sibling) == 1 { (if black_height(sibling) == bh { (if node_color_ok(color, rb_color(sibling), focus_color) == 1 { ctx_rb_between(up, frame_black_height(color, bh), color, boundary_bh, boundary_color) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                         have (if is_rb(sibling) == 1 {
                             if black_height(sibling) == bh {
                                 if node_color_ok(color, rb_color(sibling), focus_color) == 1 {
@@ -3271,7 +3626,8 @@ theorem plug_rb_from_ctx_rb(ctx: Context, sub: RbTree) {
                 apply(rb_root_black_is_color_black(sub));
                 have rb_root_black(sub) == 1;
                 apply(is_rb_root_from_parts(sub));
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
+                rewrite(plug(Context::Top, sub), sub);
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
@@ -3299,8 +3655,10 @@ theorem plug_rb_from_ctx_rb(ctx: Context, sub: RbTree) {
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sub, sibling_model)));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     sub));
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    sub), plug(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model)));
                 close();
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
@@ -3329,8 +3687,10 @@ theorem plug_rb_from_ctx_rb(ctx: Context, sub: RbTree) {
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sibling_model, sub)));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model,
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model,
                     up_model), sub));
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model,
+                    up_model), sub), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub)));
                 close();
             }
         }
@@ -3347,7 +3707,8 @@ theorem is_rb_root_value(tree: RbTree) {
     requires is_rb(tree) == 1;
 
     ensures rb_root_black(tree) == is_rb_root(tree) by {
-        unfold(is_rb_root(tree));
+        reveal(is_rb_root(tree));
+        rewrite(is_rb_root(tree), ((if is_rb(tree) == 1 { rb_root_black(tree) } else { 0 }) as int32));
         close();
     }
 }
@@ -3409,14 +3770,16 @@ function ctx_almost_rb_insert(ctx: Context, bh: Nat) -> int32 {
 
 theorem ctx_almost_rb_insert_unfolds(ctx: Context, bh: Nat) {
     ensures ctx_almost_rb_insert(ctx, bh) == ctx_rb(ctx, bh, Color::Black) by {
-        unfold(ctx_almost_rb_insert(ctx, bh));
+        reveal(ctx_almost_rb_insert(ctx, bh));
+        rewrite(ctx_almost_rb_insert(ctx, bh), (ctx_rb(ctx, bh, Color::Black()) as int32));
         close();
     }
 }
 
 theorem ctx_almost_rb_insert_folds(ctx: Context, bh: Nat) {
     ensures ctx_rb(ctx, bh, Color::Black) == ctx_almost_rb_insert(ctx, bh) by {
-        unfold(ctx_almost_rb_insert(ctx, bh));
+        reveal(ctx_almost_rb_insert(ctx, bh));
+        rewrite(ctx_almost_rb_insert(ctx, bh), (ctx_rb(ctx, bh, Color::Black()) as int32));
         close();
     }
 }
@@ -3505,10 +3868,14 @@ theorem ctx_rb_left_red_up(identity: struct rb_node*, grandparent: struct rb_nod
         have ctx_rb(up_model, bh, Color::Red)
             == ctx_rb(Context::Left(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color) by {
-            unfold(ctx_rb(
+            reveal(ctx_rb(
                 Context::Left(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
-            unfold(frame_black_height(Color::Red, bh));
+            rewrite(ctx_rb(
+                Context::Left(identity, grandparent, Color::Red, sibling_model, up_model),
+                bh, focus_color), ((if is_rb(sibling_model) == 1 { (if bh == black_height(sibling_model) { (if node_color_ok(Color::Red(), focus_color, rb_color(sibling_model)) == 1 { ctx_rb(up_model, frame_black_height(Color::Red(), bh), Color::Red()) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+            reveal(frame_black_height(Color::Red, bh));
+            rewrite(frame_black_height(Color::Red, bh), bh);
             deduce(
                 is_rb(sibling_model) == 1,
                 bh == black_height(sibling_model),
@@ -3537,10 +3904,14 @@ theorem ctx_rb_left_black_up(identity: struct rb_node*, grandparent: struct rb_n
         have ctx_rb(up_model, Nat::Succ(bh), Color::Black)
             == ctx_rb(Context::Left(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color) by {
-            unfold(ctx_rb(
+            reveal(ctx_rb(
                 Context::Left(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color));
-            unfold(frame_black_height(Color::Black, bh));
+            rewrite(ctx_rb(
+                Context::Left(identity, grandparent, Color::Black, sibling_model, up_model),
+                bh, focus_color), ((if is_rb(sibling_model) == 1 { (if bh == black_height(sibling_model) { (if node_color_ok(Color::Black(), focus_color, rb_color(sibling_model)) == 1 { ctx_rb(up_model, frame_black_height(Color::Black(), bh), Color::Black()) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+            reveal(frame_black_height(Color::Black, bh));
+            rewrite(frame_black_height(Color::Black, bh), Nat::Succ(bh));
             deduce(
                 is_rb(sibling_model) == 1,
                 bh == black_height(sibling_model),
@@ -3569,10 +3940,14 @@ theorem ctx_rb_right_red_up(identity: struct rb_node*, grandparent: struct rb_no
         have ctx_rb(up_model, bh, Color::Red)
             == ctx_rb(Context::Right(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color) by {
-            unfold(ctx_rb(
+            reveal(ctx_rb(
                 Context::Right(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
-            unfold(frame_black_height(Color::Red, bh));
+            rewrite(ctx_rb(
+                Context::Right(identity, grandparent, Color::Red, sibling_model, up_model),
+                bh, focus_color), ((if is_rb(sibling_model) == 1 { (if black_height(sibling_model) == bh { (if node_color_ok(Color::Red(), rb_color(sibling_model), focus_color) == 1 { ctx_rb(up_model, frame_black_height(Color::Red(), bh), Color::Red()) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+            reveal(frame_black_height(Color::Red, bh));
+            rewrite(frame_black_height(Color::Red, bh), bh);
             deduce(
                 is_rb(sibling_model) == 1,
                 black_height(sibling_model) == bh,
@@ -3602,10 +3977,14 @@ theorem ctx_rb_right_black_up(identity: struct rb_node*, grandparent: struct rb_
             == ctx_rb(
                 Context::Right(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color) by {
-            unfold(ctx_rb(
+            reveal(ctx_rb(
                 Context::Right(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color));
-            unfold(frame_black_height(Color::Black, bh));
+            rewrite(ctx_rb(
+                Context::Right(identity, grandparent, Color::Black, sibling_model, up_model),
+                bh, focus_color), ((if is_rb(sibling_model) == 1 { (if black_height(sibling_model) == bh { (if node_color_ok(Color::Black(), rb_color(sibling_model), focus_color) == 1 { ctx_rb(up_model, frame_black_height(Color::Black(), bh), Color::Black()) } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+            reveal(frame_black_height(Color::Black, bh));
+            rewrite(frame_black_height(Color::Black, bh), Nat::Succ(bh));
             deduce(
                 is_rb(sibling_model) == 1,
                 black_height(sibling_model) == bh,
@@ -3681,7 +4060,8 @@ theorem ctx_insert_root_exit(sub: RbTree) {
     ensures is_rb_root(plug(Context::Top, rb_recolor(sub, Color::Black))) == 1 by {
         apply(is_rb_is_almost_rb_insert(sub));
         apply(rb_blacken_root_restores_rb(sub));
-        unfold(plug(Context::Top, rb_recolor(sub, Color::Black)));
+        reveal(plug(Context::Top, rb_recolor(sub, Color::Black)));
+        rewrite(plug(Context::Top, rb_recolor(sub, Color::Black)), rb_recolor(sub, Color::Black()));
         close();
     }
 }
@@ -3819,26 +4199,46 @@ theorem rb_insert_fix_recolor_shape(grandparent: struct rb_node*, above: struct 
         == RbTree::Node(grandparent, above, Color::Red,
             RbTree::Node(left_node, grandparent, Color::Black, ll, lr),
             RbTree::Node(right_node, grandparent, Color::Black, rl, rr)) by {
-        unfold(rb_insert_fix_recolor(
+        reveal(rb_insert_fix_recolor(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
                 RbTree::Node(right_node, grandparent, Color::Red, rl, rr))));
-        unfold(rb_recolor_right(
+        rewrite(rb_insert_fix_recolor(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
+                RbTree::Node(right_node, grandparent, Color::Red, rl, rr))), rb_recolor(rb_recolor_left(rb_recolor_right(RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(left_node, grandparent, Color::Red(), ll, lr), RbTree::Node(right_node, grandparent, Color::Red(), rl, rr)), Color::Black()), Color::Black()), Color::Red()));
+        reveal(rb_recolor_right(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
                 RbTree::Node(right_node, grandparent, Color::Red, rl, rr)), Color::Black));
-        unfold(rb_recolor(RbTree::Node(right_node, grandparent, Color::Red, rl, rr),
+        rewrite(rb_recolor_right(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
+                RbTree::Node(right_node, grandparent, Color::Red, rl, rr)), Color::Black), RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(left_node, grandparent, Color::Red(), ll, lr), rb_recolor(RbTree::Node(right_node, grandparent, Color::Red(), rl, rr), Color::Black())));
+        reveal(rb_recolor(RbTree::Node(right_node, grandparent, Color::Red, rl, rr),
             Color::Black));
-        unfold(rb_recolor_left(
+        rewrite(rb_recolor(RbTree::Node(right_node, grandparent, Color::Red, rl, rr),
+            Color::Black), RbTree::Node(right_node, grandparent, Color::Black(), rl, rr));
+        reveal(rb_recolor_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
                 RbTree::Node(right_node, grandparent, Color::Black, rl, rr)), Color::Black));
-        unfold(rb_recolor(RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
+        rewrite(rb_recolor_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
+                RbTree::Node(right_node, grandparent, Color::Black, rl, rr)), Color::Black), RbTree::Node(grandparent, above, Color::Black(), rb_recolor(RbTree::Node(left_node, grandparent, Color::Red(), ll, lr), Color::Black()), RbTree::Node(right_node, grandparent, Color::Black(), rl, rr)));
+        reveal(rb_recolor(RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
             Color::Black));
-        unfold(rb_recolor(
+        rewrite(rb_recolor(RbTree::Node(left_node, grandparent, Color::Red, ll, lr),
+            Color::Black), RbTree::Node(left_node, grandparent, Color::Black(), ll, lr));
+        reveal(rb_recolor(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(left_node, grandparent, Color::Black, ll, lr),
                 RbTree::Node(right_node, grandparent, Color::Black, rl, rr)), Color::Red));
+        rewrite(rb_recolor(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(left_node, grandparent, Color::Black, ll, lr),
+                RbTree::Node(right_node, grandparent, Color::Black, rl, rr)), Color::Red), RbTree::Node(grandparent, above, Color::Red(), RbTree::Node(left_node, grandparent, Color::Black(), ll, lr), RbTree::Node(right_node, grandparent, Color::Black(), rl, rr)));
         close();
     }
 }
@@ -4052,28 +4452,50 @@ theorem rb_insert_fix_outer_left_shape(grandparent: struct rb_node*, above: stru
             RbTree::Node(cursor, parent, Color::Red, a, b),
             RbTree::Node(grandparent, parent, Color::Red,
                 rb_reparent(c, grandparent), d)) by {
-        unfold(rb_insert_fix_outer_left(
+        reveal(rb_insert_fix_outer_left(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, a, b), c),
                 d)));
-        unfold(rb_rotate_right(
+        rewrite(rb_insert_fix_outer_left(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, a, b), c),
+                d)), rb_recolor(rb_recolor_right(rb_rotate_right(RbTree::Node(grandparent, above, Color::Black(), RbTree::Node(parent, grandparent, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), c), d)), Color::Red()), Color::Black()));
+        reveal(rb_rotate_right(
             RbTree::Node(grandparent, above, Color::Black,
                 RbTree::Node(parent, grandparent, Color::Red,
                     RbTree::Node(cursor, parent, Color::Red, a, b), c),
                 d)));
-        unfold(rb_recolor_right(
+        rewrite(rb_rotate_right(
+            RbTree::Node(grandparent, above, Color::Black,
+                RbTree::Node(parent, grandparent, Color::Red,
+                    RbTree::Node(cursor, parent, Color::Red, a, b), c),
+                d)), RbTree::Node(parent, above, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), RbTree::Node(grandparent, parent, Color::Black(), rb_reparent(c, grandparent), d)));
+        reveal(rb_recolor_right(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, a, b),
                 RbTree::Node(grandparent, parent, Color::Black,
                     rb_reparent(c, grandparent), d)), Color::Red));
-        unfold(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
+        rewrite(rb_recolor_right(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(cursor, parent, Color::Red, a, b),
+                RbTree::Node(grandparent, parent, Color::Black,
+                    rb_reparent(c, grandparent), d)), Color::Red), RbTree::Node(parent, above, Color::Red(), RbTree::Node(cursor, parent, Color::Red(), a, b), rb_recolor(RbTree::Node(grandparent, parent, Color::Black(), rb_reparent(c, grandparent), d), Color::Red())));
+        reveal(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
             rb_reparent(c, grandparent), d), Color::Red));
-        unfold(rb_recolor(
+        rewrite(rb_recolor(RbTree::Node(grandparent, parent, Color::Black,
+            rb_reparent(c, grandparent), d), Color::Red), RbTree::Node(grandparent, parent, Color::Red(), rb_reparent(c, grandparent), d));
+        reveal(rb_recolor(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(cursor, parent, Color::Red, a, b),
                 RbTree::Node(grandparent, parent, Color::Red,
                     rb_reparent(c, grandparent), d)), Color::Black));
+        rewrite(rb_recolor(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(cursor, parent, Color::Red, a, b),
+                RbTree::Node(grandparent, parent, Color::Red,
+                    rb_reparent(c, grandparent), d)), Color::Black), RbTree::Node(parent, above, Color::Black(), RbTree::Node(cursor, parent, Color::Red(), a, b), RbTree::Node(grandparent, parent, Color::Red(), rb_reparent(c, grandparent), d)));
         close();
     }
 }
@@ -4089,26 +4511,46 @@ theorem rb_insert_fix_outer_right_shape(grandparent: struct rb_node*, above: str
             RbTree::Node(grandparent, parent, Color::Red, a,
                 rb_reparent(b, grandparent)),
             RbTree::Node(cursor, parent, Color::Red, c, d)) by {
-        unfold(rb_insert_fix_outer_right(
+        reveal(rb_insert_fix_outer_right(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red, b,
                     RbTree::Node(cursor, parent, Color::Red, c, d)))));
-        unfold(rb_rotate_left(
+        rewrite(rb_insert_fix_outer_right(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red, b,
+                    RbTree::Node(cursor, parent, Color::Red, c, d)))), rb_recolor(rb_recolor_left(rb_rotate_left(RbTree::Node(grandparent, above, Color::Black(), a, RbTree::Node(parent, grandparent, Color::Red(), b, RbTree::Node(cursor, parent, Color::Red(), c, d)))), Color::Red()), Color::Black()));
+        reveal(rb_rotate_left(
             RbTree::Node(grandparent, above, Color::Black, a,
                 RbTree::Node(parent, grandparent, Color::Red, b,
                     RbTree::Node(cursor, parent, Color::Red, c, d)))));
-        unfold(rb_recolor_left(
+        rewrite(rb_rotate_left(
+            RbTree::Node(grandparent, above, Color::Black, a,
+                RbTree::Node(parent, grandparent, Color::Red, b,
+                    RbTree::Node(cursor, parent, Color::Red, c, d)))), RbTree::Node(parent, above, Color::Red(), RbTree::Node(grandparent, parent, Color::Black(), a, rb_reparent(b, grandparent)), RbTree::Node(cursor, parent, Color::Red(), c, d)));
+        reveal(rb_recolor_left(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(grandparent, parent, Color::Black, a,
                     rb_reparent(b, grandparent)),
                 RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Red));
-        unfold(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
+        rewrite(rb_recolor_left(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(grandparent, parent, Color::Black, a,
+                    rb_reparent(b, grandparent)),
+                RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Red), RbTree::Node(parent, above, Color::Red(), rb_recolor(RbTree::Node(grandparent, parent, Color::Black(), a, rb_reparent(b, grandparent)), Color::Red()), RbTree::Node(cursor, parent, Color::Red(), c, d)));
+        reveal(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
             rb_reparent(b, grandparent)), Color::Red));
-        unfold(rb_recolor(
+        rewrite(rb_recolor(RbTree::Node(grandparent, parent, Color::Black, a,
+            rb_reparent(b, grandparent)), Color::Red), RbTree::Node(grandparent, parent, Color::Red(), a, rb_reparent(b, grandparent)));
+        reveal(rb_recolor(
             RbTree::Node(parent, above, Color::Red,
                 RbTree::Node(grandparent, parent, Color::Red, a,
                     rb_reparent(b, grandparent)),
                 RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Black));
+        rewrite(rb_recolor(
+            RbTree::Node(parent, above, Color::Red,
+                RbTree::Node(grandparent, parent, Color::Red, a,
+                    rb_reparent(b, grandparent)),
+                RbTree::Node(cursor, parent, Color::Red, c, d)), Color::Black), RbTree::Node(parent, above, Color::Black(), RbTree::Node(grandparent, parent, Color::Red(), a, rb_reparent(b, grandparent)), RbTree::Node(cursor, parent, Color::Red(), c, d)));
         close();
     }
 }
@@ -4646,7 +5088,8 @@ theorem plug_left_frame(identity: struct rb_node*, grandparent: struct rb_node*,
                         sibling_model: RbTree, up_model: Context, sub: RbTree) {
     ensures plug(Context::Left(identity, grandparent, color, sibling_model, up_model), sub)
         == plug(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model)) by {
-        unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), sub));
+        reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), sub));
+        rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), sub), plug(up_model, RbTree::Node(identity, grandparent, color, sub, sibling_model)));
         close();
     }
 }
@@ -4655,7 +5098,8 @@ theorem plug_right_frame(identity: struct rb_node*, grandparent: struct rb_node*
                          sibling_model: RbTree, up_model: Context, sub: RbTree) {
     ensures plug(Context::Right(identity, grandparent, color, sibling_model, up_model), sub)
         == plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub)) by {
-        unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), sub));
+        reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), sub));
+        rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), sub), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, sub)));
         close();
     }
 }
@@ -5009,18 +5453,25 @@ theorem rb_parent_consistent_is_links_consistent(tree: RbTree, p: struct rb_node
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_parent_consistent(RbTree::Empty, p));
-                unfold(rb_links(RbTree::Empty));
-                unfold(links_consistent(Links::Leaf, p));
+                reveal(rb_parent_consistent(RbTree::Empty, p));
+                rewrite(rb_parent_consistent(RbTree::Empty, p), (1 as int32));
+                reveal(rb_links(RbTree::Empty));
+                rewrite(rb_links(RbTree::Empty), Links::Leaf());
+                reveal(links_consistent(Links::Leaf, p));
+                rewrite(links_consistent(Links::Leaf, p), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 apply(ih(left, node));
                 apply(ih(right, node));
-                unfold(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p));
-                unfold(rb_links(RbTree::Node(node, parent, color, left, right)));
-                unfold(links_consistent(
+                reveal(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p));
+                rewrite(rb_parent_consistent(RbTree::Node(node, parent, color, left, right), p), ((if rb_parent_consistent(left, node) == 1 { (if rb_parent_consistent(right, node) == 1 { (if rb_node_is(parent, p) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
+                reveal(rb_links(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, color, left, right)), Links::Link(node, parent, rb_links(left), rb_links(right)));
+                reveal(links_consistent(
                     Links::Link(node, parent, rb_links(left), rb_links(right)), p));
+                rewrite(links_consistent(
+                    Links::Link(node, parent, rb_links(left), rb_links(right)), p), ((if links_consistent(rb_links(left), node) == 1 { (if links_consistent(rb_links(right), node) == 1 { (if rb_node_is(parent, p) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                 rewrite(rb_parent_consistent(left, node), links_consistent(rb_links(left), node));
                 rewrite(rb_parent_consistent(right, node), links_consistent(rb_links(right), node));
                 close();
@@ -5034,13 +5485,17 @@ theorem rb_links_recolor(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor(RbTree::Empty, color));
+                reveal(rb_recolor(RbTree::Empty, color));
+                rewrite(rb_recolor(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
-                unfold(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
-                unfold(rb_links(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                reveal(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, color, left, right));
+                reveal(rb_links(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, color, left, right)), Links::Link(node, parent, rb_links(left), rb_links(right)));
+                reveal(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, old_color, left, right)), Links::Link(node, parent, rb_links(left), rb_links(right)));
                 close();
             }
         }
@@ -5052,15 +5507,20 @@ theorem rb_links_recolor_left(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor_left(RbTree::Empty, color));
+                reveal(rb_recolor_left(RbTree::Empty, color));
+                rewrite(rb_recolor_left(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
                 apply(rb_links_recolor(left, color));
-                unfold(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color));
-                unfold(rb_links(RbTree::Node(node, parent, old_color,
+                reveal(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor_left(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, old_color, rb_recolor(left, color), right));
+                reveal(rb_links(RbTree::Node(node, parent, old_color,
                     rb_recolor(left, color), right)));
-                unfold(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, old_color,
+                    rb_recolor(left, color), right)), Links::Link(node, parent, rb_links(rb_recolor(left, color)), rb_links(right)));
+                reveal(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, old_color, left, right)), Links::Link(node, parent, rb_links(left), rb_links(right)));
                 rewrite(rb_links(rb_recolor(left, color)), rb_links(left));
                 close();
             }
@@ -5073,15 +5533,20 @@ theorem rb_links_recolor_right(tree: RbTree, color: Color) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_recolor_right(RbTree::Empty, color));
+                reveal(rb_recolor_right(RbTree::Empty, color));
+                rewrite(rb_recolor_right(RbTree::Empty, color), RbTree::Empty());
                 close();
             }
             RbTree::Node(node, parent, old_color, left, right) => {
                 apply(rb_links_recolor(right, color));
-                unfold(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right), color));
-                unfold(rb_links(RbTree::Node(node, parent, old_color, left,
+                reveal(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right), color));
+                rewrite(rb_recolor_right(RbTree::Node(node, parent, old_color, left, right), color), RbTree::Node(node, parent, old_color, left, rb_recolor(right, color)));
+                reveal(rb_links(RbTree::Node(node, parent, old_color, left,
                     rb_recolor(right, color))));
-                unfold(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, old_color, left,
+                    rb_recolor(right, color))), Links::Link(node, parent, rb_links(left), rb_links(rb_recolor(right, color))));
+                reveal(rb_links(RbTree::Node(node, parent, old_color, left, right)));
+                rewrite(rb_links(RbTree::Node(node, parent, old_color, left, right)), Links::Link(node, parent, rb_links(left), rb_links(right)));
                 rewrite(rb_links(rb_recolor(right, color)), rb_links(right));
                 close();
             }
@@ -5095,7 +5560,8 @@ theorem rb_links_insert_fix_recolor(tree: RbTree) {
             rb_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black), Color::Red));
         apply(rb_links_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black));
         apply(rb_links_recolor_right(tree, Color::Black));
-        unfold(rb_insert_fix_recolor(tree));
+        reveal(rb_insert_fix_recolor(tree));
+        rewrite(rb_insert_fix_recolor(tree), rb_recolor(rb_recolor_left(rb_recolor_right(tree, Color::Black()), Color::Black()), Color::Red()));
         rewrite(rb_links(rb_recolor(
             rb_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black), Color::Red)), rb_links(rb_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black)));
         rewrite(rb_links(rb_recolor_left(rb_recolor_right(tree, Color::Black), Color::Black)), rb_links(rb_recolor_right(tree, Color::Black)));
@@ -5111,42 +5577,56 @@ theorem plug_links_transport(ctx: Context, a: RbTree, b: RbTree) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, a));
-                unfold(plug(Context::Top, b));
+                reveal(plug(Context::Top, a));
+                rewrite(plug(Context::Top, a), a);
+                reveal(plug(Context::Top, b));
+                rewrite(plug(Context::Top, b), b);
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 have rb_links(RbTree::Node(identity, grandparent, color, a, sibling_model))
                     == rb_links(RbTree::Node(identity, grandparent, color, b, sibling_model)) by {
-                    unfold(rb_links(RbTree::Node(identity, grandparent, color, a, sibling_model)));
-                    unfold(rb_links(RbTree::Node(identity, grandparent, color, b, sibling_model)));
+                    reveal(rb_links(RbTree::Node(identity, grandparent, color, a, sibling_model)));
+                    rewrite(rb_links(RbTree::Node(identity, grandparent, color, a, sibling_model)), Links::Link(identity, grandparent, rb_links(a), rb_links(sibling_model)));
+                    reveal(rb_links(RbTree::Node(identity, grandparent, color, b, sibling_model)));
+                    rewrite(rb_links(RbTree::Node(identity, grandparent, color, b, sibling_model)), Links::Link(identity, grandparent, rb_links(b), rb_links(sibling_model)));
                     rewrite(rb_links(a), rb_links(b));
                     close();
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, a, sibling_model),
                     RbTree::Node(identity, grandparent, color, b, sibling_model)));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     a));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    a), plug(up_model, RbTree::Node(identity, grandparent, color, a, sibling_model)));
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                     b));
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                    b), plug(up_model, RbTree::Node(identity, grandparent, color, b, sibling_model)));
                 close();
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 have rb_links(RbTree::Node(identity, grandparent, color, sibling_model, a))
                     == rb_links(RbTree::Node(identity, grandparent, color, sibling_model, b)) by {
-                    unfold(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, a)));
-                    unfold(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, b)));
+                    reveal(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, a)));
+                    rewrite(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, a)), Links::Link(identity, grandparent, rb_links(sibling_model), rb_links(a)));
+                    reveal(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, b)));
+                    rewrite(rb_links(RbTree::Node(identity, grandparent, color, sibling_model, b)), Links::Link(identity, grandparent, rb_links(sibling_model), rb_links(b)));
                     rewrite(rb_links(a), rb_links(b));
                     close();
                 }
                 apply(ih(up_model,
                     RbTree::Node(identity, grandparent, color, sibling_model, a),
                     RbTree::Node(identity, grandparent, color, sibling_model, b)));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     a));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    a), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, a)));
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                     b));
+                rewrite(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                    b), plug(up_model, RbTree::Node(identity, grandparent, color, sibling_model, b)));
                 close();
             }
         }
@@ -5187,7 +5667,8 @@ theorem rb_parent_is_node_parent(node: struct rb_node*, parent: struct rb_node*,
 theorem rb_parent_is_node_of(node: struct rb_node*, parent: struct rb_node*, color: Color,
                              left: RbTree, right: RbTree) {
     ensures rb_parent_is(RbTree::Node(node, parent, color, left, right), parent) == 1 by {
-        unfold(rb_parent_is(RbTree::Node(node, parent, color, left, right), parent));
+        reveal(rb_parent_is(RbTree::Node(node, parent, color, left, right), parent));
+        rewrite(rb_parent_is(RbTree::Node(node, parent, color, left, right), parent), ((if parent == parent { 1 } else { 0 }) as int32));
         close();
     }
 }
@@ -6069,7 +6550,8 @@ theorem ctx_erase_root_exit(t: RbTree) {
 
     ensures is_rb_root(plug(Context::Top, t)) == 1 by {
         apply(is_rb_root_from_parts(t));
-        unfold(plug(Context::Top, t));
+        reveal(plug(Context::Top, t));
+        rewrite(plug(Context::Top, t), t);
         close();
     }
 }
@@ -6086,9 +6568,12 @@ theorem ctx_erase_case1_left_parent_black(above: struct rb_node*, parent: struct
                 apply(ctx_rb_left_colors(parent, above, Color::Red, RbTree::Node(sibling, parent, Color::Red, sl, sr), up, bh, Color::Black));
                 apply(rb_color_node(sibling, parent, Color::Red, sl, sr));
                 have node_color_ok(Color::Red, Color::Black, Color::Red) != 1 by {
-                    unfold(node_color_ok(Color::Red, Color::Black, Color::Red));
-                    unfold(color_black(Color::Black));
-                    unfold(color_black(Color::Red));
+                    reveal(node_color_ok(Color::Red, Color::Black, Color::Red));
+                    rewrite(node_color_ok(Color::Red, Color::Black, Color::Red), ((if color_black(Color::Black()) == 1 { (if color_black(Color::Red()) == 1 { 1 } else { 0 }) } else { 0 }) as int32));
+                    reveal(color_black(Color::Black));
+                    rewrite(color_black(Color::Black), (1 as int32));
+                    reveal(color_black(Color::Red));
+                    rewrite(color_black(Color::Red), (0 as int32));
                     close();
                 }
                 have node_color_ok(Color::Red, Color::Black, rb_color(RbTree::Node(sibling, parent, Color::Red, sl, sr))) != 1 by {
@@ -6201,9 +6686,12 @@ theorem ctx_erase_case1_right_parent_black(above: struct rb_node*, parent: struc
                 apply(ctx_rb_right_colors(parent, above, Color::Red, RbTree::Node(sibling, parent, Color::Red, sl, sr), up, bh, Color::Black));
                 apply(rb_color_node(sibling, parent, Color::Red, sl, sr));
                 have node_color_ok(Color::Red, Color::Red, Color::Black) != 1 by {
-                    unfold(node_color_ok(Color::Red, Color::Red, Color::Black));
-                    unfold(color_black(Color::Black));
-                    unfold(color_black(Color::Red));
+                    reveal(node_color_ok(Color::Red, Color::Red, Color::Black));
+                    rewrite(node_color_ok(Color::Red, Color::Red, Color::Black), ((if color_black(Color::Red()) == 1 { (if color_black(Color::Black()) == 1 { 1 } else { 0 }) } else { 0 }) as int32));
+                    reveal(color_black(Color::Black));
+                    rewrite(color_black(Color::Black), (1 as int32));
+                    reveal(color_black(Color::Red));
+                    rewrite(color_black(Color::Red), (0 as int32));
                     close();
                 }
                 have node_color_ok(Color::Red, rb_color(RbTree::Node(sibling, parent, Color::Red, sl, sr)), Color::Black) != 1 by {
@@ -6413,7 +6901,8 @@ theorem ctx_erase_case4_right_exit(above: struct rb_node*, parent: struct rb_nod
     ensures rb_inorder(plug(up, RbTree::Node(sibling, above, pcolor, RbTree::Node(red, sibling, Color::Black, rl, rr), RbTree::Node(parent, sibling, Color::Black, rb_reparent(near, parent), t)))) == rb_inorder(plug(Context::Right(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), up), t)) by {
         apply(plug_right_frame(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), up, t));
         have rb_rotate_right(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), t)) == RbTree::Node(sibling, above, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), RbTree::Node(parent, sibling, pcolor, rb_reparent(near, parent), t)) by {
-            unfold(rb_rotate_right(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), t)));
+            reveal(rb_rotate_right(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), t)));
+            rewrite(rb_rotate_right(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), t)), RbTree::Node(sibling, above, Color::Black(), RbTree::Node(red, sibling, Color::Red(), rl, rr), RbTree::Node(parent, sibling, pcolor, rb_reparent(near, parent), t)));
             close();
         }
         apply(rb_rotate_right_node_preserves_inorder(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), near), t));
@@ -6498,8 +6987,10 @@ theorem ctx_erase_case3_left_exit(above: struct rb_node*, parent: struct rb_node
     ensures rb_inorder(plug(up, RbTree::Node(red, above, pcolor, RbTree::Node(parent, red, Color::Black, t, rb_reparent(rl, parent)), RbTree::Node(sibling, red, Color::Black, rb_reparent(rr, sibling), far)))) == rb_inorder(plug(Context::Left(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far), up), t)) by {
         apply(plug_left_frame(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far), up, t));
         have rb_rotate_right_at_right(RbTree::Node(parent, above, pcolor, t, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far))) == RbTree::Node(parent, above, pcolor, t, RbTree::Node(red, parent, Color::Red, rl, RbTree::Node(sibling, red, Color::Black, rb_reparent(rr, sibling), far))) by {
-            unfold(rb_rotate_right_at_right(RbTree::Node(parent, above, pcolor, t, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far))));
-            unfold(rb_rotate_right(RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far)));
+            reveal(rb_rotate_right_at_right(RbTree::Node(parent, above, pcolor, t, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far))));
+            rewrite(rb_rotate_right_at_right(RbTree::Node(parent, above, pcolor, t, RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far))), RbTree::Node(parent, above, pcolor, t, rb_rotate_right(RbTree::Node(sibling, parent, Color::Black(), RbTree::Node(red, sibling, Color::Red(), rl, rr), far))));
+            reveal(rb_rotate_right(RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far)));
+            rewrite(rb_rotate_right(RbTree::Node(sibling, parent, Color::Black, RbTree::Node(red, sibling, Color::Red, rl, rr), far)), RbTree::Node(red, parent, Color::Red(), rl, RbTree::Node(sibling, red, Color::Black(), rb_reparent(rr, sibling), far)));
             close();
         }
         have rb_rotate_left(RbTree::Node(parent, above, pcolor, t, RbTree::Node(red, parent, Color::Red, rl, RbTree::Node(sibling, red, Color::Black, rb_reparent(rr, sibling), far)))) == RbTree::Node(red, above, Color::Red, RbTree::Node(parent, red, pcolor, t, rb_reparent(rl, parent)), RbTree::Node(sibling, red, Color::Black, rb_reparent(rr, sibling), far));
@@ -6588,8 +7079,10 @@ theorem ctx_erase_case3_right_exit(above: struct rb_node*, parent: struct rb_nod
     ensures rb_inorder(plug(up, RbTree::Node(red, above, pcolor, RbTree::Node(sibling, red, Color::Black, far, rb_reparent(rl, sibling)), RbTree::Node(parent, red, Color::Black, rb_reparent(rr, parent), t)))) == rb_inorder(plug(Context::Right(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), up), t)) by {
         apply(plug_right_frame(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), up, t));
         have rb_rotate_left_at_left(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), t)) == RbTree::Node(parent, above, pcolor, RbTree::Node(red, parent, Color::Red, RbTree::Node(sibling, red, Color::Black, far, rb_reparent(rl, sibling)), rr), t) by {
-            unfold(rb_rotate_left_at_left(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), t)));
-            unfold(rb_rotate_left(RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr))));
+            reveal(rb_rotate_left_at_left(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), t)));
+            rewrite(rb_rotate_left_at_left(RbTree::Node(parent, above, pcolor, RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr)), t)), RbTree::Node(parent, above, pcolor, rb_rotate_left(RbTree::Node(sibling, parent, Color::Black(), far, RbTree::Node(red, sibling, Color::Red(), rl, rr))), t));
+            reveal(rb_rotate_left(RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr))));
+            rewrite(rb_rotate_left(RbTree::Node(sibling, parent, Color::Black, far, RbTree::Node(red, sibling, Color::Red, rl, rr))), RbTree::Node(red, parent, Color::Red(), RbTree::Node(sibling, red, Color::Black(), far, rb_reparent(rl, sibling)), rr));
             close();
         }
         have rb_rotate_right(RbTree::Node(parent, above, pcolor, RbTree::Node(red, parent, Color::Red, RbTree::Node(sibling, red, Color::Black, far, rb_reparent(rl, sibling)), rr), t)) == RbTree::Node(red, above, Color::Red, RbTree::Node(sibling, red, Color::Black, far, rb_reparent(rl, sibling)), RbTree::Node(parent, red, pcolor, rb_reparent(rr, parent), t));
@@ -6784,8 +7277,9 @@ theorem ctx_node_is_identity(ctx: Context, p: struct rb_node*) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(ctx_identity(Context::Top));
-                unfold(ctx_node_is(Context::Top, p));
+                reveal(ctx_identity(Context::Top));
+                rewrite(ctx_identity(Context::Top), 0);
+                reveal(ctx_node_is(Context::Top, p));
                 have (if p == 0 { 1 } else { 0 }) == 1 by {
                     rewrite(if p == 0 { 1 } else { 0 }, ctx_node_is(Context::Top, p));
                     close();
@@ -6805,8 +7299,9 @@ theorem ctx_node_is_identity(ctx: Context, p: struct rb_node*) {
                 close();
             },
             Context::Left(identity, grandparent, color, sibling, up) => {
-                unfold(ctx_identity(Context::Left(identity, grandparent, color, sibling, up)));
-                unfold(ctx_node_is(Context::Left(identity, grandparent, color, sibling, up), p));
+                reveal(ctx_identity(Context::Left(identity, grandparent, color, sibling, up)));
+                rewrite(ctx_identity(Context::Left(identity, grandparent, color, sibling, up)), identity);
+                reveal(ctx_node_is(Context::Left(identity, grandparent, color, sibling, up), p));
                 have (if p == identity { 1 } else { 0 }) == 1 by {
                     rewrite(if p == identity { 1 } else { 0 }, ctx_node_is(Context::Left(identity, grandparent, color, sibling, up), p));
                     close();
@@ -6826,8 +7321,9 @@ theorem ctx_node_is_identity(ctx: Context, p: struct rb_node*) {
                 close();
             },
             Context::Right(identity, grandparent, color, sibling, up) => {
-                unfold(ctx_identity(Context::Right(identity, grandparent, color, sibling, up)));
-                unfold(ctx_node_is(Context::Right(identity, grandparent, color, sibling, up), p));
+                reveal(ctx_identity(Context::Right(identity, grandparent, color, sibling, up)));
+                rewrite(ctx_identity(Context::Right(identity, grandparent, color, sibling, up)), identity);
+                reveal(ctx_node_is(Context::Right(identity, grandparent, color, sibling, up), p));
                 have (if p == identity { 1 } else { 0 }) == 1 by {
                     rewrite(if p == identity { 1 } else { 0 }, ctx_node_is(Context::Right(identity, grandparent, color, sibling, up), p));
                     close();

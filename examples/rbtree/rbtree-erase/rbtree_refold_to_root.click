@@ -17,7 +17,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
             unfold(c);
             let whole = fold(rb_root_at(root), { model: t.model, tree: t });
             have plug(Context::Top, old(t.model)) == old(t.model) by {
-                unfold(plug(Context::Top, old(t.model)));
+                reveal(plug(Context::Top, old(t.model)));
                 close();
             }
             have whole.model == plug(old(c.model), old(t.model)) by {
@@ -31,7 +31,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
                 rewrite(Context::Left(identity, grandparent, color, sibling_model, up_model), c.model);
                 have rb_parent_consistent(plug(c.model, t.model), 0)
                 == rb_tree_parent_consistent(plug(c.model, t.model)) by {
-                    unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                    reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
                     close();
                 }
                 rewrite(rb_parent_consistent(plug(c.model, t.model), 0), rb_tree_parent_consistent(plug(c.model, t.model)));
@@ -49,7 +49,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
             }
             have ctx_depth(old(c.model)) == ctx_depth(up_model) + 1 by {
                 rewrite(old(c.model), Context::Left(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
                 close();
             }
             have ctx_depth(u.model) < ctx_depth(old(c.model));
@@ -68,7 +68,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
             apply(ctx_depth_is_nonnegative(up_model));
             have ctx_depth(old(c.model)) == ctx_depth(up_model) + 1 by {
                 rewrite(old(c.model), Context::Right(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
                 close();
             }
             have ctx_depth(u.model) < ctx_depth(old(c.model));

@@ -5291,7 +5291,7 @@ fn rust_slice_component_program_expression(
 mod tests {
     #[test]
     fn integer_result_context_does_not_create_a_binding() {
-        let source = "function constant() -> Integer { 4294967296 } function choose(x: Integer) -> Integer { if x == 0 { 1 } else { 2 } } theorem check() { ensures constant() == 4294967296 by { unfold(constant()); close(); } ensures choose(0) == 1 by { unfold(choose(0)); close(); } }";
+        let source = "function constant() -> Integer { 4294967296 } function choose(x: Integer) -> Integer { if x == 0 { 1 } else { 2 } } theorem check() { ensures constant() == 4294967296 by { reveal(constant()); close(); } ensures choose(0) == 1 by { reveal(choose(0)); close(); } }";
         crate::surface::verify_c_sources(source, &[]).unwrap();
         let annotated = "theorem check(__click_integer_result: Integer) { ensures ((__click_integer_result + 1) : Integer) == __click_integer_result + 1 by close(); }";
         crate::surface::verify_c_sources(annotated, &[]).unwrap();

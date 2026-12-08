@@ -4414,10 +4414,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::LetSatisfy(_) => "obtain",
         ProofStep::Choose(_) => "choose",
         ProofStep::Reveal(_) => "reveal",
-        ProofStep::UnfoldProposition(_)
-        | ProofStep::UnfoldFunction(_)
-        | ProofStep::UnfoldResource(_)
-        | ProofStep::UnfoldWitnesses { .. } => "unfold",
+        ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => "unfold",
         ProofStep::FoldResource(_) => "fold",
         ProofStep::ReleaseView(_) => "release_view",
         ProofStep::ObserveResource(_) | ProofStep::ObserveSubject(_) => "observe",

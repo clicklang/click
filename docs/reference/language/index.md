@@ -115,7 +115,7 @@ fn function_pointers::apply(f: fn(i32) -> i32, x: i32) -> i32 {
 
 theorem twice_is_doubling() {
     ensures Doubling(function_pointers::twice) by {
-        unfold(Doubling(function_pointers::twice));
+        reveal(Doubling(function_pointers::twice));
         close();
     }
 }
@@ -1275,7 +1275,7 @@ rechecked. See [resource field examples](https://github.com/clicklang/click/blob
 Pure functions with Integer parameters and results are supported. Calls remain
 opaque until an explicit `reveal(function(args))` exposes the defining equation.
 Arithmetic may treat an opaque result as an unknown Integer without unfolding.
-A smart tactic may emit a checked unfold step; expansion makes that step visible.
+Expansion writes a checked `reveal` step when a smart tactic exposes a pure definition.
 See [the function example](https://github.com/clicklang/click/blob/master/mdtests/integer_function_successor.md).
 
 A library function whose body is exactly a `match` that selects a field,
@@ -1393,7 +1393,7 @@ it carries its valid-span facts, which the theorem's proof assumes and an
 application owes; see [Viewable ranges](../../concepts/viewability.md). The
 range premise can be stated with `have viewable(v[lo..hi]);`.
 
-Pure theorem scripts can simplify, unfold predicates and pure functions, apply
+Pure theorem scripts can simplify, reveal predicate and function definitions, apply
 theorems, introduce logical structure, rewrite, use exact assumptions, and
 derive atomic propositions. They cannot execute C or transform resources.
 Applying a theorem never consumes, creates, returns, opens, or closes
@@ -1761,8 +1761,8 @@ the callee must be verified or explicitly external in the project. Extra
 theorem parameters are refused, and every feasible proof case must
 execute exactly one call, as in the abstract form.
 `apply(increment_is_exact())` then introduces `Exact(&increment)` at a call site
-exactly like a concrete `unfold(Name(callback))` refinement theorem. This is the explicit
-route for a target contract with resource handles, which `unfold(Name(callback))` refuses.
+exactly like a concrete `reveal(Name(callback))` refinement theorem. This is the explicit
+route for a target contract with resource handles, which `reveal(Name(callback))` refuses.
 The [modeled-instance variant](https://github.com/clicklang/click/blob/master/mdtests/c_contract_executes_concrete_model.md)
 carries a tree instance through the same two maps.
 
@@ -3772,7 +3772,7 @@ theorem three_is_in_range() {
   produce a value is a type error
   (`mdtests/an_integer_body_for_a_bool_function_is_refused.md`).
 - **Reasoning.** A `Bool` application is a term of the kernel's logical sort:
-  `unfold(f(x))` files `f(x) == body`, `rewrite` with a `Bool` equality
+  `reveal(f(x))` files `f(x) == body`, `rewrite` with a `Bool` equality
   replaces one side by the other wherever a `Bool` is read, and a `Bool`
   conditional is opened only when its condition is decided. The range
   `b == true or b == false` is a disjunction, proved like any other with a

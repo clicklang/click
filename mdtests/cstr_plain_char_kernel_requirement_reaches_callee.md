@@ -26,7 +26,7 @@ int32 outer(const char* src) {
     requires string::readable(src);
     ensures result == 0;
 } by {
-    unfold(string::readable(src));
+    reveal(string::readable(src));
     have entry_string: at(function.entry, exists (n: uint64) {
         n < 18446744073709551615u64 and
         viewable((src as (uint8 *))[0..n + 1u64]) and

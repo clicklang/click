@@ -24,7 +24,7 @@ int apply(int (*f)(long), long x) {
     ensures result == 1;
 }
 theorem long_echo_is_one() {
-    ensures One(&echo(long)) by { unfold(One(&echo(long))); close(); }
+    ensures One(&echo(long)) by { reveal(One(&echo(long))); close(); }
 }
 int pick() { ensures result == 3; } by { apply(long_echo_is_one()); }
 ```

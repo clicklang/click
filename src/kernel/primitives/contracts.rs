@@ -4619,7 +4619,7 @@ impl FunctionContract {
     /// Automatic concrete-pointer formation may cross a proof-parameter
     /// contract, but only after it has separately established that the
     /// binding between the two declarations is forced. The explicit
-    /// `unfold(Name(callback))` route keeps refusing proof parameters: its proof block
+    /// `reveal(Name(callback))` route keeps refusing proof parameters: its proof block
     /// has no way to introduce the instances.
     pub(crate) fn has_compatible_signature_and_composite_vocabulary(
         &self,

@@ -8,7 +8,7 @@ theorem false_empty_tally(lo: int32, hi: int32) {
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == 0 by {
-        unfold(tally(lo, hi));
+        reveal(tally(lo, hi));
         close();
     }
 }

@@ -87,7 +87,7 @@ int32 bubble_pass3(int32 p[3]) {
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
                         if j == 0 {
-                            unfold(all_le_range(p, 0, j, p[j + 1]));
+                            reveal(all_le_range(p, 0, j, p[j + 1]));
                             close();
                         } else {
                             have j == 1 by close();
@@ -111,7 +111,7 @@ int32 bubble_pass3(int32 p[3]) {
                             have at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0]) by {
                                 preserve(memory(p[0]), loop(0).statement(0).statement(2));
                             }
-                            unfold(all_le_range(p, 0, j, p[j + 1]));
+                            reveal(all_le_range(p, 0, j, p[j + 1]));
                             have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                                 intro() {
                                     intro() {
@@ -144,13 +144,13 @@ int32 bubble_pass3(int32 p[3]) {
                             }
                         }
                     }
-                    unfold(all_le_range(p, 0, j, p[j + 1]));
+                    reveal(all_le_range(p, 0, j, p[j + 1]));
                 }
                 false => {
                     have defined(j + 1);
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
-                        unfold(all_le_range(p, 0, j, p[j + 1]));
+                        reveal(all_le_range(p, 0, j, p[j + 1]));
                         have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                             intro() {
                                 intro() {
@@ -168,7 +168,7 @@ int32 bubble_pass3(int32 p[3]) {
                             }
                         }
                     }
-                    unfold(all_le_range(p, 0, j, p[j + 1]));
+                    reveal(all_le_range(p, 0, j, p[j + 1]));
                 }
             }
             step();
@@ -179,7 +179,7 @@ int32 bubble_pass3(int32 p[3]) {
     have j == 2 by close();
     have p[j] == p[2] by { rewrite(j, 2); close(); }
     have all_le_range(p, 0, 2, p[2]) by {
-        unfold(all_le_range(p, 0, 2, p[2]));
+        reveal(all_le_range(p, 0, 2, p[2]));
         have forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] } by {
             intro() {
                 intro() {

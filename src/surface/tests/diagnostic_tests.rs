@@ -2727,11 +2727,11 @@ fn induction_failure_trace_retains_the_constructor_equation() {
                 let ih = induct(xs);
                 match xs {
                     Chain::End => {
-                        unfold(empty(Chain::End));
+                        reveal(empty(Chain::End));
                         close();
                     },
                     Chain::Next(tail) => {
-                        unfold(empty(Chain::Next(tail)));
+                        reveal(empty(Chain::Next(tail)));
                         close();
                     },
                 }
@@ -4778,8 +4778,8 @@ fn a_failing_tactic_on_an_opened_claim_reports_its_own_source() {
             consumes p[0..3];
             ensures sorted: sorted(p, 1) by {
                 step();
-                unfold(sorted(p, 1));
-                unfold(sorted_range(p, 0, n));
+                reveal(sorted(p, 1));
+                reveal(sorted_range(p, 0, n));
             }
         }
     "#;

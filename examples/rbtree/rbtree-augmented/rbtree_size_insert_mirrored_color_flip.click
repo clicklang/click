@@ -91,21 +91,21 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
         SizedMirroredFlipPhase::After(g, p, u) => {
             have sized_mirrored_flip_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedMirroredFlipPhase::After(g, p, u));
-                unfold(sized_mirrored_flip_pending(SizedMirroredFlipPhase::After(g, p, u))); close();
+                reveal(sized_mirrored_flip_pending(SizedMirroredFlipPhase::After(g, p, u))); close();
             }
             close();
         },
         SizedMirroredFlipPhase::Done(g, p, u) => {
             have sized_mirrored_flip_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedMirroredFlipPhase::Done(g, p, u));
-                unfold(sized_mirrored_flip_pending(SizedMirroredFlipPhase::Done(g, p, u))); close();
+                reveal(sized_mirrored_flip_pending(SizedMirroredFlipPhase::Done(g, p, u))); close();
             }
             close();
         },
         SizedMirroredFlipPhase::Before(g, p, u) => {
             let { focus: focus, path: path } = unfold(state);
             let { metadata: n_size, right: n_left, left: n_right } = unfold(focus);
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have node->__rb_parent_color == address(p) by {
                 rewrite(node->__rb_parent_color, address(p) + (node->__rb_parent_color & 1));
                 rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
@@ -132,7 +132,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                         SizedMirroredFlipPhase::Done(x, y, z) => {
                             have not (sized_mirrored_flip_running(state.phase) == 1) by {
                                 rewrite(state.phase, SizedMirroredFlipPhase::Done(x, y, z));
-                                unfold(sized_mirrored_flip_running(SizedMirroredFlipPhase::Done(x, y, z))); close();
+                                reveal(sized_mirrored_flip_running(SizedMirroredFlipPhase::Done(x, y, z))); close();
                             }
                             close();
                         },
@@ -140,14 +140,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent == 0 by {
                                 rewrite(parent, sized_mirrored_flip_parent(state.phase));
                                 rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
-                                unfold(sized_mirrored_flip_parent(SizedMirroredFlipPhase::After(x, y, z))); close();
+                                reveal(sized_mirrored_flip_parent(SizedMirroredFlipPhase::After(x, y, z))); close();
                             }
                             have node == x by {
                                 rewrite(node, sized_mirrored_flip_focus(state.phase,old(node)));
                                 rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
-                                unfold(sized_mirrored_flip_focus(SizedMirroredFlipPhase::After(x, y, z),old(node))); close();
+                                reveal(sized_mirrored_flip_focus(SizedMirroredFlipPhase::After(x, y, z),old(node))); close();
                             }
-                            unfold(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
+                            reveal(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
                             have SizedMirroredFlipPhase::Done(x, y, z) == sized_mirrored_flip_finish(old(state.phase)) by {
                                 rewrite(SizedMirroredFlipPhase::Done(x, y, z), sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
                                 rewrite(SizedMirroredFlipPhase::After(x, y, z), state.phase); close();
@@ -157,7 +157,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             let root_link = fold(sized_flip_root_link(root), { top: x });
                             step(); step();
                             unfold(root_link);
-                            have (x->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
+                            have (x->__rb_parent_color & 1) == color_bit(Color::Black) by { reveal(color_bit(Color::Black)); close(); }
                             let focus = fold(sized_at(x), { model: SizedTree::Node(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), metadata: g_size, right: p_tree, left: u_tree });
                             let state = fold(sized_mirrored_flip_at(old(node),root), { phase: SizedMirroredFlipPhase::Done(x, y, z), model: SizedTree::Node(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), context: SizedContext::Top, focus: focus, path: path });
                             have state.phase == sized_mirrored_flip_finish(old(state.phase)) by {
@@ -170,19 +170,19 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             have parent == y by {
                                 rewrite(parent, sized_mirrored_flip_parent(state.phase));
                                 rewrite(state.phase, SizedMirroredFlipPhase::Before(x, y, z));
-                                unfold(sized_mirrored_flip_parent(SizedMirroredFlipPhase::Before(x, y, z))); close();
+                                reveal(sized_mirrored_flip_parent(SizedMirroredFlipPhase::Before(x, y, z))); close();
                             }
                             have node == old(node) by {
                                 rewrite(node, sized_mirrored_flip_focus(state.phase,old(node)));
                                 rewrite(state.phase, SizedMirroredFlipPhase::Before(x, y, z));
-                                unfold(sized_mirrored_flip_focus(SizedMirroredFlipPhase::Before(x, y, z),old(node))); close();
+                                reveal(sized_mirrored_flip_focus(SizedMirroredFlipPhase::Before(x, y, z),old(node))); close();
                             }
                             let { focus: focus, path: path } = unfold(state);
                             let { metadata: p_size, sibling: p_right, up: g_path } = unfold(path);
                             let { metadata: g_size, sibling: u_tree, up: top } = unfold(g_path);
                             let { metadata: u_size, right: u_left, left: u_right } = unfold(u_tree);
                             unfold(u_left); unfold(u_right); unfold(p_right);
-                            unfold(color_bit(Color::Red)); unfold(color_bit(Color::Black));
+                            reveal(color_bit(Color::Red)); reveal(color_bit(Color::Black));
                             have y->__rb_parent_color == address(x) by {
                                 rewrite(y->__rb_parent_color, address(x) + (y->__rb_parent_color & 1));
                                 rewrite((y->__rb_parent_color & 1), color_bit(Color::Red));
@@ -242,11 +242,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             let u_tree = fold(sized_at(z), { model: SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), metadata: u_size, right: u_left, left: u_right });
                             have sized_parent_is(focus.model,y) == 1 by {
                                 rewrite(focus.model, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty));
-                                unfold(sized_parent_is(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty),y)); close();
+                                reveal(sized_parent_is(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty),y)); close();
                             }
-                            unfold(sized_parent_is(SizedTree::Empty,y));
-                            unfold(sized_value(SizedTree::Empty));
-                            unfold(sized_value(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
+                            reveal(sized_parent_is(SizedTree::Empty,y));
+                            reveal(sized_value(SizedTree::Empty));
+                            reveal(sized_value(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
                             have to_integer(2) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) by {
                                 rewrite(sized_value(SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)), 1);
                                 rewrite(sized_value(SizedTree::Empty), 0); close();
@@ -254,41 +254,41 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             let p_tree = fold(sized_at(y), { model: SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)), metadata: p_size, right: focus, left: p_right });
                             have sized_parent_is(p_tree.model,x) == 1 by {
                                 rewrite(p_tree.model, SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
-                                unfold(sized_parent_is(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)),x)); close();
+                                reveal(sized_parent_is(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)),x)); close();
                             }
                             have sized_parent_is(u_tree.model,x) == 1 by {
                                 rewrite(u_tree.model, SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty));
-                                unfold(sized_parent_is(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty),x)); close();
+                                reveal(sized_parent_is(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty),x)); close();
                             }
-                            unfold(sized_value(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));
-                            unfold(sized_value(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
+                            reveal(sized_value(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));
+                            reveal(sized_value(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)));
                             have to_integer(4) == 1 + to_integer(sized_value(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty))) + to_integer(sized_value(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)))) by {
                                 rewrite(sized_value(SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), 2);
                                 rewrite(sized_value(SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)), 1); close();
                             }
                             let focus = fold(sized_at(x), { model: SizedTree::Node(x, 0, Color::Red, 4, SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), metadata: g_size, right: p_tree, left: u_tree });
                             let state = fold(sized_mirrored_flip_at(old(node),root), { phase: SizedMirroredFlipPhase::After(x, y, z), model: SizedTree::Node(x, 0, Color::Red, 4, SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(y, x, Color::Black, 2, SizedTree::Empty, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), context: SizedContext::Top, focus: focus, path: top });
-                            unfold(sized_context_depth(SizedContext::Top));
+                            reveal(sized_context_depth(SizedContext::Top));
                             have 0 <= sized_context_depth(state.context) by close();
                             have sized_context_depth(state.context) < sized_context_depth(at(iteration,state.context)) by {
                                 rewrite(state.context, SizedContext::Top);
                                 rewrite(at(iteration,state.context), SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)));
-                                unfold(sized_context_depth(SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top))));
-                                unfold(sized_context_depth(SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)));
-                                unfold(sized_context_depth(SizedContext::Top)); close();
+                                reveal(sized_context_depth(SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top))));
+                                reveal(sized_context_depth(SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)));
+                                reveal(sized_context_depth(SizedContext::Top)); close();
                             }
-                            unfold(sized_mirrored_flip_focus(SizedMirroredFlipPhase::After(x, y, z),old(node)));
-                            unfold(sized_mirrored_flip_parent(SizedMirroredFlipPhase::After(x, y, z)));
-                            unfold(sized_mirrored_flip_finish(SizedMirroredFlipPhase::Before(x, y, z)));
+                            reveal(sized_mirrored_flip_focus(SizedMirroredFlipPhase::After(x, y, z),old(node)));
+                            reveal(sized_mirrored_flip_parent(SizedMirroredFlipPhase::After(x, y, z)));
+                            reveal(sized_mirrored_flip_finish(SizedMirroredFlipPhase::Before(x, y, z)));
                             have sized_mirrored_flip_finish(state.phase) == sized_mirrored_flip_finish(old(state.phase)) by {
                                 rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
-                                unfold(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
+                                reveal(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
                                 rewrite(SizedMirroredFlipPhase::Done(x, y, z), sized_mirrored_flip_finish(SizedMirroredFlipPhase::Before(x, y, z)));
                                 rewrite(SizedMirroredFlipPhase::Before(x, y, z), at(iteration,state.phase)); close();
                             }
                             have sized_mirrored_flip_running(state.phase) == 1 by {
                                 rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
-                                unfold(sized_mirrored_flip_running(SizedMirroredFlipPhase::After(x, y, z))); close();
+                                reveal(sized_mirrored_flip_running(SizedMirroredFlipPhase::After(x, y, z))); close();
                             }
                             step();
                         },
@@ -300,7 +300,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedMirroredFlipPhase::Before(x, y, z) => {
                     have sized_mirrored_flip_running(state.phase) == 1 by {
                         rewrite(state.phase, SizedMirroredFlipPhase::Before(x, y, z));
-                        unfold(sized_mirrored_flip_running(SizedMirroredFlipPhase::Before(x, y, z)));
+                        reveal(sized_mirrored_flip_running(SizedMirroredFlipPhase::Before(x, y, z)));
                         close();
                     }
                     close();
@@ -308,7 +308,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedMirroredFlipPhase::After(x, y, z) => {
                     have sized_mirrored_flip_running(state.phase) == 1 by {
                         rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
-                        unfold(sized_mirrored_flip_running(SizedMirroredFlipPhase::After(x, y, z)));
+                        reveal(sized_mirrored_flip_running(SizedMirroredFlipPhase::After(x, y, z)));
                         close();
                     }
                     close();
@@ -316,7 +316,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedMirroredFlipPhase::Done(x, y, z) => {
                     have state.phase == sized_mirrored_flip_finish(state.phase) by {
                         rewrite(state.phase, SizedMirroredFlipPhase::Done(x, y, z));
-                        unfold(sized_mirrored_flip_finish(SizedMirroredFlipPhase::Done(x, y, z)));
+                        reveal(sized_mirrored_flip_finish(SizedMirroredFlipPhase::Done(x, y, z)));
                         close();
                     }
                     have state.phase == sized_mirrored_flip_finish(old(state.phase)) by {

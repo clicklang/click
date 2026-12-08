@@ -9,7 +9,7 @@ theorem wrong(b: Box, other: Box, n: Integer, m: Integer, ambient: Integer) {
     requires b == Box::Box(n);
     requires other == Box::Box(m);
     ensures shadow(b, other, ambient) == Box::Box(n) by {
-        unfold(shadow(b, other, ambient));
+        reveal(shadow(b, other, ambient));
         rewrite(b, Box::Box(n));
         rewrite(other, Box::Box(m));
         close();
@@ -18,5 +18,5 @@ theorem wrong(b: Box, other: Box, n: Integer, m: Integer, ambient: Integer) {
 ```
 
 ```expect
-fail: could not establish `match Box::Box(n) { Box::Box(n) => match Box::Box(m) { Box::Box(n) => Box::Box(n) } } == Box::Box(n)`
+fail: shadow(Box::Box(n), Box::Box(m), ambient) == Box::Box(n)
 ```

@@ -27,7 +27,7 @@ int32 f(int32 p[2], int32 i) {
     ensures allpos(p, i);
 } by {
     step_until(function.exit);
-    unfold(allpos(p, i));
+    reveal(allpos(p, i));
     close();
 }
 ```

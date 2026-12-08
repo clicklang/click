@@ -40,8 +40,8 @@ theorem exact_increment_is_progress(
 ) {
     requires ExactIncrement(step);
     ensures ProgressPair(step) by {
-        unfold(ExactIncrement(step));
-        unfold(ProgressPair(step));
+        reveal(ExactIncrement(step));
+        reveal(ProgressPair(step));
         close();
     }
 }

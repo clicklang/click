@@ -4590,7 +4590,7 @@ predicate permutation(a: int32[], b: int32[], lo: int32, hi: int32) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(permutation::permutation(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(permutation::permutation(args))` when a proof needs the predicate body.
 
 ## `click::bytes`
 
@@ -4626,7 +4626,7 @@ predicate equal(left: uint8[], left_lo: uint64, right: uint8[], right_lo: uint64
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(bytes::equal(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::equal(args))` when a proof needs the predicate body.
 
 ### `bytes::equal_range`
 
@@ -4642,7 +4642,7 @@ predicate equal_range(left: uint8[], right: uint8[], lo: uint64, hi: uint64) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(bytes::equal_range(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::equal_range(args))` when a proof needs the predicate body.
 
 ### `bytes::all_equal`
 
@@ -4658,7 +4658,7 @@ predicate all_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(bytes::all_equal(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_equal(args))` when a proof needs the predicate body.
 
 ### `bytes::contains`
 
@@ -4674,7 +4674,7 @@ predicate contains(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(bytes::contains(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::contains(args))` when a proof needs the predicate body.
 
 ### `bytes::all_not_equal`
 
@@ -4690,7 +4690,7 @@ predicate all_not_equal(bytes: uint8[], lo: uint64, hi: uint64, value: uint8) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(bytes::all_not_equal(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(bytes::all_not_equal(args))` when a proof needs the predicate body.
 
 ### `bytes::comparison`
 
@@ -4886,7 +4886,7 @@ function field_width(s: uint8[], j: uint64, digits: int32) -> uint64
 
 **Meaning:** The field width written by the `digits` decimal digits of `s` at `j`. A conversion reads its width from its digits only when it is converted, so a step of the format does no arithmetic on its bytes.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_width(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::field_width(args))` when a proof needs the function body.
 
 ### `stdio::argument_negative`
 
@@ -4903,7 +4903,7 @@ function argument_negative(arg: VarArg) -> Bool {
 
 **Meaning:** Whether a variable argument's value is negative.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_negative(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::argument_negative(args))` when a proof needs the function body.
 
 ### `stdio::argument_magnitude`
 
@@ -4921,7 +4921,7 @@ function argument_magnitude(arg: VarArg) -> uint64 {
 
 **Meaning:** The magnitude of a variable argument's value, exact even for the least value of its type.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_magnitude(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::argument_magnitude(args))` when a proof needs the function body.
 
 ### `stdio::number_length`
 
@@ -4933,7 +4933,7 @@ function number_length(negative: Bool, v: uint64) -> uint64 {
 
 **Meaning:** The characters an integer conversion writes for a value with sign `negative` and magnitude `v` without padding: a `'-'` for a negative value, then the digits.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::number_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::number_length(args))` when a proof needs the function body.
 
 ### `stdio::field_length`
 
@@ -4945,7 +4945,7 @@ function field_length(negative: Bool, v: uint64, width: uint64) -> uint64 {
 
 **Meaning:** The characters an integer conversion writes in a field of `width`: the width, or the number's characters when they are wider.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::field_length(args))` when a proof needs the function body.
 
 ### `stdio::field_char`
 
@@ -4985,7 +4985,7 @@ function field_char(negative: Bool, v: uint64, width: uint64, zero: uint64, k: u
 
 **Meaning:** The `k`th character of that field. A field wider than the number is filled on the left with spaces, or, with the `0` flag (`zero == 1u64`), with `'0'`s after the sign.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_char(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::field_char(args))` when a proof needs the function body.
 
 ### `stdio::field_output`
 
@@ -5004,7 +5004,7 @@ function field_output(negative: Bool, v: uint64, width: uint64, zero: uint64, k:
 
 **Meaning:** The characters of a field from its `k`th, `remaining` of them.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_output(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::field_output(args))` when a proof needs the function body.
 
 ### `stdio::argument_output`
 
@@ -5017,7 +5017,7 @@ function argument_output(arg: VarArg, width: uint64, zero: uint64) -> List<uint8
 
 **Meaning:** The characters a `%d`, `%i` or `%u` conversion writes for `arg` in a field of `width`, with the `0` flag when `zero == 1u64`.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_output(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::argument_output(args))` when a proof needs the function body.
 
 ### `stdio::argument_length`
 
@@ -5029,7 +5029,7 @@ function argument_length(arg: VarArg, width: uint64) -> int32 {
 
 **Meaning:** The number of characters `argument_output` writes.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::argument_length(args))` when a proof needs the function body.
 
 ### `stdio::format_accepts`
 
@@ -5127,7 +5127,7 @@ function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarA
 
 **Meaning:** Whether the `remaining` bytes of the format `s` at `k`, in `state`, are ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions, each with an optional `0` flag, a field width of at most four digits, and an `l` or `ll` length modifier, and whether `args` match the conversions: `%d` and `%i` read an `int`, or with `l` or `ll` a 64-bit `long` or `long long`; `%u` reads the unsigned type of the same rank. Arguments after those the format converts are ignored (C11 7.21.6.1p2). The [`fprintf` contract](#fprintf) requires it from `0u64` in `FormatState::Text`.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_accepts(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::format_accepts(args))` when a proof needs the function body.
 
 ### `stdio::format_output`
 
@@ -5175,7 +5175,7 @@ function format_output(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
 
 **Meaning:** The characters the format writes, for a format `format_accepts` accepts: each ordinary character, one `%` for `%%`, and `argument_output` for each conversion.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_output(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::format_output(args))` when a proof needs the function body.
 
 ### `stdio::format_length`
 
@@ -5223,7 +5223,7 @@ function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarAr
 
 **Meaning:** `count` plus the number of characters `format_output` writes. The count is carried along, so evaluating it adds to a known value at each step.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::format_length(args))` when a proof needs the function body.
 
 ### Decimal formatting
 
@@ -5246,7 +5246,7 @@ function pow10(e: uint64) -> uint64 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::pow10(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::pow10(args))` when a proof needs the function body.
 
 ### `stdio::decimal_length`
 
@@ -5260,7 +5260,7 @@ function decimal_length(v: uint64) -> uint64 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::decimal_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::decimal_length(args))` when a proof needs the function body.
 
 ### `stdio::decimal_digit`
 
@@ -5278,7 +5278,7 @@ function decimal_digit(v: uint64, k: uint64) -> uint8 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::decimal_digit(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::decimal_digit(args))` when a proof needs the function body.
 
 ### `stdio::padded_length`
 
@@ -5292,7 +5292,7 @@ function padded_length(v: uint64, width: uint64) -> uint64 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::padded_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::padded_length(args))` when a proof needs the function body.
 
 ### `stdio::padded_digit`
 
@@ -5310,7 +5310,7 @@ function padded_digit(v: uint64, width: uint64, pad: uint8, k: uint64) -> uint8 
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::padded_digit(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::padded_digit(args))` when a proof needs the function body.
 
 ### `stdio::magnitude`
 
@@ -5324,7 +5324,7 @@ function magnitude(v: int32) -> uint64 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::magnitude(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::magnitude(args))` when a proof needs the function body.
 
 ### `stdio::signed_length`
 
@@ -5338,7 +5338,7 @@ function signed_length(v: int32) -> uint64 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::signed_length(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::signed_length(args))` when a proof needs the function body.
 
 ### `stdio::signed_digit`
 
@@ -5356,7 +5356,7 @@ function signed_digit(v: int32, k: uint64) -> uint8 {
 
 **Kind:** function. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::signed_digit(args))` when a proof needs the function body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(stdio::signed_digit(args))` when a proof needs the function body.
 
 ### `stdio::pow10_0`
 
@@ -7042,7 +7042,7 @@ predicate prefix(bytes: uint8[], len: uint64) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::prefix(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::prefix(args))` when a proof needs the predicate body.
 
 ### `string::len`
 
@@ -7061,7 +7061,7 @@ no null terminator, and byte `len` is a null terminator.
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::len(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::len(args))` when a proof needs the predicate body.
 
 ### `string::cstr`
 
@@ -7077,7 +7077,7 @@ predicate cstr(bytes: uint8[]) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::cstr(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::cstr(args))` when a proof needs the predicate body.
 
 ### `string::readable_len`
 
@@ -7098,7 +7098,7 @@ terminator is defined.
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::readable_len(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::readable_len(args))` when a proof needs the predicate body.
 
 ### `string::readable_len_unique`
 
@@ -7182,7 +7182,7 @@ an arbitrary write to the string. See
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::readable(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::readable(args))` when a proof needs the predicate body.
 
 ### `cstr_at`
 
@@ -7239,7 +7239,7 @@ predicate bounded(bytes: uint8[], max: uint64) {
 
 **Kind:** predicate. Parameter types, requirements, and guarantees are normative in the declaration above.
 
-**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(string::bounded(args))` when a proof needs the predicate body.
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `reveal(string::bounded(args))` when a proof needs the predicate body.
 
 ### `string::len_is_viewable`
 

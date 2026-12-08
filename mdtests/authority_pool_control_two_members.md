@@ -56,9 +56,9 @@ void initialize(struct pool* pool, int32 amount) {
     fold(amount of slot(pool));
     fold(control(pool));
     step();
-    unfold(valid_pool(pool));
+    reveal(valid_pool(pool));
     close();
-    unfold(valid_pool(pool));
+    reveal(valid_pool(pool));
     have to_integer(count(item(pool, _))) == 0 by {
         close();
     }
@@ -266,9 +266,9 @@ void give_back(struct pool* pool, struct payload* p) {
         }
     }
     step();
-    unfold(valid_pool(pool));
+    reveal(valid_pool(pool));
     close();
-    unfold(valid_pool(pool));
+    reveal(valid_pool(pool));
     have to_integer(count(slot(pool))) == (to_integer(old(count(slot(pool)))) + 1) by {
         have -2147483648 <= (to_integer(old(count(slot(pool)))) + 1) by {
             deduce(0 <= to_integer(old(count(slot(pool)))));
@@ -330,7 +330,7 @@ void give_back(struct pool* pool, struct payload* p) {
     close();
     close();
     close();
-    have valid_pool(pool) by { unfold(valid_pool(pool)); close(); }
+    have valid_pool(pool) by { reveal(valid_pool(pool)); close(); }
     close();
     close();
     close();

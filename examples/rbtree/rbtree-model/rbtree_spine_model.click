@@ -32,12 +32,14 @@ theorem erase_spine_depth_is_nonnegative(ctx: EraseSpine) {
         let ih = induct(ctx);
         match ctx {
             EraseSpine::Top => {
-                unfold(erase_spine_depth(EraseSpine::Top));
+                reveal(erase_spine_depth(EraseSpine::Top));
+                rewrite(erase_spine_depth(EraseSpine::Top), (0 : Integer));
                 close();
             }
             EraseSpine::Left(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
-                unfold(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)), ((erase_spine_depth(up_model) + 1) : Integer));
                 deduce(0 <= erase_spine_depth(up_model));
             }
         }
@@ -50,7 +52,8 @@ theorem erase_parent_consistent_parent_is(t: RbTree, p: struct rb_node*) {
         let ih = induct(t);
         match t {
             RbTree::Empty => {
-                unfold(rb_parent_is(RbTree::Empty, p));
+                reveal(rb_parent_is(RbTree::Empty, p));
+                rewrite(rb_parent_is(RbTree::Empty, p), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -69,15 +72,19 @@ theorem erase_spine_minimum(spine: EraseSpine, tree: RbTree) {
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(plug(Context::Top, tree)); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(plug(Context::Top, tree));
+                rewrite(plug(Context::Top, tree), tree); close();
             }
             EraseSpine::Left(identity, parent, color, sibling, up) => {
                 have RbTree::Node(identity, parent, color, tree, sibling) != RbTree::Empty;
                 apply(ih(up, RbTree::Node(identity, parent, color, tree, sibling)));
                 apply(rb_minimum_nonempty_left(identity, parent, color, tree, sibling));
-                unfold(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
-                unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                reveal(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
+                rewrite(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), Context::Left(identity, parent, color, sibling, erase_context(up)));
+                reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)));
                 rewrite(rb_minimum(plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling))), rb_minimum(RbTree::Node(identity, parent, color, tree, sibling)));
                 close();
             }
@@ -94,17 +101,23 @@ theorem erase_spine_remove_min_blackened(spine: EraseSpine, tree: RbTree) {
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(plug(Context::Top, tree));
-                unfold(plug(Context::Top, rb_remove_min_blackened(tree))); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(plug(Context::Top, tree));
+                rewrite(plug(Context::Top, tree), tree);
+                reveal(plug(Context::Top, rb_remove_min_blackened(tree)));
+                rewrite(plug(Context::Top, rb_remove_min_blackened(tree)), rb_remove_min_blackened(tree)); close();
             }
             EraseSpine::Left(identity, parent, color, sibling, up) => {
                 have RbTree::Node(identity, parent, color, tree, sibling) != RbTree::Empty;
                 apply(ih(up, RbTree::Node(identity, parent, color, tree, sibling)));
                 apply(rb_remove_min_blackened_nonempty_left(identity, parent, color, tree, sibling));
-                unfold(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
-                unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
-                unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), rb_remove_min_blackened(tree)));
+                reveal(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
+                rewrite(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), Context::Left(identity, parent, color, sibling, erase_context(up)));
+                reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)));
+                reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), rb_remove_min_blackened(tree)));
+                rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), rb_remove_min_blackened(tree)), plug(erase_context(up), RbTree::Node(identity, parent, color, rb_remove_min_blackened(tree), sibling)));
                 rewrite(rb_remove_min_blackened(plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling))), plug(erase_context(up), rb_remove_min_blackened(RbTree::Node(identity, parent, color, tree, sibling))));
                 rewrite(rb_remove_min_blackened(RbTree::Node(identity, parent, color, tree, sibling)), RbTree::Node(identity, parent, color, rb_remove_min_blackened(tree), sibling));
                 close();
@@ -134,9 +147,11 @@ theorem erase_spine_focus_parent_consistent(spine: EraseSpine, tree: RbTree, anc
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_spine_parent(EraseSpine::Top, anchor));
+                reveal(erase_spine_parent(EraseSpine::Top, anchor));
+                rewrite(erase_spine_parent(EraseSpine::Top, anchor), anchor);
                 have plug(erase_context(EraseSpine::Top), tree) == tree by {
-                    unfold(erase_context(EraseSpine::Top)); unfold(plug(Context::Top, tree)); close();
+                    reveal(erase_context(EraseSpine::Top));
+                    rewrite(erase_context(EraseSpine::Top), Context::Top()); reveal(plug(Context::Top, tree)); rewrite(plug(Context::Top, tree), tree); close();
                 }
                 rewrite(tree, plug(erase_context(EraseSpine::Top), tree)); close();
             },
@@ -145,7 +160,8 @@ theorem erase_spine_focus_parent_consistent(spine: EraseSpine, tree: RbTree, anc
                 have rb_parent_consistent(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), anchor) == 1;
                 apply(plug_parent_consistent_ctx(Context::Left(identity, parent, color, sibling, erase_context(up)), tree, anchor));
                 apply(ctx_consistent_left_focus(identity, parent, color, sibling, erase_context(up), tree, anchor));
-                unfold(erase_spine_parent(EraseSpine::Left(identity, parent, color, sibling, up), anchor)); close();
+                reveal(erase_spine_parent(EraseSpine::Left(identity, parent, color, sibling, up), anchor));
+                rewrite(erase_spine_parent(EraseSpine::Left(identity, parent, color, sibling, up), anchor), identity); close();
             },
         }
     }
@@ -180,15 +196,19 @@ theorem erase_spine_min_parent(spine: EraseSpine, tree: RbTree) {
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(plug(Context::Top, tree)); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(plug(Context::Top, tree));
+                rewrite(plug(Context::Top, tree), tree); close();
             }
             EraseSpine::Left(identity, parent, color, sibling, up) => {
                 have RbTree::Node(identity, parent, color, tree, sibling) != RbTree::Empty;
                 apply(ih(up, RbTree::Node(identity, parent, color, tree, sibling)));
                 apply(rb_min_parent_nonempty_left(identity, parent, color, tree, sibling));
-                unfold(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
-                unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                reveal(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
+                rewrite(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), Context::Left(identity, parent, color, sibling, erase_context(up)));
+                reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)));
                 rewrite(rb_min_parent(plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling))), rb_min_parent(RbTree::Node(identity, parent, color, tree, sibling)));
                 close();
             }
@@ -203,18 +223,24 @@ theorem erase_spine_min_context(spine: EraseSpine, tree: RbTree, outer: Context)
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(plug(Context::Top, tree));
-                unfold(ctx_concat(Context::Top, outer)); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(plug(Context::Top, tree));
+                rewrite(plug(Context::Top, tree), tree);
+                reveal(ctx_concat(Context::Top, outer));
+                rewrite(ctx_concat(Context::Top, outer), outer); close();
             }
             EraseSpine::Left(identity, parent, color, sibling, up) => {
                 have RbTree::Node(identity, parent, color, tree, sibling) != RbTree::Empty;
                 apply(ih(up, RbTree::Node(identity, parent, color, tree, sibling), outer));
                 apply(rb_min_context_nonempty_left(identity, parent, color, tree, sibling,
                     ctx_concat(erase_context(up), outer)));
-                unfold(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
-                unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
-                unfold(ctx_concat(Context::Left(identity, parent, color, sibling, erase_context(up)), outer));
+                reveal(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
+                rewrite(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), Context::Left(identity, parent, color, sibling, erase_context(up)));
+                reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)));
+                reveal(ctx_concat(Context::Left(identity, parent, color, sibling, erase_context(up)), outer));
+                rewrite(ctx_concat(Context::Left(identity, parent, color, sibling, erase_context(up)), outer), Context::Left(identity, parent, color, sibling, ctx_concat(erase_context(up), outer)));
                 rewrite(rb_min_context(plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)), outer), rb_min_context(RbTree::Node(identity, parent, color, tree, sibling), ctx_concat(erase_context(up), outer)));
                 close();
             }
@@ -237,19 +263,22 @@ theorem erase_spine_links_from_tree(spine: EraseSpine, tree: RbTree, anchor: str
     ensures erase_spine_links(spine, anchor) == 1 by {
         let ih = induct(spine);
         match spine {
-            EraseSpine::Top => { unfold(erase_spine_links(EraseSpine::Top, anchor)); close(); }
+            EraseSpine::Top => { reveal(erase_spine_links(EraseSpine::Top, anchor)); rewrite(erase_spine_links(EraseSpine::Top, anchor), (1 as int32)); close(); }
             EraseSpine::Left(identity, parent, color, sibling, up) => {
                 have plug(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), tree)
                     == plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)) by {
-                    unfold(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
-                    unfold(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree)); close();
+                    reveal(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)));
+                    rewrite(erase_context(EraseSpine::Left(identity, parent, color, sibling, up)), Context::Left(identity, parent, color, sibling, erase_context(up)));
+                    reveal(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree));
+                    rewrite(plug(Context::Left(identity, parent, color, sibling, erase_context(up)), tree), plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling))); close();
                 }
                 apply(ih(up, RbTree::Node(identity, parent, color, tree, sibling), anchor));
                 have rb_parent_consistent(plug(erase_context(up), RbTree::Node(identity, parent, color, tree, sibling)), anchor) == 1;
                 apply(erase_spine_focus_parent_consistent(up, RbTree::Node(identity, parent, color, tree, sibling), anchor));
                 apply(erase_parent_consistent_parent_is(RbTree::Node(identity, parent, color, tree, sibling), erase_spine_parent(up, anchor)));
                 apply(rb_parent_is_node_parent(identity, parent, color, tree, sibling, erase_spine_parent(up, anchor)));
-                unfold(erase_spine_links(EraseSpine::Left(identity, parent, color, sibling, up), anchor));
+                reveal(erase_spine_links(EraseSpine::Left(identity, parent, color, sibling, up), anchor));
+                rewrite(erase_spine_links(EraseSpine::Left(identity, parent, color, sibling, up), anchor), ((if parent == erase_spine_parent(up, anchor) { erase_spine_links(up, anchor) } else { 0 }) as int32));
                 rewrite(parent, erase_spine_parent(up, anchor));
                 rewrite(erase_spine_links(up, anchor), 1); close();
             }
@@ -264,17 +293,26 @@ theorem erase_spine_context_parent(spine: EraseSpine, anchor: struct rb_node*, p
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(erase_spine_parent(EraseSpine::Top, anchor));
-                unfold(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)));
-                unfold(ctx_node_is(Context::Left(anchor, parent, color, sibling, above), anchor)); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(erase_spine_parent(EraseSpine::Top, anchor));
+                rewrite(erase_spine_parent(EraseSpine::Top, anchor), anchor);
+                reveal(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)));
+                rewrite(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)), Context::Left(anchor, parent, color, sibling, above));
+                reveal(ctx_node_is(Context::Left(anchor, parent, color, sibling, above), anchor));
+                rewrite(ctx_node_is(Context::Left(anchor, parent, color, sibling, above), anchor), ((if anchor == anchor { 1 } else { 0 }) as int32)); close();
             }
             EraseSpine::Left(id, gp, c, s, up) => {
-                unfold(erase_context(EraseSpine::Left(id, gp, c, s, up)));
-                unfold(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor));
-                unfold(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)));
-                unfold(ctx_node_is(Context::Left(id, gp, c, s,
-                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id)); close();
+                reveal(erase_context(EraseSpine::Left(id, gp, c, s, up)));
+                rewrite(erase_context(EraseSpine::Left(id, gp, c, s, up)), Context::Left(id, gp, c, s, erase_context(up)));
+                reveal(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor));
+                rewrite(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor), id);
+                reveal(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)));
+                rewrite(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)), Context::Left(id, gp, c, s, ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))));
+                reveal(ctx_node_is(Context::Left(id, gp, c, s,
+                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id));
+                rewrite(ctx_node_is(Context::Left(id, gp, c, s,
+                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id), ((if id == id { 1 } else { 0 }) as int32)); close();
             }
         }
     }
@@ -284,17 +322,26 @@ theorem erase_spine_context_parent(spine: EraseSpine, anchor: struct rb_node*, p
         let ih = induct(spine);
         match spine {
             EraseSpine::Top => {
-                unfold(erase_context(EraseSpine::Top));
-                unfold(erase_spine_parent(EraseSpine::Top, anchor));
-                unfold(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)));
-                unfold(ctx_reroot(Context::Left(anchor, parent, color, sibling, above), anchor)); close();
+                reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
+                reveal(erase_spine_parent(EraseSpine::Top, anchor));
+                rewrite(erase_spine_parent(EraseSpine::Top, anchor), anchor);
+                reveal(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)));
+                rewrite(ctx_concat(Context::Top, Context::Left(anchor, parent, color, sibling, above)), Context::Left(anchor, parent, color, sibling, above));
+                reveal(ctx_reroot(Context::Left(anchor, parent, color, sibling, above), anchor));
+                rewrite(ctx_reroot(Context::Left(anchor, parent, color, sibling, above), anchor), Context::Left(anchor, parent, color, sibling, above)); close();
             }
             EraseSpine::Left(id, gp, c, s, up) => {
-                unfold(erase_context(EraseSpine::Left(id, gp, c, s, up)));
-                unfold(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor));
-                unfold(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)));
-                unfold(ctx_reroot(Context::Left(id, gp, c, s,
-                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id)); close();
+                reveal(erase_context(EraseSpine::Left(id, gp, c, s, up)));
+                rewrite(erase_context(EraseSpine::Left(id, gp, c, s, up)), Context::Left(id, gp, c, s, erase_context(up)));
+                reveal(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor));
+                rewrite(erase_spine_parent(EraseSpine::Left(id, gp, c, s, up), anchor), id);
+                reveal(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)));
+                rewrite(ctx_concat(Context::Left(id, gp, c, s, erase_context(up)), Context::Left(anchor, parent, color, sibling, above)), Context::Left(id, gp, c, s, ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))));
+                reveal(ctx_reroot(Context::Left(id, gp, c, s,
+                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id));
+                rewrite(ctx_reroot(Context::Left(id, gp, c, s,
+                    ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above))), id), Context::Left(id, gp, c, s, ctx_concat(erase_context(up), Context::Left(anchor, parent, color, sibling, above)))); close();
             }
         }
     }
@@ -332,19 +379,22 @@ theorem erase_context_parent(ctx: Context, node: struct rb_node*, parent: struct
             Context::Top => {
                 apply(ctx_consistent_top(RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, 0));
-                unfold(ctx_node_is(Context::Top, parent));
+                reveal(ctx_node_is(Context::Top, parent));
+                rewrite(ctx_node_is(Context::Top, parent), ((if parent == 0 { 1 } else { 0 }) as int32));
                 close();
             }
             Context::Left(id, gp, c, sibling, up) => {
                 apply(ctx_consistent_left_focus(id, gp, c, sibling, up, RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, id));
-                unfold(ctx_node_is(Context::Left(id, gp, c, sibling, up), parent));
+                reveal(ctx_node_is(Context::Left(id, gp, c, sibling, up), parent));
+                rewrite(ctx_node_is(Context::Left(id, gp, c, sibling, up), parent), ((if parent == id { 1 } else { 0 }) as int32));
                 close();
             }
             Context::Right(id, gp, c, sibling, up) => {
                 apply(ctx_consistent_right_focus(id, gp, c, sibling, up, RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, id));
-                unfold(ctx_node_is(Context::Right(id, gp, c, sibling, up), parent));
+                reveal(ctx_node_is(Context::Right(id, gp, c, sibling, up), parent));
+                rewrite(ctx_node_is(Context::Right(id, gp, c, sibling, up), parent), ((if parent == id { 1 } else { 0 }) as int32));
                 close();
             }
         }
@@ -355,19 +405,22 @@ theorem erase_context_parent(ctx: Context, node: struct rb_node*, parent: struct
             Context::Top => {
                 apply(ctx_consistent_top(RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, 0));
-                unfold(ctx_reroot(Context::Top, parent));
+                reveal(ctx_reroot(Context::Top, parent));
+                rewrite(ctx_reroot(Context::Top, parent), Context::Top());
                 close();
             }
             Context::Left(id, gp, c, sibling, up) => {
                 apply(ctx_consistent_left_focus(id, gp, c, sibling, up, RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, id));
-                unfold(ctx_reroot(Context::Left(id, gp, c, sibling, up), parent));
+                reveal(ctx_reroot(Context::Left(id, gp, c, sibling, up), parent));
+                rewrite(ctx_reroot(Context::Left(id, gp, c, sibling, up), parent), Context::Left(parent, gp, c, sibling, up));
                 rewrite(parent, id); close();
             }
             Context::Right(id, gp, c, sibling, up) => {
                 apply(ctx_consistent_right_focus(id, gp, c, sibling, up, RbTree::Node(node, parent, color, left, right), 0));
                 apply(rb_parent_consistent_node_fixes_parent(node, parent, color, left, right, id));
-                unfold(ctx_reroot(Context::Right(id, gp, c, sibling, up), parent));
+                reveal(ctx_reroot(Context::Right(id, gp, c, sibling, up), parent));
+                rewrite(ctx_reroot(Context::Right(id, gp, c, sibling, up), parent), Context::Right(parent, gp, c, sibling, up));
                 rewrite(parent, id); close();
             }
         }

@@ -188,7 +188,7 @@ fn prepared_call_obligations_execute_once_as_contract_and_context_grow() {
             let ambient = (1..=size)
                 .map(|n| format!("requires unrelated != -{n};\n"))
                 .collect::<String>();
-            let body = "have positive(a) == 1 by { unfold(positive(a)); close(); } close();";
+            let body = "have positive(a) == 1 by { reveal(positive(a)); close(); } close();";
             let step = if mode == "bare" {
                 "step();".to_string()
             } else if mode == "by" {
@@ -438,7 +438,7 @@ resource positive_value(x: int32) {{ field value: int32; fact positive(value) ==
 void make(int32 x) {{ requires x > 0; produces p: positive_value(x); }} by {{
     {steps}
     let p = fold(positive_value(x), {{ value: x }}) by {{
-        have positive(x) == 1 by {{ unfold(positive(x)); close(); }}
+        have positive(x) == 1 by {{ reveal(positive(x)); close(); }}
         close();
     }}
     have positive(x) == 1 by close();
@@ -675,7 +675,7 @@ void make(int32 x) {{ requires x > 0; produces positive(x); }} by {{
             let source = if opaque {
                 source.replace("resource positive", "predicate positive_value(x: int32) { x > 0 }\nresource positive")
                 .replace("fact x > 0;", "fact positive_value(x);")
-                .replace("by { close(); }", "by { have positive_value(x) by { unfold(positive_value(x)); close(); } close(); }")
+                .replace("by { close(); }", "by { have positive_value(x) by { reveal(positive_value(x)); close(); } close(); }")
             } else {
                 source
             };

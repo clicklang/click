@@ -11545,7 +11545,7 @@ fn resolved_declaration_identities_bind_overloads_scopes_and_equal_width_types()
 contract int32 Echo9(int64 x) { ensures result == 9; }
 theorem long_long_echo() {
     ensures Echo9(&echo(long long))
-        by { unfold(Echo9(&echo(long long))); close(); }
+        by { reveal(Echo9(&echo(long long))); close(); }
 }
 "#,
     );
@@ -20326,7 +20326,7 @@ int twice(int x) {
     ensures result == x + x;
 }
 theorem twice_doubles() {
-    ensures Doubling(&twice) by { unfold(Doubling(&twice)); close(); }
+    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }
 }
 int apply(int (*f)(int), int x) {
     requires Doubling(f);
@@ -20391,7 +20391,7 @@ fn a_cpp_function_pointer_call_needs_its_contract_and_its_refinement() {
     refresh_import(&project.config()).unwrap();
     let import = load_import(&project.config()).unwrap();
     let sidecar = project.directory.join("callback.click");
-    let theorem = "theorem twice_doubles() {\n    ensures Doubling(&twice) by { unfold(Doubling(&twice)); close(); }\n}\n";
+    let theorem = "theorem twice_doubles() {\n    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }\n}\n";
     let without_theorem = FUNCTION_POINTER_SIDECAR
         .replace(theorem, "")
         .replace("apply(twice_doubles()); ", "");
@@ -20465,7 +20465,7 @@ int twice(int x) {
     ensures result == x + x;
 }
 theorem twice_doubles() {
-    ensures Doubling(&twice) by { unfold(Doubling(&twice)); close(); }
+    ensures Doubling(&twice) by { reveal(Doubling(&twice)); close(); }
 }
 int stored(int (*f)(int), int x) {
     requires Doubling(f);
@@ -20673,7 +20673,7 @@ int caller.statement(0).call(0).argument(0)(int y) {
     ensures result == y + y;
 }
 theorem lambda_doubles() {
-    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { unfold(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
+    ensures Doubling(&caller.statement(0).call(0).argument(0)) by { reveal(Doubling(&caller.statement(0).call(0).argument(0))); close(); }
 }
 int caller(int x) {
     requires 0 <= x and x <= 1000;
@@ -20772,10 +20772,10 @@ int pair.statement(0).call(1).argument(0)(int y) {
     ensures result == y + y;
 }
 theorem first_is_bounded() {
-    ensures Bounded(&pair.statement(0).call(0).argument(0)) by { unfold(Bounded(&pair.statement(0).call(0).argument(0))); close(); }
+    ensures Bounded(&pair.statement(0).call(0).argument(0)) by { reveal(Bounded(&pair.statement(0).call(0).argument(0))); close(); }
 }
 theorem second_is_bounded() {
-    ensures Bounded(&pair.statement(0).call(1).argument(0)) by { unfold(Bounded(&pair.statement(0).call(1).argument(0))); close(); }
+    ensures Bounded(&pair.statement(0).call(1).argument(0)) by { reveal(Bounded(&pair.statement(0).call(1).argument(0))); close(); }
 }
 int pair(int x) {
     requires 0 <= x and x <= 1000;
@@ -22631,7 +22631,7 @@ const int* probe(const int* p) noexcept { return invoke(&identity, p); }
     let source = r#"verifying "callback.cpp";
 contract const int32* Identity(const int32* p) { ensures result == p; }
 const int32* identity(const int32* p) { ensures result == p; }
-theorem identity_refines() { ensures Identity(&identity) by { unfold(Identity(&identity)); close(); } }
+theorem identity_refines() { ensures Identity(&identity) by { reveal(Identity(&identity)); close(); } }
 const int32* invoke(const int32* (*f)(const int32*), const int32* p) {
     requires Identity(f); ensures result == p;
 }

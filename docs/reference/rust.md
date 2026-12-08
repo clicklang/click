@@ -617,7 +617,7 @@ contract, which Click checks at the call from `twice`'s own contract. When
 the two contracts agree only by a proof, a refinement theorem shows it,
 naming the crate function as a value by its path, as Rust passes it:
 `theorem twice_is_doubling() { ensures Doubling(function_pointers::twice) by
-{ unfold(Doubling(function_pointers::twice)); close(); } }`, and the caller's proof applies it,
+{ reveal(Doubling(function_pointers::twice)); close(); } }`, and the caller's proof applies it,
 `apply(twice_is_doubling());`. The diagnostic that refuses the call suggests
 that theorem. The importer reads Charon's `CastKind::FnPtr` of a
 crate function item and its `FnOperand::Dynamic` call through a local, and
@@ -1031,7 +1031,7 @@ sidecar can selectively import the helper with
 [Panics](#panics). The library
 function is opaque until `unfold` gives its definition, so a claim that needs
 the value, `result <= a`, unfolds it, and a proof of one arm states the value
-there: `have u32::min(a, b) == a by { unfold(u32::min(a, b)); close(); }`.
+there: `have u32::min(a, b) == a by { reveal(u32::min(a, b)); close(); }`.
 Each contract is an assumption, listed in [trust](../concepts/trust.md); each
 library function is checked at the edge of its type in
 `mdtests/stdlib_every_symbol.md`.

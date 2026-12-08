@@ -224,7 +224,7 @@ theorem heap_member_is_address_membership(tree: HeapTree, target: struct tree_no
                 rewrite(heap_member(HeapTree::Empty(), target), false);
                 reveal(heap_addresses(HeapTree::Empty));
                 rewrite(heap_addresses(HeapTree::Empty()), List<uint64>::Nil());
-                unfold(list::contains(List<uint64>::Nil, address(target)));
+                reveal(list::contains(List<uint64>::Nil, address(target)));
                 close();
             }
             HeapTree::Node(node, value, left, right) => {
@@ -292,7 +292,7 @@ theorem heap_rotate_left_node_preserves_inorder(node: struct tree_node*, value: 
                     List::Cons(pivot, heap_inorder(far_right))), list::append(heap_inorder(left),
                         list::append(List::Cons(node, heap_inorder(middle)),
                             List::Cons(pivot, heap_inorder(far_right)))));
-                unfold(list::append(List::Cons(node, heap_inorder(middle)),
+                reveal(list::append(List::Cons(node, heap_inorder(middle)),
                     List::Cons(pivot, heap_inorder(far_right))));
                 close();
             }
@@ -350,7 +350,7 @@ theorem heap_rotate_right_node_preserves_inorder(node: struct tree_node*, value:
                     List::Cons(node, heap_inorder(right))), list::append(heap_inorder(far_left),
                         list::append(List::Cons(pivot, heap_inorder(middle)),
                             List::Cons(node, heap_inorder(right)))));
-                unfold(list::append(List::Cons(pivot, heap_inorder(middle)),
+                reveal(list::append(List::Cons(pivot, heap_inorder(middle)),
                     List::Cons(node, heap_inorder(right))));
                 close();
             }
@@ -781,8 +781,10 @@ theorem tree_mirror_twice<T>(tree: Tree<T>) {
             Tree::Node(left, value, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(tree_mirror(Tree::Node(left, value, right)));
-                unfold(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
+                reveal(tree_mirror(Tree::Node(left, value, right)));
+                rewrite(tree_mirror(Tree::Node(left, value, right)), Tree::Node(tree_mirror(right), value, tree_mirror(left)));
+                reveal(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
+                rewrite(tree_mirror(Tree::Node(tree_mirror(right), value, tree_mirror(left))), Tree::Node(tree_mirror(tree_mirror(left)), value, tree_mirror(tree_mirror(right))));
                 rewrite(tree_mirror(tree_mirror(left)), left);
                 rewrite(tree_mirror(tree_mirror(right)), right);
                 close();
@@ -803,9 +805,12 @@ theorem tree_mirror_preserves_size<T>(tree: Tree<T>) {
             Tree::Node(left, value, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(tree_mirror(Tree::Node(left, value, right)));
-                unfold(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
-                unfold(tree_size(Tree::Node(left, value, right)));
+                reveal(tree_mirror(Tree::Node(left, value, right)));
+                rewrite(tree_mirror(Tree::Node(left, value, right)), Tree::Node(tree_mirror(right), value, tree_mirror(left)));
+                reveal(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))));
+                rewrite(tree_size(Tree::Node(tree_mirror(right), value, tree_mirror(left))), Nat::Succ(nat::add(tree_size(tree_mirror(right)), tree_size(tree_mirror(left)))));
+                reveal(tree_size(Tree::Node(left, value, right)));
+                rewrite(tree_size(Tree::Node(left, value, right)), Nat::Succ(nat::add(tree_size(left), tree_size(right))));
                 rewrite(tree_size(tree_mirror(left)), tree_size(left));
                 rewrite(tree_size(tree_mirror(right)), tree_size(right));
                 apply(nat::add_commutative(tree_size(right), tree_size(left)));

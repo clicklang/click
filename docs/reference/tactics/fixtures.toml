@@ -78,16 +78,6 @@ path = "mdtests/sorted_predicate.md"
 needle = "reveal(sorted(p, n));"
 
 [[form]]
-id = "unfold-predicate"
-path = "mdtests/bubble_sort3_two_pass_sorted.md"
-needle = "unfold(sorted(p, 3));"
-
-[[form]]
-id = "unfold-function"
-path = "src/surface/tests/expansion_tests.rs"
-needle = "unfold(copy(Chain::Nil));"
-
-[[form]]
 id = "unfold-resource"
 path = "mdtests/composite_resource_composes_token.md"
 needle = "unfold(live_server(fd, state));"

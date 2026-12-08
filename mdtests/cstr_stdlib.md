@@ -47,7 +47,7 @@ int32 cstr_stdlib(uint8 p[], uint64 len, uint64 max) {
 
     ensures bounded_has_terminator: exists (k: uint64) { k < max and p[k] == '\0' } by {
         step_until(function.exit);
-        unfold(string::bounded(p, max));
+        reveal(string::bounded(p, max));
         close();
     }
 }

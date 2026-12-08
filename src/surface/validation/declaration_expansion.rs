@@ -1652,7 +1652,6 @@ fn expand_declared_resource_tactic(
         | ProofTactic::Witness(_)
         | ProofTactic::ApplyInduction { .. }
         | ProofTactic::ApplyTheoremUsing { .. }
-        | ProofTactic::UnfoldFunction(_)
         | ProofTactic::Reveal(_)
         | ProofTactic::Instantiate { .. }) => {
             expand_declared_resource_tactic_with_expressions(tactic, resource_definitions)
@@ -1912,42 +1911,10 @@ fn expand_declared_resource_tactic_with_expressions(
                 .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))
                 .collect::<Result<Vec<_>, _>>()?,
         }),
-        ProofTactic::UnfoldFunction(application)
-            if resource_definitions.contains_key(&application.name) =>
-        {
-            Ok(ProofTactic::UnfoldResource(
-                expand_declared_resource_clause(
-                    ResourceClause::Declared {
-                        type_schema: None,
-                        resource_type_arguments: Vec::new(),
-                        resource_arguments: Vec::new(),
-                        access: ResourceAccessMode::Own,
-                        kind: ResourceKind::Token,
-                        name: application.name,
-                        arguments: application.arguments,
-                        parameter_types: Vec::new(),
-                    },
-                    resource_definitions,
-                )?,
-            ))
-        }
         ProofTactic::Reveal(target) => Ok(ProofTactic::Reveal(expand_reveal_target(
             target,
             resource_definitions,
         )?)),
-        ProofTactic::UnfoldFunction(mut application) => {
-            application.arguments = application
-                .arguments
-                .into_iter()
-                .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
-                .collect::<Result<Vec<_>, _>>()?;
-            resource_definitions.constructors.resolve_call(
-                CallKind::Function,
-                &application.name,
-                &mut application.arguments,
-            );
-            Ok(ProofTactic::UnfoldFunction(application))
-        }
         ProofTactic::Instantiate {
             quantified,
             arguments,

@@ -26,7 +26,7 @@ theorem sized_double_cached_valid(g: struct rb_node*, p: struct rb_node*, node: 
             deduce(to_integer(pc) == 1 + to_integer(sized_value(far)) + to_integer(sized_value(ml)));
         }
         apply(sized_valid_node(p, node, Color::Red, pc, far, sized_reparent(ml, p)));
-        unfold(sized_value(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))));
+        reveal(sized_value(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))));
         have to_integer(gv) == 1 + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)))) + to_integer(gc) by {
             rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))), pc);
             deduce(
@@ -36,7 +36,8 @@ theorem sized_double_cached_valid(g: struct rb_node*, p: struct rb_node*, node: 
             );
         }
         apply(sized_double_outer_right_valid(g, node, above, gv, gc, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), mr, uncle));
-        unfold(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        reveal(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        rewrite(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), SizedTree::Node(node, above, Color::Black(), gv, SizedTree::Node(p, node, Color::Red(), pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red(), gc, sized_reparent(mr, g), uncle)));
         close();
     }
 }
@@ -45,11 +46,16 @@ theorem sized_double_cached_shape(g: struct rb_node*, p: struct rb_node*, node: 
     ensures sized_shape(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle)) == sized_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle) by {
         apply(sized_reparent_observations(ml, p));
         apply(sized_reparent_observations(mr, g));
-        unfold(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
-        unfold(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle))));
-        unfold(sized_shape(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))));
-        unfold(sized_shape(SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle)));
-        unfold(sized_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle));
+        reveal(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        rewrite(sized_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), SizedTree::Node(node, above, Color::Black(), gv, SizedTree::Node(p, node, Color::Red(), pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red(), gc, sized_reparent(mr, g), uncle)));
+        reveal(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle))));
+        rewrite(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p)), SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle))), RbTree::Node(node, above, Color::Black(), sized_shape(SizedTree::Node(p, node, Color::Red(), pc, far, sized_reparent(ml, p))), sized_shape(SizedTree::Node(g, node, Color::Red(), gc, sized_reparent(mr, g), uncle))));
+        reveal(sized_shape(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))));
+        rewrite(sized_shape(SizedTree::Node(p, node, Color::Red, pc, far, sized_reparent(ml, p))), RbTree::Node(p, node, Color::Red(), sized_shape(far), sized_shape(sized_reparent(ml, p))));
+        reveal(sized_shape(SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle)));
+        rewrite(sized_shape(SizedTree::Node(g, node, Color::Red, gc, sized_reparent(mr, g), uncle)), RbTree::Node(g, node, Color::Red(), sized_shape(sized_reparent(mr, g)), sized_shape(uncle)));
+        reveal(sized_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle));
+        rewrite(sized_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle), RbTree::Node(node, above, Color::Black(), RbTree::Node(p, node, Color::Red(), sized_shape(far), rb_reparent(sized_shape(ml), p)), RbTree::Node(g, node, Color::Red(), rb_reparent(sized_shape(mr), g), sized_shape(uncle))));
         rewrite(sized_shape(sized_reparent(ml, p)), rb_reparent(sized_shape(ml), p));
         rewrite(sized_shape(sized_reparent(mr, g)), rb_reparent(sized_shape(mr), g));
         close();
@@ -87,7 +93,7 @@ theorem sized_mirrored_double_cached_valid(g: struct rb_node*, p: struct rb_node
             deduce(to_integer(pc) == 1 + to_integer(sized_value(far)) + to_integer(sized_value(mr)));
         }
         apply(sized_valid_node(p, node, Color::Red, pc, sized_reparent(mr, p), far));
-        unfold(sized_value(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)));
+        reveal(sized_value(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)));
         have to_integer(gv) == 1 + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))) + to_integer(gc) by {
             rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)), pc);
             deduce(
@@ -97,7 +103,8 @@ theorem sized_mirrored_double_cached_valid(g: struct rb_node*, p: struct rb_node
             );
         }
         apply(sized_double_outer_left_valid(g, node, above, gv, gc, SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far), ml, uncle));
-        unfold(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        reveal(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        rewrite(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), SizedTree::Node(node, above, Color::Black(), gv, SizedTree::Node(g, node, Color::Red(), gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red(), pc, sized_reparent(mr, p), far)));
         close();
     }
 }
@@ -106,11 +113,16 @@ theorem sized_mirrored_double_cached_shape(g: struct rb_node*, p: struct rb_node
     ensures sized_shape(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle)) == sized_mirrored_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle) by {
         apply(sized_reparent_observations(mr, p));
         apply(sized_reparent_observations(ml, g));
-        unfold(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
-        unfold(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))));
-        unfold(sized_shape(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)));
-        unfold(sized_shape(SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g))));
-        unfold(sized_mirrored_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle));
+        reveal(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle));
+        rewrite(sized_mirrored_double_cached_after(g, p, node, above, gv, pc, gc, far, ml, mr, uncle), SizedTree::Node(node, above, Color::Black(), gv, SizedTree::Node(g, node, Color::Red(), gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red(), pc, sized_reparent(mr, p), far)));
+        reveal(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))));
+        rewrite(sized_shape(SizedTree::Node(node, above, Color::Black, gv, SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g)), SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far))), RbTree::Node(node, above, Color::Black(), sized_shape(SizedTree::Node(g, node, Color::Red(), gc, uncle, sized_reparent(ml, g))), sized_shape(SizedTree::Node(p, node, Color::Red(), pc, sized_reparent(mr, p), far))));
+        reveal(sized_shape(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)));
+        rewrite(sized_shape(SizedTree::Node(p, node, Color::Red, pc, sized_reparent(mr, p), far)), RbTree::Node(p, node, Color::Red(), sized_shape(sized_reparent(mr, p)), sized_shape(far)));
+        reveal(sized_shape(SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g))));
+        rewrite(sized_shape(SizedTree::Node(g, node, Color::Red, gc, uncle, sized_reparent(ml, g))), RbTree::Node(g, node, Color::Red(), sized_shape(uncle), sized_shape(sized_reparent(ml, g))));
+        reveal(sized_mirrored_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle));
+        rewrite(sized_mirrored_context_double_subtree_after(g, p, node, above, far, ml, mr, uncle), RbTree::Node(node, above, Color::Black(), RbTree::Node(g, node, Color::Red(), sized_shape(uncle), rb_reparent(sized_shape(ml), g)), RbTree::Node(p, node, Color::Red(), rb_reparent(sized_shape(mr), p), sized_shape(far))));
         rewrite(sized_shape(sized_reparent(mr, p)), rb_reparent(sized_shape(mr), p));
         rewrite(sized_shape(sized_reparent(ml, g)), rb_reparent(sized_shape(ml), g));
         close();

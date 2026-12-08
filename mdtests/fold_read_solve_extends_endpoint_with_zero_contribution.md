@@ -37,8 +37,8 @@ theorem zeros_frame(
     ensures zeros(a, lo, hi) == zeros(b, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(zeros(a, lo, hi));
-            unfold(zeros(b, lo, hi));
+            reveal(zeros(a, lo, hi));
+            reveal(zeros(b, lo, hi));
             close();
         } else {
             have 0 <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
@@ -55,8 +55,8 @@ theorem zeros_frame(
                 }, hi - 1);
                 close();
             }
-            unfold(zeros(a, lo, hi));
-            unfold(zeros(b, lo, hi));
+            reveal(zeros(a, lo, hi));
+            reveal(zeros(b, lo, hi));
             have to_integer(if a[hi - 1] == 0 { 1 } else { 0 })
                 == to_integer(if b[hi - 1] == 0 { 1 } else { 0 }) by {
                 rewrite(b[hi - 1], a[hi - 1]);

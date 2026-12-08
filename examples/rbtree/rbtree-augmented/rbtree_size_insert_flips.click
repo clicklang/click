@@ -37,7 +37,7 @@ tactic restore_sized_flip_state(root: struct rb_root*) {
             have sized_value(focus.model) == value by {
                 rewrite(focus.model, old(state.model));
                 rewrite(old(state.model), SizedTree::Node(node, parent, color, value, left, right));
-                unfold(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
+                reveal(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
                 close();
             }
             have sized_context_parent(path.model, 0) == parent by {
@@ -47,7 +47,7 @@ tactic restore_sized_flip_state(root: struct rb_root*) {
             have sized_parent_is(focus.model, sized_context_parent(path.model, 0)) == 1 by {
                 rewrite(focus.model, old(state.model));
                 rewrite(old(state.model), SizedTree::Node(node, parent, color, value, left, right));
-                unfold(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), sized_context_parent(path.model, 0)));
+                reveal(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), sized_context_parent(path.model, 0)));
                 close();
             }
             let { whole: whole } = restore_sized_context(node, root->rb_node, 0, value, { path: path, sub: focus });

@@ -206,8 +206,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 || matches!(
                     &step,
                     ProofStep::Reveal(_)
-                        | ProofStep::UnfoldProposition(_)
-                        | ProofStep::UnfoldFunction(_)
                         | ProofStep::UnfoldResource(_)
                         | ProofStep::UnfoldWitnesses { .. }
                 ))
@@ -548,11 +546,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
-            ProofStep::Reveal(target) => driver_proof.apply_definition(target, false),
-            ProofStep::UnfoldProposition(target) => driver_proof.apply_definition(target, true),
-            ProofStep::UnfoldFunction(application) => {
-                driver_proof.apply_function_unfold(application)
-            }
+            ProofStep::Reveal(target) => driver_proof.apply_definition(target),
             ProofStep::UnfoldResource(resource) => {
                 // Resolve proof bindings before either the execution or
                 // outcome path interprets ordinary resource arguments.

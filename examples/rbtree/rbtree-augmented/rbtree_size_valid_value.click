@@ -9,7 +9,7 @@ theorem sized_valid_node(identity: struct rb_node*, parent: struct rb_node*, col
     requires sized_counts_valid(right) == 1;
     requires to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right));
     ensures sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)) == 1 by {
-        unfold(sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)));
+        reveal(sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)));
         deduce(
             to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)),
             sized_counts_valid(left) == 1,
@@ -24,18 +24,18 @@ theorem sized_valid_value_matches_size(tree: SizedTree) {
         let ih = induct(tree);
         match tree {
             SizedTree::Empty => {
-                unfold(sized_value(SizedTree::Empty));
-                unfold(sized_shape(SizedTree::Empty));
-                unfold(rb_subtree_size(RbTree::Empty));
+                reveal(sized_value(SizedTree::Empty));
+                reveal(sized_shape(SizedTree::Empty));
+                reveal(rb_subtree_size(RbTree::Empty));
                 close();
             },
             SizedTree::Node(identity, parent, color, value, left, right) => {
                 apply(sized_valid_parts(identity, parent, color, value, left, right));
                 apply(ih(left));
                 apply(ih(right));
-                unfold(sized_value(SizedTree::Node(identity, parent, color, value, left, right)));
-                unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
-                unfold(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
+                reveal(sized_value(SizedTree::Node(identity, parent, color, value, left, right)));
+                reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
+                reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
                 deduce(
                     to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)),
                     to_integer(sized_value(left)) == rb_subtree_size(sized_shape(left)),

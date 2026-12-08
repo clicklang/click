@@ -23,7 +23,7 @@ fn a_pure_function_slice_parameter_is_one_slice() {
         {SIZES}
         theorem size_is_length(p: *const u8, n: usize) {{
             ensures size(slice::from_raw_parts(p, n)) == n by {{
-                unfold(size(slice::from_raw_parts(p, n)));
+                reveal(size(slice::from_raw_parts(p, n)));
                 close();
             }}
         }}
@@ -31,8 +31,8 @@ fn a_pure_function_slice_parameter_is_one_slice() {
             requires n <= 100u64;
             requires k <= 100u64;
             ensures to_integer(both(slice::from_raw_parts(p, n), k)) == to_integer(n + k) by {{
-                unfold(both(slice::from_raw_parts(p, n), k));
-                unfold(size(slice::from_raw_parts(p, n)));
+                reveal(both(slice::from_raw_parts(p, n), k));
+                reveal(size(slice::from_raw_parts(p, n)));
                 close();
             }}
         }}"
@@ -43,7 +43,7 @@ fn a_pure_function_slice_parameter_is_one_slice() {
     let error = prove(&format!(
         "{SIZES}
         theorem spread(p: *const u8, n: usize) {{
-            ensures size(p, n) == n by {{ unfold(size(p, n)); close(); }}
+            ensures size(p, n) == n by {{ reveal(size(p, n)); close(); }}
         }}"
     ))
     .unwrap_err();

@@ -13,7 +13,7 @@ tactic stop() {
     unfold(dirty);
     let done = fold(ghost(0), { model: Walk::Done });
     have pending(done.model) == 0 by {
-        rewrite(done.model, Walk::Done); unfold(pending(Walk::Done)); close();
+        rewrite(done.model, Walk::Done); reveal(pending(Walk::Done)); close();
     }
 }
 void walk(int32 n) {
@@ -139,7 +139,7 @@ void set_one(struct cell* node, int32 flag) {
             let checked = fold(cell_at(node), { val: 1 });
             let s = fold(box_at(node), { phase: Phase::After, model: checked.val, inner: checked });
             have s.phase == Phase::After by close();
-            have tag(node, s.model) == 1 by { unfold(tag(node, s.model)); close(); }
+            have tag(node, s.model) == 1 by { reveal(tag(node, s.model)); close(); }
             step();
         }
     }
@@ -1326,7 +1326,7 @@ fn loop_initialization_theorem_search_retains_checked_fixed_state_proof() {
             theorem nonnegative_is_acceptable(x: int32) {
                 requires x >= 0;
                 ensures acceptable(x) by {
-                    unfold(acceptable(x));
+                    reveal(acceptable(x));
                     close();
                 }
             }
@@ -1348,7 +1348,7 @@ fn loop_initialization_theorem_search_retains_checked_fixed_state_proof() {
                     }
                 }
                 step();
-                unfold(acceptable(x));
+                reveal(acceptable(x));
                 close();
             }
         "#;
@@ -2500,7 +2500,7 @@ fn whole_claim_expansion_reconstructs_nested_decided_branch_and_loop_match() {
             ensures result >= 1;
         } by {
             have marker() != Marker::Inactive by {
-                unfold(marker());
+                reveal(marker());
                 close();
             }
             match marker() {
@@ -2513,7 +2513,7 @@ fn whole_claim_expansion_reconstructs_nested_decided_branch_and_loop_match() {
                         initialize by close();
                         maintain by {
                             have marker() != Marker::Inactive by {
-                                unfold(marker());
+                                reveal(marker());
                                 close();
                             }
                             match marker() {
