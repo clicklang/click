@@ -3625,12 +3625,14 @@ With true guards, the elements must tile a contiguous range. For elements
 `base[s * k + a..s * k + b]`, this means `b - a == s`, yielding
 `base[s * lo + a..s * hi + a]`. False guards allow gapped layouts because
 there is no element memory to transfer. Mixed or unknown guards prevent
-whole-clause conversion. Folding may form more than one empty fact when all
-guards are false. Proofs should avoid relying on this behavior.
+whole-clause conversion. Whole-clause folding requires that the selected
+clause be absent. An existing clause with open slots is restored with
+indexed `fold`.
 
 **Checked examples** [Whole-clause round trip](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_whole_clause.md),
 [Fresh guard map](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_fold_fresh_heap_map.md),
 [Unknown guards](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_rejects_whole_fold_unknown_guards.md),
+[Duplicate empty clause](https://github.com/clicklang/click/blob/master/mdtests/whole_fold_rejects_duplicate_empty_clause.md),
 [Gapped elements](https://github.com/clicklang/click/blob/master/mdtests/whole_fold_refuses_elements_that_do_not_tile_a_range.md).
 
 ### User-defined tactic calls

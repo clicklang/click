@@ -3825,6 +3825,15 @@ impl ResourceContext {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
+    /// Whether the context owns the clause, including a copy with open slots.
+    pub(in crate::kernel) fn has_owned_iterated_clause(&self, template: &IteratedMemory) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .owned_iterated_by_clause
+            .contains_key(template)
+    }
+
     /// Select the unique owned occurrence with these exact clause coordinates.
     pub(in crate::kernel) fn owned_iterated_clause(
         &self,
