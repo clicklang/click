@@ -10967,7 +10967,22 @@ impl ExecutionProofCore {
         let _load_capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
             &self.checked_call_events,
         );
-        let result = crate::kernel::rewrite_resource_instance_selecting_children(
+        // A fold is a proof step that produces its instance: it is
+        // introduced here, by a mint of its own, so a later point (an
+        // author's mark) can name it.
+        let mint = crate::kernel::model_fields::MintId::next();
+        let introduced = instance
+            .clone()
+            .introduced(crate::kernel::InstanceIntroduction::at(
+                self.state.program_point().id(),
+                &crate::kernel::model_fields::ModelMint::Produced {
+                    callee: Arc::from("fold"),
+                    by_proof_step: true,
+                },
+                Some(mint),
+            ));
+        let instance = &introduced;
+        let mut result = crate::kernel::rewrite_resource_instance_selecting_children(
             &self.state,
             instance,
             definition,
@@ -10976,6 +10991,7 @@ impl ExecutionProofCore {
             false,
             selected_children.as_deref(),
         )?;
+        result.state.record_instance_mint(mint, instance.identity());
         let after_facts = result
             .semantic_facts
             .iter()

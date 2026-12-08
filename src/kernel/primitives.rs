@@ -12450,6 +12450,19 @@ impl ExecutionState {
         self.mint_log.record_origins(origins, true);
     }
 
+    /// Logs a mint this path just made that drew no field variables, such as
+    /// a fold whose fields are the author's own values, for instance
+    /// `identity`: one push and one insertion.
+    pub(crate) fn record_instance_mint(
+        &mut self,
+        mint: crate::kernel::model_fields::MintId,
+        identity: InstanceId,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mint_log.mints.push_back(mint);
+        self.mint_log.instances.insert(mint, identity);
+    }
+
     /// Stand for a path that went on to `path`: a function-exit frontier
     /// keeps its entry frame as its state, but the returned path made the
     /// mints the returning statement's facts are stated over.
