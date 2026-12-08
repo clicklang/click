@@ -1209,22 +1209,8 @@ impl From<AtomicRewriteRefusal> for String {
 // observed by a numeric equality. Keep the pointer and mask themselves
 // exact; no pointer-value or memory-state identity is substituted.
 fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
-    fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
-        match term {
-            MachineOperandView::Old(term) => term.address_pointer(),
-            MachineOperandView::Shared(term)
-                if matches!(
-                    term.node(),
-                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
-                ) =>
-            {
-                None
-            }
-            MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
-        }
-    }
     fn key(term: MachineOperandView<'_>) -> Option<(&Address, Option<u64>)> {
-        if let Some(pointer) = pointer(term) {
+        if let Some(pointer) = term.written_integer_address() {
             return Some((pointer, None));
         }
         let (MachineIntegerType::UInt64, MachineBinaryOp::BitwiseAnd, [left, right]) =
@@ -1232,10 +1218,10 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
         else {
             return None;
         };
-        let (pointer, mask) = if let Some(pointer) = pointer(left) {
+        let (pointer, mask) = if let Some(pointer) = left.written_integer_address() {
             (pointer, right)
         } else {
-            (pointer(right)?, left)
+            (right.written_integer_address()?, left)
         };
         Some((pointer, Some(mask.uint64_constant()?)))
     }
@@ -5483,10 +5469,28 @@ mod numeric_address_annotation_tests {
     #[test]
     fn address_equality_rewrites_canonical_alignment_masks_without_pointer_authority() {
         let _session = VerificationSession::enter();
-        check(
-            Address::symbolic(Variable(998_821)),
-            Address::symbolic(Variable(998_822)),
+        let p = Address::symbolic(Variable(998_821));
+        let q = Address::symbolic(Variable(998_822));
+        let format = MachineIntegerType::UInt64;
+        let left = KernelTerm::rewritten_integer_address(format, &p, None);
+        let right = KernelTerm::rewritten_integer_address(format, &q, None);
+        let native = OldMachineTerm::IntegerAddress(
+            Box::new(p.clone()),
+            crate::kernel::primitives::AddressObjectClass::NONE,
         );
+        let left_view = MachineOperandView::Shared(&left);
+        assert!(left_view.is_written_integer_address());
+        assert!(same_address_observation(
+            left_view,
+            MachineOperandView::Old(&native)
+        ));
+        assert!(!same_address_observation(
+            left_view,
+            MachineOperandView::Shared(&right)
+        ));
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!right.has_cached_machine_leaf());
+        check(p, q);
         check(
             Address::from_integer_address(OldMachineTerm::var(Variable(998_823)))
                 .expect("numeric test address"),

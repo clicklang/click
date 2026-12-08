@@ -66,13 +66,17 @@ impl TermRewrite<'_> {
                 }
                 if *format == MachineIntegerType::Int64 && *relation == CompareRelation::Equal {
                     let views = arguments.each_ref().map(MachineOperandView::Shared);
-                    if [(views[0], views[1]), (views[1], views[0])].into_iter().any(|(address, zero)| {
-                        zero.uint64_constant() == Some(0)
-                            && matches!(address, MachineOperandView::Shared(root)
-                                if matches!(root.machine_conversion_leaf(), Some(OldMachineTerm::IntegerAddress(..))))
-                    }) {
+                    if [(views[0], views[1]), (views[1], views[0])]
+                        .into_iter()
+                        .any(|(address, zero)| {
+                            zero.uint64_constant() == Some(0)
+                                && address.is_written_integer_address()
+                        })
+                    {
                         self.changed = true;
-                        return Some(KernelTerm::boolean_comparison(*format, *relation, arguments));
+                        return Some(KernelTerm::boolean_comparison(
+                            *format, *relation, arguments,
+                        ));
                     }
                 }
                 Some(KernelTerm::boolean_comparison_raw(
