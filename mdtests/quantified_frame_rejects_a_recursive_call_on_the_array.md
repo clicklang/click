@@ -46,5 +46,5 @@ void zap(int32 *v, int32 n) {
 ```
 
 ```expect
-fail: goal: separate(region(4).footprint, v[…])
+fail: goal: separate(region(4).footprint, memory(v[k]))
 ```
