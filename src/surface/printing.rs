@@ -1258,7 +1258,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             line(
                 output,
                 &prefix,
-                &format!("with({}) {{", format_resource_call(&open.resource)),
+                &format!("with({}) {{", format_open_target(&open.resource)),
             );
             write_tactics(output, &open.tactics, indent + 1);
             line(output, &prefix, "}");
@@ -1698,6 +1698,17 @@ pub(in crate::surface) fn describe_iterated_tactic(tactic: &IteratedTactic) -> S
     let target = match tactic {
         IteratedTactic::Unfold(target) | IteratedTactic::Fold(target) => target,
     };
+    format!("{}({})", tactic.name(), format_iterated_target(target))
+}
+
+pub(in crate::surface) fn format_open_target(target: &OpenTarget) -> String {
+    match target {
+        OpenTarget::Composite(resource) => format_resource_call(resource),
+        OpenTarget::Iterated(target) => format_iterated_target(target),
+    }
+}
+
+fn format_iterated_target(target: &IteratedTarget) -> String {
     let resource = format_resource_call(&target.resource);
     let selection = match &target.point {
         Some(point) => format!("at({}, {resource})", describe_program_point_selector(point)),
@@ -1707,7 +1718,7 @@ pub(in crate::surface) fn describe_iterated_tactic(tactic: &IteratedTactic) -> S
         .index
         .as_ref()
         .map_or_else(|| "..".to_string(), describe_contract_expression);
-    format!("{}({selection}[{index}])", tactic.name())
+    format!("{selection}[{index}]")
 }
 
 pub(in crate::surface) fn format_resource_target(resource: &ResourceClause) -> String {

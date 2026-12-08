@@ -24,5 +24,5 @@ void caller(struct holder *holder) {
 ```
 
 ```expect
-fail: call map omits `keep` binder `g`
+fail: `keep` has an unbound instance binder `g`; bind it in `step(..., { g: instance })`
 ```

@@ -538,7 +538,7 @@ pub(super) enum SurfacePathSelector {
     /// The choice's `value` is unused.
     MatchArm(Arc<ProofMatch>, usize),
     /// A resource scope with one body on every outcome that reaches it.
-    Open(Arc<ResourceClause>),
+    Open(Arc<OpenTarget>),
 }
 
 impl SurfacePathSelector {
@@ -656,7 +656,9 @@ fn attach_deferred_open_tail(
         if !attach_deferred_open_tail(&mut body, step, nested_prefix_len) {
             return false;
         }
-    } else if matches!(resource, ResourceClause::Named { .. }) && ends_in_terminal_match(&body) {
+    } else if let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) = resource
+        && ends_in_terminal_match(&body)
+    {
         for step in suffix.iter().chain(proof.steps()) {
             append_surface_step_to_leaves_ref(&mut body, step);
         }
@@ -978,7 +980,7 @@ pub(super) fn append_surface_tactics_by_leaf(
         proof: &mut ProofCertificate,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
-        open_scope: Option<&ResourceClause>,
+        open_scope: Option<&OpenTarget>,
     ) {
         if !proof.is_pruned_execution_arm() {
             append(proof.steps_mut(), path_steps, next_path, open_scope);
@@ -989,7 +991,7 @@ pub(super) fn append_surface_tactics_by_leaf(
         steps: &mut Vec<ProofStep>,
         path_steps: &[Vec<ProofStep>],
         next_path: &mut usize,
-        open_scope: Option<&ResourceClause>,
+        open_scope: Option<&OpenTarget>,
     ) {
         #[cfg(test)]
         SURFACE_LEAF_VISITS.with(|visits| visits.set(visits.get() + 1));
@@ -1094,7 +1096,8 @@ pub(super) fn append_surface_tactics_by_leaf(
                 {
                     steps.extend(proof.steps().iter().cloned());
                     if *tail == DeferredOpenTail::Restore
-                        && matches!(resource, ResourceClause::Named { .. })
+                        && let OpenTarget::Composite(resource @ ResourceClause::Named { .. }) =
+                            resource
                     {
                         steps.push(ProofStep::FoldResource(resource.clone()));
                     }
@@ -1872,6 +1875,7 @@ pub(super) fn boolean_return_split<'a>(
 pub(super) enum OpenResourceRestoration {
     Declared { preserve_exposed_body: bool },
     Named(Arc<crate::kernel::ResourceInstance>),
+    Iterated(Arc<crate::kernel::IteratedStep>),
 }
 
 #[derive(Clone)]
@@ -1885,12 +1889,12 @@ pub(super) enum PostExecutionTactic {
     /// A fold or user tactic application with written obligation proofs.
     ResourceStepProved(ProofTactic),
     Open {
-        resource: Arc<ResourceClause>,
+        resource: Arc<OpenTarget>,
         body: DeferredArm,
         close: Arc<DeferredPostExecutionTactic>,
     },
     CloseOpen {
-        resource: ResourceClause,
+        resource: OpenTarget,
         /// A frontier scope has a template already. A scope opened on the
         /// outcome takes its template from the live scope stack.
         restoration: Option<OpenResourceRestoration>,

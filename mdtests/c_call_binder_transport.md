@@ -4,7 +4,8 @@ An ordinary C call to a function whose sidecar declares instance binders
 carries them through the call map: `step(increment, { first: c })`
 binds the callee's binder `first` to the caller's own instance `c`.
 `run_twice` supplies the same instance to two calls, so the first call has to
-return ownership of it. `advance_once` shows the transported instance keeping
+return ownership of it. The second step names the callee and infers the sole held instance.
+`advance_once` shows the transported instance keeping
 its identity, with post-call fields related to entry only by the callee's own
 guarantee.
 
@@ -50,7 +51,7 @@ void run_twice(int32* state) {
     ensures c.revision == 1;
 } by {
     step(increment, { first: c });
-    step(increment, { first: c });
+    step(increment);
 }
 
 void advance_once(int32* state) {

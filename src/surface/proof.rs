@@ -792,7 +792,7 @@ enum InternalProofNode {
     Open {
         index: usize,
         source_index: usize,
-        resource: ResourceClause,
+        resource: OpenTarget,
         body: Box<InternalProofNode>,
         continuation: Box<InternalProofNode>,
     },

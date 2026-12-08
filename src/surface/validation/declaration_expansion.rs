@@ -2085,7 +2085,16 @@ fn expand_declared_resource_tactic_with_nested_proofs(
             Ok(ProofTactic::Have(ProofHave { proposition, proof }))
         }
         ProofTactic::Open(open) => Ok(ProofTactic::Open(ProofOpen {
-            resource: expand_declared_resource_clause(open.resource, resource_definitions)?,
+            resource: match open.resource {
+                OpenTarget::Composite(resource) => OpenTarget::Composite(
+                    expand_declared_resource_clause(resource, resource_definitions)?,
+                ),
+                OpenTarget::Iterated(mut target) => {
+                    target.resource =
+                        expand_resource_application(target.resource, resource_definitions, true)?;
+                    OpenTarget::Iterated(target)
+                }
+            },
             tactics: open
                 .tactics
                 .into_iter()

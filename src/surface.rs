@@ -8585,8 +8585,20 @@ impl ProofHave {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OpenTarget {
+    Composite(ResourceClause),
+    Iterated(Box<IteratedTarget>),
+}
+
+impl From<ResourceClause> for OpenTarget {
+    fn from(resource: ResourceClause) -> Self {
+        Self::Composite(resource)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofOpen {
-    resource: ResourceClause,
+    resource: OpenTarget,
     tactics: Vec<ProofTactic>,
     // The captured tail of a deferred close, merged into the matching scope
     // when the outcome proof is assembled.
@@ -8601,7 +8613,7 @@ pub enum DeferredOpenTail {
 
 impl ProofOpen {
     pub(crate) fn deferred_block_tail(
-        resource: ResourceClause,
+        resource: OpenTarget,
         tactics: Vec<ProofTactic>,
         tail: DeferredOpenTail,
     ) -> Self {

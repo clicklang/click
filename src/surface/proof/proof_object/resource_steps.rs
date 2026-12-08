@@ -1281,22 +1281,26 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn open_outcome_resource_scope(
         &self,
-        resource: &ResourceClause,
+        resource: &OpenTarget,
     ) -> Result<(Self, OpenResourceRestoration), ClickError> {
         let outcome = self.focused_outcome_data().ok_or_else(|| {
             self.step_error("`with` after function exit requires a returned outcome")
         })?;
-        let (transition, restoration) = if matches!(resource, ResourceClause::Named { .. }) {
-            self.open_named_instance(resource, &outcome.core.state)?
-        } else {
-            let (transition, preserve_exposed_body) =
-                self.open_outcome_composite(resource, resource, ResourceBodyAccess::Open)?;
-            (
-                transition,
-                OpenResourceRestoration::Declared {
-                    preserve_exposed_body,
-                },
-            )
+        let (transition, restoration) = match resource {
+            OpenTarget::Iterated(target) => self.open_iterated_scope(target)?,
+            OpenTarget::Composite(resource @ ResourceClause::Named { .. }) => {
+                self.open_named_instance(resource, &outcome.core.state)?
+            }
+            OpenTarget::Composite(resource) => {
+                let (transition, preserve_exposed_body) =
+                    self.open_outcome_composite(resource, resource, ResourceBodyAccess::Open)?;
+                (
+                    transition,
+                    OpenResourceRestoration::Declared {
+                        preserve_exposed_body,
+                    },
+                )
+            }
         };
         let opened = Self {
             state: self.publish_checked_transition(transition)?,
@@ -2409,6 +2413,16 @@ impl<'a> Proof<'a> {
         &self,
         tactic: &IteratedTactic,
     ) -> Result<CheckedFocusedTransition, ClickError> {
+        let step = self.resolve_iterated_step(tactic)?;
+        self.apply_selected_iterated_step(step, || {
+            crate::surface::printing::describe_iterated_tactic(tactic)
+        })
+    }
+
+    fn resolve_iterated_step(
+        &self,
+        tactic: &IteratedTactic,
+    ) -> Result<crate::kernel::IteratedStep, ClickError> {
         let name = tactic.name();
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Err(self.step_error(format!("`{name}` requires a resource proof")));
@@ -2426,10 +2440,6 @@ impl<'a> Proof<'a> {
             self.execution_frontier_fixed_state_view()
         }
         .ok_or_else(|| self.step_error("iterated ownership lost its proof state"))?;
-        let mut execution = self
-            .execution()
-            .cloned()
-            .ok_or_else(|| self.step_error("iterated ownership lost its execution state"))?;
         let frame = view.fixed_state;
         let state = frame.state;
         let evaluate = |expression: &SyntaxTerm| {
@@ -2486,7 +2496,7 @@ impl<'a> Proof<'a> {
                 self.facts().assumptions(),
             )?
         };
-        let step = if let Some(index) = &target.index {
+        Ok(if let Some(index) = &target.index {
             let value = evaluate(index)?;
             let Some((MachineIntegerType::Int32, word)) = value.written_machine() else {
                 return Err(self.step_error(format!("`{name}` slot index must be int32")));
@@ -2501,17 +2511,61 @@ impl<'a> Proof<'a> {
             crate::kernel::IteratedStep::UnfoldClause { template }
         } else {
             crate::kernel::IteratedStep::FoldClause { template }
+        })
+    }
+
+    pub(super) fn open_iterated_scope(
+        &self,
+        target: &IteratedTarget,
+    ) -> Result<(CheckedFocusedTransition, OpenResourceRestoration), ClickError> {
+        use crate::kernel::IteratedStep;
+        let written = IteratedTactic::Unfold(Box::new(target.clone()));
+        let step = self.resolve_iterated_step(&written)?;
+        let restoration = match &step {
+            IteratedStep::UnfoldSlot { template, index } => IteratedStep::FoldSlot {
+                template: template.clone(),
+                index: index.clone(),
+            },
+            IteratedStep::UnfoldClause { template } => IteratedStep::FoldClause {
+                template: template.clone(),
+            },
+            _ => unreachable!("an iterated scope opens with unfold"),
         };
-        let refuse = |message| {
-            self.step_error(format!(
-                "`{}` refused: {message}",
-                crate::surface::printing::describe_iterated_tactic(tactic)
-            ))
-        };
+        let transition = self.apply_selected_iterated_step(step, || {
+            crate::surface::printing::describe_iterated_tactic(&written)
+        })?;
+        Ok((
+            transition,
+            OpenResourceRestoration::Iterated(Arc::new(restoration)),
+        ))
+    }
+
+    pub(super) fn restore_iterated_scope(
+        &self,
+        step: &crate::kernel::IteratedStep,
+    ) -> Result<Self, ClickError> {
+        let transition =
+            self.apply_selected_iterated_step(step.clone(), || "closing indexed with".into())?;
+        Ok(Self {
+            state: self.publish_checked_transition(transition)?,
+            ..self.clone()
+        })
+    }
+
+    fn apply_selected_iterated_step(
+        &self,
+        step: crate::kernel::IteratedStep,
+        describe: impl Fn() -> String,
+    ) -> Result<CheckedFocusedTransition, ClickError> {
+        let mut execution = self
+            .execution()
+            .cloned()
+            .ok_or_else(|| self.step_error("iterated ownership lost its execution state"))?;
+        let refuse = |message| self.step_error(format!("`{}` refused: {message}", describe()));
         let original = self
             .focused_branch()
             .expect("iterated ownership has an open goal");
-        let obligation = if let Some(goal) = outcome {
+        let obligation = if let Obligation::FunctionOutcome(goal) = &original.obligation {
             let after = execution
                 .core
                 .record_return_iterated_step(goal.path_index, &goal.data.core, self.facts(), &step)
@@ -3416,19 +3470,25 @@ impl<'a> Proof<'a> {
     /// an explicit fold, with the scope's ownership-preservation policy.
     pub(in crate::surface::proof) fn close_outcome_resource_scope(
         &self,
-        resource: &ResourceClause,
+        resource: &OpenTarget,
         restoration: &OpenResourceRestoration,
         contract_resources_established: bool,
         opened_at_return: bool,
     ) -> Result<Self, ClickError> {
-        let OpenResourceRestoration::Declared {
-            preserve_exposed_body,
-        } = restoration
-        else {
-            let OpenResourceRestoration::Named(instance) = restoration else {
-                unreachable!()
-            };
-            return self.restore_open_instance(resource, instance);
+        let (resource, preserve_exposed_body) = match (resource, restoration) {
+            (_, OpenResourceRestoration::Iterated(step)) => {
+                return self.restore_iterated_scope(step);
+            }
+            (OpenTarget::Composite(resource), OpenResourceRestoration::Named(instance)) => {
+                return self.restore_open_instance(resource, instance);
+            }
+            (
+                OpenTarget::Composite(resource),
+                OpenResourceRestoration::Declared {
+                    preserve_exposed_body,
+                },
+            ) => (resource, preserve_exposed_body),
+            _ => unreachable!("resource scope keeps its selected restoration"),
         };
         let transition = self.apply_outcome_resource_fold_with_closure(
             resource,
