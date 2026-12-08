@@ -130,15 +130,9 @@ impl OverflowQueryView {
     /// The operation's operands as the machine predicates over them read
     /// them: a retained shared root, or the written word.
     pub(crate) fn operand_views(&self) -> [MachineOperandView<'_>; 2] {
-        self.operands.each_ref().map(|operand| {
-            if let ComparisonOperand::Observation(machine) = operand
-                && machine.retained_written_operand().is_none()
-                && let Some(root) = machine.shared_operand()
-            {
-                return MachineOperandView::Shared(root);
-            }
-            MachineOperandView::Old(operand.boxed_value())
-        })
+        self.operands
+            .each_ref()
+            .map(ComparisonOperand::written_operand_view)
     }
 
     fn stored_condition(&self) -> StoredConditionTerm {
@@ -178,9 +172,7 @@ pub(crate) fn overflow_query_of_integer_bound(
                     (widened.operand_view_preserving_casts().observe(ty).as_ref() == Some(side))
                         .then_some(ComparisonOperand::Observation(widened))
                 }
-                IntegerTerm::Constant(value) => {
-                    range::constant_word(ty, value).map(ComparisonOperand::Owned)
-                }
+                IntegerTerm::Constant(value) => ComparisonOperand::literal_at(ty, value),
                 _ => None,
             }
         };
@@ -547,6 +539,45 @@ mod shared_query_tests {
             };
             assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
         }
+    }
+
+    #[test]
+    fn overflow_literals_and_cached_producers_keep_typed_predicates() {
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, Variable};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            Variable(3_137_445),
+        );
+        let exact = Operation::Add.exact(
+            MachineOperandView::Shared(&variable)
+                .observe(format)
+                .unwrap(),
+            IntegerTerm::constant(1.into()),
+        );
+        let [upper, _] = ordinary_bounds(format, exact);
+        let query = overflow_query_of_integer_bound(&upper, std::iter::once(format)).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let [left, right] = query.operand_views();
+        assert!(matches!(left, MachineOperandView::Shared(root) if root == &variable));
+        assert!(matches!(right, MachineOperandView::Shared(root)
+            if root == &KernelTerm::machine_word(format, 1)));
+        let cold = query.stored_condition();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for operand in &query.operands {
+            operand.boxed_value();
+        }
+        let exports = KernelTermExport::machine_export_count();
+        assert!(
+            query
+                .operand_views()
+                .iter()
+                .all(|view| matches!(view, MachineOperandView::Shared(_)))
+        );
+        assert_eq!(query.stored_condition(), cold);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -7,7 +7,9 @@ mod fact_identity;
 pub(in crate::kernel) use fact_identity::fact_operand_identity_with;
 pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 
-use super::{Relation, identity, range, representation};
+#[cfg(test)]
+use super::range;
+use super::{Relation, identity, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
     KernelTermImport, KernelTermNode, MachineIntegerType, MachineOperandView, OldMachineTerm,
@@ -1106,14 +1108,44 @@ pub(crate) struct NativeComparisonView<'a> {
 #[derive(Clone)]
 pub(crate) enum ComparisonOperand<'a> {
     Observation(SharedMachineIntegerTerm),
+    Literal(crate::kernel::StoredMachineTerm),
     Owned(OldMachineTerm),
     Written(&'a OldMachineTerm),
 }
 
 impl ComparisonOperand<'_> {
+    pub(super) fn literal_at(
+        format: MachineIntegerType,
+        integer: &num_bigint::BigInt,
+    ) -> Option<Self> {
+        let value = crate::kernel::MachineIntegerConstant::from_integer(format.format(), integer)?;
+        Some(Self::Literal(
+            crate::kernel::StoredMachineTerm::from_root(KernelTerm::machine_word(
+                format,
+                value.bits(),
+            ))
+            .expect("typed comparison literal"),
+        ))
+    }
+
+    /// A predicate needs the producer's written operand, even when its
+    /// observation identity is shared with a differently written read.
+    pub(in crate::kernel) fn written_operand_view(&self) -> MachineOperandView<'_> {
+        if let Self::Observation(machine) = self {
+            if let Some(word) = machine.supplied_written_operand() {
+                return MachineOperandView::Old(word);
+            }
+            if let Some(root) = machine.written_root() {
+                return MachineOperandView::Shared(root);
+            }
+        }
+        self.operand_view()
+    }
+
     pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         match self {
             Self::Observation(machine) => machine.operand_view(),
+            Self::Literal(value) => value.operand_view(),
             Self::Owned(value) => crate::kernel::MachineOperandView::Old(value),
             Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
         }
@@ -1124,6 +1156,7 @@ impl ComparisonOperand<'_> {
             Self::Observation(machine) => machine
                 .unexported_read_leaf()
                 .unwrap_or_else(|| machine.value()),
+            Self::Literal(value) => value.old_form(),
             Self::Owned(value) => value,
             Self::Written(value) => value,
         }
@@ -1186,8 +1219,8 @@ impl NativeComparisonView<'_> {
             if let Some((format, _, [a, b])) = sum(side) {
                 for (kept, other) in [(a, b), (b, a)] {
                     if same(format, kept, partner) {
-                        let zero =
-                            ComparisonOperand::Owned(OldMachineTerm::constant_at32(format, 0));
+                        let zero = ComparisonOperand::literal_at(format, &0.into())
+                            .expect("zero fits the operand format");
                         return Some(if reverse {
                             result(zero, owned(other))
                         } else {
@@ -1214,10 +1247,20 @@ impl NativeComparisonView<'_> {
             return None;
         }
         let destination = MachineIntegerType::Int32;
-        let operands = self
-            .operands
-            .each_ref()
-            .map(|operand| match operand.operand_view() {
+        let operands = self.operands.each_ref().map(|operand| {
+            if let ComparisonOperand::Literal(_) = operand {
+                let literal = operand
+                    .operand_view()
+                    .written_literal()
+                    .expect("literal operand");
+                let integer = literal
+                    .constant_at(self.format)
+                    .expect("operand format")
+                    .to_integer();
+                return ComparisonOperand::literal_at(destination, &integer)
+                    .expect("narrow literal widens to int32");
+            }
+            match operand.operand_view() {
                 crate::kernel::MachineOperandView::Shared(term) => ComparisonOperand::Observation(
                     SharedMachineIntegerTerm::from_shared(
                         destination,
@@ -1228,7 +1271,8 @@ impl NativeComparisonView<'_> {
                 crate::kernel::MachineOperandView::Old(term) => ComparisonOperand::Owned(
                     super::conversion::convert_term(self.format, destination, term.clone()),
                 ),
-            });
+            }
+        });
         Some(NativeComparisonView {
             format: destination,
             relation: self.relation,
@@ -1252,6 +1296,11 @@ impl NativeComparisonView<'_> {
     fn integer_operands(&self) -> [SharedIntegerTerm; 2] {
         self.operands.each_ref().map(|operand| match operand {
             ComparisonOperand::Observation(value) => IntegerTerm::Machine(value.clone()).into(),
+            ComparisonOperand::Literal(literal) => literal
+                .operand_view()
+                .observe(self.format)
+                .expect("comparison literal has its declared format")
+                .into(),
             other => IntegerTerm::from_machine(self.format, other.boxed_value().clone())
                 .expect("comparison carrier has its declared format")
                 .into(),
@@ -1752,9 +1801,7 @@ fn comparison_view_at_format_from_operands(
                 None
             }
             IntegerTerm::Machine(machine) => Some(ComparisonOperand::Observation(machine.clone())),
-            IntegerTerm::Constant(constant) => Some(ComparisonOperand::Owned(
-                range::constant_word(ty, constant)?,
-            )),
+            IntegerTerm::Constant(constant) => ComparisonOperand::literal_at(ty, constant),
             _ => None,
         }
     };
