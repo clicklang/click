@@ -1,4 +1,5 @@
 use super::cell_store::CellValueRef;
+use super::kernel_term::StoredFloatArithmetic;
 use super::*;
 use crate::kernel::CheckedPopulationMemberExchange;
 use crate::kernel::ResourceDescription;
@@ -31,6 +32,8 @@ enum HavocIdentityTask {
     PointerOffset(AddressOffset),
     Bitvector(OldMachineTerm),
     Arithmetic(KernelTerm),
+    FloatArithmetic(StoredFloatArithmetic),
+    Literal(MachineIntegerType, u128),
     SharedCondition(KernelTerm),
     LeaveRegisteredLoad(Variable),
 }
@@ -66,6 +69,21 @@ impl HavocIdentityTask {
             MachineOperandView::Old(word) => Self::Bitvector(word.clone()),
         }
     }
+
+    fn float(operand: FloatOperandView<'_>) -> Self {
+        if let FloatOperandView::Shared(root) = operand {
+            match root.node() {
+                KernelTermNode::FloatLiteral { carrier, bits } => {
+                    return Self::Literal(*carrier, *bits);
+                }
+                KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+                    return Self::FloatArithmetic(StoredFloatArithmetic::from_root(root));
+                }
+                _ => {}
+            }
+        }
+        Self::Bitvector(operand.written_operand().expect("float operand").clone())
+    }
 }
 
 fn write_havoc_literal(identity: &mut String, format: MachineIntegerType, bits: u128) {
@@ -78,6 +96,35 @@ fn write_havoc_literal(identity: &mut String, format: MachineIntegerType, bits: 
         _ => write!(identity, "twc{:?}:{bits:032x};", format.format()),
     }
     .expect("writing to a String");
+}
+
+fn push_havoc_float_arithmetic(
+    identity: &mut String,
+    tasks: &mut Vec<HavocIdentityTask>,
+    operation: &StoredFloatArithmetic,
+) {
+    use crate::kernel::KernelFloatType::{Float32, Float64};
+    let tag = match (operation.format(), operation.operator()) {
+        (Float32, None) => "tf32n",
+        (Float64, None) => "tf64n",
+        (Float32, Some(FloatBinaryOperator::Add)) => "tf32a",
+        (Float32, Some(FloatBinaryOperator::Subtract)) => "tf32s",
+        (Float32, Some(FloatBinaryOperator::Multiply)) => "tf32m",
+        (Float32, Some(FloatBinaryOperator::Divide)) => "tf32d",
+        (Float64, Some(FloatBinaryOperator::Add)) => "tf64a",
+        (Float64, Some(FloatBinaryOperator::Subtract)) => "tf64s",
+        (Float64, Some(FloatBinaryOperator::Multiply)) => "tf64m",
+        (Float64, Some(FloatBinaryOperator::Divide)) => "tf64d",
+    };
+    identity.push_str(tag);
+    let operand = |root| HavocIdentityTask::float(FloatOperandView::Shared(root));
+    match operation.operands() {
+        [value] => push_havoc_connective(identity, tasks, "(", [operand(value)]),
+        [left, right] => {
+            push_havoc_connective(identity, tasks, "(", [operand(left), operand(right)])
+        }
+        _ => unreachable!("float arithmetic arity"),
+    }
 }
 
 fn write_havoc_call(identity: &mut String, call: &PureApplicationIdentity) {
@@ -479,6 +526,14 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     _ => unreachable!("arithmetic identity task"),
                 }
             }
+            HavocIdentityTask::FloatArithmetic(operation) => {
+                crate::instrumentation::record_deterministic_work(1);
+                push_havoc_float_arithmetic(&mut identity, &mut tasks, &operation);
+            }
+            HavocIdentityTask::Literal(format, bits) => {
+                crate::instrumentation::record_deterministic_work(1);
+                write_havoc_literal(&mut identity, format, bits);
+            }
             HavocIdentityTask::Bitvector(term) => {
                 crate::instrumentation::record_deterministic_work(1);
                 match term {
@@ -530,35 +585,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Bitvector(value.clone()));
                     }
                     OldMachineTerm::FloatArithmetic(operation) => {
-                        use crate::kernel::KernelFloatType::{Float32, Float64};
-                        let tag = match (operation.format(), operation.operator()) {
-                            (Float32, None) => "tf32n",
-                            (Float64, None) => "tf64n",
-                            (Float32, Some(FloatBinaryOperator::Add)) => "tf32a",
-                            (Float32, Some(FloatBinaryOperator::Subtract)) => "tf32s",
-                            (Float32, Some(FloatBinaryOperator::Multiply)) => "tf32m",
-                            (Float32, Some(FloatBinaryOperator::Divide)) => "tf32d",
-                            (Float64, Some(FloatBinaryOperator::Add)) => "tf64a",
-                            (Float64, Some(FloatBinaryOperator::Subtract)) => "tf64s",
-                            (Float64, Some(FloatBinaryOperator::Multiply)) => "tf64m",
-                            (Float64, Some(FloatBinaryOperator::Divide)) => "tf64d",
-                        };
-                        let mut operands = operation.written_operands();
-                        let first = operands.next().expect("float operand");
-                        if let Some(right) = operands.next() {
-                            push_havoc_binary(
-                                &mut identity,
-                                &mut tasks,
-                                tag,
-                                first.clone(),
-                                right.clone(),
-                            );
-                        } else {
-                            identity.push_str(tag);
-                            identity.push('(');
-                            tasks.push(HavocIdentityTask::Text(")"));
-                            tasks.push(HavocIdentityTask::Bitvector(first.clone()));
-                        }
+                        push_havoc_float_arithmetic(&mut identity, &mut tasks, &operation);
                     }
 
                     cast_term!(Int64From32, value) => push_havoc_binary(
@@ -733,13 +760,9 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         FloatCondition::Identity { left, right } => {
                             let _ = write!(identity, "fc{width}identity(");
                             tasks.push(HavocIdentityTask::Text(")"));
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                right.written_operand().expect("float operand").clone(),
-                            ));
+                            tasks.push(HavocIdentityTask::float(right));
                             tasks.push(HavocIdentityTask::Text(","));
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                left.written_operand().expect("float operand").clone(),
-                            ));
+                            tasks.push(HavocIdentityTask::float(left));
                         }
                         FloatCondition::Comparison {
                             operator,
@@ -748,13 +771,9 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         } => {
                             let _ = write!(identity, "fc{width}cmp{operator:?}(");
                             tasks.push(HavocIdentityTask::Text(")"));
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                right.written_operand().expect("float operand").clone(),
-                            ));
+                            tasks.push(HavocIdentityTask::float(right));
                             tasks.push(HavocIdentityTask::Text(","));
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                left.written_operand().expect("float operand").clone(),
-                            ));
+                            tasks.push(HavocIdentityTask::float(left));
                         }
                         FloatCondition::Classification {
                             classification,
@@ -762,9 +781,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         } => {
                             let _ = write!(identity, "fc{width}class{classification:?}(");
                             tasks.push(HavocIdentityTask::Text(")"));
-                            tasks.push(HavocIdentityTask::Bitvector(
-                                value.written_operand().expect("float operand").clone(),
-                            ));
+                            tasks.push(HavocIdentityTask::float(value));
                         }
                     }
                 } else if let Some(pair) = view.pointer_equality() {
@@ -901,6 +918,50 @@ mod call_havoc_local_retention_tests {
                 "ci64le(ti64c13;,ti64s(ti64c7;,ti64c2;))",
             ],
         );
+    }
+
+    #[test]
+    fn havoc_float_guards_preserve_carriers_and_arithmetic_without_exports() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, carrier, negative_zero, nan, expected) in [
+            (
+                KernelFloatType::Float32,
+                MachineIntegerType::UInt32,
+                0x8000_0000,
+                0x7fc0_0001,
+                "fc32identity(tf32s(tuc2147483648;,tf32n(tuc2143289345;)),tuc2147483648;)",
+            ),
+            (
+                KernelFloatType::Float64,
+                MachineIntegerType::UInt64,
+                0x8000_0000_0000_0000,
+                0x7ff8_0000_0000_0001,
+                "fc64identity(tf64s(tu64c9223372036854775808;,tf64n(tu64c9221120237041090561;)),tu64c9223372036854775808;)",
+            ),
+        ] {
+            let import = |bits| {
+                let word = OldMachineTerm::literal_word(carrier, bits);
+                FloatOperandView::Native(format, &word).retained_operand()
+            };
+            let zero = import(negative_zero);
+            let negated = KernelTerm::float_negate(format, import(nan)).unwrap();
+            let difference = KernelTerm::float_binary(
+                format,
+                FloatBinaryOperator::Subtract,
+                [zero.clone(), negated],
+            )
+            .unwrap();
+            let guard = KernelTerm::float_identity(format, [difference, zero]).unwrap();
+            let exports = KernelTermExport::float_export_count();
+            assert_eq!(
+                write_havoc_identity(
+                    String::new(),
+                    vec![HavocIdentityTask::SharedCondition(guard)]
+                ),
+                expected,
+            );
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
     }
 
     #[test]
