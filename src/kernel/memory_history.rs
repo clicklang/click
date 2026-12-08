@@ -5092,6 +5092,19 @@ fn exact_stored_slice_count(stored: &StoredMemoryValue) -> Option<WrittenMachine
     (kind == LoadKind::SliceCount && point.read_version_id().is_some()).then_some(read)
 }
 
+fn plain_canonical_read_operand(
+    operand: Option<(MachineIntegerType, MachineOperandView<'_>)>,
+) -> Option<StoredMachineTerm> {
+    let (carrier, MachineOperandView::Shared(root)) = operand? else {
+        return None;
+    };
+    if carrier.format().bits() <= 64 && root.plain_word_depth() == Some(1) {
+        StoredMachineTerm::from_root(root.clone())
+    } else {
+        None
+    }
+}
+
 /// Decode the cell at the selected address. A checked read producer can
 /// supply its count or ordinary 64-bit result without exporting the cell.
 fn canonical_read_cell_value(
@@ -5118,17 +5131,18 @@ fn canonical_read_cell_value(
             }
         }
     }
-    let ExpressionOutcome::Value(cell) = memory.load(pointer) else {
-        return None;
-    };
+    let cell = memory.cells.get_retained(pointer)?;
+    if !cell.is_pointer_integer()
+        && LoadKind::of_type(cell.program_type()) == Some(kind)
+        && let Some(value) = plain_canonical_read_operand(cell.written_machine())
+    {
+        return Some(CanonicalReadValue::RetainedOperand(value));
+    }
     // A character read of a one-byte cell of the other signedness reads
     // the same bits (`LoadKind::read_cell`).
-    let cell = kind.read_cell(&cell)?;
-    if let Some((carrier, MachineOperandView::Shared(root))) = cell.written_integer_operand()
-        && carrier.format().bits() <= 64
-        && root.plain_word_depth() == Some(1)
-    {
-        return StoredMachineTerm::from_root(root.clone()).map(CanonicalReadValue::RetainedOperand);
+    let cell = kind.read_cell(&cell.into_native())?;
+    if let Some(value) = plain_canonical_read_operand(cell.written_integer_operand()) {
+        return Some(CanonicalReadValue::RetainedOperand(value));
     }
     match cell {
         ProgramValue::Int64(word) => {
