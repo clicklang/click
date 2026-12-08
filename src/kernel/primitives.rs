@@ -17735,7 +17735,7 @@ pub(crate) enum GeneratedLoadBinding {
         variable: Variable,
         retained_state: MemoryStateIdentity,
         pointer: Address,
-        load: OldMachineTerm,
+        load: WrittenMachineRead,
         /// The C value produced by a completed, nonvolatile pointer read.
         /// Scalar and volatile reads have no pointer bridge.
         typed_pointer_value: Option<Address>,

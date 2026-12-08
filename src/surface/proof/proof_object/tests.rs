@@ -12399,11 +12399,11 @@ fn generated_load_source_event_fixture(
             variable: Variable(variable.into()),
             retained_state: crate::kernel::MemoryStateIdentity::of(&SymbolicMemory::new()),
             pointer: pointer.clone(),
-            load: OldMachineTerm::read_named(
+            load: crate::kernel::KernelMemoryRead::at(
                 crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
-                Box::new(pointer),
-                crate::kernel::LoadKind::Int32,
-            ),
+                &pointer,
+            )
+            .written_read(crate::kernel::LoadKind::Int32),
             typed_pointer_value: None,
             observed_pointer_read: None,
         },

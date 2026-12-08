@@ -492,14 +492,14 @@ fn evaluate_retained_memory_load_cases(
                 ));
             let mut read_facts = ExecutionFacts::new();
             if let Some(variable) = typed_pointer_read_variable(value.address())
-                && let Some(load) =
-                    crate::kernel::equality_graph::logical_pointer_read_term(value.address())
+                && let Some(cell) =
+                    crate::kernel::equality_graph::logical_pointer_read_cell(value.address())
             {
                 // Build the selected evidence in a fresh stream, without
                 // searching or rewriting unrelated incoming path facts.
                 record_load_variable_defining_fact_with_source_and_pointer(
                     variable,
-                    load,
+                    cell.written_read(LoadKind::Int32),
                     &mut read_facts,
                     source,
                     Some(value.address()),
@@ -3286,15 +3286,11 @@ fn canonicalized_pointer_value_from_int_cell(
     {
         assumptions.register_pointer_read_at(&loaded, &read.point, &read.defining_address);
     }
-    // Volatile observations retain their legacy opaque value until their
-    // event representation migrates. Ordinary descriptors need no equation.
+    // Volatile observations retain an opaque name and its defining read.
+    // Ordinary pointer descriptors need no equation.
     if let (Some(fresh), Some(read)) = (fresh, volatile_read) {
         record_load_variable_defining_fact_with_source_and_pointer(
-            fresh,
-            read.into_word(),
-            facts,
-            source,
-            None,
+            fresh, read, facts, source, None,
         );
     }
     Some(ProgramValue::Pointer(result))
@@ -4279,11 +4275,7 @@ fn canonicalized_retained_symbolic_load_value_at(
             .written_read(LoadKind::Int32);
         let (fresh, load) = name_written_load(&read);
         record_load_variable_defining_fact_with_source_and_pointer(
-            fresh,
-            load.into_word(),
-            facts,
-            source,
-            None,
+            fresh, load, facts, source, None,
         );
         return Some(
             (ProgramValue::Pointer(Pointer::from_read_at(
@@ -5708,7 +5700,9 @@ pub(crate) fn registered_load_term_for_variable(variable: &Variable) -> Option<O
     registered_load_read_for_variable(variable).map(WrittenMachineRead::into_word)
 }
 
-fn registered_load_read_for_variable(variable: &Variable) -> Option<WrittenMachineRead> {
+pub(in crate::kernel) fn registered_load_read_for_variable(
+    variable: &Variable,
+) -> Option<WrittenMachineRead> {
     if let Some((read, _)) = registered_written_load_for_variable(variable) {
         return Some(read);
     }
@@ -8322,22 +8316,21 @@ pub(crate) fn record_load_variable_defining_fact_with_source(
     facts: &mut ExecutionFacts,
     source: Option<&LoadSourceId>,
 ) {
-    record_load_variable_defining_fact_with_source_and_pointer(variable, load, facts, source, None);
+    if let Ok(read) = WrittenMachineRead::from_word(load) {
+        record_load_variable_defining_fact_with_source_and_pointer(
+            variable, read, facts, source, None,
+        );
+    }
 }
 
 fn record_load_variable_defining_fact_with_source_and_pointer(
     variable: Variable,
-    load: OldMachineTerm,
+    load: WrittenMachineRead,
     facts: &mut ExecutionFacts,
     source: Option<&LoadSourceId>,
     typed_pointer_value: Option<&Address>,
 ) {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &load else {
-        // `load_variable_for_term` currently returns a memory load's
-        // canonical operand.  Keep this guard explicit so future changes
-        // cannot attach producer metadata to an unrelated term.
-        return;
-    };
+    let (memory, pointer, kind) = load.written_read_parts();
     // Registered reads use their carrier width, including narrow values.
     let format = match kind {
         LoadKind::Int8 => MachineIntegerType::Int8,
@@ -8350,31 +8343,32 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
         LoadKind::Int32 | LoadKind::UInt32 | LoadKind::Float32 => MachineIntegerType::Int32,
         LoadKind::SliceCount => MachineIntegerType::UInt64,
     };
-    let defining_proposition = {
-        // Cite the same read as logical lowering. A selected point already
-        // supplies the read's name and its exact descriptor.
-        let read = if has_selected_read_point(memory) {
-            std::borrow::Cow::Borrowed(&load)
-        } else {
-            std::borrow::Cow::Owned(canonical_form_of_load_at(
-                memory,
-                pointer.as_ref().clone(),
-                *kind,
-            ))
-        };
-        Proposition::condition_is(
-            StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                format,
-                CompareRelation::Equal,
-                [&OldMachineTerm::var(variable), read.as_ref()].map(MachineOperandView::Old),
-            ),
-            true,
+    // Cite the same read as logical lowering. Keep the selected producer
+    // through equation construction; only the unselected route canonicalizes.
+    let read = if has_selected_read_point(memory) {
+        crate::kernel::KernelTerm::from_owned_machine_read(format, load.clone())
+    } else {
+        crate::kernel::KernelTerm::owned_written_machine_operand(
+            format,
+            canonical_form_of_load_at(memory, pointer.clone(), kind),
         )
     };
+    let name = crate::kernel::KernelTerm::variable(
+        crate::kernel::KernelType::Program(format.program_type()),
+        variable,
+    );
+    let defining_proposition = Proposition::condition_is(
+        StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&name, &read].map(MachineOperandView::Shared),
+        ),
+        true,
+    );
     let binding = GeneratedLoadBinding::Exact {
         variable,
         retained_state: MemoryStateIdentity::of(memory.seen_memory().memory()),
-        pointer: pointer.as_ref().clone(),
+        pointer: pointer.clone(),
         load,
         typed_pointer_value: typed_pointer_value.cloned(),
         observed_pointer_read: None,
@@ -10786,7 +10780,7 @@ mod tests {
             }) if *recorded == variable
                 && *retained_state == MemoryStateIdentity::of(memory.memory())
                 && recorded_pointer == &pointer
-                && recorded_load == &canonical
+                && recorded_load.clone().into_word() == canonical
         ));
     }
 
@@ -10837,6 +10831,20 @@ mod tests {
         let facts = reads.map(|read| {
             let mut facts = ExecutionFacts::new();
             record_load_variable_defining_fact(variable, read, &mut facts);
+            let proposition = facts[0].proposition();
+            let Proposition::ConditionIs(condition, true) = proposition else {
+                unreachable!("typed equality");
+            };
+            let root = condition.root().expect("the equation has a producer");
+            assert!(!root.has_cached_machine_leaf());
+            assert!(
+                facts[0]
+                    .clone()
+                    .with_proposition(proposition.clone())
+                    .generated_load_binding()
+                    .is_some()
+            );
+            assert!(!root.has_cached_machine_leaf());
             facts
         });
         assert_eq!(facts[0][0].proposition(), facts[1][0].proposition());
@@ -10858,16 +10866,6 @@ mod tests {
             assert_eq!(written_point.read_version_id(), point.read_version_id());
             assert_eq!(binding.spelling(), Some(name));
             assert_eq!(binding.program_type(), Some(ty));
-            assert!(
-                facts[0]
-                    .clone()
-                    .with_proposition(proposition.clone())
-                    .generated_load_binding()
-                    .is_some()
-            );
-            let Proposition::ConditionIs(_condition, true) = proposition else {
-                unreachable!("typed equality");
-            };
         }
     }
 
