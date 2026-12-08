@@ -4944,19 +4944,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.result` names a call's region".to_string()),
-        };
-        let local = layout.call_result_local(index).ok_or_else(|| {
-            format!(
-                "`{}` is not a call that produces a result, so it has no `.result`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (index, local) = layout.region_result_local(region)?;
         Ok((
             ProgramPointRef {
                 region: CodeRegionRef::Region(index),
@@ -5464,19 +5452,7 @@ impl RecordedStates {
                 &fallback
             }
         };
-        let index = match region {
-            CodeRegionRef::Path(steps) => {
-                layout.source_path_region(steps, ProgramPointKind::Exit)?
-            }
-            CodeRegionRef::Region(index) => *index,
-            _ => return Err("`.parameter(name)` names a call's region".to_string()),
-        };
-        let (object, aggregate) = layout.call_parameter_object(index, name).ok_or_else(|| {
-            format!(
-                "the call at `{}` has no by-value aggregate or reference parameter `{name}`",
-                diagnostics::describe_code_region_ref(region)
-            )
-        })?;
+        let (object, aggregate) = layout.region_parameter_object(region, name)?;
         Ok((object.clone(), aggregate.clone()))
     }
 

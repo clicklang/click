@@ -1918,6 +1918,7 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "a_native_let_of_an_integer_value_is_refused.md",
         "a_native_let_of_a_sequence_value_is_refused.md",
         "an_integer_let_of_a_sequence_value_is_refused.md",
+        "a_contract_naming_a_body_call_result_is_refused.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));

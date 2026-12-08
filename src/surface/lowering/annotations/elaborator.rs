@@ -46,6 +46,14 @@ impl<'a> AnnotationLowerer<'a> {
 impl<'a> Elaborator<'a> {
     /// An `Elaborator` for `function`'s contract, from its declarations
     /// alone, with no lowerer and no kernel state.
+    /// The function's source layout, where the declarations read the
+    /// function's statements.
+    pub(super) fn statement_layout(
+        &self,
+    ) -> Option<&crate::surface::lowering::SourceExecutionLayout> {
+        self.declarations.statement_declarations.as_ref()?.layout()
+    }
+
     pub(super) fn of_function(
         function: &'a crate::languages::interface::ImportedFunction,
         definitions: SpecDefinitions<'a>,
