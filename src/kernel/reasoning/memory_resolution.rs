@@ -2445,6 +2445,18 @@ pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
         }
         _ => {}
     }
+    if matches!(format, T::Int64 | T::UInt64)
+        && [left, right].into_iter().all(|operand| {
+            crate::kernel::equality_graph::graph_word_read_parts(
+                crate::kernel::CarrierWidth::Bits64,
+                operand,
+            )
+            .is_some()
+        })
+        && assumptions.equality_graph.are_uint64_equal(left, right)
+    {
+        return true;
+    }
     // The remaining graph and memory queries require written word operands.
     // A top-level call lends the execution-result spelling of its arguments.
     fn operand(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {

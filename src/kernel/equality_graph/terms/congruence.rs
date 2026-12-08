@@ -1424,13 +1424,10 @@ impl TermClasses {
                         Node::MachineNarrow(MachineAtom::new(canonical, atom))
                     } else if wide {
                         if let Some((point, pointer)) = uint64_read(term) {
-                            let address =
-                                self.address(pointer.base.clone(), pointer.offset.clone()).0;
-                            let numeric = self.read_address(address);
-                            let key = point.congruence_read_key();
-                            uint64_read_cell = Some((point, pointer));
                             // Values enter through explicit equations, never cell-cache lookups.
-                            Node::UInt64Read(key, numeric)
+                            let node = self.uint64_read_node(&point, &pointer);
+                            uint64_read_cell = Some((point, pointer));
+                            node
                         } else if let Some(pointer) = term.address_pointer() {
                             values.push(self.numeric_address(pointer));
                             continue;

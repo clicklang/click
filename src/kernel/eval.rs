@@ -175,7 +175,6 @@ pub(crate) use memory_loads::registered_load_origin_for_variable;
 pub(in crate::kernel) use memory_loads::registered_load_read_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
-pub(in crate::kernel) use memory_loads::select_graph_scalar_reads;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(crate) use memory_loads::terms_have_same_canonical_form;
 pub(in crate::kernel) use memory_loads::viewed_as_written_read;
@@ -210,6 +209,9 @@ pub(super) use memory_loads::{
     canonical_offset_term, evaluate_exact_logical_memory_load, evaluate_indexed_read,
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
+};
+pub(in crate::kernel) use memory_loads::{
+    indexed_comparison_read_point, select_graph_scalar_reads,
 };
 pub(in crate::kernel) use memory_loads::{
     latest_scalar_read_observation, latest_wide_load_read, registered_load_origin_read_for_variable,
