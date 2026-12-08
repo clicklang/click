@@ -529,7 +529,7 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
 }
 
 #[test]
-fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
+fn float_sequence_membership_preserves_read_points_and_exact_identity() {
     let _session = VerificationSession::enter();
     let address = Address::symbolic(Variable(1_031_861));
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
@@ -566,9 +566,9 @@ fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
             let Proposition::ConditionIs(condition, true) = claim else {
                 panic!("expected a float equality")
             };
-            let (actual_format, op, [a, b]) = condition.producer_view().float_comparison().unwrap();
-            assert_eq!(actual_format, format);
-            assert_eq!(op, ComparisonOperator::Equal);
+            let [a, b] = condition.producer_view().float_identity_operands().unwrap();
+            assert_eq!(a.format(), format);
+            assert_eq!(b.format(), format);
             assert_eq!(a.retained_operand(), *left);
             assert_eq!(b.retained_operand(), *right);
         }
@@ -579,27 +579,30 @@ fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
             else_term: Box::new(word(nan)),
         });
         for (left, right, equal) in [
-            (conditional, zero.clone(), true),
-            (value(nan), value(nan), false),
+            (conditional, zero.clone(), false),
+            (value(nan), value(nan), true),
         ] {
             let root = FloatOperandView::from_value(&left)
                 .unwrap()
                 .retained_operand();
-            let expected = Proposition::condition_is(StoredConditionTerm::constant(equal), true);
-            assert_eq!(
+            for claim in [
                 compare(
                     ExecutionValue::Shared(root.clone()),
-                    SequenceValues::from(vec![right.clone()])
+                    SequenceValues::from(vec![right.clone()]),
                 ),
-                expected
-            );
-            assert_eq!(
                 compare(
                     ExecutionValue::Native(right),
-                    SequenceValues::from_values([ExecutionValue::Shared(root)])
+                    SequenceValues::from_values([ExecutionValue::Shared(root)]),
                 ),
-                expected
-            );
+            ] {
+                let Proposition::ConditionIs(condition, true) = claim else {
+                    panic!("expected a float equality")
+                };
+                assert_eq!(
+                    condition.producer_view().closed_float_predicate_value(),
+                    Some(equal)
+                );
+            }
         }
         assert_eq!(KernelTermExport::float_export_count(), exports);
         assert!(

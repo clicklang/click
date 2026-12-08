@@ -2467,6 +2467,18 @@ impl AnnotationLowerer<'_> {
             });
         }
         match kind {
+            ComparisonKind::IeeeFloatEquality => Ok(SpecProposition::Predicate {
+                name: "ieee_eq".into(),
+                arguments: vec![
+                    crate::kernel::SpecPredicateArgument::Value(
+                        self.lower_surface_native(left, environment)?,
+                    ),
+                    crate::kernel::SpecPredicateArgument::Value(
+                        self.lower_surface_native(right, environment)?,
+                    ),
+                ],
+                resource_state_dependent: false,
+            }),
             ComparisonKind::Integer => unreachable!("lowered above"),
             ComparisonKind::Algebraic => unreachable!("lowered above"),
             ComparisonKind::Sequence if operator == ComparisonOperator::In => {
@@ -4844,10 +4856,6 @@ impl Elaborator<'_> {
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition<'static>> {
-        if name == "ieee_eq" {
-            // The built-in uses the floating comparison lowering path.
-            return None;
-        }
         if let Some(definition) = self
             .definitions
             .functions
@@ -4863,12 +4871,23 @@ impl Elaborator<'_> {
         if let Some(kind) = crate::kernel::TerminationAtomKind::from_spelling(name) {
             return self.termination_atom(kind, arguments);
         }
-        if !matches!(name, "held" | "little_endian" | "same_allocation")
-            && let Some(signature) = self.definitions.predicates.contract_signature(name)
+        if !matches!(
+            name,
+            "held" | "little_endian" | "same_allocation" | "ieee_eq"
+        ) && let Some(signature) = self.definitions.predicates.contract_signature(name)
         {
             return self.contract_predicate(name, &signature, arguments, typing);
         }
         match (name, arguments) {
+            ("ieee_eq", [left, right]) => Some(SurfaceProposition::Comparison {
+                kind: ComparisonKind::IeeeFloatEquality,
+                left: self.native_operand(left, typing)?,
+                operator: ComparisonOperator::Equal,
+                right: self.native_operand(right, typing)?,
+            }),
+            ("ieee_eq", _) => Some(SurfaceProposition::Refused {
+                message: "ieee_eq expects two floating-point operands".to_owned(),
+            }),
             ("held", [mutex]) => Some(SurfaceProposition::MutexHeld {
                 mutex: self.native_operand(mutex, typing)?,
             }),

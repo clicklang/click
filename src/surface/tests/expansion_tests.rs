@@ -20620,7 +20620,7 @@ fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
                 ensures result == x;
             } by {
                 have reflexive(x) by {
-                    unfold(reflexive(x));
+                    reveal(reflexive(x));
                     close();
                 }
                 step_until(function.exit);
@@ -32293,7 +32293,7 @@ fn match_arm_can_establish_false_in_its_bridge_at_function_exit() {
                 Tag::A => {
                     have tag_code(r.model) == 0 by {
                         rewrite(r.model, Tag::A);
-                        unfold(tag_code(Tag::A));
+                        reveal(tag_code(Tag::A));
                         close();
                     }
                     close();
@@ -32463,7 +32463,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     let refutation = r#"{
         have tag_code(r.model) == 0 by {
             rewrite(r.model, Tag::A);
-            unfold(tag_code(Tag::A));
+            reveal(tag_code(Tag::A));
             close();
         }
         close();
@@ -32525,7 +32525,7 @@ fn a_sole_live_proof_arm_checks_every_ensuring_assertion() {
     let refutation = r#"{
         have tag_code(r.model) == 0 by {
             rewrite(r.model, Tag::A);
-            unfold(tag_code(Tag::A));
+            reveal(tag_code(Tag::A));
             close();
         }
         close();

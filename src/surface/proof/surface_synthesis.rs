@@ -6529,6 +6529,26 @@ fn raise_kernel_term_dispatch(
         },
         Node::MachineObservation { format, operand } => {
             let expression = recurse(operand)?;
+            // A narrow arithmetic expression reparses with C's integer
+            // promotions unless a typed binding supplies its result type.
+            let expression = if let Node::MachineBinary { .. } = operand.node()
+                && let Some(ty) = match format {
+                    MachineIntegerType::Int8 => Some(InterfaceType::Int8),
+                    MachineIntegerType::UInt8 => Some(InterfaceType::UInt8),
+                    MachineIntegerType::Int16 => Some(InterfaceType::Int16),
+                    MachineIntegerType::UInt16 => Some(InterfaceType::UInt16),
+                    _ => None,
+                } {
+                let name = SurfaceBinder::from("word");
+                SyntaxTerm::Let {
+                    name: name.clone(),
+                    click_type: Some(ClickType::Program(ty)),
+                    value: Box::new(expression),
+                    body: Box::new(SyntaxTerm::Binding(name)),
+                }
+            } else {
+                expression
+            };
             SyntaxTerm::Call {
                 name: "to_integer".into(),
                 arguments: vec![match format {
