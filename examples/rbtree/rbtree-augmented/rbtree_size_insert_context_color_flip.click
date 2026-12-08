@@ -504,6 +504,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have sized_context_flip_finish(state.phase) == sized_context_flip_finish(old(state.phase)) by {
                                 rewrite(state.phase, SizedContextFlipPhase::After(x, y, z));
                                 reveal(sized_context_flip_finish(SizedContextFlipPhase::After(x, y, z)));
+                                rewrite(sized_context_flip_finish(SizedContextFlipPhase::After(x, y, z)), SizedContextFlipPhase::Done(x, y, z));
                                 rewrite(SizedContextFlipPhase::Done(x, y, z), sized_context_flip_finish(SizedContextFlipPhase::Before(x, y, z)));
                                 rewrite(SizedContextFlipPhase::Before(x, y, z), at(iteration,state.phase)); close();
                             }

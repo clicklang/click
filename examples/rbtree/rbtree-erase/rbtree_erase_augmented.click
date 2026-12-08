@@ -651,20 +651,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 otherwise {
                                                     have plug(erase_context(c.model), t.model) == rl;
                                                     have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
-                                                        match c.model {
-                                                            EraseSpine::Top => {
-                                                                rewrite(c.model, EraseSpine::Top);
-                                                                reveal(erase_spine_up(EraseSpine::Top));
-                                                                rewrite(erase_spine_up(EraseSpine::Top), EraseSpine::Top);
-                                                                close();
-                                                            },
-                                                            EraseSpine::Left(id, above, shade, sibling_model, outer) => {
-                                                                rewrite(c.model, EraseSpine::Left(id, above, shade, sibling_model, outer));
-                                                                reveal(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)));
-                                                                rewrite(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)), outer);
-                                                                close();
-                                                            },
-                                                        }
+                                                        reveal(erase_spine_up(c.model));
+                                                        close();
                                                     }
                                                 }
                                                 maintain by {
@@ -1587,20 +1575,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 otherwise {
                                                     have plug(erase_context(c.model), t.model) == rl;
                                                     have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
-                                                        match c.model {
-                                                            EraseSpine::Top => {
-                                                                rewrite(c.model, EraseSpine::Top);
-                                                                reveal(erase_spine_up(EraseSpine::Top));
-                                                                rewrite(erase_spine_up(EraseSpine::Top), EraseSpine::Top);
-                                                                close();
-                                                            },
-                                                            EraseSpine::Left(id, above, shade, sibling_model, outer) => {
-                                                                rewrite(c.model, EraseSpine::Left(id, above, shade, sibling_model, outer));
-                                                                reveal(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)));
-                                                                rewrite(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)), outer);
-                                                                close();
-                                                            },
-                                                        }
+                                                        reveal(erase_spine_up(c.model));
+                                                        close();
                                                     }
                                                 }
                                                 maintain by {
