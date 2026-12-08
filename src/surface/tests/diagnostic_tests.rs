@@ -4679,6 +4679,7 @@ test_batches! {
     diagnostic_batch_24: [
         child_argument_goal_reports_scalar_indices,
         a_failing_tactic_on_an_opened_claim_reports_its_own_source,
+        an_implicit_tail_failure_does_not_name_a_sibling_arms_tactic,
         a_static_struct_field_goal_reads_back_with_a_dot,
         a_search_stop_reports_the_held_goal,
     ],
@@ -4792,6 +4793,40 @@ fn a_failing_tactic_on_an_opened_claim_reports_its_own_source() {
     );
     let claim = crate::surface::claim_labels::claim(source, &[("opened.c", c)], "ensures sorted:");
     assert_eq!(error.proof_source_site(), Some((claim.as_str(), &[2][..])));
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_24")]
+fn an_implicit_tail_failure_does_not_name_a_sibling_arms_tactic() {
+    // The `then` arm's tactics run after exit on path 0. Path 1, the `else`
+    // arm, has none, and its implicit tail fails. That failure names no
+    // written tactic, so it is located at the declaration, not at the last
+    // tactic path 0 checked (`have x >= 1`).
+    let c = "int f(int x) { int r = 0; if (x > 0) { r = 1; } else { r = 2; } return r; }";
+    let source = r#"
+        verifying "arms.c";
+        int32 f(int32 x) {
+            requires 0 <= x and x < 100;
+            ensures x > 0 implies result == 1;
+            ensures x == 0 implies result == 3;
+        } by {
+            if x > 0 {
+                step_until(function.exit);
+                have x >= 1 by { close(); }
+                have result == 1 by { close(); }
+            } else {
+                step_until(function.exit);
+            }
+        }
+    "#;
+    let error =
+        verify_c_sources(source, &[("arms.c", c)]).expect_err("the else arm returns 2, not 3");
+    assert!(
+        error.report().contains("x == 0 implies result == 3"),
+        "{}",
+        error.report()
+    );
+    assert_eq!(error.proof_source_site(), None, "{}", error.report());
 }
 
 #[test]

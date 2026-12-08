@@ -11080,6 +11080,13 @@ pub(crate) fn note_ambient_source_tactic(claim_label: &str, source_index: usize)
     });
 }
 
+/// Records that a generated step with no written tactic, such as the
+/// implicit tail, is being checked: a failure there must not name the
+/// written tactic checked before it, which may lie on another path.
+pub(crate) fn clear_ambient_source_tactic() {
+    AMBIENT_PROOF_SOURCE.with(|ambient| ambient.borrow_mut().tactic = None);
+}
+
 pub(crate) fn clear_ambient_proof_source() {
     proof_diagnostics::render::clear_ambient_naming();
     AMBIENT_PROOF_SOURCE.with(|ambient| *ambient.borrow_mut() = AmbientProofSource::default());
