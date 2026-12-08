@@ -1271,7 +1271,7 @@ fn negative_mdtest_failures_include_structured_proof_context() {
                 "{name}: {message}"
             );
             assert!(
-                message.contains("left `caller_needs_write_back.owns_0` unproved"),
+                message.contains("left `11:5 (in caller_needs_write_back)` unproved"),
                 "{name}: {message}"
             );
             assert!(
@@ -4732,13 +4732,13 @@ fn an_open_callback_obligation_through_a_static_object_reads_back() {
         .iter()
         .map(|(name, body)| (name.as_str(), body.as_str()))
         .collect::<Vec<_>>();
-    let step = "    fold(callbacks_storage(&suite));\n    step();\n";
+    let step = "    apply(propagate_contract());\n    apply(copy_contract());\n    have Propagate(suite.propagate) by close();\n    have Copy(suite.copy) by close();\n    fold(callbacks_storage(&suite));\n    step();\n";
     assert!(source.contains(step), "{source}");
     let with_entries = |propagate: &str, copy: &str| {
         source.replace(
             step,
             &format!(
-                "    fold(callbacks_storage(&suite));\n    step() {{\n        requires Propagate({propagate}) by {{ close(); }}\n        requires Copy({copy}) by {{ close(); }}\n    }}\n"
+                "    fold(callbacks_storage(&suite));\n    step() {{\n        requires Propagate({propagate}) by {{ apply(propagate_contract()); close(); }}\n        requires Copy({copy}) by {{ apply(copy_contract()); close(); }}\n    }}\n"
             ),
         )
     };

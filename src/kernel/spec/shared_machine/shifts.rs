@@ -169,7 +169,7 @@ impl ShiftOperands {
             left,
             checked_count: count,
             word_count,
-            exact_word_count_format: None,
+            exact_word_count_format: wide.then_some(count_format),
             program_count_before_widening,
         })
     }
@@ -240,24 +240,24 @@ impl ShiftOperands {
         )
     }
 
+    fn checked_domain_count(&self) -> (MachineIntegerType, &KernelTerm) {
+        self.program_count_before_widening
+            .as_ref()
+            .map(|(format, count)| (*format, count))
+            .unwrap_or((self.count_format, &self.checked_count))
+    }
+
     pub(in crate::kernel) fn negative_count(&self) -> Option<StoredConditionTerm> {
-        self.count_format.format().is_signed().then(|| {
-            Self::compare(
-                self.count_format,
-                &self.checked_count,
-                CompareRelation::LessThan,
-                0,
-            )
-        })
+        let (count_format, count) = self.checked_domain_count();
+        count_format
+            .format()
+            .is_signed()
+            .then(|| Self::compare(count_format, count, CompareRelation::LessThan, 0))
     }
 
     pub(in crate::kernel) fn count_too_large(&self, width: u32) -> StoredConditionTerm {
-        Self::compare(
-            self.count_format,
-            &self.checked_count,
-            CompareRelation::GreaterEqual,
-            width,
-        )
+        let (count_format, count) = self.checked_domain_count();
+        Self::compare(count_format, count, CompareRelation::GreaterEqual, width)
     }
 
     pub(in crate::kernel) fn negative_left(&self) -> StoredConditionTerm {

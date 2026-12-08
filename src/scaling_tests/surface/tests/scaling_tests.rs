@@ -5261,7 +5261,7 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
         sample
             .named_work
             .iter()
-            .filter(|(name, _)| name.ends_with("tactic `close()`"))
+            .filter(|(name, _)| name.ends_with("tactic `close`"))
             .map(|(_, work)| *work)
             .sum::<usize>()
     };
@@ -8452,7 +8452,7 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("smart tactic `close()`")
+                    .get("smart tactic `solve`")
                     .unwrap_or_else(|| panic!("the fan-out's paths were not solved: {sample:?}")),
                 named_work: BTreeMap::new(),
             });

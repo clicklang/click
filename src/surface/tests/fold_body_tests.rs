@@ -49,7 +49,10 @@ fn an_unfolded_fold_body_comparison_stays_native() {
     let unfolded = lines
         .iter()
         .map(|line| line.split('\t').collect::<Vec<_>>())
-        .filter(|fields| fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"unfold"))
+        .filter(|fields| {
+            (fields.get(1) == Some(&"fact") && fields.get(4) == Some(&"apply"))
+                || (fields.get(1) == Some(&"goal") && fields.get(4) == Some(&"rewrite"))
+        })
         .filter(|fields| {
             fields
                 .get(6)

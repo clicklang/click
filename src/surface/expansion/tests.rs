@@ -5427,7 +5427,7 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     );
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
-        expanded.contains("apply(integer_range_fold_append(icount(a, 0, n - 1));"),
+        expanded.contains("apply(integer_range_fold_append(icount(a, 0, (n - 1))));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim(

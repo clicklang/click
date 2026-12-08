@@ -113,8 +113,15 @@ impl RetainedArithmeticWord {
 /// Those readers have compatibility behavior for other shapes. In particular,
 /// a read without an existing Load must not enter their interning fallback.
 pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
-    let mut pending = vec![root];
     let mut seen = HashSet::new();
+    has_written_arithmetic_children_in(root, &mut seen)
+}
+
+pub(super) fn has_written_arithmetic_children_in(
+    root: &KernelTerm,
+    seen: &mut HashSet<u64>,
+) -> bool {
+    let mut pending = vec![root];
     while let Some(root) = pending.pop() {
         if !seen.insert(root.id()) {
             continue;
@@ -124,12 +131,20 @@ pub(super) fn has_written_arithmetic_children(root: &KernelTerm) -> bool {
             KernelTermNode::MachineBinary { arguments, .. } => pending.extend(arguments),
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
+            KernelTermNode::MachineIf {
+                arguments: [condition, yes, no],
+            } => {
+                if !RetainedWord64::<false>::accepts_boolean_guard_in(condition, seen) {
+                    return false;
+                }
+                pending.extend([yes, no]);
+            }
             KernelTermNode::MachineLiteral(_)
             | KernelTermNode::ThreadHandle(_)
             | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::IntegerToMachine { .. } => {}
             KernelTermNode::BoolCast { operand, .. }
-                if RetainedWord64::<false>::accepts_boolean_guard(operand) => {}
+                if RetainedWord64::<false>::accepts_boolean_guard_in(operand, seen) => {}
             KernelTermNode::IntegerAddress { address, .. } if address.written().is_ok() => {}
             KernelTermNode::Variable(variable)
                 if root.is_machine_variable() && !crate::kernel::is_load_variable(variable) => {}

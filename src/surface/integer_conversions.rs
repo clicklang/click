@@ -488,7 +488,11 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         // An ambient second bound cannot fill an explicitly omitted premise.
         assert!(
-            verify_c_sources(&source.replace("a <= b; c <= d; };", "a <= b; };"), &[]).is_err()
+            verify_c_sources(
+                &source.replace("deduce(a <= b, c <= d);", "deduce(a <= b);"),
+                &[]
+            )
+            .is_err()
         );
     }
 
