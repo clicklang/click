@@ -769,15 +769,8 @@ pub(crate) fn signed_definedness_operands(
     Some((width, [left?, right?], subtract))
 }
 
-/// The signed value of `term` when it is a constant of `width`.
-pub(crate) fn signed_width_constant(
-    width: SignedDefinedWidth,
-    term: &OldMachineTerm,
-) -> Option<i64> {
-    signed_width_constant_view(width, crate::kernel::MachineOperandView::Old(term))
-}
-
-fn signed_width_constant_view(
+/// The signed value of a borrowed constant at this width.
+pub(crate) fn signed_width_constant_view(
     width: SignedDefinedWidth,
     term: crate::kernel::MachineOperandView<'_>,
 ) -> Option<i64> {
@@ -788,12 +781,12 @@ fn signed_width_constant_view(
 }
 
 /// A constant fixed by a true machine equality of the requested width.
-pub(crate) fn exact_signed_equality_constant(
+pub(crate) fn exact_signed_equality_constant<'a>(
     width: SignedDefinedWidth,
     fact: &Proposition,
-    term: &OldMachineTerm,
+    term: impl Into<crate::kernel::MachineOperandView<'a>>,
 ) -> Option<i64> {
-    use crate::kernel::{CompareRelation, MachineOperandView, machine_operand_syntax_cmp};
+    use crate::kernel::{CompareRelation, machine_operand_syntax_cmp};
     let Proposition::ConditionIs(condition, true) = fact else {
         return None;
     };
@@ -810,7 +803,7 @@ pub(crate) fn exact_signed_equality_constant(
     ) {
         return None;
     }
-    let term = MachineOperandView::Old(term);
+    let term = term.into();
     if machine_operand_syntax_cmp(term, left).is_eq() {
         signed_width_constant_view(width, right)
     } else if machine_operand_syntax_cmp(term, right).is_eq() {
