@@ -519,7 +519,7 @@ impl SharedAddress {
     }
 
     /// Borrow an address whose block already has its written identity.
-    pub(in crate::kernel::primitives) fn borrow_written_address(&self) -> Option<&Address> {
+    pub(in crate::kernel) fn borrow_written_address(&self) -> Option<&Address> {
         if matches!(self.0.identity, BlockIdentity::Inline) && !is_inline_block(self.atom()) {
             return None;
         }

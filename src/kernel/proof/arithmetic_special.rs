@@ -1991,44 +1991,6 @@ fn tagged_tag_equal<'a>(left: &Arc<TaggedTag<'a>>, right: &Arc<TaggedTag<'a>>) -
     true
 }
 
-fn pointer_index_hash(view: crate::kernel::MachineOperandView<'_>) -> Option<u64> {
-    if let Some(leaf) = view
-        .literal()
-        .map(std::borrow::Cow::Owned)
-        .or_else(|| view.read_source())
-    {
-        return bounded_term_hash(&leaf);
-    }
-    let (format, op, [left, right]) = view.binary()?;
-    use MachineBinaryOp as O;
-    use MachineIntegerType as T;
-    if !matches!(
-        (format, op),
-        (
-            T::Int32,
-            O::Add | O::Subtract | O::BitwiseAnd | O::BitwiseOr
-        ) | (
-            T::UInt64,
-            O::Add | O::Subtract | O::BitwiseAnd | O::BitwiseOr
-        )
-    ) {
-        return None;
-    }
-    // Called only after the occurrence/depth-bounded pointer payload check.
-    let header = OldMachineTerm::written_binary(
-        format,
-        op,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(0),
-    );
-    let mut hash = DefaultHasher::new();
-    std::mem::discriminant(&header).hash(&mut hash);
-    (format, op).hash(&mut hash);
-    pointer_index_hash(left)?.hash(&mut hash);
-    pointer_index_hash(right)?.hash(&mut hash);
-    Some(hash.finish())
-}
-
 fn pointer_identity_hash(pointer: &Address) -> Option<u64> {
     let payload = pointer_payload(pointer)?;
     if crate::instrumentation::deadline_exceeded_with_work(payload.max(1)) {
@@ -2058,7 +2020,7 @@ fn pointer_identity_hash(pointer: &Address) -> Option<u64> {
             } => {
                 3u8.hash(&mut hasher);
                 byte_width.hash(&mut hasher);
-                pointer_index_hash(value.operand_view())?.hash(&mut hasher);
+                word_view::hash_index(Word(value.operand_view()))?.hash(&mut hasher);
             }
             OffsetView::Int64Scaled { .. } => return None,
         }
@@ -2120,108 +2082,6 @@ impl<'a> AlignmentIndex<'a> {
             })
         })
     }
-}
-
-fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>> {
-    let mut pending = roots.iter().map(|root| (*root, false)).collect::<Vec<_>>();
-    let mut hashes: HashMap<usize, u64> = HashMap::new();
-    while let Some((term, expanded)) = pending.pop() {
-        let identity = term as *const OldMachineTerm as usize;
-        if hashes.contains_key(&identity) {
-            continue;
-        }
-        if expanded {
-            let mut hasher = DefaultHasher::new();
-            std::mem::discriminant(term).hash(&mut hasher);
-            // One variant spells every format-carrying operator, so its
-            // format and operator are part of the identity.
-            if let OldMachineTerm::RetainedBinary { format, op, .. } = term {
-                (format, op).hash(&mut hasher);
-            }
-            // So is a constant's format: one variant spells every constant.
-            if let Some((format, _)) = term.written_literal_bits() {
-                format.hash(&mut hasher);
-            }
-            match term {
-                literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                    constant_u32(*value).hash(&mut hasher)
-                }
-                literal_word
-                    if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                        &literal_word.written_literal_bits() =>
-                {
-                    constant_i64(*value).hash(&mut hasher)
-                }
-                literal_word
-                    if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                        &literal_word.written_literal_bits() =>
-                {
-                    constant_u64(*value).hash(&mut hasher)
-                }
-                OldMachineTerm::RetainedVariable(value) => value.variable().hash(&mut hasher),
-                OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                    memory.seen_memory().arena_id().hash(&mut hasher);
-                    kind.hash(&mut hasher);
-                    pointer_identity_hash(pointer)?.hash(&mut hasher);
-                }
-                OldMachineTerm::IntegerAddress(pointer, _) => {
-                    pointer_identity_hash(pointer)?.hash(&mut hasher)
-                }
-                binary_term!(Int32, Add, left, right)
-                | binary_term!(Int32, Subtract, left, right)
-                | OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    op:
-                        MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::BitwiseAnd
-                        | MachineBinaryOp::BitwiseOr,
-                    left,
-                    right,
-                }
-                | binary_term!(Int32, BitwiseAnd, left, right)
-                | binary_term!(Int32, BitwiseOr, left, right) => {
-                    hashes
-                        .get(&(left.as_ref() as *const _ as usize))?
-                        .hash(&mut hasher);
-                    hashes
-                        .get(&(right.as_ref() as *const _ as usize))?
-                        .hash(&mut hasher);
-                }
-                _ => return None,
-            }
-            hashes.insert(identity, hasher.finish());
-        } else {
-            pending.push((term, true));
-            match term {
-                binary_term!(Int32, Add, left, right)
-                | binary_term!(Int32, Subtract, left, right)
-                | OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::UInt64,
-                    op:
-                        MachineBinaryOp::Add
-                        | MachineBinaryOp::Subtract
-                        | MachineBinaryOp::BitwiseAnd
-                        | MachineBinaryOp::BitwiseOr,
-                    left,
-                    right,
-                }
-                | binary_term!(Int32, BitwiseAnd, left, right)
-                | binary_term!(Int32, BitwiseOr, left, right) => {
-                    pending.push((right, false));
-                    pending.push((left, false));
-                }
-                _ => {}
-            }
-        }
-    }
-    Some(hashes)
-}
-
-fn bounded_term_hash(root: &OldMachineTerm) -> Option<u64> {
-    bounded_term_hashes(&[root])?
-        .get(&(root as *const OldMachineTerm as usize))
-        .copied()
 }
 
 fn constant_value(term: Word<'_>, constants: &HashMap<WordKey, Option<u64>>) -> Option<u64> {
@@ -5396,8 +5256,8 @@ mod tests {
             );
             if bitvector_payload(&native).is_some() {
                 assert_eq!(
-                    pointer_index_hash(index.operand_view()),
-                    bounded_term_hash(&native)
+                    word_view::hash_index(Word(index.operand_view())),
+                    word_view::hash_index(Word(V::Old(&native)))
                 );
             }
             let equal = address_offset_equal(&pointer.offset, &pointer.offset);
@@ -5415,6 +5275,54 @@ mod tests {
                 native,
             );
         }
+    }
+
+    #[test]
+    fn pointer_certificate_hashes_use_cold_read_coordinates_and_ordered_slots() {
+        use crate::kernel::{
+            KernelMemoryRead, KernelTerm, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory,
+            Variable, intern_memory,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::starting_at(memory.memory());
+        let address = Address::symbolic(Variable(188_558));
+        let sibling = address.with_offset(AddressOffset::constant(4));
+        let format = MachineIntegerType::Int32;
+        let read = KernelMemoryRead::at(point.clone(), &address);
+        let selected = read.scalar_operand(format, LoadKind::Int32);
+        let other = KernelMemoryRead::at(point, &sibling).scalar_operand(format, LoadKind::Int32);
+        let kind = read.scalar_operand(format, LoadKind::UInt32);
+        let exports = KernelTermExport::machine_export_count();
+        let selected_key = word_view::hash_index(Word(View::Shared(&selected))).unwrap();
+        assert_ne!(
+            word_view::hash_index(Word(View::Shared(&other))),
+            Some(selected_key)
+        );
+        assert_ne!(
+            word_view::hash_index(Word(View::Shared(&kind))),
+            Some(selected_key)
+        );
+        let binary = |op, left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
+        let left = binary(MachineBinaryOp::Subtract, selected.clone(), other.clone());
+        let right = binary(MachineBinaryOp::Subtract, other.clone(), selected.clone());
+        assert_ne!(
+            word_view::hash_index(Word(View::Shared(&left))).unwrap(),
+            word_view::hash_index(Word(View::Shared(&right))).unwrap(),
+        );
+        let unsupported = binary(MachineBinaryOp::Multiply, selected.clone(), other.clone());
+        assert!(word_view::hash_index(Word(View::Shared(&unsupported))).is_none());
+        assert!(!selected.has_cached_machine_leaf());
+        assert!(!other.has_cached_machine_leaf());
+        assert!(!kind.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let written = read.written_scalar(LoadKind::Int32);
+        assert_eq!(
+            word_view::hash_index(Word(View::Old(&written))),
+            Some(selected_key)
+        );
     }
 
     fn adapted_signed_definedness_operands(
