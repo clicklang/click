@@ -59,104 +59,168 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         }
     }
     rewrite.reserve_source_variables(variables);
-    let result = root.map_boolean_call_tree::<()>(|leaf| {
-        if leaf.ty() != &KernelType::Bool {
-            let descriptor = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
-            let mapped = rewrite.argument(&descriptor);
-            return Ok(KernelTermImport::default().boolean_call_operand(mapped));
-        }
-        if let KernelTermNode::BoolCompare { format, relation, arguments } = leaf.node() {
-            let left = rewrite.shared_machine_operand(&arguments[0]).ok_or(())?;
-            let right = rewrite.shared_machine_operand(&arguments[1]).ok_or(())?;
-            let arguments = [left, right];
-            // The native rewrite canonicalizes only a 64-bit address/zero
-            // equality here. Other comparisons retain their written node.
-            if *format == MachineIntegerType::Int64 && *relation == CompareRelation::Equal {
-                let views = arguments.each_ref().map(MachineOperandView::Shared);
-                if [(views[0], views[1]), (views[1], views[0])].into_iter().any(|(address, zero)| {
-                    zero.uint64_constant() == Some(0) && address.is_written_integer_address()
-                }) {
-                    return Ok(KernelTerm::boolean_comparison(*format, *relation, arguments));
+    let result = root
+        .map_boolean_call_tree::<()>(
+            |leaf| {
+                if leaf.ty() != &KernelType::Bool {
+                    let descriptor = leaf.boolean_call_argument_descriptor().map_err(|_| ())?;
+                    let mapped = rewrite.argument(&descriptor);
+                    return Ok(KernelTermImport::default().boolean_call_operand(mapped));
                 }
-            }
-            return Ok(KernelTerm::boolean_comparison_raw(*format, *relation, arguments));
-        }
-        if let KernelTermNode::BoolOverflow { format,operation,arguments } = leaf.node() {
-            return Ok(KernelTerm::boolean_overflow_raw(*format,*operation,[rewrite.shared_machine_operand(&arguments[0]).ok_or(())?,rewrite.shared_machine_operand(&arguments[1]).ok_or(())?]));
-        }
-        if let KernelTermNode::PointerEqual(pair) = leaf.node() {
-            let [a,b] = pair.arguments();
-            let pair = [rewrite.boolean_pointer_value(a).ok_or(())?, rewrite.boolean_pointer_value(b).ok_or(())?];
-            return Ok(if renaming() { KernelTerm::pointer_equal_raw(pair) } else { KernelTerm::pointer_equal(pair) });
-        }
-        if let KernelTermNode::AddressEqual { arguments, .. } = leaf.node() {
-            return Ok(KernelTerm::address_equal_raw([
-                rewrite.boolean_address(&arguments[0]).ok_or(())?,
-                rewrite.boolean_address(&arguments[1]).ok_or(())?,
-            ]));
-        }
-        if let KernelTermNode::AddressOffsetEqual { arguments } = leaf.node() {
-            use crate::kernel::{KernelAddressOffset as O, SharedAddressOffset as S};
-            let offsets = S::try_map_pair(arguments, |_, node| {
-                // This entry point is pointer-variable substitution only:
-                // offsets retain their raw shape; registered loads stay closed.
-                let node = match node {
-                    O::Int32Scaled { value, byte_width } => O::Int32Scaled {
-                        value: rewrite.shared_machine_operand(&value).ok_or(())?, byte_width },
-                    O::Int64Scaled { value, byte_width, unsigned } => O::Int64Scaled {
-                        value: rewrite.shared_machine_operand(&value).ok_or(())?, byte_width, unsigned },
-                    node => node,
-                };
-                node.into_shared().map_err(|_| ())
-            })?;
-            return Ok(KernelTerm::address_offset_equal_raw(offsets));
-        }
-        if let KernelTermNode::Variable(variable) = leaf.node() {
-            return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
-        }
-        if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
-            let result = rewrite.rewrite_boolean_literal(&B::Shared(leaf).stored_field());
-            if rewrite.refusal().is_some() { return Err(()); }
-            return Ok(result.kernel_operand());
-        }
-        if B::Shared(leaf).is_integer_comparison() {
-            let field = B::Shared(leaf).stored_field();
-            let result = rewrite.rewrite_stored_integer_comparison(&field).ok_or(())?;
-            return Ok(result.kernel_operand());
-        }
-        if let Some(result) = rewrite.rewrite_float_predicate(B::Shared(leaf)).or_else(|| rewrite.rewrite_algebraic_equality(B::Shared(leaf))) {
-            return Ok(result.kernel_operand());
-        }
-        let result = rewrite.rewrite_written_field(&B::Shared(leaf).stored_field());
-        if rewrite.refusal().is_some() { return Err(()); }
-        Ok(KernelTermImport::default().stored_condition(&result))
-    }, |original, children| {
-        match original.node() {
-            KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
-                KernelType::Bool,
-                name.clone(),
-                children.into_iter().map(folded_boolean_call_operand).collect(),
-            )),
-            KernelTermNode::BoolEqual { .. } => Ok(
-                if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
-                    KernelTerm::boolean_literal(true)
-                } else { KernelTerm::boolean_equal_raw([children[0].clone(), children[1].clone()]) }
-            ),
-            KernelTermNode::BoolIf { .. } => {
-                let guard = folded_shared_machine_condition(children[0].clone());
-                let yes = B::Shared(&children[1]);
-                let no = B::Shared(&children[2]);
-                Ok(match B::Shared(&guard).constant() {
-                    Some(true) => children[1].clone(),
-                    Some(false) => children[2].clone(),
-                    None if yes.syntax_equal(no) => children[1].clone(),
-                    None if yes.constant() == Some(true) && no.constant() == Some(false) => guard,
-                    None => KernelTerm::boolean_if_raw([guard, children[1].clone(), children[2].clone()]),
-                })
-            }
-            _ => unreachable!(),
-        }
-    }).ok();
+                if let KernelTermNode::BoolCompare {
+                    format,
+                    relation,
+                    arguments,
+                } = leaf.node()
+                {
+                    let left = rewrite.shared_machine_operand(&arguments[0]).ok_or(())?;
+                    let right = rewrite.shared_machine_operand(&arguments[1]).ok_or(())?;
+                    let arguments = [left, right];
+                    // The native rewrite canonicalizes only a 64-bit address/zero
+                    // equality here. Other comparisons retain their written node.
+                    if *format == MachineIntegerType::Int64 && *relation == CompareRelation::Equal {
+                        let views = arguments.each_ref().map(MachineOperandView::Shared);
+                        if [(views[0], views[1]), (views[1], views[0])]
+                            .into_iter()
+                            .any(|(address, zero)| {
+                                zero.uint64_constant() == Some(0)
+                                    && address.is_written_integer_address()
+                            })
+                        {
+                            return Ok(KernelTerm::boolean_comparison(
+                                *format, *relation, arguments,
+                            ));
+                        }
+                    }
+                    return Ok(KernelTerm::boolean_comparison_raw(
+                        *format, *relation, arguments,
+                    ));
+                }
+                if let KernelTermNode::BoolOverflow {
+                    format,
+                    operation,
+                    arguments,
+                } = leaf.node()
+                {
+                    return Ok(KernelTerm::boolean_overflow_raw(
+                        *format,
+                        *operation,
+                        [
+                            rewrite.shared_machine_operand(&arguments[0]).ok_or(())?,
+                            rewrite.shared_machine_operand(&arguments[1]).ok_or(())?,
+                        ],
+                    ));
+                }
+                if let KernelTermNode::PointerEqual(pair) = leaf.node() {
+                    let [a, b] = pair.arguments();
+                    let pair = [
+                        rewrite.boolean_pointer_value(a).ok_or(())?,
+                        rewrite.boolean_pointer_value(b).ok_or(())?,
+                    ];
+                    return Ok(if renaming() {
+                        KernelTerm::pointer_equal_raw(pair)
+                    } else {
+                        KernelTerm::pointer_equal(pair)
+                    });
+                }
+                if let KernelTermNode::AddressEqual { arguments, .. } = leaf.node() {
+                    return Ok(KernelTerm::address_equal_raw([
+                        rewrite.boolean_address(&arguments[0]).ok_or(())?,
+                        rewrite.boolean_address(&arguments[1]).ok_or(())?,
+                    ]));
+                }
+                if let KernelTermNode::AddressOffsetEqual { arguments } = leaf.node() {
+                    use crate::kernel::{KernelAddressOffset as O, SharedAddressOffset as S};
+                    let offsets = S::try_map_pair(arguments, |_, node| {
+                        // This entry point is pointer-variable substitution only:
+                        // offsets retain their raw shape; registered loads stay closed.
+                        let node = match node {
+                            O::Int32Scaled { value, byte_width } => O::Int32Scaled {
+                                value: rewrite.shared_machine_operand(&value).ok_or(())?,
+                                byte_width,
+                            },
+                            O::Int64Scaled {
+                                value,
+                                byte_width,
+                                unsigned,
+                            } => O::Int64Scaled {
+                                value: rewrite.shared_machine_operand(&value).ok_or(())?,
+                                byte_width,
+                                unsigned,
+                            },
+                            node => node,
+                        };
+                        node.into_shared().map_err(|_| ())
+                    })?;
+                    return Ok(KernelTerm::address_offset_equal_raw(offsets));
+                }
+                if let KernelTermNode::Variable(variable) = leaf.node() {
+                    return Ok(rewrite.rewrite_boolean_variable(*variable).kernel_operand());
+                }
+                if matches!(leaf.node(), KernelTermNode::BoolLiteral(_)) {
+                    let result = rewrite.rewrite_boolean_literal(&B::Shared(leaf).stored_field());
+                    if rewrite.refusal().is_some() {
+                        return Err(());
+                    }
+                    return Ok(result.kernel_operand());
+                }
+                if B::Shared(leaf).is_integer_comparison() {
+                    let field = B::Shared(leaf).stored_field();
+                    let result = rewrite
+                        .rewrite_stored_integer_comparison(&field)
+                        .ok_or(())?;
+                    return Ok(result.kernel_operand());
+                }
+                if let Some(result) = rewrite
+                    .rewrite_float_predicate(B::Shared(leaf))
+                    .or_else(|| rewrite.rewrite_algebraic_equality(B::Shared(leaf)))
+                {
+                    return Ok(result.kernel_operand());
+                }
+                let result = rewrite.rewrite_written_field(&B::Shared(leaf).stored_field());
+                if rewrite.refusal().is_some() {
+                    return Err(());
+                }
+                Ok(KernelTermImport::default().stored_condition(&result))
+            },
+            |original, children| match original.node() {
+                KernelTermNode::Call { name, .. } => Ok(KernelTerm::checked_call(
+                    KernelType::Bool,
+                    name.clone(),
+                    children
+                        .into_iter()
+                        .map(folded_boolean_call_operand)
+                        .collect(),
+                )),
+                KernelTermNode::BoolEqual { .. } => Ok(
+                    if B::Shared(&children[0]).syntax_equal(B::Shared(&children[1])) {
+                        KernelTerm::boolean_literal(true)
+                    } else {
+                        KernelTerm::boolean_equal_raw([children[0].clone(), children[1].clone()])
+                    },
+                ),
+                KernelTermNode::BoolIf { .. } => {
+                    let guard = folded_shared_machine_condition(children[0].clone());
+                    let yes = B::Shared(&children[1]);
+                    let no = B::Shared(&children[2]);
+                    Ok(match B::Shared(&guard).constant() {
+                        Some(true) => children[1].clone(),
+                        Some(false) => children[2].clone(),
+                        None if yes.syntax_equal(no) => children[1].clone(),
+                        None if yes.constant() == Some(true) && no.constant() == Some(false) => {
+                            guard
+                        }
+                        None => KernelTerm::boolean_if_raw([
+                            guard,
+                            children[1].clone(),
+                            children[2].clone(),
+                        ]),
+                    })
+                }
+                _ => unreachable!(),
+            },
+        )
+        .ok();
     result.filter(|_| rewrite.refusal().is_none())
 }
 
