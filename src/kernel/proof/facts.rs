@@ -2995,30 +2995,20 @@ fn guarded_implication_operand_atom(
         KernelTermNode::IntegerAddress { .. }
         | KernelTermNode::IntegerToMachine { .. }
         | KernelTermNode::BoolCast { .. } => None,
-        _ => {
-            if let KernelTermNode::WrittenMachine(_) = root.node() {
-                let read = match root.node().written_word_slot() {
-                    Some(WrittenWordSlot::Read(read, _)) => Some(read),
-                    _ => root
-                        .written_machine_slot()
-                        .and_then(|slot| slot.written_machine_read())
-                        .map(|(_, read)| read),
-                };
-                if let Some(read) = read {
-                    let (point, address, kind) = read.written_read_parts();
-                    return Some(bitvector_read_atom_key(point, address, kind));
-                }
-            }
-            root.machine_conversion_leaf()
-                .and_then(bitvector_equality_atom_key)
-                .or_else(|| operand.variable().map(bitvector_variable_atom_key))
-                .or_else(|| {
-                    operand
-                        .literal()
-                        .as_ref()
-                        .and_then(bitvector_equality_atom_key)
-                })
+        KernelTermNode::WrittenMachine(_) if let Some(read) = root.held_written_machine_read() => {
+            let (point, address, kind) = read.written_read_parts();
+            Some(bitvector_read_atom_key(point, address, kind))
         }
+        _ => root
+            .machine_conversion_leaf()
+            .and_then(bitvector_equality_atom_key)
+            .or_else(|| operand.variable().map(bitvector_variable_atom_key))
+            .or_else(|| {
+                operand
+                    .literal()
+                    .as_ref()
+                    .and_then(bitvector_equality_atom_key)
+            }),
     }
 }
 
