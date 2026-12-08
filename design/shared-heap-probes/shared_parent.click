@@ -78,6 +78,7 @@ void child_release(struct child* obj) {
         produces child_control(obj);
     }
     ensures to_integer(count(child_ref(obj))) == to_integer(old(count(child_ref(obj))) - 1);
+    ensures old(obj->refs) > 1 implies obj->refs == old(obj->refs) - 1;
     ensures to_integer(old(count(child_ref(obj)))) > 1 implies obj->payload == old(obj->payload);
 } by {
     unfold(child_control(obj));
@@ -113,6 +114,17 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures p->kid == kid;
     ensures kid->payload == old(kid->payload);
 } by {
+    step();
+    mark linked;
+    have separate(statement(0).footprint, memory(kid->payload)) by close();
+    have kid->payload == old(kid->payload) by {
+        preserve(memory(kid->payload), statement(0));
+    }
+    step();
+    have kid->payload == old(kid->payload) by {
+        rewrite(kid->payload, at(linked, kid->payload));
+        close();
+    }
     step_until(function.exit);
     let link = fold(parent(p), { link: ParentLink::Linked(kid) });
     close();
@@ -149,11 +161,11 @@ void parent_detach(struct parent* p) {
     requires 1 <= p->kid->refs;
     consumes child_control(p->kid);
     consumes child_ref(p->kid);
-    if old(exact(p->kid->refs)) > 1 {
+    if old(p->kid->refs) > 1 {
         produces child_control(old(p->kid));
     }
     produces p->kid;
-    ensures old(exact(p->kid->refs)) > 1 implies old(p->kid)->payload == old(p->kid->payload);
+    ensures old(p->kid->refs) > 1 implies old(p->kid)->payload == old(p->kid->payload);
 } by {
     match link.link {
         ParentLink::Empty => {
@@ -230,20 +242,28 @@ int32 run_first_destroyed(int32 payload) {
     branch { true => { step(); step(); step(); close(); } false => {} }
     let { link: first_link } = step(parent_attach);
     let { link: second_link } = step(parent_attach);
+    mark before_release;
+    have kid->refs > 1 by { close(); }
     step(child_release);
+    have at(before_release, kid->refs) > 1 by { close(); }
+    apply(at(before_release, kid->refs) > 1 implies kid->refs == at(before_release, kid->refs) - 1);
     have first->kid == kid by { close(); }
-    have exact(first->kid->refs) == exact(kid->refs) by { rewrite(first->kid, kid); close(); }
-    have exact(kid->refs) == 2 by { close(); }
-    have exact(first->kid->refs) == 2 by { close(); }
-    have exact(first->kid->refs) > 1 by { rewrite(exact(first->kid->refs), 2); close(); }
+    have first->kid->refs == kid->refs by { rewrite(first->kid, kid); close(); }
+    have kid->refs == 2 by {
+        rewrite(kid->refs, at(before_release, kid->refs) - 1);
+        rewrite(at(before_release, kid->refs), 3);
+        close();
+    }
+    have first->kid->refs == 2 by { close(); }
+    have first->kid->refs > 1 by { rewrite(first->kid->refs, 2); close(); }
     have kid->payload == payload;
     have first->kid->payload == payload by { rewrite(first->kid, kid); close(); }
     mark detaching;
     step(parent_detach, { link: first_link });
     have at(detaching, first->kid) == kid by close();
-    have at(detaching, exact(first->kid->refs)) > 1 by { close(); }
+    have at(detaching, first->kid->refs) > 1 by { close(); }
     have at(detaching, first->kid)->payload == at(detaching, first->kid->payload) by {
-        apply(at(detaching, exact(first->kid->refs)) > 1 implies
+        apply(at(detaching, first->kid->refs) > 1 implies
             at(detaching, first->kid)->payload == at(detaching, first->kid->payload));
     }
     have at(detaching, first->kid->payload) == payload by close();
@@ -289,10 +309,7 @@ int32 run_first_destroyed(int32 payload) {
             close();
         }
         have second->kid->refs == 1 by { rewrite(second->kid, kid); close(); }
-        have exact(second->kid->refs) <= 1 by {
-            have at(after_read, exact(second->kid->refs)) == second->kid->refs by { close(); }
-            rewrite(exact(second->kid->refs), at(after_read, exact(second->kid->refs)));
-            rewrite(at(after_read, exact(second->kid->refs)), second->kid->refs);
+        have second->kid->refs <= 1 by {
             rewrite(second->kid->refs, 1);
             close();
         }
@@ -323,20 +340,28 @@ int32 run_second_destroyed(int32 payload) {
     branch { true => { step(); step(); step(); close(); } false => {} }
     let { link: first_link } = step(parent_attach);
     let { link: second_link } = step(parent_attach);
+    mark before_release;
+    have kid->refs > 1 by { close(); }
     step(child_release);
+    have at(before_release, kid->refs) > 1 by { close(); }
+    apply(at(before_release, kid->refs) > 1 implies kid->refs == at(before_release, kid->refs) - 1);
     have second->kid == kid by { close(); }
-    have exact(second->kid->refs) == exact(kid->refs) by { rewrite(second->kid, kid); close(); }
-    have exact(kid->refs) == 2 by { close(); }
-    have exact(second->kid->refs) == 2 by { close(); }
-    have exact(second->kid->refs) > 1 by { rewrite(exact(second->kid->refs), 2); close(); }
+    have second->kid->refs == kid->refs by { rewrite(second->kid, kid); close(); }
+    have kid->refs == 2 by {
+        rewrite(kid->refs, at(before_release, kid->refs) - 1);
+        rewrite(at(before_release, kid->refs), 3);
+        close();
+    }
+    have second->kid->refs == 2 by { close(); }
+    have second->kid->refs > 1 by { rewrite(second->kid->refs, 2); close(); }
     have kid->payload == payload;
     have second->kid->payload == payload by { rewrite(second->kid, kid); close(); }
     mark detaching;
     step(parent_detach, { link: second_link });
     have at(detaching, second->kid) == kid by close();
-    have at(detaching, exact(second->kid->refs)) > 1 by { close(); }
+    have at(detaching, second->kid->refs) > 1 by { close(); }
     have at(detaching, second->kid)->payload == at(detaching, second->kid->payload) by {
-        apply(at(detaching, exact(second->kid->refs)) > 1 implies
+        apply(at(detaching, second->kid->refs) > 1 implies
             at(detaching, second->kid)->payload == at(detaching, second->kid->payload));
     }
     have at(detaching, second->kid->payload) == payload by close();
@@ -382,10 +407,7 @@ int32 run_second_destroyed(int32 payload) {
             close();
         }
         have first->kid->refs == 1 by { rewrite(first->kid, kid); close(); }
-        have exact(first->kid->refs) <= 1 by {
-            have at(after_read, exact(first->kid->refs)) == first->kid->refs by { close(); }
-            rewrite(exact(first->kid->refs), at(after_read, exact(first->kid->refs)));
-            rewrite(at(after_read, exact(first->kid->refs)), first->kid->refs);
+        have first->kid->refs <= 1 by {
             rewrite(first->kid->refs, 1);
             close();
         }
