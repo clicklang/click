@@ -1895,12 +1895,12 @@ impl PureFactContext {
         let Some(bytes) = memory
             .blocks
             .get(&pointer.base)
-            .and_then(|block| block.allocation_size().int32_bytes())
+            .and_then(|block| block.allocation_size().int32_byte_operand())
         else {
             return false;
         };
         let base = pointer.with_offset(AddressOffset::constant(0));
-        self.proves_loadable_cell_from_region(&base, bytes, pointer, byte_width)
+        self.proves_loadable_cell_from_region_views(&base, bytes, pointer, byte_width)
     }
 
     /// Coverage through an element count whose byte span has its validity
@@ -2071,6 +2071,21 @@ impl PureFactContext {
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
+        self.proves_loadable_cell_from_region_views(
+            base,
+            MachineOperandView::Old(bytes),
+            pointer,
+            byte_width,
+        )
+    }
+
+    fn proves_loadable_cell_from_region_views(
+        &self,
+        base: &Address,
+        bytes: MachineOperandView<'_>,
+        pointer: &Address,
+        byte_width: u32,
+    ) -> bool {
         if crate::kernel::assumptions::reasoning_interrupted() {
             return false;
         }
@@ -2081,7 +2096,7 @@ impl PureFactContext {
         };
         let pointer = &pointer;
 
-        if self.proves_loadable_cell_from_region_elements(base, bytes.into(), pointer, byte_width) {
+        if self.proves_loadable_cell_from_region_elements(base, bytes, pointer, byte_width) {
             return true;
         }
 
@@ -2093,12 +2108,8 @@ impl PureFactContext {
                 return false;
             };
             return self.decide_boolean_operand(
-                index_comparison(
-                    CompareRelation::LessEqual,
-                    access_end.operand_view(),
-                    MachineOperandView::Old(bytes),
-                )
-                .producer_view(),
+                index_comparison(CompareRelation::LessEqual, access_end.operand_view(), bytes)
+                    .producer_view(),
             ) == Some(true);
         }
 

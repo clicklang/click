@@ -43,7 +43,7 @@ fn retained_range_and_allocation_handoffs_ignore_growing_operand_dags() {
                         KernelTermNode::MachineCast { operand, .. } if operand == &root));
                 } else {
                     assert!(range.int32_bounds().is_none());
-                    assert!(bytes.int32_bytes().is_none());
+                    assert!(bytes.int32_byte_operand().is_none());
                 }
                 for _ in 0..32 {
                     let copy = range.clone().spatial_key();

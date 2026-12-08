@@ -3,6 +3,7 @@ use crate::kernel::OldMachineTerm;
 use crate::kernel::binary_term;
 use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+use crate::kernel::reasoning::path_facts::element_count_from_byte_operand;
 use crate::kernel::{OffsetTree, OffsetView, RetainedInt64, RetainedUInt64};
 
 pub(super) mod division_domains;
@@ -3909,8 +3910,8 @@ fn address_base_bounds(
     if let (Some(offset), Some(size)) = (
         pointer.offset.as_const(),
         allocation_size
-            .int32_bytes()
-            .and_then(OldMachineTerm::as_const),
+            .int32_byte_operand()
+            .and_then(MachineOperandView::word32_constant),
     ) {
         if offset < 0 || offset > i64::from(size) {
             return Some(vec![PointerFormationGuard {
@@ -4018,26 +4019,23 @@ fn address_base_bounds(
     if allocation_size.kind() == AllocationSizeKind::UInt64 {
         return wide_block_bounds_of_32_bit_offset(&pointer.offset, &allocation_size);
     }
-    let block_size = allocation_size.int32_bytes().cloned()?;
+    let block_size = allocation_size.int32_byte_operand()?;
     if byte_width == 1
-        && let Some(guards) = strided_block_bounds(&pointer.offset, &block_size)
+        && let Some(guards) = strided_block_bounds(&pointer.offset, block_size)
     {
         return Some(guards);
     }
 
-    let (offset, size) = if byte_width == 1 {
-        let Some(offset) = shared_byte_offset_from_pointer_offset(&pointer.offset) else {
-            return Some(Vec::new());
-        };
-        (offset, block_size)
+    let offset = if byte_width == 1 {
+        shared_byte_offset_from_pointer_offset(&pointer.offset)
     } else {
-        let Some(offset) = shared_element_index_from_offset(&pointer.offset, byte_width) else {
-            return Some(Vec::new());
-        };
-        let Some(size) = element_count_from_bytes(&block_size, byte_width) else {
-            return Some(Vec::new());
-        };
-        (offset, size)
+        shared_element_index_from_offset(&pointer.offset, byte_width)
+    };
+    let Some(offset) = offset else {
+        return Some(Vec::new());
+    };
+    let Some(size) = element_count_from_byte_operand(block_size, byte_width) else {
+        return Some(Vec::new());
     };
 
     Some(vec![
@@ -4053,7 +4051,7 @@ fn address_base_bounds(
             condition: crate::kernel::assumptions::index_comparison(
                 CompareRelation::LessEqual,
                 offset.operand_view(),
-                MachineOperandView::Old(&size),
+                MachineOperandView::Shared(&size),
             ),
             value: true,
         },
@@ -4197,7 +4195,7 @@ fn wide_block_bounds_of_32_bit_offset(
 /// a linear order check cannot read.
 fn strided_block_bounds(
     offset: &AddressOffset,
-    block_size: &OldMachineTerm,
+    block_size: MachineOperandView<'_>,
 ) -> Option<Vec<PointerFormationGuard>> {
     let (index, stride, field) = match offset.view() {
         OffsetView::Int32Scaled { index, byte_width } => (index, byte_width, 0),
@@ -4213,18 +4211,18 @@ fn strided_block_bounds(
     if stride < 2 || !(0..stride).contains(&field) {
         return None;
     }
-    let count = element_count_from_bytes(block_size, u32::try_from(stride).ok()?)?;
+    let count = element_count_from_byte_operand(block_size, u32::try_from(stride).ok()?)?;
     let upper = if field == 0 {
         crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
             index.operand_view(),
-            MachineOperandView::Old(&count),
+            MachineOperandView::Shared(&count),
         )
     } else {
         crate::kernel::assumptions::index_comparison(
             CompareRelation::LessThan,
             index.operand_view(),
-            MachineOperandView::Old(&count),
+            MachineOperandView::Shared(&count),
         )
     };
     Some(vec![
@@ -6756,17 +6754,20 @@ fn pointer_at_block_end_condition(
     let Some(size) = state
         .memory()
         .block_allocation_size(&pointer.base)
-        .and_then(AllocationSize::int32_bytes)
-        .cloned()
+        .and_then(AllocationSize::int32_byte_operand)
     else {
         return Some(StoredConditionTerm::constant(true));
     };
-    match (displacement.as_const(), size.as_const()) {
+    match (displacement.as_const(), size.word32_constant()) {
         (Some(offset), Some(size)) => {
             (offset == i64::from(size)).then_some(StoredConditionTerm::constant(true))
         }
         _ => match byte_offset_from_pointer_offset(&displacement) {
-            Some(offset) => Some(StoredConditionTerm::int32_equal(offset, size)),
+            Some(offset) => Some(crate::kernel::assumptions::index_comparison(
+                CompareRelation::Equal,
+                MachineOperandView::Old(&offset),
+                size,
+            )),
             None => Some(StoredConditionTerm::constant(true)),
         },
     }
@@ -7217,6 +7218,18 @@ mod wide_range_reader_tests {
             V::Shared(&signed).cast(),
             Some((MachineCastSpelling::Int64FromUInt32, T::UInt32, T::Int64, _))
         ));
+
+        let count =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(985_112));
+        let byte_count = KernelTerm::machine_binary_shared(
+            T::Int32,
+            MachineBinaryOp::Multiply,
+            [count.clone(), KernelTerm::int32_literal(4)],
+        );
+        let size = AllocationSize::from_value(ExecutionValue::Shared(byte_count)).unwrap();
+        let bytes = size.int32_byte_operand().unwrap();
+        assert_eq!(element_count_from_byte_operand(bytes, 4), Some(count),);
+        assert!(element_count_from_byte_operand(bytes, 8).is_none());
     }
     // Object provenance uses native nonemptiness, never the range's low word.
     #[test]

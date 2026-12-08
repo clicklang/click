@@ -10051,7 +10051,11 @@ impl AllocationSize {
             AllocationSizeKind::Int32 => T::UInt32,
             AllocationSizeKind::UInt64 => T::UInt64,
         };
-        let root = KernelTerm::written_machine_operand_view(source, self.byte_operand());
+        let root = if let Some((_, read)) = self.bytes.exact_written_read() {
+            KernelTerm::from_owned_machine_read(source, read.clone())
+        } else {
+            KernelTerm::written_machine_operand_view(source, self.byte_operand())
+        };
         if source == format {
             return root;
         }
@@ -10072,8 +10076,8 @@ impl AllocationSize {
 
     /// The byte count as a 32-bit word, for a 32-bit size only. A 32-bit
     /// comparison against a 64-bit size has no meaning.
-    pub(crate) fn int32_bytes(&self) -> Option<&OldMachineTerm> {
-        (self.kind == AllocationSizeKind::Int32).then(|| self.bytes.old_form())
+    pub(crate) fn int32_byte_operand(&self) -> Option<MachineOperandView<'_>> {
+        (self.kind == AllocationSizeKind::Int32).then(|| self.byte_operand())
     }
 
     /// Compare an object's minimum byte count with this stored allocation size.
