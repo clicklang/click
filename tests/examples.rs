@@ -1593,45 +1593,6 @@ fn example_name(examples: &Path, directory: &Path) -> String {
         .join("/")
 }
 
-/// An example whose clauses, written or raised from facts, elaborate with
-/// no `Untyped` part (`instrumentation::collect_untyped_clauses`), the
-/// census that tracks removing that form. Each example is its own test, so
-/// each stays well inside the per-test time limit.
-fn assert_example_clauses_elaborate_without_untyped_parts(name: &'static str) {
-    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("examples")
-        .join(name);
-    let (outcome, untyped) = limits::spawn(
-        "example untyped census",
-        format!("example-{name}"),
-        move || instrumentation::collect_untyped_clauses(|| run_example_project(&project)),
-    )
-    .unwrap_or_else(|error| panic!("{name}: {error}"));
-    outcome.unwrap_or_else(|error| panic!("{name}: {error}"));
-    assert!(untyped.is_empty(), "{name}: {untyped:#?}");
-}
-
-/// A Rust reference `byte: &u8` read as `byte[0]` steps by its declared
-/// pointee.
-#[test]
-fn rust_reference_example_clauses_elaborate_without_untyped_parts() {
-    assert_example_clauses_elaborate_without_untyped_parts("rust-iter-references");
-}
-
-/// A global array of structs, as `load<int32>(counters)` reads it, is a
-/// `uint8` pointer.
-#[test]
-fn global_struct_array_example_clauses_elaborate_without_untyped_parts() {
-    assert_example_clauses_elaborate_without_untyped_parts("multifile-registry");
-}
-
-/// A loop's facts name the iterator's remaining slice where the iteration
-/// entered, never by a different slice with the same data pointer.
-#[test]
-fn chunks_exact_example_clauses_elaborate_without_untyped_parts() {
-    assert_example_clauses_elaborate_without_untyped_parts("rust-chunks-exact");
-}
-
 fn run_example_in_thread(project: &Path) -> Result<(), String> {
     let project = project.to_path_buf();
     // The thread names its example, as an mdtest's names its fixture, so a

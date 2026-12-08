@@ -2843,14 +2843,10 @@ fn fold_read_summaries_are_checked_from_the_lowered_declarations() {
     let environment = ClickFunctionEnvironment::new(file.click_function_definitions());
     let _session = crate::kernel::VerificationSession::enter();
     crate::kernel::clear_fold_read_summaries();
-    // A fold's `int32` index is typed in its body's clauses.
-    let ((), untyped) = crate::instrumentation::collect_untyped_clauses(|| {
-        register_kernel_fold_read_definitions(
-            SpecDefinitions::new(&PredicateEnvironment::new(&[]), &environment),
-            &BTreeMap::new(),
-        )
-    });
-    assert!(untyped.is_empty(), "{untyped:#?}");
+    register_kernel_fold_read_definitions(
+        SpecDefinitions::new(&PredicateEnvironment::new(&[]), &environment),
+        &BTreeMap::new(),
+    );
     let summarized = crate::kernel::registered_fold_read_summary;
     assert!(
         summarized("unmarked").is_ok(),

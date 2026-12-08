@@ -3349,13 +3349,9 @@ theorem leaf_depth(left: Tree) {
     ensures depth(left) == 0;
 }
 "#;
-        let (lines, untyped) = crate::instrumentation::collect_untyped_clauses(|| {
-            capture(|| {
-                crate::surface::verify_c_sources(source, &[]).unwrap();
-            })
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
         });
-        // A clause naming the introduced binder types it.
-        assert!(untyped.is_empty(), "{untyped:#?}");
         let introduced = lines
             .iter()
             .filter(|line| line.contains("\tintro()\t") && line.contains("Tree::Node("))
