@@ -11,6 +11,20 @@ struct ConstantsBelow {
     strict: Option<i64>,
 }
 
+// Broader endpoint equality remains with the existing order rules.
+fn retained_folds_with_identical_outer_operands(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> bool {
+    use crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent;
+    matches!(
+        (left, right),
+        (MachineOperandView::Shared(_), _) | (_, MachineOperandView::Shared(_))
+    ) && machine_folds_alpha_equivalent(left, right, |left, right| {
+        left.same_predicate_operand(right)
+    }) == Some(true)
+}
+
 impl PureFactContext {
     #[cfg(test)]
     /// Whether one recorded strict order fact separates `left` from `right`
@@ -279,6 +293,7 @@ impl PureFactContext {
         }
         if count_fold_split_matches(left, right, self)
             || count_fold_split_matches(right, left, self)
+            || retained_folds_with_identical_outer_operands(left, right)
         {
             return Some(true);
         }
@@ -462,6 +477,15 @@ impl PureFactContext {
             return self.decide_offset_order_rules(a, b);
         }
         if let Some((format, relation, operands)) = view.comparison() {
+            let [left, right] = operands;
+            if matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ) && relation == CompareRelation::Equal
+                && retained_folds_with_identical_outer_operands(left, right)
+            {
+                return Some(true);
+            }
             let written = operands.map(MachineOperandView::written_predicate_operand);
             return self.decide_written_machine_order_rules(
                 view,
@@ -4524,6 +4548,81 @@ mod shared_read_equality_rule_tests {
 #[cfg(test)]
 mod shared_read_order_bridge_tests {
     use super::*;
+
+    #[test]
+    fn retained_fold_order_and_transport_preserve_binder_scope() {
+        use crate::kernel::machine_integer::comparison::condition_for_operand_views;
+        use crate::kernel::{KernelFold, KernelTerm, KernelTermExport, KernelType};
+        use MachineOperandView as V;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = KernelType::Program(ProgramType::Int32);
+        let variable = |id| KernelTerm::variable(ty.clone(), Variable(id));
+        let fold = |accumulator, body, end| {
+            KernelFold::new(
+                crate::kernel::KernelFoldIndex::Int32,
+                Variable(accumulator),
+                Variable(995_820),
+                [
+                    variable(995_821),
+                    variable(end),
+                    KernelTerm::int32_literal(0),
+                    variable(body),
+                ],
+            )
+            .unwrap()
+            .into_term()
+        };
+        let left = fold(995_823, 995_823, 995_822);
+        let renamed = fold(995_824, 995_824, 995_822);
+        let free = fold(995_824, 995_823, 995_822);
+        let moved_end = fold(995_824, 995_824, 995_825);
+        let facts = PureFactContext::new();
+
+        let view = |right| [V::Shared(&left), V::Shared(right)];
+        let predicate = condition_for_operand_views(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            view(&renamed),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            facts.decide_from_order_rules(predicate.producer_view()),
+            Some(true)
+        );
+        assert_eq!(
+            facts.decide_word_equality_views(
+                MachineIntegerType::Int32,
+                V::Shared(&left),
+                V::Shared(&renamed)
+            ),
+            Some(true),
+        );
+        assert!(
+            facts.bitvector_terms_equal_for_transport_views(V::Shared(&left), V::Shared(&renamed))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        for right in [&free, &moved_end] {
+            assert!(!retained_folds_with_identical_outer_operands(
+                V::Shared(&left),
+                V::Shared(right)
+            ));
+            assert!(
+                !facts
+                    .bitvector_terms_equal_for_transport_views(V::Shared(&left), V::Shared(right))
+            );
+        }
+
+        let native_left = KernelTermExport::machine(&left).unwrap();
+        for (right, expected) in [(&renamed, true), (&free, false), (&moved_end, false)] {
+            let native_right = KernelTermExport::machine(right).unwrap();
+            assert_eq!(
+                facts.range_fold_terms_alpha_equivalent(&native_left, &native_right),
+                expected,
+            );
+        }
+    }
 
     #[test]
     fn shared_order_read_index_and_paths_retain_selected_dag_bridge() {

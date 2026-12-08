@@ -917,7 +917,7 @@ pub(in crate::kernel) fn count_fold_split_matches<'a>(
 /// the other returns the enclosing accumulator.
 ///
 /// So the binder question goes to the kernel's one checked answer,
-/// [`crate::kernel::proof::fact_keys::machine_fold_bodies_alpha_equivalent`],
+/// [`crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent`],
 /// which is what [`integer_range_fold_terms_alpha_equivalent`] already uses on
 /// the Integer side. Its alpha key gives bound occurrences structural ordinals
 /// and free occurrences their own identity, so the two can never match; it
@@ -935,34 +935,14 @@ pub(in crate::kernel) fn range_fold_terms_alpha_equivalent(
     right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    let (
-        OldMachineTerm::RangeFold {
-            start: left_start,
-            end: left_end,
-            initial: left_initial,
-            ..
+    use crate::kernel::MachineOperandView as V;
+    crate::kernel::proof::fact_keys::machine_folds_alpha_equivalent(
+        V::Old(left),
+        V::Old(right),
+        |left, right| match (left, right) {
+            (V::Old(left), V::Old(right)) => assumptions.bitvector_terms_proven_equal(left, right),
+            _ => false,
         },
-        OldMachineTerm::RangeFold {
-            start: right_start,
-            end: right_end,
-            initial: right_initial,
-            ..
-        },
-    ) = (left, right)
-    else {
-        return false;
-    };
-
-    if !assumptions.bitvector_terms_proven_equal(left_start, right_start)
-        || !assumptions.bitvector_terms_proven_equal(left_end, right_end)
-        || !assumptions.bitvector_terms_proven_equal(left_initial, right_initial)
-    {
-        return false;
-    }
-
-    crate::kernel::proof::fact_keys::machine_fold_bodies_alpha_equivalent(
-        crate::kernel::MachineOperandView::Old(left),
-        crate::kernel::MachineOperandView::Old(right),
     ) == Some(true)
 }
 

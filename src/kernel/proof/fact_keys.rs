@@ -1907,19 +1907,28 @@ pub(crate) fn bitvector_folds_alpha_equivalent(
     Some(left_key == right_key)
 }
 
-/// Compare bodies under their own binders after the caller has checked the
-/// bounds and initial values equal. Reindex at the right outer operands, as
-/// the native fold congruence rule does; this function proves no endpoint equality.
-pub(crate) fn machine_fold_bodies_alpha_equivalent(
-    left: crate::kernel::MachineOperandView<'_>,
-    right: crate::kernel::MachineOperandView<'_>,
+/// Compare outer operands using the caller's equality authority, then compare
+/// bodies under their own binders at the right-hand fold's outer operands.
+pub(crate) fn machine_folds_alpha_equivalent<'a, 'b>(
+    left: crate::kernel::MachineOperandView<'a>,
+    right: crate::kernel::MachineOperandView<'b>,
+    mut equal_outer: impl FnMut(
+        crate::kernel::MachineOperandView<'a>,
+        crate::kernel::MachineOperandView<'b>,
+    ) -> bool,
 ) -> Option<bool> {
-    let (la, li, left) = left.fold()?;
-    let (ra, ri, right) = right.fold()?;
+    let (la, li, [left_start, left_end, left_initial, left_body]) = left.fold()?;
+    let (ra, ri, [right_start, right_end, right_initial, right_body]) = right.fold()?;
+    if !equal_outer(left_start, right_start)
+        || !equal_outer(left_end, right_end)
+        || !equal_outer(left_initial, right_initial)
+    {
+        return Some(false);
+    }
     let key = |a, i, body| {
         let mut environment = fold_keys::bindings();
         let key = fold_keys::machine_fold_key::<false>(
-            [right[0], right[1], right[2], body],
+            [right_start, right_end, right_initial, body],
             a,
             i,
             &mut environment,
@@ -1927,8 +1936,8 @@ pub(crate) fn machine_fold_bodies_alpha_equivalent(
         )?;
         Some((key, environment.work_units))
     };
-    let (left, lw) = key(la, li, left[3])?;
-    let (right, rw) = key(ra, ri, right[3])?;
+    let (left, lw) = key(la, li, left_body)?;
+    let (right, rw) = key(ra, ri, right_body)?;
     if crate::instrumentation::deadline_exceeded_with_work(lw.saturating_add(rw)) {
         return None;
     }
