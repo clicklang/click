@@ -3041,11 +3041,11 @@ impl MemoryRange {
     /// The symbolic layout this range is the whole object of,
     /// `[p, p + sizeof(L))` in bytes, holes aside.
     pub(crate) fn symbolic_object(&self) -> Option<super::SymbolicLayoutName> {
-        let (start, end) = self.wide_bounds()?;
-        if self.element_width != 1 || start.uint64_as_const() != Some(0) {
+        let (start, end) = self.wide_bound_operands()?;
+        if self.element_width != 1 || start.written_unsigned64_constant() != Some(0) {
             return None;
         }
-        match super::SymbolicLayoutName::of_term(end)? {
+        match super::SymbolicLayoutName::of_operand(end)? {
             (layout, None) => Some(layout),
             _ => None,
         }
@@ -3054,11 +3054,11 @@ impl MemoryRange {
     /// The type parameter this range is one whole value of,
     /// `[p, p + sizeof(T))` in bytes.
     pub(crate) fn parameter_object(&self) -> Option<super::TypeParameterName> {
-        let (start, end) = self.wide_bounds()?;
-        if self.element_width != 1 || start.uint64_as_const() != Some(0) {
+        let (start, end) = self.wide_bound_operands()?;
+        if self.element_width != 1 || start.written_unsigned64_constant() != Some(0) {
             return None;
         }
-        super::TypeParameterName::of_size_term(end)
+        super::TypeParameterName::of_size_operand(end)
     }
 
     /// The object and field this range is exactly, when it is all the bytes
@@ -3068,15 +3068,15 @@ impl MemoryRange {
         let (rest, layout, field) =
             super::SymbolicLayoutName::field_displacement(&self.base.offset)?;
         let extent = layout.field_extent(field);
-        let exact = match self.wide_bounds() {
+        let exact = match self.wide_bound_operands() {
             Some((start, end)) => {
-                start.uint64_as_const() == Some(0)
-                    && match (end.uint64_as_const(), extent) {
+                start.written_unsigned64_constant() == Some(0)
+                    && match (end.written_unsigned64_constant(), extent) {
                         (Some(count), super::AccessExtent::Bytes(bytes)) => {
                             count.checked_mul(u64::from(self.element_width))
                                 == Some(u64::from(bytes))
                         }
-                        (None, _) => self.element_width == 1 && *end == extent.term(),
+                        (None, _) => self.element_width == 1 && extent.matches_written_operand(end),
                         _ => false,
                     }
             }
@@ -3420,6 +3420,18 @@ impl MemoryRange {
     /// Read the index width without requesting either endpoint.
     pub(crate) fn has_wide_bounds(&self) -> bool {
         self.kind() == RangeIndexKind::UInt64
+    }
+
+    /// Borrow both wide endpoints in their written spelling.
+    pub(crate) fn wide_bound_operands(
+        &self,
+    ) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>)> {
+        self.has_wide_bounds().then(|| {
+            (
+                self.start_bound.operand_view(),
+                self.end_bound.operand_view(),
+            )
+        })
     }
 
     /// The bounds of a wide range, which no signed 32-bit reader may take.
