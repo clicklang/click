@@ -765,6 +765,28 @@ fn structural_arithmetic_read(
     ))
 }
 
+/// Canonical arithmetic for an order key whose selected reads all resolve.
+/// A surviving read still needs the context-local written key used by order
+/// reasoning, so only read-free results can cross this boundary.
+pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
+    root: &KernelTerm,
+) -> Option<KernelTerm> {
+    let resolved = canonicalize_retained_tree(
+        root,
+        |read, carrier| {
+            let result = structural_arithmetic_read(read, carrier)?;
+            let CanonicalReadValue::RetainedOperand(value) = &result else {
+                return None;
+            };
+            value.root()?.plain_word_depth()?;
+            Some(result)
+        },
+        true,
+    )?;
+    resolved.plain_word_depth()?;
+    Some(resolved)
+}
+
 fn canonicalize_retained_word64<const SIGNED: bool>(
     word: &RetainedWord64<SIGNED>,
     preserve_root_read: bool,
