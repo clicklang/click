@@ -12,7 +12,7 @@ parameter's type.
 theorem introduced() {
     ensures forall (y: int32) { list::contains(List::Cons(y, List::Nil), y) } by {
         intro() {
-            unfold(list::contains(List::Cons(y, List::Nil), y));
+            reveal(list::contains(List::Cons(y, List::Nil), y));
             close();
         }
     }
@@ -21,7 +21,7 @@ theorem introduced() {
 theorem introduced_as(x: int64) {
     ensures forall (y: int32) { list::contains(List::Cons(y, List::Nil), y) } by {
         intro(z) {
-            unfold(list::contains(List::Cons(z, List::Nil), z));
+            reveal(list::contains(List::Cons(z, List::Nil), z));
             close();
         }
     }
@@ -32,7 +32,7 @@ theorem obtained() {
     ensures exists (y: int32) { list::contains(List::Cons(y, List::Nil), y) } by {
         let z = obtain(exists (z: int32) { z == 3 });
         have list::contains(List::Cons(z, List::Nil), z) by {
-            unfold(list::contains(List::Cons(z, List::Nil), z));
+            reveal(list::contains(List::Cons(z, List::Nil), z));
             close();
         }
         witness(z);
@@ -43,7 +43,7 @@ theorem obtained() {
 theorem introduced_hides_a_parameter(y: int64) {
     ensures forall (y: int32) { list::contains(List::Cons(y, List::Nil), y) } by {
         intro() {
-            unfold(list::contains(List::Cons(y, List::Nil), y));
+            reveal(list::contains(List::Cons(y, List::Nil), y));
             close();
         }
     }

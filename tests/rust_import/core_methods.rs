@@ -27,8 +27,8 @@ fn smaller(a: u32, b: u32) -> u32 {
     ensures u32::max(a, b) == 2u32;
 } by {
     step_until(function.exit);
-    unfold(u32::min(a, b));
-    unfold(u32::max(a, b));
+    reveal(u32::min(a, b));
+    reveal(u32::max(a, b));
 }"#;
     let (verified, work) = click::instrumentation::measure_deterministic_work(|| {
         ProgramVerificationSession::new_program_prepared(witness, &prepared)

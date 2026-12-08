@@ -45,7 +45,7 @@ theorem insert_contains<T>(xs: List<T>, x: T) {
                 close();
             }
             rewrite(insert(xs, x), List<T>::Cons(x, xs));
-            unfold(list::contains(List<T>::Cons(x, xs), x));
+            reveal(list::contains(List<T>::Cons(x, xs), x));
             close();
         }
     }

@@ -267,21 +267,21 @@ theorem reroot_at_null(model: Context, parent: struct rb_node*) {
     requires parent == 0;
     ensures ctx_parent_identity(model) == 0 by {
         match model {
-            Context::Top => { unfold(ctx_parent_identity(Context::Top)); close(); },
+            Context::Top => { reveal(ctx_parent_identity(Context::Top)); close(); },
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
-                unfold(ctx_reroot(Context::Left(identity, grandparent, color, sibling_model, up_model), parent));
+                reveal(ctx_reroot(Context::Left(identity, grandparent, color, sibling_model, up_model), parent));
                 have identity == parent by close();
                 have identity == 0 by close();
                 rewrite(model, Context::Left(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_parent_identity(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_parent_identity(Context::Left(identity, grandparent, color, sibling_model, up_model)));
                 close();
             },
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
-                unfold(ctx_reroot(Context::Right(identity, grandparent, color, sibling_model, up_model), parent));
+                reveal(ctx_reroot(Context::Right(identity, grandparent, color, sibling_model, up_model), parent));
                 have identity == parent by close();
                 have identity == 0 by close();
                 rewrite(model, Context::Right(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_parent_identity(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_parent_identity(Context::Right(identity, grandparent, color, sibling_model, up_model)));
                 close();
             },
         }
@@ -316,7 +316,8 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                 Context::Top => {
                     have ctx_node_is(c.model, parent) != 1 by {
                         rewrite(c.model, Context::Top);
-                        unfold(ctx_node_is(Context::Top, parent));
+                        reveal(ctx_node_is(Context::Top, parent));
+                        rewrite(ctx_node_is(Context::Top, parent), if parent == 0 { 1 } else { 0 });
                         have (if parent == 0 { 1 } else { 0 }) == 0 by close();
                         rewrite(if parent == 0 { 1 } else { 0 }, 0);
                         close();
@@ -328,7 +329,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                                                   sibling_model, up_model), parent)
                         == Context::Left(parent, grandparent, color,
                                          sibling_model, up_model) by {
-                        unfold(ctx_reroot(Context::Left(identity, grandparent, color,
+                        reveal(ctx_reroot(Context::Left(identity, grandparent, color,
                                                         sibling_model, up_model), parent));
                         close();
                     }
@@ -344,7 +345,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                               RbTree::Node(identity, grandparent, color,
                                            t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Left(identity, grandparent, color,
+                        reveal(plug(Context::Left(identity, grandparent, color,
                                                   sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      RbTree::Node(identity, grandparent, color,
@@ -360,7 +361,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                     have rb_parent_is(RbTree::Node(identity, grandparent, color,
                                                    t.model, sibling_model),
                                       grandparent) == 1 by {
-                        unfold(rb_parent_is(RbTree::Node(identity, grandparent, color,
+                        reveal(rb_parent_is(RbTree::Node(identity, grandparent, color,
                                                          t.model, sibling_model),
                                             grandparent));
                         close();
@@ -376,7 +377,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                                                    sibling_model, up_model), parent)
                         == Context::Right(parent, grandparent, color,
                                           sibling_model, up_model) by {
-                        unfold(ctx_reroot(Context::Right(identity, grandparent, color,
+                        reveal(ctx_reroot(Context::Right(identity, grandparent, color,
                                                          sibling_model, up_model), parent));
                         close();
                     }
@@ -392,7 +393,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                               RbTree::Node(identity, grandparent, color,
                                            sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Right(identity, grandparent, color,
+                        reveal(plug(Context::Right(identity, grandparent, color,
                                                    sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      RbTree::Node(identity, grandparent, color,
@@ -408,7 +409,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
                     have rb_parent_is(RbTree::Node(identity, grandparent, color,
                                                    sibling_model, t.model),
                                       grandparent) == 1 by {
-                        unfold(rb_parent_is(RbTree::Node(identity, grandparent, color,
+                        reveal(rb_parent_is(RbTree::Node(identity, grandparent, color,
                                                          sibling_model, t.model),
                                             grandparent));
                         close();
@@ -435,7 +436,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
         Context::Top => {},
         Context::Left(identity, grandparent, color, sibling_model, up_model) => {
             have identity == 0 by {
-                unfold(ctx_parent_identity(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_parent_identity(Context::Left(identity, grandparent, color, sibling_model, up_model)));
                 close();
             }
             let { sibling: exit_sibling, up: exit_up } = unfold(c);
@@ -444,7 +445,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
         },
         Context::Right(identity, grandparent, color, sibling_model, up_model) => {
             have identity == 0 by {
-                unfold(ctx_parent_identity(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_parent_identity(Context::Right(identity, grandparent, color, sibling_model, up_model)));
                 close();
             }
             let { sibling: exit_sibling, up: exit_up } = unfold(c);
@@ -454,7 +455,7 @@ struct rb_node* rb_root_of(struct rb_node* node, struct rb_node* parent,
     }
     have plug(c.model, t.model) == t.model by {
         rewrite(c.model, Context::Top);
-        unfold(plug(Context::Top, t.model));
+        reveal(plug(Context::Top, t.model));
         close();
     }
     have t.model == plug(old(c.model), old(t.model)) by {

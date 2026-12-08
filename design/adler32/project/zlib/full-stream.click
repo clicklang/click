@@ -17,12 +17,12 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };
   } by {
  have zlib_seed_a(old(adler)) == 1u64 by {
-  unfold(zlib_seed_a(old(adler)));
+  reveal(zlib_seed_a(old(adler)));
   rewrite(old(adler), 1u64);
   close();
  }
  have zlib_seed_b(old(adler)) == 0u64 by {
-  unfold(zlib_seed_b(old(adler)));
+  reveal(zlib_seed_b(old(adler)));
   rewrite(old(adler), 1u64);
   close();
  }
@@ -76,7 +76,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
 
  apply(zlib_full_pack_order(1 + to_integer(buf[0] as int32)));
  have to_integer(adler | (sum2 << 16)) == adler_spec_checksum(buf, 1, 1, 0) by {
-  unfold(adler_spec_checksum(buf, 1, 1, 0));
+  reveal(adler_spec_checksum(buf, 1, 1, 0));
   rewrite(adler_spec_a(buf, 1, 1), truncating_remainder(1 + to_integer(buf[0] as int32), 65521));
   rewrite(adler_spec_b(buf, 1, 1, 0), truncating_remainder(1 + to_integer(buf[0] as int32), 65521));
   rewrite(truncating_remainder(1 + to_integer(buf[0] as int32), 65521), 1 + to_integer(buf[0] as int32));
@@ -100,7 +100,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
   apply(adler_spec_checksum_bridge(buf, len as uint32 as int32, len, to_integer(zlib_seed_a(adler)), to_integer(zlib_seed_b(adler))));
 have viewable(buf[0u64..len]) by close();
  apply(zlib_seed_bounds(adler));
- unfold(zlib_seed_a(adler)); unfold(zlib_seed_b(adler));
+ reveal(zlib_seed_a(adler)); reveal(zlib_seed_b(adler));
  step_until(loop(0).entry);
  have adler == zlib_seed_a(old(adler)) by close();
  have sum2 == zlib_seed_b(old(adler)) by close();
@@ -111,7 +111,7 @@ have viewable(buf[0u64..len]) by close();
  have sum2 < 65521u64 by deduce(sum2 <= 65520u64);
  apply(zlib_reduce_once_below(adler)); apply(zlib_reduce_once_below(sum2));
  apply(adler_spec_empty(old(buf), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))));
- have zlib_prefix_count(old(len), len) == 0 by { unfold(zlib_prefix_count(old(len), len)); close(); }
+ have zlib_prefix_count(old(len), len) == 0 by { reveal(zlib_prefix_count(old(len), len)); close(); }
  have to_integer(adler % 65521u64) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), to_integer(zlib_seed_a(old(adler)))) by { rewrite(zlib_prefix_count(old(len), len), 0); deduce(to_integer(adler) == to_integer(zlib_seed_a(old(adler))), to_integer(adler) == to_integer(adler % 65521u64), adler_spec_a(old(buf), 0, to_integer(zlib_seed_a(old(adler)))) == to_integer(zlib_seed_a(old(adler)))); }
  have to_integer(sum2 % 65521u64) == adler_spec_b(old(buf), zlib_prefix_count(old(len), len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))) by { rewrite(zlib_prefix_count(old(len), len), 0); deduce(to_integer(sum2) == to_integer(zlib_seed_b(old(adler))), to_integer(sum2) == to_integer(sum2 % 65521u64), adler_spec_b(old(buf), 0, to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))) == to_integer(zlib_seed_b(old(adler)))); }
   loop {
@@ -144,7 +144,7 @@ have viewable(buf[0u64..len]) by close();
      deduce(at(loop(0).entry, adler) == adler, adler == zlib_seed_a(old(adler)), zlib_seed_a(old(adler)) == 1u64);
     }
     have len <= 9223372036854775807u64 by deduce(len <= 15u64);
-    have zlib_prefix_count(at(loop(0).entry, len), len) == 0 by { unfold(zlib_prefix_count(at(loop(0).entry, len), len)); close(); }
+    have zlib_prefix_count(at(loop(0).entry, len), len) == 0 by { reveal(zlib_prefix_count(at(loop(0).entry, len), len)); close(); }
     apply(adler_sum_empty(at(loop(0).entry, buf), 0));
     have to_integer(adler) == to_integer(at(loop(0).entry, adler)) + adler_byte_sum(at(loop(0).entry, buf), zlib_prefix_count(at(loop(0).entry, len), len)) by { rewrite(zlib_prefix_count(at(loop(0).entry, len), len), 0); deduce(adler_byte_sum(at(loop(0).entry, buf), 0) == 0); }
     have to_integer(sum2) == to_integer(at(loop(0).entry, sum2)) + to_integer(zlib_prefix_count(at(loop(0).entry, len), len)) * to_integer(at(loop(0).entry, adler)) + adler_weighted_sum(at(loop(0).entry, buf), zlib_prefix_count(at(loop(0).entry, len), len), zlib_prefix_count(at(loop(0).entry, len), len)) by { rewrite(zlib_prefix_count(at(loop(0).entry, len), len), 0); deduce(adler_weighted_sum(at(loop(0).entry, buf), 0, 0) == 0); }
@@ -183,7 +183,7 @@ have viewable(buf[0u64..len]) by close();
   have at(loop(0).entry, adler) <= 1500000u64 by deduce(at(loop(0).entry, adler) <= 65520u64);
   apply(zlib_general_raw_seeded_batch_concat(old(buf), zlib_prefix_count(old(len), at(loop(0).entry, len)), zlib_prefix_count(at(loop(0).entry, len), len), adler, sum2, at(loop(0).entry, adler), at(loop(0).entry, sum2), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))));
      apply(zlib_full_stream_split_count(old(len), at(loop(0).entry, len), len));
-     have zlib_prefix_count(old(len), len) == old(len as uint32 as int32) by { unfold(zlib_prefix_count(old(len), len)); close(); }
+     have zlib_prefix_count(old(len), len) == old(len as uint32 as int32) by { reveal(zlib_prefix_count(old(len), len)); close(); }
      have to_integer(adler % 65521u64) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), to_integer(zlib_seed_a(old(adler)))) by { rewrite(to_integer(zlib_prefix_count(old(len), len)), to_integer(zlib_prefix_count(old(len), at(loop(0).entry, len)) + zlib_prefix_count(at(loop(0).entry, len), len))); close(); }
      have to_integer(adler % 65521u64) == adler_spec_a(old(buf), old(len as uint32 as int32), to_integer(zlib_seed_a(old(adler)))) by { rewrite(old(len as uint32 as int32), zlib_prefix_count(old(len), len)); close(); }
      have to_integer(sum2 % 65521u64) == adler_spec_b(old(buf), zlib_prefix_count(old(len), len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))) by { rewrite(to_integer(zlib_prefix_count(old(len), len)), to_integer(zlib_prefix_count(old(len), at(loop(0).entry, len)) + zlib_prefix_count(at(loop(0).entry, len), len))); close(); }
@@ -453,7 +453,7 @@ have viewable(buf[0u64..len]) by close();
    have 16u64 <= len by deduce(not (len <= 15u64), len <= 9223372036854775807u64);
 apply(zlib_seed_bounds(adler));
  have viewable(buf[0u64..len]) by close();
- unfold(zlib_seed_a(adler)); unfold(zlib_seed_b(adler));
+ reveal(zlib_seed_a(adler)); reveal(zlib_seed_b(adler));
  step_until(loop(1).entry);
  // Each outer head describes the reduced checksum of the completed prefix.
  loop {
@@ -619,8 +619,8 @@ apply(zlib_seed_bounds(adler));
      apply(zlib_batch_nonempty_prefix(n));
      apply(zlib_batch_remaining_limit(n));
      apply(zlib_batch_nonempty_remaining(n));
-     have to_integer(16u64) <= to_integer(16u64 * n as uint64) by { unfold(zlib_batch_remaining(n)); close(); }
-     have to_integer(16u64 * n as uint64) <= to_integer(5552u64) by { unfold(zlib_batch_remaining(n)); close(); }
+     have to_integer(16u64) <= to_integer(16u64 * n as uint64) by { reveal(zlib_batch_remaining(n)); close(); }
+     have to_integer(16u64 * n as uint64) <= to_integer(5552u64) by { reveal(zlib_batch_remaining(n)); close(); }
      have to_integer(1u64) <= to_integer(16u64 * n as uint64) by deduce(to_integer(16u64) <= to_integer(16u64 * n as uint64));
      have to_integer(16u64 * n as uint64) <= to_integer(9223372036854775807u64) by deduce(to_integer(16u64 * n as uint64) <= to_integer(5552u64));
      apply(zlib_batch_cursor(at(loop(2).entry, buf), n));
@@ -1386,7 +1386,7 @@ apply(zlib_seed_bounds(adler));
       have len == at(loop(2).entry, len) by close();
       have at(loop(2).entry, len) <= 9223372036854775807u64 by close();
       apply(zlib_batch_remaining_limit(n));
-      unfold(zlib_batch_remaining(n));
+      reveal(zlib_batch_remaining(n));
       have to_integer(16u64 * n as uint64) <= to_integer(5552u64) by close();
       have to_integer(16u64 * n as uint64) <= to_integer(9223372036854775807u64) by deduce(to_integer(16u64 * n as uint64) <= to_integer(5552u64));
       apply(zlib_batch_cursor(at(loop(2).entry, buf), n));
@@ -1574,7 +1574,7 @@ apply(zlib_seed_bounds(adler));
   have sum2 <= 65535u64 by deduce(sum2 <= 65520u64);
   apply(integer::uint64_pack_uint16_to_integer(adler, sum2));
   have to_integer(adler | (sum2 << 16)) == adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))) by {
-   unfold(adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))));
+   reveal(adler_spec_checksum_u64(old(buf), old(len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))));
    deduce(to_integer(adler | (sum2 << 16)) == to_integer(adler) + 65536 * to_integer(sum2), to_integer(adler) == adler_spec_a_u64(old(buf), old(len), to_integer(zlib_seed_a(old(adler)))), to_integer(sum2) == adler_spec_b_u64(old(buf), old(len), to_integer(zlib_seed_a(old(adler))), to_integer(zlib_seed_b(old(adler)))));
   }
   step_until(function.exit); close();
@@ -1622,7 +1622,7 @@ apply(zlib_seed_bounds(adler));
    have sum2 == at(loop(3).entry, sum2) by close();
    have to_integer(adler) <= to_integer(65520u64);
    have to_integer(sum2) <= to_integer(65520u64);
-   have zlib_prefix_count(at(loop(3).entry, len), len) == 0 by { unfold(zlib_prefix_count(at(loop(3).entry, len), len)); close(); }
+   have zlib_prefix_count(at(loop(3).entry, len), len) == 0 by { reveal(zlib_prefix_count(at(loop(3).entry, len), len)); close(); }
    apply(adler_sum_empty(at(loop(3).entry, buf), 0));
    have to_integer(adler) == to_integer(at(loop(3).entry, adler)) + adler_byte_sum(at(loop(3).entry, buf), 0) by deduce(to_integer(adler) == to_integer(at(loop(3).entry, adler)), adler_byte_sum(at(loop(3).entry, buf), 0) == 0);
    have to_integer(sum2) == to_integer(at(loop(3).entry, sum2)) + to_integer(0) * to_integer(at(loop(3).entry, adler)) + adler_weighted_sum(at(loop(3).entry, buf), 0, 0) by deduce(to_integer(sum2) == to_integer(at(loop(3).entry, sum2)), adler_weighted_sum(at(loop(3).entry, buf), 0, 0) == 0);
@@ -2677,7 +2677,7 @@ apply(zlib_seed_bounds(adler));
    invariant to_integer(sum2) <= 10000000000 + 1504080 * to_integer(zlib_prefix_count(at(loop(4).entry, len), len));
    initialize by {
     have len <= 9223372036854775807u64 by deduce(len <= 15u64);
-    have zlib_prefix_count(at(loop(4).entry, len), len) == 0 by { unfold(zlib_prefix_count(at(loop(4).entry, len), len)); close(); }
+    have zlib_prefix_count(at(loop(4).entry, len), len) == 0 by { reveal(zlib_prefix_count(at(loop(4).entry, len), len)); close(); }
     have (at(loop(4).entry, len) - len) as uint64 == 0u64 by close();
     have forall (k: uint64) { k < len implies load<uint8>(buf + k) == at(loop(4).entry, buf)[(at(loop(4).entry, len) - len) + k] } by {
      intro() {

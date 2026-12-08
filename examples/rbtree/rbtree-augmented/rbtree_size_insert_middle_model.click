@@ -51,14 +51,14 @@ theorem sized_context_middle_rotation_preserves_inorder(g: struct rb_node*, p: s
         reveal(rb_inorder(RbTree::Node(m, g, Color::Black, RbTree::Empty, RbTree::Empty)));
         rewrite(rb_inorder(RbTree::Node(m, g, Color::Black(), RbTree::Empty(), RbTree::Empty())), click::list::append(rb_inorder(RbTree::Empty()), List<struct rb_node*>::Cons(m, rb_inorder(RbTree::Empty()))));
         rewrite(rb_inorder(RbTree::Empty), List::Nil);
-        unfold(list::append(List::Nil, List::Cons(m, List::Nil)));
-        unfold(list::append(List::Cons(m, List::Nil), List::Cons(g, List::Nil)));
-        unfold(list::append(List::Nil, List::Cons(g, List::Nil)));
+        reveal(list::append(List::Nil, List::Cons(m, List::Nil)));
+        reveal(list::append(List::Cons(m, List::Nil), List::Cons(g, List::Nil)));
+        reveal(list::append(List::Nil, List::Cons(g, List::Nil)));
         apply(list::append_associative(rb_inorder(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))), List::Cons(p, List::Cons(m, List::Nil)), List::Cons(g, List::Nil)));
         rewrite(list::append(list::append(rb_inorder(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))), List::Cons(p, List::Cons(m, List::Nil))), List::Cons(g, List::Nil)), list::append(rb_inorder(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))), list::append(List::Cons(p, List::Cons(m, List::Nil)), List::Cons(g, List::Nil))));
-        unfold(list::append(List::Cons(p, List::Cons(m, List::Nil)), List::Cons(g, List::Nil)));
-        unfold(list::append(List::Cons(m, List::Nil), List::Cons(g, List::Nil)));
-        unfold(list::append(List::Nil, List::Cons(g, List::Nil)));
+        reveal(list::append(List::Cons(p, List::Cons(m, List::Nil)), List::Cons(g, List::Nil)));
+        reveal(list::append(List::Cons(m, List::Nil), List::Cons(g, List::Nil)));
+        reveal(list::append(List::Nil, List::Cons(g, List::Nil)));
         close();
     }
 }

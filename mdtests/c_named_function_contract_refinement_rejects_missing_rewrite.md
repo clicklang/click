@@ -38,7 +38,7 @@ void decrement(int32* state) {
 
 theorem decrement_is_decrease() {
     ensures Decrease(&decrement) by {
-        unfold(Decrease(&decrement));
+        reveal(Decrease(&decrement));
         intro() {
             all {
                 0 < old(cell[0]) => {

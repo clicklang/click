@@ -22,8 +22,10 @@ theorem rb_erase_root_child_nonempty_left(node: struct rb_node*, parent: struct 
                 close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
-                    right))); close();
+                reveal(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
+                    right)));
+                rewrite(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
+                    right)), RbTree::Node(a, b, c, l, r)); close();
             }
         }
     }
@@ -35,12 +37,16 @@ theorem rb_erase_root_child_no_right(node: struct rb_node*, parent: struct rb_no
         let ih = induct(left);
         match left {
             RbTree::Empty => {
-                unfold(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
-                    RbTree::Empty))); close();
+                reveal(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
+                    RbTree::Empty)));
+                rewrite(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
+                    RbTree::Empty)), RbTree::Empty()); close();
             }
             RbTree::Node(a, b, c, l, r) => {
-                unfold(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
-                    RbTree::Empty))); close();
+                reveal(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
+                    RbTree::Empty)));
+                rewrite(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Node(a, b, c, l, r),
+                    RbTree::Empty)), RbTree::Node(a, b, c, l, r)); close();
             }
         }
     }
@@ -52,14 +58,16 @@ theorem rb_erase_root_child_is_rb(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_erase_root_child(RbTree::Empty)); close();
+                reveal(rb_erase_root_child(RbTree::Empty));
+                rewrite(rb_erase_root_child(RbTree::Empty), RbTree::Empty()); close();
             }
             RbTree::Node(node, parent, color, left, right) => {
                 apply(is_rb_node_left(node, parent, color, left, right));
                 apply(is_rb_node_right(node, parent, color, left, right));
                 if left == RbTree::Empty {
                     rewrite(left, RbTree::Empty);
-                    unfold(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                    reveal(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                    rewrite(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty, right)), right);
                     close();
                 } else {
                     apply(rb_erase_root_child_nonempty_left(node, parent, color, left, right));
@@ -80,7 +88,8 @@ theorem rb_blacken_reparent_is_rb_root(tree: RbTree, parent: struct rb_node*) {
         apply(is_rb_root_root_black(rb_recolor(tree, Color::Black)));
         apply(rb_reparent_preserves_is_rb(rb_recolor(tree, Color::Black), parent));
         apply(rb_reparent_preserves_rb_root_black(rb_recolor(tree, Color::Black), parent));
-        unfold(is_rb_root(rb_reparent(rb_recolor(tree, Color::Black), parent)));
+        reveal(is_rb_root(rb_reparent(rb_recolor(tree, Color::Black), parent)));
+        rewrite(is_rb_root(rb_reparent(rb_recolor(tree, Color::Black), parent)), ((if is_rb(rb_reparent(rb_recolor(tree, Color::Black()), parent)) == 1 { rb_root_black(rb_reparent(rb_recolor(tree, Color::Black()), parent)) } else { 0 }) as int32));
         rewrite(is_rb(rb_reparent(rb_recolor(tree, Color::Black), parent)), is_rb(rb_recolor(tree,
             Color::Black)));
         rewrite(rb_root_black(rb_reparent(rb_recolor(tree, Color::Black), parent)), rb_root_black(rb_recolor(tree, Color::Black)));
@@ -98,32 +107,43 @@ theorem rb_erase_root_child_inorder(tree: RbTree) {
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_erase_root_child(RbTree::Empty));
-                unfold(rb_left(RbTree::Empty)); unfold(rb_right(RbTree::Empty));
-                unfold(rb_inorder(RbTree::Empty));
-                unfold(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil));
+                reveal(rb_erase_root_child(RbTree::Empty));
+                rewrite(rb_erase_root_child(RbTree::Empty), RbTree::Empty());
+                reveal(rb_left(RbTree::Empty));
+                rewrite(rb_left(RbTree::Empty), RbTree::Empty()); reveal(rb_right(RbTree::Empty)); rewrite(rb_right(RbTree::Empty), RbTree::Empty());
+                reveal(rb_inorder(RbTree::Empty));
+                rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+                reveal(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil));
+                rewrite(list::append(List<struct rb_node*>::Nil, List<struct rb_node*>::Nil), List<struct rb_node*>::Nil());
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
-                unfold(rb_left(RbTree::Node(node, parent, color, left, right)));
-                unfold(rb_right(RbTree::Node(node, parent, color, left, right)));
+                reveal(rb_left(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_left(RbTree::Node(node, parent, color, left, right)), left);
+                reveal(rb_right(RbTree::Node(node, parent, color, left, right)));
+                rewrite(rb_right(RbTree::Node(node, parent, color, left, right)), right);
                 cases {
                     rb_left(RbTree::Node(node, parent, color, left, right)) == RbTree::Empty => {
                         have left == RbTree::Empty;
                         rewrite(left, RbTree::Empty);
-                        unfold(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
+                        reveal(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
                             right)));
-                        unfold(rb_left(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                        unfold(rb_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
-                        unfold(rb_inorder(RbTree::Empty));
-                        unfold(list::append(List::Nil, rb_inorder(right)));
+                        rewrite(rb_erase_root_child(RbTree::Node(node, parent, color, RbTree::Empty,
+                            right)), right);
+                        reveal(rb_left(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                        reveal(rb_right(RbTree::Node(node, parent, color, RbTree::Empty, right)));
+                        reveal(rb_inorder(RbTree::Empty));
+                        rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
+                        reveal(list::append(List::Nil, rb_inorder(right)));
+                        rewrite(list::append(List::Nil, rb_inorder(right)), rb_inorder(right));
                         close();
                     }
                     rb_right(RbTree::Node(node, parent, color, left, right)) == RbTree::Empty => {
                         rewrite(right, RbTree::Empty);
-                        unfold(rb_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
-                        unfold(rb_right(RbTree::Node(node, parent, color, left, RbTree::Empty)));
-                        unfold(rb_inorder(RbTree::Empty));
+                        reveal(rb_left(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                        reveal(rb_right(RbTree::Node(node, parent, color, left, RbTree::Empty)));
+                        reveal(rb_inorder(RbTree::Empty));
+                        rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
                         apply(list::append_right_identity(rb_inorder(left)));
                         rewrite(list::append(rb_inorder(left), List::Nil), rb_inorder(left));
                         apply(rb_erase_root_child_no_right(node, parent, color, left));

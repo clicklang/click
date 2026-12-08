@@ -72,10 +72,10 @@ int32 run_suite(const struct callbacks *callbacks) {
 }
 
 theorem propagate_contract() {
-    ensures Propagate(&propagate) by { unfold(Propagate(&propagate)); close(); }
+    ensures Propagate(&propagate) by { reveal(Propagate(&propagate)); close(); }
 }
 theorem copy_contract() {
-    ensures Copy(&copy) by { unfold(Copy(&copy)); close(); }
+    ensures Copy(&copy) by { reveal(Copy(&copy)); close(); }
 }
 
 int32 caller() {

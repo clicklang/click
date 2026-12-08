@@ -275,11 +275,11 @@ tactic restore_sized_path(child: struct rb_node*, stop: struct rb_node*, previou
 } by {
     match path.model {
         SizedPath::Path(root, context) => {
-            unfold(sized_path_root(SizedPath::Path(root, context)));
-            unfold(sized_path_context(SizedPath::Path(root, context)));
+            reveal(sized_path_root(SizedPath::Path(root, context)));
+            reveal(sized_path_context(SizedPath::Path(root, context)));
             have sized_path_context(path.model) == context by {
                 rewrite(path.model, SizedPath::Path(root, context));
-                unfold(sized_path_context(SizedPath::Path(root, context))); close();
+                reveal(sized_path_context(SizedPath::Path(root, context))); close();
             }
             let { frames: frames } = unfold(path);
             have sized_parent_is(sub.model, sized_context_parent(frames.model, stop)) == 1 by {
@@ -294,20 +294,20 @@ tactic restore_sized_path(child: struct rb_node*, stop: struct rb_node*, previou
                 close();
             }
             let whole = fold(sized_result_at(stop), { model: SizedResult::Tree(root, sized_plug(context, old(sub.model))), tree: repaired });
-            unfold(sized_result_root(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
-            unfold(sized_result_tree(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
+            reveal(sized_result_root(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
+            reveal(sized_result_tree(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
             have sized_result_root(whole.model) == sized_path_root(old(path.model)) by {
                 rewrite(whole.model, SizedResult::Tree(root, sized_plug(context, old(sub.model))));
                 rewrite(old(path.model), SizedPath::Path(root, context));
-                unfold(sized_result_root(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
-                unfold(sized_path_root(SizedPath::Path(root, context)));
+                reveal(sized_result_root(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
+                reveal(sized_path_root(SizedPath::Path(root, context)));
                 close();
             }
             have sized_result_tree(whole.model) == sized_plug(sized_path_context(old(path.model)), old(sub.model)) by {
                 rewrite(whole.model, SizedResult::Tree(root, sized_plug(context, old(sub.model))));
                 rewrite(old(path.model), SizedPath::Path(root, context));
-                unfold(sized_result_tree(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
-                unfold(sized_path_context(SizedPath::Path(root, context)));
+                reveal(sized_result_tree(SizedResult::Tree(root, sized_plug(context, old(sub.model)))));
+                reveal(sized_path_context(SizedPath::Path(root, context)));
                 close();
             }
         },

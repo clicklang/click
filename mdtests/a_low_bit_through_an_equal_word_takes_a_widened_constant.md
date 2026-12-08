@@ -1,7 +1,7 @@
 # A low bit through an equal word takes a widened constant
 
 `b`'s low bit is stated against an `int32` specification value, so the fact
-holds `(b & 1u64) == zero() as uint64`, and `unfold(zero())` adds
+holds `(b & 1u64) == zero() as uint64`, and `reveal(zero())` adds
 `zero() == 0`. The C branch reads `a & 1`, and `a == b`. Deciding it takes
 three links in one checked query: `a & 1` is in the class of `b & 1` by
 congruence, that class holds the widening of `zero()`, and the widening of

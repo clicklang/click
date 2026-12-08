@@ -84,7 +84,7 @@ theorem contradictory_unfold(w: uint64, a: uint64) {
     requires flag(w, a) == 1;
     requires w != a;
     ensures flag(w, a) == 0 by {
-        unfold(flag(w, a));
+        reveal(flag(w, a));
         apply(flag_zero(w, a));
     }
 }

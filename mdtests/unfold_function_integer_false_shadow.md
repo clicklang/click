@@ -7,12 +7,12 @@ theorem reject_shadowed_false_claim(d: Integer) {
     requires d == 0;
     ensures forall (d: Integer) { number(NumberBox::Wrap(d)) == 0 } by {
         intro() {
-            unfold(number(NumberBox::Wrap(d))); close();
+            reveal(number(NumberBox::Wrap(d))); close();
         }
     }
 }
 ```
 
 ```expect
-fail: could not establish `(d : Integer) == 0`
+fail: could not establish `number(NumberBox::Wrap(d)) == 0`
 ```

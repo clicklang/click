@@ -83,7 +83,8 @@ int32 fraction(char tmp[], uint32 remainder) {
         }
         have stdio::padded_length(remainder as uint64, 3u64) == 3u64 by {
             rewrite(remainder as uint64, 5u64);
-            unfold(stdio::padded_length(5u64, 3u64));
+            reveal(stdio::padded_length(5u64, 3u64));
+            rewrite(stdio::padded_length(5u64, 3u64), if stdio::decimal_length(5u64) < 3u64 { 3u64 } else { stdio::decimal_length(5u64) });
             deduce(stdio::decimal_length(5u64) == 1u64);
         }
         have result == 4 by {

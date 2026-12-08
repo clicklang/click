@@ -16,7 +16,7 @@ theorem continuation(xs: Chain) {
             Chain::Nil => {
                 have copy_chain(xs) == xs by {
                     rewrite(xs, Chain::Nil);
-                    unfold(copy_chain(Chain::Nil));
+                    reveal(copy_chain(Chain::Nil));
                     close();
                 }
             }
@@ -24,7 +24,8 @@ theorem continuation(xs: Chain) {
                 apply(ih(tail));
                 have copy_chain(xs) == xs by {
                     rewrite(xs, Chain::Link(tail));
-                    unfold(copy_chain(Chain::Link(tail)));
+                    reveal(copy_chain(Chain::Link(tail)));
+                    rewrite(copy_chain(Chain::Link(tail)), Chain::Link(copy_chain(tail)));
                     rewrite(copy_chain(tail), tail);
                     close();
                 }

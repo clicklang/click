@@ -54,7 +54,7 @@ void rb_set_parent(struct rb_node* rb, struct rb_node* p) {
             have old(before.model) == RbTree::Node(node, parent, color, lm, rm) by { close(); }
             have rb_reparent(old(before.model), p) == RbTree::Node(node, p, color, lm, rm) by {
                 rewrite(old(before.model), RbTree::Node(node, parent, color, lm, rm));
-                unfold(rb_reparent(RbTree::Node(node, parent, color, lm, rm), p));
+                reveal(rb_reparent(RbTree::Node(node, parent, color, lm, rm), p));
                 close();
             }
             close();

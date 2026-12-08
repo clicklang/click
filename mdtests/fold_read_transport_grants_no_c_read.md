@@ -27,8 +27,8 @@ theorem same_zeros(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
     ensures zeros(p, lo, hi) == zeros(q, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(zeros(p, lo, hi));
-            unfold(zeros(q, lo, hi));
+            reveal(zeros(p, lo, hi));
+            reveal(zeros(q, lo, hi));
             close();
         } else {
             have lo < hi;
@@ -41,8 +41,8 @@ theorem same_zeros(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
             have lo <= (hi - 1) and (hi - 1) < n;
             instantiate(forall (k: int32) { lo <= k and k < n implies p[k] == q[k] }, hi - 1);
             have to_integer(hi - 1) < 2147483647 by { close(); }
-            unfold(zeros(p, lo, hi));
-            unfold(zeros(q, lo, hi));
+            reveal(zeros(p, lo, hi));
+            reveal(zeros(q, lo, hi));
             rewrite(p[hi - 1], q[hi - 1]);
             close();
         }

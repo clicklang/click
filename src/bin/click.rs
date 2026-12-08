@@ -673,8 +673,8 @@ contract void Target(int32* pool) {
 theorem lift(callback: {callback}) {{
     requires Raw(callback);
     ensures Target(callback) by {{
-        unfold(Raw(callback));
-        unfold(Target(callback));
+        reveal(Raw(callback));
+        reveal(Target(callback));
         close();
     }}
 }}
@@ -762,9 +762,9 @@ int32 f(int32 n) {
                 requires x == 3;
                 ensures successor(x) == 4 by {
                     if b == 0 {
-                        have successor(x) == 4 by { unfold(successor(x)); }
+                        have successor(x) == 4 by { reveal(successor(x)); }
                     } else {
-                        unfold(successor(x));
+                        reveal(successor(x));
                     }
                 }
             }
@@ -917,7 +917,7 @@ int32 f(int32 n) {
         );
 
         let tail_miss = run(
-            "function successor(n: int32) -> int32 { n + 1 }\ntheorem tail_miss(x: int32) {\n    requires x == 3;\n    ensures successor(x) == 5 by {\n        unfold(successor(x));\n    }\n}\n",
+            "function successor(n: int32) -> int32 { n + 1 }\ntheorem tail_miss(x: int32) {\n    requires x == 3;\n    ensures successor(x) == 5 by {\n        reveal(successor(x));\n    }\n}\n",
             &[],
         );
         assert!(
@@ -3257,7 +3257,7 @@ void probe(struct node *node) {{
             (
                 "c_named_function_contract_refinement_theorem_requires_unfold.md",
                 "tactic error",
-                "requires explicit `unfold(contract(callback))` applications",
+                "requires explicit `reveal(contract(callback))` applications",
             ),
             (
                 "c_named_function_contract_refinement_rejects_missing_rewrite.md",

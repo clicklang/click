@@ -55,18 +55,20 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedContext::Top => {
                     have sized_stop_parent_black(path.model) != 1 by {
                         rewrite(path.model, SizedContext::Top);
-                        unfold(sized_stop_parent_black(SizedContext::Top)); close();
+                        reveal(sized_stop_parent_black(SizedContext::Top));
+                        rewrite(sized_stop_parent_black(SizedContext::Top), (0 as int32)); close();
                     }
                     close();
                 },
                 SizedContext::Left(a, above, shade, count, sibling_model, up_model) => {
                     have sized_context_parent(path.model, 0) == a by {
                         rewrite(path.model, SizedContext::Left(a, above, shade, count, sibling_model, up_model));
-                        unfold(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0)); close();
+                        reveal(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0));
+                        rewrite(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0), a); close();
                     }
                     have ancestor == a by { close(); }
                     have color_bit(shade) == 1 by {
-                        unfold(sized_stop_parent_black(SizedContext::Left(a, above, shade, count, sibling_model, up_model)));
+                        reveal(sized_stop_parent_black(SizedContext::Left(a, above, shade, count, sibling_model, up_model)));
                         rewrite(color_bit(shade), sized_stop_parent_black(SizedContext::Left(a, above, shade, count, sibling_model, up_model)));
                         rewrite(SizedContext::Left(a, above, shade, count, sibling_model, up_model), path.model); close();
                     }
@@ -76,7 +78,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(Color::Red, original_shade); close();
                     }
                     let { metadata: metadata, left: left, right: right } = unfold(tree);
-                    unfold(color_bit(Color::Red));
+                    reveal(color_bit(Color::Red));
                     have node->__rb_parent_color == address(a) by {
                         rewrite(node->__rb_parent_color, address(a) + (node->__rb_parent_color & 1));
                         rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
@@ -89,7 +91,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(entry_link);
                     have root->rb_node == old(root->rb_node) by close();
                     have a == sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0) by {
-                        unfold(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0)); close();
+                        reveal(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0));
+                        rewrite(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0), a); close();
                     }
                     let state = fold(sized_stop_at(node, root), {
                         model: SizedTree::Node(node, a, Color::Red, value, left_model, right_model),
@@ -125,7 +128,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             unfold(loop_link);
                             have root->rb_node == old(root->rb_node) by close();
                             have a == sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0) by {
-                                unfold(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0)); close();
+                                reveal(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0));
+                                rewrite(sized_context_parent(SizedContext::Left(a, above, shade, count, sibling_model, up_model), 0), a); close();
                             }
                             let state = fold(sized_stop_at(node, root), {
                                 model: SizedTree::Node(node, a, Color::Red, value, left_model, right_model),
@@ -139,12 +143,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have node == old(node) by { close(); }
                     have sized_parent_is(tree.model, sized_context_parent(path.model, 0)) == 1 by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
-                        unfold(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
+                        reveal(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
+                        rewrite(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)), ((if a == sized_context_parent(path.model, 0) { 1 } else { 0 }) as int32));
                         deduce(sized_context_parent(path.model, 0) == a);
                     }
                     have sized_value(tree.model) == value by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
-                        unfold(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model))); close();
+                        reveal(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model)));
+                        rewrite(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model)), (value as int32)); close();
                     }
                     have root->rb_node == old(root->rb_node) by close();
                     let exit_link = fold(sized_stop_root_link(root), { node: old(root->rb_node) });
@@ -157,11 +163,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 SizedContext::Right(a, above, shade, count, sibling_model, up_model) => {
                     have sized_context_parent(path.model, 0) == a by {
                         rewrite(path.model, SizedContext::Right(a, above, shade, count, sibling_model, up_model));
-                        unfold(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0)); close();
+                        reveal(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0));
+                        rewrite(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0), a); close();
                     }
                     have ancestor == a by { close(); }
                     have color_bit(shade) == 1 by {
-                        unfold(sized_stop_parent_black(SizedContext::Right(a, above, shade, count, sibling_model, up_model)));
+                        reveal(sized_stop_parent_black(SizedContext::Right(a, above, shade, count, sibling_model, up_model)));
                         rewrite(color_bit(shade), sized_stop_parent_black(SizedContext::Right(a, above, shade, count, sibling_model, up_model)));
                         rewrite(SizedContext::Right(a, above, shade, count, sibling_model, up_model), path.model); close();
                     }
@@ -171,7 +178,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(Color::Red, original_shade); close();
                     }
                     let { metadata: metadata, left: left, right: right } = unfold(tree);
-                    unfold(color_bit(Color::Red));
+                    reveal(color_bit(Color::Red));
                     have node->__rb_parent_color == address(a) by {
                         rewrite(node->__rb_parent_color, address(a) + (node->__rb_parent_color & 1));
                         rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
@@ -184,7 +191,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(entry_link);
                     have root->rb_node == old(root->rb_node) by close();
                     have a == sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0) by {
-                        unfold(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0)); close();
+                        reveal(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0));
+                        rewrite(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0), a); close();
                     }
                     let state = fold(sized_stop_at(node, root), {
                         model: SizedTree::Node(node, a, Color::Red, value, left_model, right_model),
@@ -220,7 +228,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             unfold(loop_link);
                             have root->rb_node == old(root->rb_node) by close();
                             have a == sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0) by {
-                                unfold(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0)); close();
+                                reveal(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0));
+                                rewrite(sized_context_parent(SizedContext::Right(a, above, shade, count, sibling_model, up_model), 0), a); close();
                             }
                             let state = fold(sized_stop_at(node, root), {
                                 model: SizedTree::Node(node, a, Color::Red, value, left_model, right_model),
@@ -234,12 +243,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have node == old(node) by { close(); }
                     have sized_parent_is(tree.model, sized_context_parent(path.model, 0)) == 1 by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
-                        unfold(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
+                        reveal(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
+                        rewrite(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)), ((if a == sized_context_parent(path.model, 0) { 1 } else { 0 }) as int32));
                         deduce(sized_context_parent(path.model, 0) == a);
                     }
                     have sized_value(tree.model) == value by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
-                        unfold(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model))); close();
+                        reveal(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model)));
+                        rewrite(sized_value(SizedTree::Node(node, a, Color::Red, value, left_model, right_model)), (value as int32)); close();
                     }
                     have root->rb_node == old(root->rb_node) by close();
                     let exit_link = fold(sized_stop_root_link(root), { node: old(root->rb_node) });

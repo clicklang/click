@@ -13,13 +13,13 @@ function joined(x: Payload, other: Payload) -> int32 {
 }
 theorem identity(x: Payload, a: Payload, b: Payload) {
     ensures joined(x, a) == joined(x, b) by {
-        unfold(joined(x, a));
-        unfold(joined(x, b));
+        reveal(joined(x, a));
+        reveal(joined(x, b));
         close();
     }
 }
 ```
 
 ```expect
-fail: could not establish `((if x == a { match x { Payload::Item(n) => n, Payload::Empty() => 0 } } else { 0 }) as int32) == ((if x == b { match x { Payload::Item(n) => n, Payload::Empty() => 0 } } else { 0 }) as int32)`
+fail: could not establish `joined(x, a) == joined(x, b)`
 ```

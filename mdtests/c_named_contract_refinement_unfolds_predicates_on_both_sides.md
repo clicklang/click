@@ -26,8 +26,8 @@ contract void ProducesNonnegative(int32* cell) {
 theorem zero_is_nonnegative(callback: void (*)(int32*)) {
     requires ProducesZero(callback);
     ensures ProducesNonnegative(callback) by {
-        unfold(ProducesZero(callback));
-        unfold(ProducesNonnegative(callback));
+        reveal(ProducesZero(callback));
+        reveal(ProducesNonnegative(callback));
         reveal(IsZero(cell));
         reveal(IsNonnegative(cell));
         close();

@@ -93,7 +93,7 @@ theorem prefix_bound(n: uint64) {
  requires prefix(to_integer(n)) <= 22204;
  ensures 0 <= to_integer(n - n % 4u64) and to_integer(n - n % 4u64) <= 22204 by {
   rewrite(to_integer(n - n % 4u64), to_integer(n) - truncating_remainder(to_integer(n), 4));
-  unfold(prefix(to_integer(n)));
+  reveal(prefix(to_integer(n)));
   all {
       0 <= to_integer(n) - truncating_remainder(to_integer(n), 4) => {
        deduce(0 <= prefix(to_integer(n)), prefix(to_integer(n)) == to_integer(n) - truncating_remainder(to_integer(n), 4));
@@ -365,11 +365,11 @@ fn linear_frontier_branch_uses_the_checked_structural_join() {
         } by {
             branch {
                 true => {
-                    unfold(selected(x));
+                    reveal(selected(x));
                     step();
                 }
                 false => {
-                    unfold(selected(x));
+                    reveal(selected(x));
                     step();
                 }
             }
@@ -635,7 +635,7 @@ fn parses_execute_until_proof_tactic() {
 fn parses_unfold_proof_tactic() {
     let source = FILL3_CLICK.replace(
         "== 2;",
-        "== 2 by { step_until(function.exit); unfold(sorted(p, 2)); close(); }",
+        "== 2 by { step_until(function.exit); reveal(sorted(p, 2)); close(); }",
     );
     let file = parse(&source).expect("unfold explicit proof script should parse");
     let ensure = &file.function_blocks()[0].ensures()[0];
@@ -645,7 +645,7 @@ fn parses_unfold_proof_tactic() {
         Some(
             [
                 ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT),
-                ProofTactic::UnfoldFunction(ClickFunctionApplication {
+                ProofTactic::Reveal(SyntaxProposition::PredicateCall {
                     name: "sorted".into(),
                     arguments: vec![
                         SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into())),
@@ -1206,7 +1206,7 @@ const ORDERED_PAIR_CLICK: &str = r#"
     } by {
         step_until(function.exit);
         have ordered_pair(pair) by {
-            unfold(ordered_pair(pair));
+            reveal(ordered_pair(pair));
             close();
         }
         close();
@@ -1327,7 +1327,7 @@ fn grouped_outcome_solve_splits_an_unfold_active_conjunction_ensure() {
 
             ensures ordered_pair(pair);
         } by {
-            unfold(ordered_pair(pair));
+            reveal(ordered_pair(pair));
             step_until(function.exit);
             close();
         }

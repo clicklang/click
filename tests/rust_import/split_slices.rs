@@ -270,7 +270,7 @@ fn a_theorem_parameter_is_not_captured_by_a_program_local_of_its_spelling() {
         format!(
             "verifying \"borrow.rs\";\n\
              function sum(b: uint8[], end: uint64) -> Integer {{ (0..end).fold(0, |acc, k| {{ acc + to_integer(b[k]) }}) }}\n\
-             theorem sum_empty({parameter}: uint8[]) {{ ensures sum({parameter}, 0u64) == 0 by {{ unfold(sum({parameter}, 0u64)); close(); }} }}\n\
+             theorem sum_empty({parameter}: uint8[]) {{ ensures sum({parameter}, 0u64) == 0 by {{ reveal(sum({parameter}, 0u64)); close(); }} }}\n\
              fn head(bytes: &[u8]) -> usize {{\n    requires 2u64 <= bytes.len();\n    requires bytes.len() <= 9u64;\n    ensures true;\n}} by {{\n    \
              step_until(statement(1).entry);\n    \
              have sum(bytes.as_ptr(), 0u64) + 1 == 1 by {{ apply(sum_empty(bytes.as_ptr())); rewrite(sum(bytes.as_ptr(), 0u64), 0); deduce(); }}\n    \

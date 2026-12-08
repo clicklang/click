@@ -467,7 +467,7 @@ theorem count_step(n: uint64{parameters}) {{
     requires full_width_count(n - 1u64) == to_integer(n - 1u64);
     requires to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
     ensures full_width_count(n) == to_integer(n) by {{
-        unfold(full_width_count(n));
+        reveal(full_width_count(n));
         rewrite(full_width_count(n - 1u64), to_integer(n - 1u64));
         rewrite(to_integer(n - 1u64), to_integer(n) - to_integer(1u64));
         deduce();
@@ -885,7 +885,7 @@ fn explicit_constructor_unfold_has_near_linear_nested_match_work() {
         }
         let source = format!(
             "function nested(n: Nat) -> Nat {{ {body} }}\n\
-            theorem nested_result(n: Nat) {{ ensures nested(n) == n by {{ unfold(nested(n)); close(); }} }}"
+            theorem nested_result(n: Nat) {{ ensures nested(n) == n by {{ reveal(nested(n)); close(); }} }}"
         );
         if size > parser::MATCH_NESTING_LIMIT {
             let error = verify_click_theorems(&source)
@@ -3241,12 +3241,12 @@ fn model_ranked_loops(loop_count: usize) -> (String, String) {
          \x20       let ih = induct(m);\n\
          \x20       match m {\n\
          \x20           Chain::Nil => {\n\
-         \x20               unfold(chain_len(Chain::Nil));\n\
+         \x20               reveal(chain_len(Chain::Nil));\n\
          \x20               close();\n\
          \x20           }\n\
          \x20           Chain::Link(rest) => {\n\
          \x20               apply(ih(rest));\n\
-         \x20               unfold(chain_len(Chain::Link(rest)));\n\
+         \x20               reveal(chain_len(Chain::Link(rest)));\n\
          \x20               deduce(0 <= chain_len(rest));\n\
          \x20           }\n\
          \x20       }\n\
@@ -3288,7 +3288,7 @@ fn model_ranked_loops(loop_count: usize) -> (String, String) {
              \x20               Chain::Link(rest_model) => {{\n\
              \x20                   have chain_len(c.model) == chain_len(rest_model) + 1 by {{\n\
              \x20                       rewrite(c.model, Chain::Link(rest_model));\n\
-             \x20                       unfold(chain_len(Chain::Link(rest_model)));\n\
+             \x20                       reveal(chain_len(Chain::Link(rest_model)));\n\
              \x20                       close();\n\
              \x20                   }}\n\
              \x20                   apply(chain_len_is_nonnegative(rest_model));\n\
@@ -3872,7 +3872,7 @@ fn wide_execution_match_project(width: usize) -> (String, String) {
                  \x20           let c = fold(cell(p), {{ model: Wide::V{index} }});\n\
                  \x20           have wide_code(old(c.model)) == {index} by {{\n\
                  \x20               rewrite(old(c.model), Wide::V{index});\n\
-                 \x20               unfold(wide_code(Wide::V{index}));\n\
+                 \x20               reveal(wide_code(Wide::V{index}));\n\
                  \x20               close();\n\
                  \x20           }}\n\
                  \x20           close();\n\
@@ -4151,7 +4151,7 @@ fn array_fact_across_local_stores(statement_count: usize, observe_each: bool) ->
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        unfold(icount(a, 0, 0));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    step();\n    step();\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
     );
     // One use of the fact after every step: the walk is asked from a fresh
     // state each time, which is the shape that goes quadratic when an
@@ -4179,7 +4179,7 @@ fn array_fact_across_declarations(statement_count: usize) -> (String, String) {
     c_source.push_str("}\n");
 
     let mut click_source = String::from(
-        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        unfold(icount(a, 0, 0));\n        close();\n    }\n",
+        "verifying \"bump.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid bump(int32 a[], int32 n) {\n    requires 0 < n;\n    requires viewable(a[0..n]);\n    views a[0..n];\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(a, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(a, 0, 0)));\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -4201,7 +4201,7 @@ fn array_fact_across_calls(statement_count: usize) -> (String, String) {
     c_source.push_str("    return h[0];\n}\n");
 
     let mut click_source = String::from(
-        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        unfold(icount(h, 0, 0));\n        close();\n    }\n",
+        "verifying \"keep_h.c\";\n\nfunction icount(p: int32[], lo: int32, hi: int32) -> Integer {\n    (lo..hi).fold(0, |acc, k| { acc + to_integer(p[k]) })\n}\n\nvoid touch_g() {\n    owns g[0..1];\n}\n\nint32 keep_h() {\n    requires h[0] == 5;\n    owns g[0..1];\n    views h[0..1];\n    ensures result == 5;\n} by {\n    have 0 <= 0 by { close(); }\n    have icount(h, 0, 0) == 0 by {\n        apply(integer_range_fold_empty(icount(h, 0, 0)));\n        close();\n    }\n",
     );
     for _ in 0..statement_count {
         click_source.push_str("    step();\n");
@@ -11068,10 +11068,10 @@ fn post_return_function_equations_scale_with_explicit_unfolds() {
         .collect::<Vec<_>>();
     let samples = [4, 8, 16, 32].map(|size| {
         let unfolds = (0..size)
-            .map(|index| format!("unfold(first(Shape::Pair(x, {index})));"))
+            .map(|index| format!("reveal(first(Shape::Pair(x, {index})));"))
             .collect::<Vec<_>>()
             .join("\n");
-        let source = source.replace("unfold(first(Shape::Pair(x, 3)));", &unfolds);
+        let source = source.replace("reveal(first(Shape::Pair(x, 3)));", &unfolds);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             verify_c_sources(&source, &sources)
         });
@@ -12415,7 +12415,7 @@ theorem append_tally(lo: int32, hi: int32) {{
     requires 0 <= lo;
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {{
-        unfold(tally(lo, hi));
+        apply(integer_range_fold_append(tally(lo, hi - 1)));
         close();
     }}
 }}
@@ -12426,7 +12426,7 @@ theorem append_tally(lo: int32, hi: int32) {{
         result.unwrap();
         let unfold = work
             .iter()
-            .find(|sample| sample.tactic.tactic_name == "unfold")
+            .find(|sample| sample.tactic.tactic_name == "apply")
             .expect("the selected unfolding ran")
             .work;
         samples.push((size, unfold));
@@ -13156,10 +13156,10 @@ void pool_touch(struct pool* pool) {
     owns authority(pool_object(pool, _));
     ensures valid_pool(pool);
 } by {
-    unfold(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool)));
     step_until(function.exit);
     have valid_pool(pool) by {
-        unfold(valid_pool(pool));
+        reveal(valid_pool(pool));
         close();
     }
 }
@@ -13169,7 +13169,7 @@ void pool_chain(struct pool* pool) {
     owns authority(pool_object(pool, _));
     ensures valid_pool(pool);
 } by {
-    unfold(at(function.entry, valid_pool(pool)));
+    reveal(at(function.entry, valid_pool(pool)));
     step_until(function.exit);
 }
 "#;

@@ -27,8 +27,8 @@ theorem same_weighted(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
     ensures weighted(p, lo, hi) == weighted(q, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(weighted(p, lo, hi));
-            unfold(weighted(q, lo, hi));
+            apply(integer_range_fold_empty(weighted(p, lo, hi)));
+            apply(integer_range_fold_empty(weighted(q, lo, hi)));
             close();
         } else {
             have lo < hi;
@@ -42,8 +42,10 @@ theorem same_weighted(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
             instantiate(forall (k: int32) { lo <= k and k < n implies p[k] == q[k] }, hi - 1);
             have to_integer(lo) <= to_integer(hi - 1) by { close(); }
             have to_integer(hi - 1) < 2147483647 by { close(); }
-            unfold(weighted(p, lo, hi));
-            unfold(weighted(q, lo, hi));
+            apply(integer_range_fold_append(weighted(p, lo, hi - 1)));
+            rewrite(weighted(p, lo, hi), weighted(p, lo, hi - 1) + to_integer(p[hi - 1]));
+            apply(integer_range_fold_append(weighted(q, lo, hi - 1)));
+            rewrite(weighted(q, lo, hi), weighted(q, lo, hi - 1) + to_integer(q[hi - 1]));
             rewrite(p[hi - 1], q[hi - 1]);
             close();
         }

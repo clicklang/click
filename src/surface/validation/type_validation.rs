@@ -3371,8 +3371,6 @@ fn validate_pure_theorem_tactics(
                 validate_pure_theorem_tactics(theorem_name, std::slice::from_ref(inner))?;
             }
             ProofTactic::Reveal(_)
-            | ProofTactic::UnfoldProposition(_)
-            | ProofTactic::UnfoldFunction(_)
             | ProofTactic::Induct { .. }
             | ProofTactic::ApplyInduction { .. }
             | ProofTactic::ApplyFact(_)
@@ -3483,10 +3481,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::SmartExecute => "implicit tail",
         ProofTactic::ExecuteUntil(_) => "step_until",
         ProofTactic::Reveal(_) => "reveal",
-        ProofTactic::UnfoldProposition(_)
-        | ProofTactic::UnfoldFunction(_)
-        | ProofTactic::UnfoldResource(_)
-        | ProofTactic::UnfoldWitnesses { .. } => "unfold",
+        ProofTactic::UnfoldResource(_) | ProofTactic::UnfoldWitnesses { .. } => "unfold",
         ProofTactic::FoldResource(_) => "fold",
         ProofTactic::ReleaseView(_) => "release_view",
         ProofTactic::Induct { .. } => "induct",

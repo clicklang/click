@@ -4253,8 +4253,8 @@ fn charon_held_value_locals_are_spelled_by_name() {
 #[ignore = "nightly: Charon import"]
 fn charon_held_value_local_lowers_at_a_point_after_its_scope() {
     let p = Project::from_fixture("design/charon-trial/held-values");
-    let before = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }\n}";
-    let after = "    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }
+    let before = "    have size(Option<u32>::Some(x)) == x by { reveal(size(Option<u32>::Some(x))); close(); }\n}";
+    let after = "    have size(Option<u32>::Some(x)) == x by { reveal(size(Option<u32>::Some(x))); close(); }
     step_until(function.exit);
     have size(at(statement(1).call(held_values::shrink, 0).entry, o)) == x by {
         rewrite(at(statement(1).call(held_values::shrink, 0).entry, o), Option<u32>::Some(x));
@@ -8992,7 +8992,7 @@ fn rust_methods_resolve_by_the_receivers_type() {
              function some_half(bytes: &[u8]) -> Option<&[u8]> {{ Option::Some(half(bytes)) }}\n\
              fn first(bytes: &[u8]) -> u8 {{\n    requires bytes.len() == 4u64;\n    views bytes[0..4];\n    ensures result == bytes[0];\n}} by {{\n    \
              have half(bytes).len() == 2u64;\n    \
-             have some_half(bytes) == Option::Some(half(bytes)) by {{ unfold(some_half(bytes)); close(); }}\n{claims}\n    \
+             have some_half(bytes) == Option::Some(half(bytes)) by {{ reveal(some_half(bytes)); close(); }}\n{claims}\n    \
              step_until(function.exit);\n    close();\n}}\n"
         )
     };
@@ -9047,10 +9047,10 @@ fn rust_slice_string_values_read_with_str_methods() {
         )
     };
     let accepted = sidecar(
-        "    have text(bytes).as_bytes() == bytes[0..4] by { unfold(text(bytes)); close(); }\n    \
-         have text(bytes).len() == 4u64 by { unfold(text(bytes)); close(); }\n    \
-         have text(bytes).as_ptr() == bytes.as_ptr() by { unfold(text(bytes)); close(); }\n    \
-         have width(text(bytes)) == text(bytes).len() by { unfold(width(text(bytes))); close(); }",
+        "    have text(bytes).as_bytes() == bytes[0..4] by { reveal(text(bytes)); close(); }\n    \
+         have text(bytes).len() == 4u64 by { reveal(text(bytes)); close(); }\n    \
+         have text(bytes).as_ptr() == bytes.as_ptr() by { reveal(text(bytes)); close(); }\n    \
+         have width(text(bytes)) == text(bytes).len() by { reveal(width(text(bytes))); close(); }",
     );
     ProgramVerificationSession::new_program_prepared(&accepted, &prepared).unwrap();
     for (claim, printed) in [

@@ -1938,7 +1938,7 @@ theorem count_less(value: int32, model: Count) {
 theorem nested_count(value: int32) {
     requires defined(value - 1);
     ensures to_integer(count(Count::At(value - 1))) < to_integer(value) by {
-        unfold(count(Count::At(value - 1)));
+        reveal(count(Count::At(value - 1)));
         have to_integer(value - 1) == to_integer(value) - 1;
         have to_integer(count(Count::At(value - 1))) == to_integer(value) - 1 by {
             rewrite(count(Count::At(value - 1)), value - 1); close();

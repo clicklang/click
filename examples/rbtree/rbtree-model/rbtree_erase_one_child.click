@@ -19,7 +19,7 @@ theorem rb_erase_only_right_child(node: struct rb_node*, parent: struct rb_node*
     ensures color == Color::Black by {
         have rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == RbMinimum::Found(node, color, child) by {
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
         }
         apply(rb_minimum_nonempty_child_parent_color(
             RbTree::Node(node, parent, color, RbTree::Empty, child), node, color, child));
@@ -28,11 +28,11 @@ theorem rb_erase_only_right_child(node: struct rb_node*, parent: struct rb_node*
     ensures is_rb_root(plug(up, rb_reparent(rb_recolor(child, Color::Black), parent))) == 1 by {
         have rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == RbMinimum::Found(node, color, child) by {
-            unfold(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
+            reveal(rb_minimum(RbTree::Node(node, parent, color, RbTree::Empty, child))); close();
         }
         apply(rb_minimum_child_blackens_without_deficit(
             RbTree::Node(node, parent, color, RbTree::Empty, child), up, node, color, child, parent));
-        unfold(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
+        reveal(rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
         rewrite(up, rb_min_context(RbTree::Node(node, parent, color, RbTree::Empty, child), up));
         close();
     }
@@ -104,8 +104,8 @@ theorem rb_erase_only_left_child(node: struct rb_node*, parent: struct rb_node*,
         apply(rb_swap_children_valid(node, parent, color, child, RbTree::Empty));
         have rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child))
             == rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty)) by {
-            unfold(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child)));
-            unfold(rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); close();
+            reveal(rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child)));
+            reveal(rb_color(RbTree::Node(node, parent, color, child, RbTree::Empty))); close();
         }
         have ctx_rb(up, black_height(RbTree::Node(node, parent, color, RbTree::Empty, child)),
             rb_color(RbTree::Node(node, parent, color, RbTree::Empty, child))) == 1 by {

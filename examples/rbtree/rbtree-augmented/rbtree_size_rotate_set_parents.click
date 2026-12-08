@@ -81,14 +81,14 @@ theorem sized_context_parent_word_black(ctx: SizedContext, parent: struct rb_nod
                 have parent == 0 by {
                     rewrite(parent, sized_context_parent(ctx, 0));
                     rewrite(ctx, SizedContext::Top);
-                    unfold(sized_context_parent(SizedContext::Top, 0)); close();
+                    reveal(sized_context_parent(SizedContext::Top, 0)); close();
                 }
                 have word == address(0) + 1 by {
                     rewrite(word, address(parent) + 1);
                     rewrite(parent, 0); close();
                 }
                 rewrite(ctx, SizedContext::Top);
-                unfold(sized_context_parent_word(SizedContext::Top, word));
+                reveal(sized_context_parent_word(SizedContext::Top, word));
                 have word == 1u64 by { rewrite(word, address(0) + 1); close(); }
                 apply(sized_word_matches_second(word, 0u64, 1u64));
             },
@@ -96,26 +96,26 @@ theorem sized_context_parent_word_black(ctx: SizedContext, parent: struct rb_nod
                 have parent == a by {
                     rewrite(parent, sized_context_parent(ctx, 0));
                     rewrite(ctx, SizedContext::Left(a, ancestor, color, count, sibling, up));
-                    unfold(sized_context_parent(SizedContext::Left(a, ancestor, color, count, sibling, up), 0)); close();
+                    reveal(sized_context_parent(SizedContext::Left(a, ancestor, color, count, sibling, up), 0)); close();
                 }
                 have word == address(a) + 1 by {
                     rewrite(a, parent); close();
                 }
                 rewrite(ctx, SizedContext::Left(a, ancestor, color, count, sibling, up));
-                unfold(sized_context_parent_word(SizedContext::Left(a, ancestor, color, count, sibling, up), word));
+                reveal(sized_context_parent_word(SizedContext::Left(a, ancestor, color, count, sibling, up), word));
                 apply(sized_word_matches_second(word, address(a), address(a) + 1u64));
             },
             SizedContext::Right(a, ancestor, color, count, sibling, up) => {
                 have parent == a by {
                     rewrite(parent, sized_context_parent(ctx, 0));
                     rewrite(ctx, SizedContext::Right(a, ancestor, color, count, sibling, up));
-                    unfold(sized_context_parent(SizedContext::Right(a, ancestor, color, count, sibling, up), 0)); close();
+                    reveal(sized_context_parent(SizedContext::Right(a, ancestor, color, count, sibling, up), 0)); close();
                 }
                 have word == address(a) + 1 by {
                     rewrite(a, parent); close();
                 }
                 rewrite(ctx, SizedContext::Right(a, ancestor, color, count, sibling, up));
-                unfold(sized_context_parent_word(SizedContext::Right(a, ancestor, color, count, sibling, up), word));
+                reveal(sized_context_parent_word(SizedContext::Right(a, ancestor, color, count, sibling, up), word));
                 apply(sized_word_matches_second(word, address(a), address(a) + 1u64));
             },
         }
@@ -173,7 +173,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == 1 by {
                         if old->__rb_parent_color == 1 { close(); } else {
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, SizedContext::Top); unfold(sized_context_parent_word(SizedContext::Top, old->__rb_parent_color));
+                                rewrite(d.model, SizedContext::Top); reveal(sized_context_parent_word(SizedContext::Top, old->__rb_parent_color));
                                 apply(sized_word_matches_neither(old->__rb_parent_color, 0u64, 1u64));
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -189,7 +189,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == 0;
-            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Top); unfold(sized_context_parent(SizedContext::Top, 0)); close(); }
+            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Top); reveal(sized_context_parent(SizedContext::Top, 0)); close(); }
             mark s2; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {
@@ -241,7 +241,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have ((old->__rb_parent_color & ~3) as (struct rb_node *)) == id by {
                 rewrite(((old->__rb_parent_color & ~3) as (struct rb_node *)), sized_context_parent(c.model, 0));
                 rewrite(c.model, SizedContext::Left(id, above, pc, count, sibling, up));
-                unfold(sized_context_parent(SizedContext::Left(id, above, pc, count, sibling, up), 0));
+                reveal(sized_context_parent(SizedContext::Left(id, above, pc, count, sibling, up), 0));
                 close();
             }
             let { frames: frames } = unfold(c);
@@ -256,7 +256,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); unfold(sized_context_parent_word(SizedContext::Left(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); reveal(sized_context_parent_word(SizedContext::Left(id, above, pc, count, sibling, up), old->__rb_parent_color));
                                 apply(sized_word_matches_neither(old->__rb_parent_color, address(id), address(id) + 1u64));
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -272,7 +272,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == id;
-            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); unfold(sized_context_parent(SizedContext::Left(id, above, pc, count, sibling, up), 0)); close(); }
+            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); reveal(sized_context_parent(SizedContext::Left(id, above, pc, count, sibling, up), 0)); close(); }
             mark s2; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {
@@ -326,7 +326,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have ((old->__rb_parent_color & ~3) as (struct rb_node *)) == id by {
                 rewrite(((old->__rb_parent_color & ~3) as (struct rb_node *)), sized_context_parent(c.model, 0));
                 rewrite(c.model, SizedContext::Right(id, above, pc, count, sibling, up));
-                unfold(sized_context_parent(SizedContext::Right(id, above, pc, count, sibling, up), 0));
+                reveal(sized_context_parent(SizedContext::Right(id, above, pc, count, sibling, up), 0));
                 close();
             }
             let { frames: frames } = unfold(c);
@@ -341,7 +341,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); unfold(sized_context_parent_word(SizedContext::Right(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); reveal(sized_context_parent_word(SizedContext::Right(id, above, pc, count, sibling, up), old->__rb_parent_color));
                                 apply(sized_word_matches_neither(old->__rb_parent_color, address(id), address(id) + 1u64));
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -357,7 +357,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have (old as (uint8 *) as (struct sized_node *))->size == at(s1, (old as (uint8 *) as (struct sized_node *))->size) by close();
             step(); // Assign the decoded parent before reading the C local.
             have parent == id;
-            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); unfold(sized_context_parent(SizedContext::Right(id, above, pc, count, sibling, up), 0)); close(); }
+            have parent == sized_context_parent(d.model, 0) by { rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); reveal(sized_context_parent(SizedContext::Right(id, above, pc, count, sibling, up), 0)); close(); }
             mark s2; step();
             have separate(memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1]), memory(new->__rb_parent_color)) by { close(); }
             have separate(statement(1).footprint, memory((&((old as (uint8 *) as (struct sized_node *))->size))[0..1])) by {

@@ -218,7 +218,7 @@ theorem list_starts_with_append<T>(xs: List<T>, ys: List<T>,
         match xs {
             List::Nil => {
                 have rb_list_starts_with(List<T>::Nil, value) == 0 by {
-                    unfold(rb_list_starts_with(List<T>::Nil, value));
+                    reveal(rb_list_starts_with(List<T>::Nil, value));
                     close();
                 }
                 close();
@@ -226,19 +226,19 @@ theorem list_starts_with_append<T>(xs: List<T>, ys: List<T>,
             List::Cons(head, tail) => {
                 have rb_list_starts_with(List<T>::Cons(head, tail), value)
                     == if value == head { 1 } else { 0 } by {
-                    unfold(rb_list_starts_with(List<T>::Cons(head, tail), value));
+                    reveal(rb_list_starts_with(List<T>::Cons(head, tail), value));
                     close();
                 }
                 if value == head {
                     have list::append(List<T>::Cons(head, tail), ys)
                         == List<T>::Cons(head, list::append(tail, ys)) by {
-                        unfold(list::append(List<T>::Cons(head, tail), ys));
+                        reveal(list::append(List<T>::Cons(head, tail), ys));
                         close();
                     }
                     have rb_list_starts_with(
                             List<T>::Cons(head, list::append(tail, ys)),
                             value) == 1 by {
-                        unfold(rb_list_starts_with(
+                        reveal(rb_list_starts_with(
                             List<T>::Cons(head, list::append(tail, ys)), value));
                         close();
                     }
@@ -264,7 +264,7 @@ theorem list_ends_with_is_nonempty<T>(xs: List<T>, value: T) {
         match xs {
             List::Nil => {
                 have rb_list_ends_with(List<T>::Nil, value) == 0 by {
-                    unfold(rb_list_ends_with(List<T>::Nil, value));
+                    reveal(rb_list_ends_with(List<T>::Nil, value));
                     close();
                 }
                 close();
@@ -282,7 +282,7 @@ theorem list_ends_with_cons_nonempty<T>(head: T,
     requires tail != List<T>::Nil;
     ensures rb_list_ends_with(List<T>::Cons(head, tail), value)
         == rb_list_ends_with(tail, value) by {
-        unfold(rb_list_ends_with(List<T>::Cons(head, tail), value));
+        reveal(rb_list_ends_with(List<T>::Cons(head, tail), value));
         close();
     }
 }
@@ -294,7 +294,7 @@ theorem list_ends_with_append<T>(xs: List<T>, ys: List<T>,
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
+                reveal(list::append(List<T>::Nil, ys));
                 close();
             }
             List::Cons(head, tail) => {
@@ -327,14 +327,14 @@ theorem rb_inorder_first_at_leftmost(tree: RbTree, node: struct rb_node*) {
                     close();
                 }
                 have rb_identity_is(RbTree::Empty, node) == 0 by {
-                    unfold(rb_identity_is(RbTree::Empty, node));
+                    reveal(rb_identity_is(RbTree::Empty, node));
                     close();
                 }
                 close();
             }
             RbTree::Node(identity, parent, color, left, right) => {
                 have rb_left(RbTree::Node(identity, parent, color, left, right)) == left by {
-                    unfold(rb_left(RbTree::Node(identity, parent, color, left, right)));
+                    reveal(rb_left(RbTree::Node(identity, parent, color, left, right)));
                     close();
                 }
                 have left == RbTree::Empty by {
@@ -344,7 +344,7 @@ theorem rb_inorder_first_at_leftmost(tree: RbTree, node: struct rb_node*) {
 
                 have rb_identity_is(RbTree::Node(identity, parent, color, left, right), node)
                     == if node == identity { 1 } else { 0 } by {
-                    unfold(rb_identity_is(
+                    reveal(rb_identity_is(
                         RbTree::Node(identity, parent, color, left, right), node));
                     close();
                 }
@@ -352,22 +352,22 @@ theorem rb_inorder_first_at_leftmost(tree: RbTree, node: struct rb_node*) {
                     have rb_inorder(RbTree::Node(identity, parent, color, RbTree::Empty, right))
                         == list::append(List<struct rb_node*>::Nil,
                             List<struct rb_node*>::Cons(identity, rb_inorder(right))) by {
-                        unfold(rb_inorder(
+                        reveal(rb_inorder(
                             RbTree::Node(identity, parent, color, RbTree::Empty, right)));
-                        unfold(rb_inorder(RbTree::Empty));
+                        reveal(rb_inorder(RbTree::Empty));
                         close();
                     }
                     have list::append(List<struct rb_node*>::Nil,
                             List<struct rb_node*>::Cons(identity, rb_inorder(right)))
                         == List<struct rb_node*>::Cons(identity, rb_inorder(right)) by {
-                        unfold(list::append(List<struct rb_node*>::Nil,
+                        reveal(list::append(List<struct rb_node*>::Nil,
                             List<struct rb_node*>::Cons(identity, rb_inorder(right))));
                         close();
                     }
                     have rb_list_starts_with(
                             List<struct rb_node*>::Cons(identity, rb_inorder(right)),
                             node) == 1 by {
-                        unfold(rb_list_starts_with(
+                        reveal(rb_list_starts_with(
                             List<struct rb_node*>::Cons(identity, rb_inorder(right)), node));
                         close();
                     }
@@ -409,14 +409,14 @@ theorem rb_inorder_last_at_rightmost(tree: RbTree, node: struct rb_node*) {
                     close();
                 }
                 have rb_identity_is(RbTree::Empty, node) == 0 by {
-                    unfold(rb_identity_is(RbTree::Empty, node));
+                    reveal(rb_identity_is(RbTree::Empty, node));
                     close();
                 }
                 close();
             }
             RbTree::Node(identity, parent, color, left, right) => {
                 have rb_right(RbTree::Node(identity, parent, color, left, right)) == right by {
-                    unfold(rb_right(RbTree::Node(identity, parent, color, left, right)));
+                    reveal(rb_right(RbTree::Node(identity, parent, color, left, right)));
                     close();
                 }
                 have right == RbTree::Empty by {
@@ -427,7 +427,7 @@ theorem rb_inorder_last_at_rightmost(tree: RbTree, node: struct rb_node*) {
 
                 have rb_identity_is(RbTree::Node(identity, parent, color, left, right), node)
                     == if node == identity { 1 } else { 0 } by {
-                    unfold(rb_identity_is(
+                    reveal(rb_identity_is(
                         RbTree::Node(identity, parent, color, left, right), node));
                     close();
                 }
@@ -436,15 +436,15 @@ theorem rb_inorder_last_at_rightmost(tree: RbTree, node: struct rb_node*) {
                         == list::append(rb_inorder(left),
                             List<struct rb_node*>::Cons(identity,
                                 List<struct rb_node*>::Nil)) by {
-                        unfold(rb_inorder(
+                        reveal(rb_inorder(
                             RbTree::Node(identity, parent, color, left, RbTree::Empty)));
-                        unfold(rb_inorder(RbTree::Empty));
+                        reveal(rb_inorder(RbTree::Empty));
                         close();
                     }
                     have rb_list_ends_with(
                             List<struct rb_node*>::Cons(identity,
                                 List<struct rb_node*>::Nil), node) == 1 by {
-                        unfold(rb_list_ends_with(
+                        reveal(rb_list_ends_with(
                             List<struct rb_node*>::Cons(identity,
                                 List<struct rb_node*>::Nil), node));
                         close();
@@ -493,13 +493,13 @@ theorem plug_keeps_first(ctx: Context, sub: RbTree, node: struct rb_node*) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 have ctx_all_left(Context::Left(identity, grandparent, color, sibling_model,
                                                 up_model)) == ctx_all_left(up_model) by {
-                    unfold(ctx_all_left(Context::Left(identity, grandparent, color,
+                    reveal(ctx_all_left(Context::Left(identity, grandparent, color,
                                                       sibling_model, up_model)));
                     close();
                 }
@@ -511,7 +511,7 @@ theorem plug_keeps_first(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 have rb_inorder(RbTree::Node(identity, grandparent, color, sub, sibling_model))
                     == list::append(rb_inorder(sub),
                         List<struct rb_node*>::Cons(identity, rb_inorder(sibling_model))) by {
-                    unfold(rb_inorder(
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, sub, sibling_model)));
                     close();
                 }
@@ -531,7 +531,7 @@ theorem plug_keeps_first(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 }
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sub, sibling_model), node));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                             sub));
                 close();
             }
@@ -544,7 +544,7 @@ theorem plug_keeps_first(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 }
                 have ctx_all_left(Context::Right(identity, grandparent, color, sibling_model,
                                                  up_model)) == 0 by {
-                    unfold(ctx_all_left(Context::Right(identity, grandparent, color,
+                    reveal(ctx_all_left(Context::Right(identity, grandparent, color,
                                                        sibling_model, up_model)));
                     close();
                 }
@@ -561,7 +561,7 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
@@ -573,7 +573,7 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 }
                 have ctx_all_right(Context::Left(identity, grandparent, color, sibling_model,
                                                  up_model)) == 0 by {
-                    unfold(ctx_all_right(Context::Left(identity, grandparent, color,
+                    reveal(ctx_all_right(Context::Left(identity, grandparent, color,
                                                        sibling_model, up_model)));
                     close();
                 }
@@ -582,7 +582,7 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 have ctx_all_right(Context::Right(identity, grandparent, color, sibling_model,
                                                   up_model)) == ctx_all_right(up_model) by {
-                    unfold(ctx_all_right(Context::Right(identity, grandparent, color,
+                    reveal(ctx_all_right(Context::Right(identity, grandparent, color,
                                                         sibling_model, up_model)));
                     close();
                 }
@@ -614,7 +614,7 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 have rb_inorder(RbTree::Node(identity, grandparent, color, sibling_model, sub))
                     == list::append(rb_inorder(sibling_model),
                         List<struct rb_node*>::Cons(identity, rb_inorder(sub))) by {
-                    unfold(rb_inorder(
+                    reveal(rb_inorder(
                         RbTree::Node(identity, grandparent, color, sibling_model, sub)));
                     close();
                 }
@@ -628,7 +628,7 @@ theorem plug_keeps_last(ctx: Context, sub: RbTree, node: struct rb_node*) {
                 }
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sibling_model, sub), node));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                             sub));
                 close();
             }
@@ -697,12 +697,13 @@ theorem list_adjacent_here<T>(head: T, tail: List<T>,
     requires rb_list_starts_with(tail, second) == 1;
     ensures rb_list_adjacent(List<T>::Cons(head, tail), first, second) == 1 by {
         have rb_list_pair_at(head, tail, first, second) == 1 by {
-            unfold(rb_list_pair_at(head, tail, first, second));
+            reveal(rb_list_pair_at(head, tail, first, second));
+            rewrite(rb_list_pair_at(head, tail, first, second), if rb_list_starts_with(tail, second) == 1 { if first == head { 1 } else { 0 } } else { 0 });
             have (if first == head { 1 } else { 0 }) == 1 by close();
             rewrite((if first == head { 1 } else { 0 }), 1);
             close();
         }
-        unfold(rb_list_adjacent(List<T>::Cons(head, tail), first, second));
+        reveal(rb_list_adjacent(List<T>::Cons(head, tail), first, second));
         close();
     }
 }
@@ -711,7 +712,11 @@ theorem list_adjacent_cons<T>(head: T, tail: List<T>,
                            first: T, second: T) {
     requires rb_list_adjacent(tail, first, second) == 1;
     ensures rb_list_adjacent(List<T>::Cons(head, tail), first, second) == 1 by {
-        unfold(rb_list_adjacent(List<T>::Cons(head, tail), first, second));
+        reveal(rb_list_adjacent(List<T>::Cons(head, tail), first, second));
+        rewrite(rb_list_adjacent(List<T>::Cons(head, tail), first, second),
+                if rb_list_pair_at(head, tail, first, second) == 1 { 1 } else {
+                    rb_list_adjacent(tail, first, second)
+                });
         if rb_list_pair_at(head, tail, first, second) == 1 {
             close();
         } else {
@@ -737,7 +742,7 @@ theorem list_adjacent_append_left<T>(xs: List<T>, ys: List<T>,
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
+                reveal(list::append(List<T>::Nil, ys));
                 close();
             }
             List::Cons(head, tail) => {
@@ -759,7 +764,8 @@ theorem list_pair_at_parts<T>(head: T, tail: List<T>,
             close();
         } else {
             have rb_list_pair_at(head, tail, first, second) == 0 by {
-                unfold(rb_list_pair_at(head, tail, first, second));
+                reveal(rb_list_pair_at(head, tail, first, second));
+                rewrite(rb_list_pair_at(head, tail, first, second), if rb_list_starts_with(tail, second) == 1 { if first == head { 1 } else { 0 } } else { 0 });
                 close();
             }
             have rb_list_pair_at(head, tail, first, second) != 0 by {
@@ -774,7 +780,8 @@ theorem list_pair_at_parts<T>(head: T, tail: List<T>,
             close();
         } else {
             have rb_list_pair_at(head, tail, first, second) == 0 by {
-                unfold(rb_list_pair_at(head, tail, first, second));
+                reveal(rb_list_pair_at(head, tail, first, second));
+                rewrite(rb_list_pair_at(head, tail, first, second), if rb_list_starts_with(tail, second) == 1 { if first == head { 1 } else { 0 } } else { 0 });
                 have (if first == head { 1 } else { 0 }) == 0 by close();
                 rewrite((if first == head { 1 } else { 0 }), 0);
                 if rb_list_starts_with(tail, second) == 1 {
@@ -800,7 +807,7 @@ theorem list_adjacent_append_right<T>(xs: List<T>, ys: List<T>,
         match xs {
             List::Nil => {
                 have rb_list_adjacent(List<T>::Nil, first, second) == 0 by {
-                    unfold(rb_list_adjacent(List<T>::Nil, first, second));
+                    reveal(rb_list_adjacent(List<T>::Nil, first, second));
                     close();
                 }
                 have rb_list_adjacent(List<T>::Nil, first, second) != 0 by {
@@ -825,7 +832,7 @@ theorem list_adjacent_append_right<T>(xs: List<T>, ys: List<T>,
                     have rb_list_adjacent(tail, first, second) == 1 by {
                         have rb_list_adjacent(List<T>::Cons(head, tail), first, second)
                             == rb_list_adjacent(tail, first, second) by {
-                            unfold(rb_list_adjacent(List<T>::Cons(head, tail),
+                            reveal(rb_list_adjacent(List<T>::Cons(head, tail),
                                                     first, second));
                             close();
                         }
@@ -854,7 +861,7 @@ theorem list_ends_then_adjacent<T>(xs: List<T>, head: T,
         match xs {
             List::Nil => {
                 have rb_list_ends_with(List<T>::Nil, first) == 0 by {
-                    unfold(rb_list_ends_with(List<T>::Nil, first));
+                    reveal(rb_list_ends_with(List<T>::Nil, first));
                     close();
                 }
                 have rb_list_ends_with(List<T>::Nil, first) != 0 by {
@@ -868,13 +875,13 @@ theorem list_ends_then_adjacent<T>(xs: List<T>, head: T,
                 if tail == List<T>::Nil {
                     have rb_list_ends_with(List<T>::Cons(front, tail), first)
                         == if first == front { 1 } else { 0 } by {
-                        unfold(rb_list_ends_with(List<T>::Cons(front, tail), first));
+                        reveal(rb_list_ends_with(List<T>::Cons(front, tail), first));
                         close();
                     }
                     if first == front {
                         have rb_list_starts_with(
                                 List<T>::Cons(head, ys), second) == 1 by {
-                            unfold(rb_list_starts_with(
+                            reveal(rb_list_starts_with(
                                 List<T>::Cons(head, ys), second));
                             close();
                         }
@@ -883,7 +890,7 @@ theorem list_ends_then_adjacent<T>(xs: List<T>, head: T,
                         have list::append(List<T>::Nil,
                                 List<T>::Cons(head, ys))
                             == List<T>::Cons(head, ys) by {
-                            unfold(list::append(List<T>::Nil,
+                            reveal(list::append(List<T>::Nil,
                                 List<T>::Cons(head, ys)));
                             close();
                         }
@@ -934,7 +941,7 @@ theorem rb_inorder_node(identity: struct rb_node*, parent: struct rb_node*, colo
     ensures rb_inorder(RbTree::Node(identity, parent, color, left, right))
         == list::append(rb_inorder(left),
             List<struct rb_node*>::Cons(identity, rb_inorder(right))) by {
-        unfold(rb_inorder(RbTree::Node(identity, parent, color, left, right)));
+        reveal(rb_inorder(RbTree::Node(identity, parent, color, left, right)));
         close();
     }
 }
@@ -1006,7 +1013,7 @@ theorem plug_keeps_adjacent(ctx: Context, sub: RbTree,
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(plug(Context::Top, sub));
+                reveal(plug(Context::Top, sub));
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
@@ -1025,7 +1032,7 @@ theorem plug_keeps_adjacent(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sub, sibling_model),
                          first, second));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                             sub));
                 close();
             }
@@ -1045,7 +1052,7 @@ theorem plug_keeps_adjacent(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sibling_model, sub),
                          first, second));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model, up_model),
                             sub));
                 close();
             }
@@ -1062,7 +1069,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
         match ctx {
             Context::Top => {
                 have ctx_descends_from(Context::Top, node) == 0 by {
-                    unfold(ctx_descends_from(Context::Top, node));
+                    reveal(ctx_descends_from(Context::Top, node));
                     close();
                 }
                 have ctx_descends_from(Context::Top, node) != 0 by {
@@ -1075,7 +1082,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
                 have ctx_descends_from(Context::Left(identity, grandparent, color,
                                                      sibling_model, up_model), node)
                     == ctx_descends_from(up_model, node) by {
-                    unfold(ctx_descends_from(Context::Left(identity, grandparent, color,
+                    reveal(ctx_descends_from(Context::Left(identity, grandparent, color,
                                                            sibling_model, up_model), node));
                     close();
                 }
@@ -1102,7 +1109,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sub, sibling_model),
                          node, next));
-                unfold(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
+                reveal(plug(Context::Left(identity, grandparent, color, sibling_model, up_model),
                             sub));
                 close();
             }
@@ -1110,7 +1117,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
                 have ctx_descends_from(Context::Right(identity, grandparent, color,
                                                       sibling_model, up_model), node)
                     == if identity == node { 1 } else { 0 } by {
-                    unfold(ctx_descends_from(Context::Right(identity, grandparent, color,
+                    reveal(ctx_descends_from(Context::Right(identity, grandparent, color,
                                                             sibling_model, up_model), node));
                     close();
                 }
@@ -1124,7 +1131,7 @@ theorem plug_successor(ctx: Context, sub: RbTree,
                     apply(plug_keeps_adjacent(up_model,
                         RbTree::Node(identity, grandparent, color, sibling_model, sub),
                         node, next));
-                    unfold(plug(Context::Right(identity, grandparent, color, sibling_model,
+                    reveal(plug(Context::Right(identity, grandparent, color, sibling_model,
                                                up_model), sub));
                     close();
                 } else {
@@ -1156,7 +1163,8 @@ theorem ctx_node_is_top(p: void*) {
             close();
         } else {
             have ctx_node_is(Context::Top, p) == 0 by {
-                unfold(ctx_node_is(Context::Top, p));
+                reveal(ctx_node_is(Context::Top, p));
+                rewrite(ctx_node_is(Context::Top, p), if p == 0 { 1 } else { 0 });
                 close();
             }
             have ctx_node_is(Context::Top, p) != 0 by {
@@ -1178,8 +1186,10 @@ theorem ctx_node_is_left(identity: struct rb_node*, grandparent: struct rb_node*
         } else {
             have ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
                                            up_model), p) == 0 by {
-                unfold(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
+                reveal(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
                                                  up_model), p));
+                rewrite(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
+                                                 up_model), p), if identity == p { 1 } else { 0 });
                 close();
             }
             have ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
@@ -1203,8 +1213,10 @@ theorem ctx_node_is_right(identity: struct rb_node*, grandparent: struct rb_node
         } else {
             have ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
                                             up_model), p) == 0 by {
-                unfold(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
+                reveal(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
                                                   up_model), p));
+                rewrite(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
+                                                  up_model), p), if identity == p { 1 } else { 0 });
                 close();
             }
             have ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
@@ -1222,7 +1234,7 @@ theorem rb_ctx_linked_node(identity: struct rb_node*, parent: struct rb_node*, c
                            left: RbTree, right: RbTree, ctx: Context) {
     ensures rb_ctx_linked(RbTree::Node(identity, parent, color, left, right), ctx)
         == ctx_node_is(ctx, parent) by {
-        unfold(rb_ctx_linked(RbTree::Node(identity, parent, color, left, right), ctx));
+        reveal(rb_ctx_linked(RbTree::Node(identity, parent, color, left, right), ctx));
         close();
     }
 }
@@ -1235,7 +1247,7 @@ theorem rb_parent_is_node(identity: struct rb_node*, parent: struct rb_node*, co
             close();
         } else {
             have rb_parent_is(RbTree::Node(identity, parent, color, left, right), p) == 0 by {
-                unfold(rb_parent_is(RbTree::Node(identity, parent, color, left, right), p));
+                reveal(rb_parent_is(RbTree::Node(identity, parent, color, left, right), p));
                 close();
             }
             have rb_parent_is(RbTree::Node(identity, parent, color, left, right), p) != 0 by {
@@ -1254,7 +1266,7 @@ theorem rb_parent_is_same(tree: RbTree, a: struct rb_node*, b: struct rb_node*) 
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_parent_is(RbTree::Empty, b));
+                reveal(rb_parent_is(RbTree::Empty, b));
                 close();
             }
             RbTree::Node(identity, parent, color, left, right) => {
@@ -1263,7 +1275,7 @@ theorem rb_parent_is_same(tree: RbTree, a: struct rb_node*, b: struct rb_node*) 
                     rewrite(b, a);
                     close();
                 }
-                unfold(rb_parent_is(RbTree::Node(identity, parent, color, left, right), b));
+                reveal(rb_parent_is(RbTree::Node(identity, parent, color, left, right), b));
                 close();
             }
         }
@@ -1282,7 +1294,8 @@ theorem ctx_node_is_same(ctx: Context, a: struct rb_node*, b: struct rb_node*) {
                     rewrite(b, a);
                     close();
                 }
-                unfold(ctx_node_is(Context::Top, b));
+                reveal(ctx_node_is(Context::Top, b));
+                rewrite(ctx_node_is(Context::Top, b), if b == 0 { 1 } else { 0 });
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
@@ -1291,7 +1304,7 @@ theorem ctx_node_is_same(ctx: Context, a: struct rb_node*, b: struct rb_node*) {
                     rewrite(b, a);
                     close();
                 }
-                unfold(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
+                reveal(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model,
                                                  up_model), b));
                 close();
             }
@@ -1302,7 +1315,7 @@ theorem ctx_node_is_same(ctx: Context, a: struct rb_node*, b: struct rb_node*) {
                     rewrite(b, a);
                     close();
                 }
-                unfold(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
+                reveal(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model,
                                                   up_model), b));
                 close();
             }
@@ -1322,7 +1335,7 @@ theorem rb_ctx_linked_from_parent(identity: struct rb_node*, parent: struct rb_n
             close();
         }
         apply(ctx_node_is_same(ctx, p, parent));
-        unfold(rb_ctx_linked(RbTree::Node(identity, parent, color, left, right), ctx));
+        reveal(rb_ctx_linked(RbTree::Node(identity, parent, color, left, right), ctx));
         close();
     }
 }
@@ -1342,7 +1355,7 @@ theorem rb_ctx_linked_is_nonempty(tree: RbTree, ctx: Context) {
         match tree {
             RbTree::Empty => {
                 have rb_ctx_linked(RbTree::Empty, ctx) == 0 by {
-                    unfold(rb_ctx_linked(RbTree::Empty, ctx));
+                    reveal(rb_ctx_linked(RbTree::Empty, ctx));
                     close();
                 }
                 have rb_ctx_linked(RbTree::Empty, ctx) != 0 by {
@@ -1367,7 +1380,7 @@ theorem rb_ctx_linked_left_parent(tree: RbTree, identity: struct rb_node*,
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_parent_is(RbTree::Empty, identity));
+                reveal(rb_parent_is(RbTree::Empty, identity));
                 close();
             }
             RbTree::Node(node, parent, node_color, left, right) => {
@@ -1387,7 +1400,7 @@ theorem rb_ctx_linked_left_parent(tree: RbTree, identity: struct rb_node*,
                     rewrite(identity, parent);
                     close();
                 }
-                unfold(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
+                reveal(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
                                     identity));
                 close();
             }
@@ -1404,7 +1417,7 @@ theorem rb_ctx_linked_right_parent(tree: RbTree, identity: struct rb_node*,
         let ih = induct(tree);
         match tree {
             RbTree::Empty => {
-                unfold(rb_parent_is(RbTree::Empty, identity));
+                reveal(rb_parent_is(RbTree::Empty, identity));
                 close();
             }
             RbTree::Node(node, parent, node_color, left, right) => {
@@ -1424,7 +1437,7 @@ theorem rb_ctx_linked_right_parent(tree: RbTree, identity: struct rb_node*,
                     rewrite(identity, parent);
                     close();
                 }
-                unfold(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
+                reveal(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
                                     identity));
                 close();
             }
@@ -1480,7 +1493,7 @@ theorem plug_predecessor(ctx: Context, sub: RbTree,
         match ctx {
             Context::Top => {
                 have ctx_descends_from_left(Context::Top, node) == 0 by {
-                    unfold(ctx_descends_from_left(Context::Top, node));
+                    reveal(ctx_descends_from_left(Context::Top, node));
                     close();
                 }
                 have ctx_descends_from_left(Context::Top, node) != 0 by {
@@ -1493,7 +1506,7 @@ theorem plug_predecessor(ctx: Context, sub: RbTree,
                 have ctx_descends_from_left(Context::Right(identity, grandparent, color,
                                                            sibling_model, up_model), node)
                     == ctx_descends_from_left(up_model, node) by {
-                    unfold(ctx_descends_from_left(Context::Right(identity, grandparent, color,
+                    reveal(ctx_descends_from_left(Context::Right(identity, grandparent, color,
                                                                  sibling_model, up_model),
                                                   node));
                     close();
@@ -1509,7 +1522,7 @@ theorem plug_predecessor(ctx: Context, sub: RbTree,
                 apply(ih(up_model,
                          RbTree::Node(identity, grandparent, color, sibling_model, sub),
                          node, prev));
-                unfold(plug(Context::Right(identity, grandparent, color, sibling_model,
+                reveal(plug(Context::Right(identity, grandparent, color, sibling_model,
                                            up_model), sub));
                 close();
             }
@@ -1517,7 +1530,7 @@ theorem plug_predecessor(ctx: Context, sub: RbTree,
                 have ctx_descends_from_left(Context::Left(identity, grandparent, color,
                                                           sibling_model, up_model), node)
                     == if identity == node { 1 } else { 0 } by {
-                    unfold(ctx_descends_from_left(Context::Left(identity, grandparent, color,
+                    reveal(ctx_descends_from_left(Context::Left(identity, grandparent, color,
                                                                 sibling_model, up_model),
                                                   node));
                     close();
@@ -1532,7 +1545,7 @@ theorem plug_predecessor(ctx: Context, sub: RbTree,
                     apply(plug_keeps_adjacent(up_model,
                         RbTree::Node(identity, grandparent, color, sub, sibling_model),
                         prev, node));
-                    unfold(plug(Context::Left(identity, grandparent, color, sibling_model,
+                    reveal(plug(Context::Left(identity, grandparent, color, sibling_model,
                                               up_model), sub));
                     close();
                 } else {
@@ -1688,7 +1701,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
             }
             have plug(Context::Left(entry_identity, entry_parent, entry_color, entry_left,
                     old(c.model)), entry_right) == plug(old(c.model), old(t.model)) by {
-                unfold(plug(Context::Left(entry_identity, entry_parent, entry_color,
+                reveal(plug(Context::Left(entry_identity, entry_parent, entry_color,
                             entry_left, old(c.model)), entry_right));
                 rewrite(RbTree::Node(entry_identity, entry_parent, entry_color, entry_right,
                         entry_left), t.model);
@@ -1730,7 +1743,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                     }
                     have ctx_node_is(Context::Left(node, entry_parent, entry_color, entry_left,
                             old(c.model)), node) == 1 by {
-                        unfold(ctx_node_is(Context::Left(node, entry_parent, entry_color,
+                        reveal(ctx_node_is(Context::Left(node, entry_parent, entry_color,
                                     entry_left, old(c.model)), node));
                         close();
                     }
@@ -1750,7 +1763,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                     }
                     have ctx_descends_from_left(Context::Left(node, entry_parent, entry_color,
                             entry_left, old(c.model)), node) == 1 by {
-                        unfold(ctx_descends_from_left(Context::Left(node, entry_parent, entry_color,
+                        reveal(ctx_descends_from_left(Context::Left(node, entry_parent, entry_color,
                                     entry_left, old(c.model)), node));
                         close();
                     }
@@ -1859,7 +1872,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                 left_model) == plug(above,
                                                 RbTree::Node(entry_identity, entry_parent,
                                                     entry_color, entry_right, entry_left)) by {
-                                                unfold(plug(Context::Right(identity, par, color,
+                                                reveal(plug(Context::Right(identity, par, color,
                                                             right_model, ctx.model),
                                                         left_model));
                                                 rewrite(RbTree::Node(identity, par, color,
@@ -1878,14 +1891,14 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                             have ctx_descends_from_left(Context::Right(node, par,
                                                     color, right_model, ctx.model),
                                                 old(node)) == 1 by {
-                                                unfold(ctx_descends_from_left(Context::Right(node,
+                                                reveal(ctx_descends_from_left(Context::Right(node,
                                                             par, color, right_model, ctx.model),
                                                         old(node)));
                                                 close();
                                             }
                                             have ctx_node_is(Context::Right(node, par, color,
                                                     right_model, ctx.model), node) == 1 by {
-                                                unfold(ctx_node_is(Context::Right(node, par,
+                                                reveal(ctx_node_is(Context::Right(node, par,
                                                             color, right_model, ctx.model),
                                                         node));
                                                 close();
@@ -1963,7 +1976,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                     let { right: l, left: rt } = unfold(t);
                                     have rb_right(RbTree::Node(identity, par, color, right_model,
                                             left_model)) == left_model by {
-                                        unfold(rb_right(RbTree::Node(identity, par, color,
+                                        reveal(rb_right(RbTree::Node(identity, par, color,
                                                     right_model, left_model)));
                                         close();
                                     }
@@ -1983,7 +1996,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                     have rb_identity_is(sub.model, node) == 1 by {
                                         rewrite(sub.model, RbTree::Node(identity, par, color,
                                                 right_model, left_model));
-                                        unfold(rb_identity_is(RbTree::Node(identity, par, color,
+                                        reveal(rb_identity_is(RbTree::Node(identity, par, color,
                                                     right_model, left_model), node));
                                         rewrite(node, identity);
                                         close();
@@ -2030,13 +2043,13 @@ struct rb_node* rb_prev(struct rb_node* node) {
                     have entry_right == RbTree::Empty;
                     have rb_left(RbTree::Node(entry_identity, entry_parent, entry_color,
                             entry_right, entry_left)) == RbTree::Empty by {
-                        unfold(rb_left(RbTree::Node(entry_identity, entry_parent, entry_color,
+                        reveal(rb_left(RbTree::Node(entry_identity, entry_parent, entry_color,
                                     entry_right, entry_left)));
                         close();
                     }
                     have rb_identity_is(RbTree::Node(entry_identity, entry_parent, entry_color,
                             entry_right, entry_left), node) == 1 by {
-                        unfold(rb_identity_is(RbTree::Node(entry_identity, entry_parent,
+                        reveal(rb_identity_is(RbTree::Node(entry_identity, entry_parent,
                                     entry_color, entry_right, entry_left), node));
                         rewrite(node, entry_identity);
                         close();
@@ -2153,7 +2166,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                         Context::Top => {
                                             have ctx_is_left(c.model) == 0 by {
                                                 rewrite(c.model, Context::Top);
-                                                unfold(ctx_is_left(Context::Top));
+                                                reveal(ctx_is_left(Context::Top));
                                                 close();
                                             }
                                             have ctx_node_is(Context::Top, parent) == 1 by {
@@ -2185,7 +2198,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                             have ctx_is_left(Context::Right(frame_identity,
                                                     frame_parent, frame_color, frame_right,
                                                     above)) == 0 by {
-                                                unfold(ctx_is_left(Context::Right(frame_identity,
+                                                reveal(ctx_is_left(Context::Right(frame_identity,
                                                             frame_parent, frame_color,
                                                             frame_right, above)));
                                                 close();
@@ -2387,7 +2400,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                         left_model),
                                                     frame_left)) == plug(old(c.model),
                                                 old(t.model)) by {
-                                                unfold(plug(Context::Left(frame_identity,
+                                                reveal(plug(Context::Left(frame_identity,
                                                             frame_parent, frame_color,
                                                             frame_left, above),
                                                         RbTree::Node(identity, par, color,
@@ -2416,7 +2429,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                         right_model, left_model),
                                                     frame_left),
                                                 above) == 1 by {
-                                                unfold(rb_ctx_linked(RbTree::Node(frame_identity,
+                                                reveal(rb_ctx_linked(RbTree::Node(frame_identity,
                                                             frame_parent, frame_color,
                                                             RbTree::Node(identity,
                                                                 par, color, right_model,
@@ -2455,7 +2468,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                 close();
                             }
                             have plug(Context::Top, t.model) == t.model by {
-                                unfold(plug(Context::Top, t.model));
+                                reveal(plug(Context::Top, t.model));
                                 close();
                             }
                             have t.model == plug(old(c.model), old(t.model)) by {
@@ -2463,7 +2476,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                 close();
                             }
                             have rb_remainder_tree(Remainder::Whole(node, t.model)) == t.model by {
-                                unfold(rb_remainder_tree(Remainder::Whole(node, t.model)));
+                                reveal(rb_remainder_tree(Remainder::Whole(node, t.model)));
                                 close();
                             }
                             have rb_remainder_tree(Remainder::Whole(node, t.model))
@@ -2509,7 +2522,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                 close();
                             }
                             have plug(Context::Right(frame_identity, frame_parent, frame_color, frame_right, above), t.model) == plug(above, RbTree::Node(frame_identity, frame_parent, frame_color, frame_right, t.model)) by {
-                                unfold(plug(Context::Right(frame_identity, frame_parent, frame_color, frame_right, above), t.model));
+                                reveal(plug(Context::Right(frame_identity, frame_parent, frame_color, frame_right, above), t.model));
                                 close();
                             }
                             have plug(above, RbTree::Node(frame_identity, frame_parent, frame_color, frame_right, t.model)) == plug(old(c.model), old(t.model)) by {
@@ -2660,7 +2673,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                             }
                             have ctx_is_left(Context::Left(frame_identity, frame_parent,
                                     frame_color, frame_left, above)) == 1 by {
-                                unfold(ctx_is_left(Context::Left(frame_identity,
+                                reveal(ctx_is_left(Context::Left(frame_identity,
                                             frame_parent, frame_color, frame_left, above)));
                                 close();
                             }

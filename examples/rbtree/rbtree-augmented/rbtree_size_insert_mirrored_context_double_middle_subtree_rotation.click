@@ -52,15 +52,15 @@ theorem sized_mirrored_context_double_middle_subtree_preserves_inorder(g: struct
     ensures rb_inorder(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv))
         == rb_inorder(sized_shape(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv))) by {
         apply(sized_mirrored_context_double_subtree_preserves_inorder(g, p, node, above, nv, pv, gv, far, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Empty));
-        unfold(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-        unfold(sized_mirrored_context_double_subtree_before(g, p, node, above, nv, pv, gv, far, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Empty));
-        unfold(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-        unfold(sized_mirrored_context_double_subtree_after(g, p, node, above, far, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Empty));
-        unfold(sized_shape(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
-        unfold(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
-        unfold(rb_reparent(RbTree::Node(m, node, Color::Black, sized_shape(middle_left), sized_shape(middle_right)), p));
-        unfold(sized_shape(SizedTree::Empty));
-        unfold(rb_reparent(RbTree::Empty, g));
+        reveal(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+        reveal(sized_mirrored_context_double_subtree_before(g, p, node, above, nv, pv, gv, far, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Empty));
+        reveal(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+        reveal(sized_mirrored_context_double_subtree_after(g, p, node, above, far, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), SizedTree::Empty));
+        reveal(sized_shape(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
+        reveal(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
+        reveal(rb_reparent(RbTree::Node(m, node, Color::Black, sized_shape(middle_left), sized_shape(middle_right)), p));
+        reveal(sized_shape(SizedTree::Empty));
+        reveal(rb_reparent(RbTree::Empty, g));
         close();
     }
 }
@@ -141,21 +141,21 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
         SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv) => {
             have sized_mirrored_context_double_middle_subtree_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                unfold(sized_mirrored_context_double_middle_subtree_pending(SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv))); close();
+                reveal(sized_mirrored_context_double_middle_subtree_pending(SizedInsertMirroredContextDoubleMiddleSubtreePhase::After(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv))); close();
             }
             close();
         },
         SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv) => {
             let { tree: tree, link: link } = unfold(state);
-            unfold(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+            reveal(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
             have tree.model == SizedTree::Node(g, above, Color::Black, gv, SizedTree::Empty, SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), far)) by {
                 rewrite(tree.model, sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                unfold(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
+                reveal(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
             }
             let { metadata: g_size, right: parent_tree, left: g_left } = unfold(tree);
             let { metadata: p_size, right: p_right, left: focus } = unfold(parent_tree);
             let { metadata: n_size, right: n_right, left: n_left } = unfold(focus);
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have (node->__rb_parent_color & 1) == 0 by {
                 rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
                 rewrite(color_bit(Color::Red), 0); close();
@@ -221,10 +221,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 initialize by close();
                 maintain by {
                     let { tree: loop_tree, link: link } = unfold(state);
-                    unfold(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+                    reveal(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
                     have loop_tree.model == SizedTree::Node(g, above, Color::Black, gv, SizedTree::Empty, SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), far)) by {
                         rewrite(loop_tree.model, sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                        unfold(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
+                        reveal(sized_mirrored_context_double_middle_subtree_before(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
                     }
                     let { metadata: g_size, right: parent_tree, left: g_left } = unfold(loop_tree);
                     let { metadata: p_size, right: p_right, left: focus } = unfold(parent_tree);
@@ -232,9 +232,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let { checked: p_right } = certify_size(p->rb_right, { tree: p_right });
                     let { metadata: n_size, right: n_right, left: n_left } = unfold(focus);
                     let { checked: n_right } = certify_size(node->rb_right, { tree: n_right });
-                    unfold(sized_value(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))));
-                    unfold(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), far)));
-                    unfold(sized_value(SizedTree::Empty));
+                    reveal(sized_value(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))));
+                    reveal(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), far)));
+                    reveal(sized_value(SizedTree::Empty));
                     have to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))) by {
                         deduce(to_integer(nv) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right))), to_integer(sized_value(SizedTree::Empty)) == 0);
                     }
@@ -251,9 +251,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         );
                     }
                     apply(sized_reparent_observations(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
-                    unfold(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
-                    unfold(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
-                    unfold(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
+                    reveal(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
+                    reveal(sized_value(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
+                    reveal(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
                     apply(sized_double_middle_bounds(pv, nv, far, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
                     have to_integer(pv - 1) == to_integer(pv) - to_integer(1);
                     let focus = fold(sized_at(node), { model: SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), metadata: n_size, right: n_right, left: n_left });
@@ -262,7 +262,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(g->__rb_parent_color), memory(node->__rb_parent_color)) by close();
                     have g != node by close();
                     let focus = fold(sized_at(node), { model: SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)), metadata: n_size, right: n_right, left: n_left });
-                    unfold(color_bit(Color::Red)); unfold(color_bit(Color::Black));
+                    reveal(color_bit(Color::Red)); reveal(color_bit(Color::Black));
                     have p->__rb_parent_color == address(g) by {
                         rewrite(p->__rb_parent_color, address(g) + (p->__rb_parent_color & 1));
                         rewrite((p->__rb_parent_color & 1), color_bit(Color::Red));
@@ -313,14 +313,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have node->rb_right == p by close();
                     let inner_right = fold(mirrored_context_double_middle_link(&node->rb_right), { child: p });
                     step(); // Enter the nonnull transferred-child branch.
-                    unfold(sized_root_color_bit(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
+                    reveal(sized_root_color_bit(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
                     have 1 == sized_root_color_bit(n_right.model) by close();
                     // Retain the parent's complete word across the checked child-parent setter.
                     unfold(parent_tag);
                     have separate(n_right, memory(p->__rb_parent_color)) by close();
                     mark before_inner_reparent_call;
                     let { after: dirty_middle } = step(insert::rb_set_parent_color, { tree: n_right });
-                    unfold(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
+                    reveal(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
                     have dirty_middle.model == SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right) by close();
                     let { metadata: m_size, right: m_right, left: m_left } = unfold(dirty_middle);
                     let p_left = fold(sized_at(m), { model: SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), metadata: m_size, right: m_right, left: m_left });
@@ -335,24 +335,24 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have p->rb_left == m by close();
                     have sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p) == 1 by {
-                        unfold(sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p)); close();
+                        reveal(sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p)); close();
                     }
                     let before_parent_update = fold(sized_recompute_at(p), { model: SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), metadata: p_size, right: p_right, left: p_left });
-                    unfold(sized_root_color_bit(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                    reveal(sized_root_color_bit(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
                     have 0 == sized_root_color_bit(before_parent_update.model) by close();
                     let { after: demoted } = step(insert::rb_set_parent_color, { tree: before_parent_update });
-                    unfold(sized_reparent(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node));
+                    reveal(sized_reparent(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node));
                     have demoted.model == SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far) by close();
                     unfold(outer_left); unfold(inner_right); unfold(node_tag);
                     have node->rb_left == 0 by close();
                     have node->rb_right == p by close();
                     let other = fold(sized_at(0), { model: SizedTree::Empty });
-                    have sized_parent_is(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node) == 1 by { unfold(sized_parent_is(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node)); close(); }
-                    have sized_parent_is(SizedTree::Empty, node) == 1 by { unfold(sized_parent_is(SizedTree::Empty, node)); close(); }
-                    unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
-                    unfold(sized_right(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
-                    unfold(sized_left(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
-                    unfold(sized_value(SizedTree::Empty));
+                    have sized_parent_is(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node) == 1 by { reveal(sized_parent_is(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node)); close(); }
+                    have sized_parent_is(SizedTree::Empty, node) == 1 by { reveal(sized_parent_is(SizedTree::Empty, node)); close(); }
+                    reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                    reveal(sized_right(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                    reveal(sized_left(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                    reveal(sized_value(SizedTree::Empty));
                     have to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))) == 2 + to_integer(sized_value(sized_left(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)))) + to_integer(sized_value(sized_right(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)))) + to_integer(sized_value(SizedTree::Empty)) by {
                         rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)), pv);
                         rewrite(sized_right(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)), far);
@@ -363,7 +363,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         );
                     }
                     let rotated = fold(sized_rotation_right_at(p, node), { model: SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)), metadata: n_size, demoted: demoted, other: other });
-                    unfold(sized_right(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
+                    reveal(sized_right(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
                     have -2147483648 <= to_integer(pv);
                     have to_integer(pv) <= 2147483647;
                     have 0 <= to_integer(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) by {
@@ -385,14 +385,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let { checked: first } = step(RotateTreeRight, { tree: rotated });
                     let { checked: first } = certify_size(node, { tree: first });
                     apply(sized_mirrored_double_middle_valid(p, node, pv, far, SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right)));
-                    unfold(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
-                    unfold(sized_recolor(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), Color::Black));
+                    reveal(sized_reparent(SizedTree::Node(m, node, Color::Black, mv, middle_left, middle_right), p));
+                    reveal(sized_recolor(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), Color::Black));
                     have sized_shape(first.model) == sized_shape(SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))) by {
                         rewrite(sized_shape(first.model), sized_shape(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                        unfold(sized_shape(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                        unfold(sized_shape(SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                        unfold(sized_shape(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
-                        unfold(sized_shape(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))); close();
+                        reveal(sized_shape(SizedTree::Node(node, p, Color::Red, nv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
+                        reveal(sized_shape(SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
+                        reveal(sized_shape(SizedTree::Node(p, node, Color::Red, pv, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                        reveal(sized_shape(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))); close();
                     }
                     apply(sized_model_unique(first.model, SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
                     have first.model == SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)) by { close(); }
@@ -447,15 +447,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         close();
                     }
                     have sized_parent_is(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node) == 1 by {
-                        unfold(sized_parent_is(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node)); close();
+                        reveal(sized_parent_is(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far), node)); close();
                     }
                     have sized_parent_is(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), node) == 1 by {
-                        unfold(sized_parent_is(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), node)); close();
+                        reveal(sized_parent_is(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), node)); close();
                     }
-                    unfold(sized_value(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                    reveal(sized_value(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
                     have to_integer(sized_value(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty))) == 2 + to_integer(sized_value(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))) by {
                         rewrite(sized_value(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), gv);
                         rewrite(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
@@ -471,10 +471,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         model: SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)),
                         metadata: n_size, other: parent_subtree, demoted: demoted
                     });
-                    unfold(sized_left(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                    unfold(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_value(SizedTree::Empty));
+                    reveal(sized_left(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
+                    reveal(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_value(SizedTree::Empty));
                     have 0 <= sized_value(sized_right(sized_left(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))))) by {
                         rewrite(sized_left(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))), SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty));
                         rewrite(sized_right(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
@@ -499,17 +499,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let { checked: second } = step(RotateTreeLeft, { tree: second_rotated });
                     have sized_shape(second.model) == sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv) by {
                         rewrite(sized_shape(second.model), sized_shape(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                        unfold(sized_shape(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
-                        unfold(sized_shape(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
-                        unfold(sized_shape(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_shape(SizedTree::Empty));
-                        unfold(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
+                        reveal(sized_shape(SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far))));
+                        reveal(sized_shape(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), far)));
+                        reveal(sized_shape(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_shape(SizedTree::Empty));
+                        reveal(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)); close();
                     }
                     have rb_subtree_size(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv)) == to_integer(gv) by {
-                        unfold(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                        unfold(rb_subtree_size(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far)))));
-                        unfold(rb_subtree_size(RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far)))); unfold(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)));
-                        unfold(rb_subtree_size(RbTree::Empty));
+                        reveal(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+                        reveal(rb_subtree_size(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far)))));
+                        reveal(rb_subtree_size(RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far)))); reveal(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)));
+                        reveal(rb_subtree_size(RbTree::Empty));
                         apply(sized_valid_value_matches_size(far));
                         apply(sized_valid_value_matches_size(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
                         deduce(
@@ -529,8 +529,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     apply(sized_parent_is_shape(second.model, above));
                     have rb_parent_is(sized_shape(second.model), above) == 1 by {
                         rewrite(sized_shape(second.model), sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                        unfold(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                        unfold(rb_parent_is(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far))), above)); close();
+                        reveal(sized_mirrored_context_double_middle_subtree_after(g, p, node, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
+                        reveal(rb_parent_is(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), sized_shape(far))), above)); close();
                     }
                     have sized_parent_is(second.model, above) == 1 by {
                         rewrite(sized_parent_is(second.model, above), rb_parent_is(sized_shape(second.model), above)); close();
@@ -550,11 +550,11 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have state.context == old(state.context) by { close(); }
                     have state.whole_model == sized_plug(old(state.context), state.model) by { close(); }
                     have state.phase == sized_mirrored_context_double_middle_subtree_finish(old(state.phase)) by {
-                        unfold(sized_mirrored_context_double_middle_subtree_finish(SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv))); close();
+                        reveal(sized_mirrored_context_double_middle_subtree_finish(SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv))); close();
                     }
                     have sized_shape(state.model) == sized_mirrored_context_double_middle_subtree_expected(old(state.phase), node) by {
                         rewrite(old(state.phase), SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv));
-                        unfold(sized_mirrored_context_double_middle_subtree_expected(SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv), node)); close();
+                        reveal(sized_mirrored_context_double_middle_subtree_expected(SizedInsertMirroredContextDoubleMiddleSubtreePhase::Before(g, p, above, pv, gv, far, m, mv, middle_right, middle_left, nv), node)); close();
                     }
                     step();
                 }

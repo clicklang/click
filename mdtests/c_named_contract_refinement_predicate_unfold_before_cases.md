@@ -46,7 +46,7 @@ void clear_if_active(int32 active, int32* cell) {
 
 theorem clear_if_active_satisfies_contract() {
     ensures ClearsWhenActive(&clear_if_active) by {
-        unfold(ClearsWhenActive(&clear_if_active));
+        reveal(ClearsWhenActive(&clear_if_active));
         reveal(ActiveIsZero(active, cell));
 
         if active != 0 {

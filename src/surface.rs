@@ -7828,8 +7828,6 @@ pub enum ProofTactic {
     SmartExecute,
     ExecuteUntil(ExecutionPoint),
     Reveal(SyntaxProposition),
-    UnfoldProposition(SyntaxProposition),
-    UnfoldFunction(ClickFunctionApplication),
     UnfoldResource(ResourceClause),
     ReleaseView(ResourceClause),
     /// `let { witness: name, ... } = unfold(resource)` on a declared
@@ -7980,8 +7978,6 @@ pub enum SimpleTactic {
     /// One application of a user-defined tactic's verified contract.
     UserTactic,
     Reveal,
-    UnfoldPredicate,
-    UnfoldFunction,
     UnfoldResource,
     ObserveResource,
     Induct,
@@ -8141,16 +8137,6 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
     PublicTacticForm {
         id: "reveal-predicate",
         syntax: "reveal(P(args))",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "unfold-predicate",
-        syntax: "unfold(predicate(args))",
-        class: "simple",
-    },
-    PublicTacticForm {
-        id: "unfold-function",
-        syntax: "unfold(function(args))",
         class: "simple",
     },
     PublicTacticForm {
@@ -8473,8 +8459,6 @@ impl ProofTactic {
             }
             Self::UserTactic(_) => TacticClass::Simple(SimpleTactic::UserTactic),
             Self::Reveal(_) => TacticClass::Simple(SimpleTactic::Reveal),
-            Self::UnfoldProposition(_) => TacticClass::Simple(SimpleTactic::UnfoldPredicate),
-            Self::UnfoldFunction(_) => TacticClass::Simple(SimpleTactic::UnfoldFunction),
             Self::UnfoldResource(_) | Self::UnfoldWitnesses { .. } => {
                 TacticClass::Simple(SimpleTactic::UnfoldResource)
             }

@@ -17,7 +17,7 @@ function walk(left: int32[], right: int32[], from: int32, path: Path) -> int32
 theorem left_path(left: int32[], right: int32[], from: int32, rest: Path) {
     ensures walk(left, right, from, Path::Left(rest))
         == walk(left, right, left[from], rest) by {
-        unfold(walk(left, right, from, Path::Left(rest)));
+        reveal(walk(left, right, from, Path::Left(rest)));
         close();
     }
 }
@@ -25,7 +25,7 @@ theorem left_path(left: int32[], right: int32[], from: int32, rest: Path) {
 theorem right_path(left: int32[], right: int32[], from: int32, rest: Path) {
     ensures walk(left, right, from, Path::Right(rest))
         == walk(left, right, right[from], rest) by {
-        unfold(walk(left, right, from, Path::Right(rest)));
+        reveal(walk(left, right, from, Path::Right(rest)));
         close();
     }
 }
@@ -39,7 +39,7 @@ theorem prepend_left(left: int32[], right: int32[], from: int32, to: int32) {
             walk(left, right, left[from], rest) == to
         });
         witness(Path::Left(rest));
-        unfold(walk(left, right, from, Path::Left(rest)));
+        reveal(walk(left, right, from, Path::Left(rest)));
         close();
     }
 }
@@ -53,7 +53,7 @@ theorem prepend_right(left: int32[], right: int32[], from: int32, to: int32) {
             walk(left, right, right[from], rest) == to
         });
         witness(Path::Right(rest));
-        unfold(walk(left, right, from, Path::Right(rest)));
+        reveal(walk(left, right, from, Path::Right(rest)));
         close();
     }
 }
@@ -139,7 +139,7 @@ theorem closed_marks_exclude_target(left: int32[], right: int32[], v: int32[], n
                 instantiate(forall (k: int32) { 0 <= k and k < n and v[k] != 0 implies k != to and (v[left[k]] != 0 and v[right[k]] != 0) }, from);
                 have v[left[from]] != 0;
                 apply(ih(left, right, v, n, left[from], to, rest));
-                unfold(walk(left, right, from, Path::Left(rest)));
+                reveal(walk(left, right, from, Path::Left(rest)));
                 close();
             }
             Path::Right(rest) => {
@@ -148,7 +148,7 @@ theorem closed_marks_exclude_target(left: int32[], right: int32[], v: int32[], n
                 instantiate(forall (k: int32) { 0 <= k and k < n and v[k] != 0 implies k != to and (v[left[k]] != 0 and v[right[k]] != 0) }, from);
                 have v[right[from]] != 0;
                 apply(ih(left, right, v, n, right[from], to, rest));
-                unfold(walk(left, right, from, Path::Right(rest)));
+                reveal(walk(left, right, from, Path::Right(rest)));
                 close();
             }
         }

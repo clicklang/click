@@ -2734,7 +2734,7 @@ fn source_have_failures_keep_the_written_operation_in_each_execution_phase() {
     ] {
         for (body, diagnostic) in [
             ("apply(missing()); close();", "unknown theorem `missing`"),
-            ("unfold(missing(0)); close();", "missing"),
+            ("reveal(missing(0)); close();", "missing"),
             ("step(); close();", "unsupported proof operation `step`"),
         ] {
             let source = format!(
@@ -4518,7 +4518,7 @@ function or_value(x: uint64, y: uint64) -> int32 {
 theorem or_left(x: uint64, y: uint64) {
     requires x == 0;
     ensures or_value(x, y) == 7 by {
-        unfold(or_value(x, y));
+        reveal(or_value(x, y));
         rewrite(x, 0);
         close();
     }

@@ -289,13 +289,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                     .and_then(SourceProof::tactics)
                                     .unwrap_or_default()
                                     .iter()
-                                    .filter(|tactic| {
-                                        matches!(
-                                            tactic,
-                                            ProofTactic::Reveal(_)
-                                                | ProofTactic::UnfoldProposition(_)
-                                        )
-                                    })
+                                    .filter(|tactic| matches!(tactic, ProofTactic::Reveal(_)))
                                     .cloned()
                                     .collect::<Vec<_>>();
                                 let first_generated_tactic_index = tactics.len();

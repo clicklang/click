@@ -109,7 +109,7 @@ function plug(ctx: Context, sub: HeapTree) -> HeapTree
 
 theorem plug_top_frame(sub: HeapTree) {
     ensures plug(Context::Top, sub) == sub by {
-        unfold(plug(Context::Top, sub));
+        reveal(plug(Context::Top, sub));
         close();
     }
 }
@@ -118,7 +118,7 @@ theorem plug_left_frame(parent: struct tree_node*, value: int, sibling: HeapTree
                         up: Context, sub: HeapTree) {
     ensures plug(Context::Left(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sub, sibling)) by {
-        unfold(plug(Context::Left(parent, value, sibling, up), sub));
+        reveal(plug(Context::Left(parent, value, sibling, up), sub));
         close();
     }
 }
@@ -127,7 +127,7 @@ theorem plug_right_frame(parent: struct tree_node*, value: int, sibling: HeapTre
                          up: Context, sub: HeapTree) {
     ensures plug(Context::Right(parent, value, sibling, up), sub)
         == plug(up, HeapTree::Node(parent, value, sibling, sub)) by {
-        unfold(plug(Context::Right(parent, value, sibling, up), sub));
+        reveal(plug(Context::Right(parent, value, sibling, up), sub));
         close();
     }
 }
@@ -152,7 +152,7 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
     let ctx = fold(ctx_at(root), { model: Context::Top });
     have plug(ctx.model, t.model) == old(t.model) by {
         rewrite(ctx.model, Context::Top);
-        unfold(plug(Context::Top, t.model));
+        reveal(plug(Context::Top, t.model));
         close();
     }
     loop {
@@ -169,8 +169,10 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
                 HeapTree::Node(identity, value, left_model, right_model) => {
                     have plug(Context::Left(identity, value, right_model, ctx.model), left_model)
                         == old(t.model) by {
-                        unfold(plug(Context::Left(identity, value, right_model, ctx.model),
+                        reveal(plug(Context::Left(identity, value, right_model, ctx.model),
                             left_model));
+                        rewrite(plug(Context::Left(identity, value, right_model, ctx.model), left_model),
+                                plug(ctx.model, HeapTree::Node(identity, value, left_model, right_model)));
                         rewrite(HeapTree::Node(identity, value, left_model, right_model), t.model);
                         close();
                     }
@@ -204,7 +206,7 @@ struct tree_node* tree_leftmost(struct tree_node* root) {
             let { left: l, right: rt } = unfold(t);
             have heap_left(HeapTree::Node(identity, value, left_model, right_model))
                 == left_model by {
-                unfold(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
+                reveal(heap_left(HeapTree::Node(identity, value, left_model, right_model)));
                 close();
             }
             let sub = fold(tree_at(root), {

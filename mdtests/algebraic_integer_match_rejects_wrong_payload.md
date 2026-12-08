@@ -8,7 +8,7 @@ function identity(b: Box) -> Box {
 theorem wrong(b: Box, n: Integer) {
     requires b == Box::Box(n);
     ensures identity(b) == Box::Box(n + 1) by {
-        unfold(identity(b));
+        reveal(identity(b));
         rewrite(b, Box::Box(n));
         close();
     }
@@ -16,5 +16,5 @@ theorem wrong(b: Box, n: Integer) {
 ```
 
 ```expect
-fail: could not establish `match Box::Box(n) { Box::Box(n) => Box::Box(n) } == Box::Box((n + 1))`
+fail: could not establish `identity(Box::Box(n)) == Box::Box((n + 1))`
 ```

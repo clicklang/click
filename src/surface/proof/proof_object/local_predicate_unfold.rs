@@ -18,13 +18,7 @@ impl Proof<'_> {
     pub(super) fn apply_definition(
         &self,
         target: &SyntaxProposition,
-        legacy_unfold: bool,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        let action = if legacy_unfold {
-            super::resource_steps::DefinitionAction::LegacyUnfold
-        } else {
-            super::resource_steps::DefinitionAction::Reveal
-        };
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,
@@ -44,11 +38,6 @@ impl Proof<'_> {
             }) => Some((Some(selector), expression.as_ref())),
             SyntaxProposition::Value(expression) if selector.is_some() => {
                 Some((selector, expression))
-            }
-            // Legacy proposition parsing represented a numeric call under
-            // `at` as a comparison with zero.
-            SyntaxProposition::Comparison { left, .. } if legacy_unfold && selector.is_some() => {
-                Some((selector, left))
             }
             _ => None,
         };
@@ -73,19 +62,17 @@ impl Proof<'_> {
                     arguments: arguments.clone(),
                 },
                 selector,
-                action,
+                super::resource_steps::DefinitionAction::Reveal,
             );
         }
-        if !legacy_unfold
-            && !matches!(
-                operand,
-                SyntaxProposition::PredicateCall { .. }
-                    | SyntaxProposition::ForAll { .. }
-                    | SyntaxProposition::Exists { .. }
-                    | SyntaxProposition::RangeAll { .. }
-                    | SyntaxProposition::RangeAny { .. }
-            )
-        {
+        if !matches!(
+            operand,
+            SyntaxProposition::PredicateCall { .. }
+                | SyntaxProposition::ForAll { .. }
+                | SyntaxProposition::Exists { .. }
+                | SyntaxProposition::RangeAll { .. }
+                | SyntaxProposition::RangeAny { .. }
+        ) {
             return Err(
                 self.step_error("reveal requires one defined function or predicate application")
             );
@@ -107,7 +94,7 @@ impl Proof<'_> {
         {
             recorded.clone()
         } else {
-            self.lower_surface_proposition_direct(target, "unfold application")?
+            self.lower_surface_proposition_direct(target, "reveal application")?
         };
         let body_surface = self
             .unfold_predicate_surface(definitions.predicates, target, &names)
@@ -172,7 +159,7 @@ impl Proof<'_> {
         }
         let branch = self
             .focused_branch()
-            .ok_or_else(|| self.step_error("unfold requires an open goal"))?
+            .ok_or_else(|| self.step_error("reveal requires an open goal"))?
             .with_state(state);
         Ok(CheckedFocusedTransition {
             locals,

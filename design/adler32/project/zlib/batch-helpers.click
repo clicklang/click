@@ -38,7 +38,8 @@ theorem zlib_batch_remaining_bounds(n: uint32) {
   have to_integer(n as uint64) == to_integer(n) by { deduce(0 <= to_integer(n), to_integer(n) <= 347); }
   have to_integer(16u64) * to_integer(n as uint64) <= 18446744073709551615 by deduce(to_integer(n) <= 347, to_integer(n as uint64) == to_integer(n));
   apply(integer::uint64_multiply_to_integer(16u64, n as uint64));
-  unfold(zlib_batch_remaining(n));
+  reveal(zlib_batch_remaining(n));
+  rewrite(zlib_batch_remaining(n), ((16u64 * (n as uint64)) as uint64));
  }
 }
 theorem zlib_batch_remaining_limit(n: uint32) {
@@ -58,7 +59,8 @@ theorem zlib_batch_prefix_observation(n: uint32) {
   have 0 <= to_integer(zlib_batch_remaining(n)); have to_integer(zlib_batch_remaining(n)) <= 18446744073709551615;
   have to_integer(5552u64 - zlib_batch_remaining(n)) <= 22208 by deduce(to_integer(5552u64 - zlib_batch_remaining(n)) == to_integer(5552u64) - to_integer(zlib_batch_remaining(n)), 0 <= to_integer(zlib_batch_remaining(n)));
   apply(zlib_prefix_observation(5552u64, zlib_batch_remaining(n)));
-  unfold(zlib_batch_count(n));
+  reveal(zlib_batch_count(n));
+  rewrite(zlib_batch_count(n), (zlib_prefix_count(5552u64, zlib_batch_remaining(n)) as int32));
   deduce(to_integer(zlib_prefix_count(5552u64, zlib_batch_remaining(n))) == to_integer(5552u64 - zlib_batch_remaining(n)), to_integer(5552u64 - zlib_batch_remaining(n)) == to_integer(5552u64) - to_integer(zlib_batch_remaining(n)), to_integer(zlib_batch_remaining(n)) == 16 * to_integer(n));
  }
 }
@@ -177,7 +179,8 @@ theorem zlib_batch_cursor(base: const uint8*, n: uint32) {
   have 0 <= to_integer(zlib_batch_remaining(n)); have to_integer(zlib_batch_remaining(n)) <= 18446744073709551615;
   have to_integer(5552u64 - zlib_batch_remaining(n)) <= 22208 by deduce(to_integer(5552u64 - zlib_batch_remaining(n)) == to_integer(5552u64) - to_integer(zlib_batch_remaining(n)), 0 <= to_integer(zlib_batch_remaining(n)));
   apply(zlib_prefix_pointer(base, 5552u64, zlib_batch_remaining(n)));
-  unfold(zlib_batch_count(n)); close();
+  reveal(zlib_batch_count(n));
+  rewrite(zlib_batch_count(n), (zlib_prefix_count(5552u64, zlib_batch_remaining(n)) as int32)); close();
  }
 }
 theorem zlib_batch_nonempty_remaining(n: uint32) {
@@ -239,8 +242,8 @@ theorem zlib_batch_capacity_step(n: uint32) {
   apply(zlib_batch_remaining_bounds(n));
   apply(zlib_batch_remaining_bounds(n - 1u32));
   apply(zlib_batch_nonempty_remaining(n));
-  unfold(zlib_batch_remaining(n));
-  unfold(zlib_batch_remaining(n - 1u32));
+  reveal(zlib_batch_remaining(n));
+  reveal(zlib_batch_remaining(n - 1u32));
   have to_integer(n - 1u32) == to_integer(n) - to_integer(1u32);
   have to_integer(16u64) <= to_integer(16u64 * n as uint64) by close();
   apply(integer::uint64_subtract_to_integer(16u64 * n as uint64, 16u64));
@@ -271,13 +274,15 @@ theorem zlib_batch_reduced_components(bytes: uint8[], a: uint64, b: uint64) {
  requires to_integer(b) == to_integer(5552) + adler_weighted_sum(bytes, 5552, 5552);
  ensures to_integer(a % 65521u64) == adler_spec_a(bytes, 5552, 1) by {
   apply(integer::uint64_remainder_to_integer(a, 65521u64));
-  unfold(adler_spec_a(bytes, 5552, 1));
+  reveal(adler_spec_a(bytes, 5552, 1));
+  rewrite(adler_spec_a(bytes, 5552, 1), (truncating_remainder((to_integer(1) + adler_byte_sum(bytes, 5552)), 65521) : Integer));
   rewrite(1 + adler_byte_sum(bytes, 5552), to_integer(a));
   close();
  }
  ensures to_integer(b % 65521u64) == adler_spec_b(bytes, 5552, 1, 0) by {
   apply(integer::uint64_remainder_to_integer(b, 65521u64));
-  unfold(adler_spec_b(bytes, 5552, 1, 0));
+  reveal(adler_spec_b(bytes, 5552, 1, 0));
+  rewrite(adler_spec_b(bytes, 5552, 1, 0), (truncating_remainder((to_integer(0) + (to_integer(5552) * to_integer(1)) + adler_weighted_sum(bytes, 5552, 5552)), 65521) : Integer));
   have 0 + to_integer(5552) * 1 + adler_weighted_sum(bytes, 5552, 5552) == to_integer(b) by deduce(
    to_integer(b) == to_integer(5552) + adler_weighted_sum(bytes, 5552, 5552)
   );

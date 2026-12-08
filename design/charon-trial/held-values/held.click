@@ -10,7 +10,7 @@ fn held_values::shrink(o: &mut Option<u32>) {
     ensures size(*o) + 1 <= size(old(*o));
 } by {
     step_until(function.exit);
-    unfold(size(*o));
+    reveal(size(*o));
     close();
 }
 
@@ -40,7 +40,7 @@ fn held_values::make(x: u32) -> Option<u32> {
     ensures size(result) == x;
 } by {
     step_until(function.exit);
-    unfold(size(result));
+    reveal(size(result));
     close();
 }
 
@@ -50,7 +50,7 @@ fn held_values::constructed(x: u32) -> u32 {
     requires x >= 1u32;
     ensures result < x;
 } by {
-    have size(Option<u32>::Some(x)) == x by { unfold(size(Option<u32>::Some(x))); close(); }
+    have size(Option<u32>::Some(x)) == x by { reveal(size(Option<u32>::Some(x))); close(); }
 }
 
 // The value `make` returned, which `o` held before `shrink`, is spelled by

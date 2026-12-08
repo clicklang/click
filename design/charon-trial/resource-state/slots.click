@@ -90,7 +90,7 @@ fn resource_state::refill<S: resource_state::Store<u32>>(store: &mut S, x: u32) 
     ensures item(store) == Option<u32>::None;
 } by {
     step_until(function.exit);
-    unfold(value_or(Option<u32>::Some(x), 0u32));
+    reveal(value_or(Option<u32>::Some(x), 0u32));
     close();
 }
 
@@ -99,7 +99,7 @@ fn resource_state::refill_dyn(store: &mut dyn resource_state::Store<u32>, x: u32
     ensures item(store) == Option<u32>::None;
 } by {
     step_until(function.exit);
-    unfold(value_or(Option<u32>::Some(x), 0u32));
+    reveal(value_or(Option<u32>::Some(x), 0u32));
     close();
 }
 

@@ -30,7 +30,7 @@ void rb_erase_augmented(struct rb_node* node, struct rb_root* root,
     let { hole: hole, remaining: deficit } = step(__rb_erase_augmented, { tree: tree, up: up });
     apply(plug_parent_consistent_transport(deficit.model, RbTree::Empty, 0));
     have rb_tree_parent_consistent(plug(deficit.model, RbTree::Empty)) == 1 by {
-        unfold(rb_tree_parent_consistent(plug(deficit.model, RbTree::Empty))); close();
+        reveal(rb_tree_parent_consistent(plug(deficit.model, RbTree::Empty))); close();
     }
     step(); // Assign the returned rebalance pointer.
     if rebalance != 0 {
@@ -38,7 +38,7 @@ void rb_erase_augmented(struct rb_node* node, struct rb_root* root,
         have ctx_node_is(deficit.model, rebalance) == 1;
         have ctx_rb(deficit.model, Nat::Succ(Nat::Zero), Color::Black) == 1;
         have ctx_rb(deficit.model, Nat::Succ(black_height(RbTree::Empty)), Color::Black) == 1 by {
-            unfold(black_height(RbTree::Empty)); close();
+            reveal(black_height(RbTree::Empty)); close();
         }
         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == erase_flips_red_all_result(deficit.model, RbTree::Empty);
         unfold(hole);

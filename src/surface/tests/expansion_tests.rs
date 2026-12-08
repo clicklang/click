@@ -884,17 +884,17 @@ fn closed_decimal_calculations_expand_without_normalize() {
         theorem decimal_digit() {
             ensures stdio::decimal_digit(987u64, 1u64) == 56u8 by {
                 have stdio::decimal_length(987u64) == 3u64 by close();
-                unfold(stdio::decimal_digit(987u64, 1u64));
-                unfold(stdio::pow10(stdio::decimal_length(987u64) - 1u64 - 1u64));
+                reveal(stdio::decimal_digit(987u64, 1u64));
+                reveal(stdio::pow10(stdio::decimal_length(987u64) - 1u64 - 1u64));
                 rewrite(stdio::decimal_length(987u64), 3u64);
                 close();
             }
         }
         theorem padded_digit() {
             ensures stdio::padded_digit(5u64, 3u64, 48u8, 1u64) == 48u8 by {
-                unfold(stdio::padded_digit(5u64, 3u64, 48u8, 1u64));
-                unfold(stdio::padded_length(5u64, 3u64));
-                unfold(stdio::decimal_length(5u64));
+                reveal(stdio::padded_digit(5u64, 3u64, 48u8, 1u64));
+                reveal(stdio::padded_length(5u64, 3u64));
+                reveal(stdio::decimal_length(5u64));
                 close();
             }
         }
@@ -2001,7 +2001,7 @@ fn cstr_viewability_without_transport_does_not_supply_call_authority() {
     assert_ne!(sources[0].1, stripped_call);
     let control = [(sources[0].0, stripped_call.as_str())];
     verify_c_sources(&source, &control).unwrap_or_else(|error| panic!("{}", error.report()));
-    let label = "unfold(click::c::string::readable_len(bytes, known_len));";
+    let label = "reveal(click::c::string::readable_len(bytes, known_len));";
     let selected_claim = crate::surface::claim_labels::claim(&source, &control, label);
     let expanded = expand_c_claim_source_by_label(&source, &control, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -3491,10 +3491,10 @@ fn induction_application_proves_missing_premises_and_cold_replays() {
             ensures copy(xs) == xs by {
                 let ih = induct(xs);
                 match xs {
-                    Chain::Nil => { unfold(copy(Chain::Nil)); close(); }
+                    Chain::Nil => { reveal(copy(Chain::Nil)); close(); }
                     Chain::Link(tail) => {
                         apply(ih(tail, n + 1));
-                        unfold(copy(Chain::Link(tail)));
+                        reveal(copy(Chain::Link(tail)));
                         rewrite(copy(tail), tail);
                         close();
                     }
@@ -4599,7 +4599,7 @@ fn repeated_loop_guard_closer_expands_at_original_execution_leaves() {
     let markdown = std::fs::read_to_string(&path).unwrap();
     let fixture = crate::cli::parse_mdtest(&path, &markdown).unwrap();
     let selected = "have p[0] <= p[2] by { close(); }";
-    let suffix = "unfold(permutation::permutation(p, old(p), 0, 3));";
+    let suffix = "reveal(permutation::permutation(p, old(p), 0, 3));";
     let source_with_suffix = fixture.click_source.as_deref().unwrap().replacen(
         suffix,
         &format!("{selected}\n        {suffix}"),
@@ -6270,14 +6270,14 @@ fn a_conditional_produces_clause_is_located_in_its_place() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
-    let anchor = "initialize by { unfold(head(box)); ";
+    let anchor = "initialize by { reveal(head(box)); ";
     let expanded = expand_mdtest_site_and_reverify(
         "mdtests/loop_decreases_pure_expression.md",
         anchor,
         anchor.len(),
     );
     assert!(
-        expanded.contains("initialize by { unfold(head(box)); have 0 <= box[0] by {"),
+        expanded.contains("initialize by { reveal(head(box)); have 0 <= box[0] by {"),
         "{expanded}"
     );
     assert!(
@@ -6287,7 +6287,7 @@ fn shared_initialize_closer_expansion_replaces_the_script_before_it() {
     let initialize = &expanded
         [expanded.find("initialize by {").unwrap()..expanded.find("maintain by {").unwrap()];
     assert_eq!(
-        initialize.matches("unfold(head(box))").count(),
+        initialize.matches("reveal(head(box))").count(),
         1,
         "{expanded}"
     );
@@ -6801,7 +6801,7 @@ function first_integer(values: int32[]) -> Integer {
 theorem first_integer_unfolds(values: int32[]) {
     requires defined(values[0]);
     ensures first_integer(values) == to_integer(values[0]) by {
-        unfold(first_integer(values));
+        reveal(first_integer(values));
         close();
     }
 }
@@ -6867,7 +6867,7 @@ int32 g(uint8 p[], uint8 x) {
     views p[0..2];
     ensures result == my_count(p, 0u64, 2u64, x) by {
         step_until(function.exit);
-        unfold(my_count(p, 0u64, 2u64, x));
+        reveal(my_count(p, 0u64, 2u64, x));
         close();
     }
 }
@@ -6927,7 +6927,7 @@ function wrapped(lo: uint64, hi: uint64) -> Integer {
     to_integer((lo..hi).fold(0, |acc, k| { acc + 1 }))
 }
 theorem check_wrapped(lo: uint64, hi: uint64) {
-    ensures wrapped(lo, hi) == 0 by { unfold(wrapped(lo, hi)); close(); }
+    ensures wrapped(lo, hi) == 0 by { reveal(wrapped(lo, hi)); close(); }
 }
 "#;
     let error = verify_c_sources(wrapped, &[]).expect_err("unsupported subfold must be refused");
@@ -6946,7 +6946,7 @@ theorem check_wrapped(lo: uint64, hi: uint64) {
     // The four paths exercise both original array reads. Record how each
     // Boolean indicator evaluates before closing the native count equality.
     let finish =
-        "step_until(function.exit);\n        unfold(my_count(p, 0, 2, x));\n        close();";
+        "step_until(function.exit);\n        reveal(my_count(p, 0, 2, x));\n        close();";
     let prove_count = |first, second| {
         let total = first + second;
         format!(
@@ -6954,7 +6954,7 @@ theorem check_wrapped(lo: uint64, hi: uint64) {
         have (if old(p[0]) == x {{ 1 }} else {{ 0 }}) == {first} by close();
         have (if old(p[1]) == x {{ 1 }} else {{ 0 }}) == {second} by close();
         have to_integer(my_count(p, 0, 2, x)) == {total} by {{
-            unfold(my_count(p, 0, 2, x));
+            reveal(my_count(p, 0, 2, x));
             rewrite((if old(p[0]) == x {{ 1 }} else {{ 0 }}), {first});
             rewrite((if old(p[1]) == x {{ 1 }} else {{ 0 }}), {second});
             close();
@@ -7001,14 +7001,14 @@ function sum_integer_range_captured(lo: Integer, hi: Integer, z: Integer) -> Int
 theorem machine_range_unfolds(n: int32) {
     requires defined(n + 1);
     ensures sum_machine_range(n) == (0..(n + 1)).fold(0, |acc, k| { acc + to_integer(k) }) by {
-        unfold(sum_machine_range(n));
+        reveal(sum_machine_range(n));
         close();
     }
 }
 
 theorem integer_range_unfolds(lo: Integer, hi: Integer) {
     ensures sum_integer_range(lo, hi) == (lo..hi).fold(0, |acc, k| { acc + k }) by {
-        unfold(sum_integer_range(lo, hi));
+        reveal(sum_integer_range(lo, hi));
         close();
     }
 }
@@ -7016,7 +7016,7 @@ theorem integer_range_unfolds(lo: Integer, hi: Integer) {
 theorem integer_range_captured_unfolds(lo: Integer, hi: Integer, z: Integer) {
     ensures sum_integer_range_captured(lo, hi, z) ==
         (lo + 1..hi + 1).fold(z, |acc, k| { acc + z + k }) by {
-        unfold(sum_integer_range_captured(lo, hi, z));
+        reveal(sum_integer_range_captured(lo, hi, z));
         close();
     }
 }
@@ -7066,19 +7066,26 @@ function match_fold(value: FoldInput) -> Integer {
 theorem fold_match_unfolds(value: Integer) {
     ensures fold_match(FoldInput::Wrapped(value)) ==
         (0..1).fold(0, |acc, k| { acc + value }) by {
-        unfold(fold_match(FoldInput::Wrapped(value)));
-        // The match inside the fold step is kept; checking selects its arm
-        // only outside the fold, so the arm equality is rewritten inside it.
-        have (match FoldInput::Wrapped(value) {
-            FoldInput::Empty => 0,
-            FoldInput::Wrapped(inner) => inner,
-            FoldInput::Machine(raw) => to_integer(raw),
-        }) == value;
-        rewrite(match FoldInput::Wrapped(value) {
-            FoldInput::Empty => 0,
-            FoldInput::Wrapped(inner) => inner,
-            FoldInput::Machine(raw) => to_integer(raw),
-        }, value);
+        reveal(fold_match(FoldInput::Wrapped(value)));
+        have (0..1).fold(0, |acc, k| {
+            acc + match FoldInput::Wrapped(value) {
+                FoldInput::Empty => 0,
+                FoldInput::Wrapped(inner) => inner,
+                FoldInput::Machine(raw) => to_integer(raw),
+            }
+        }) == (0..1).fold(0, |acc, k| { acc + value }) by {
+            have (match FoldInput::Wrapped(value) {
+                FoldInput::Empty => 0,
+                FoldInput::Wrapped(inner) => inner,
+                FoldInput::Machine(raw) => to_integer(raw),
+            }) == value;
+            rewrite(match FoldInput::Wrapped(value) {
+                FoldInput::Empty => 0,
+                FoldInput::Wrapped(inner) => inner,
+                FoldInput::Machine(raw) => to_integer(raw),
+            }, value);
+            close();
+        }
         close();
     }
 }
@@ -7086,7 +7093,7 @@ theorem fold_match_unfolds(value: Integer) {
 theorem match_fold_unfolds() {
     ensures match_fold(FoldInput::Empty) ==
         (0..1).fold(0, |acc, k| { acc + to_integer(k) }) by {
-        unfold(match_fold(FoldInput::Empty));
+        reveal(match_fold(FoldInput::Empty));
         close();
     }
 }
@@ -7122,7 +7129,7 @@ function bad_fold_match(value: FoldInput) -> Integer {
 
 theorem force_bad_fold_match() {
     ensures bad_fold_match(FoldInput::Machine(0)) == 0 by {
-        unfold(bad_fold_match(FoldInput::Machine(0)));
+        reveal(bad_fold_match(FoldInput::Machine(0)));
         close();
     }
 }
@@ -7157,7 +7164,7 @@ function bad_machine_body(n: int32) -> Integer {
 }
 theorem force_bad_machine_body(n: int32) {
     ensures bad_machine_body(n) == to_integer(0) by {
-        unfold(bad_machine_body(n));
+        reveal(bad_machine_body(n));
         close();
     }
 }
@@ -7179,7 +7186,7 @@ function bad_c_body(x: int32, z: Integer) -> Integer {
 }
 theorem force_bad_c_body(x: int32, z: Integer) {
     ensures bad_c_body(x, z) == z by {
-        unfold(bad_c_body(x, z));
+        reveal(bad_c_body(x, z));
         close();
     }
 }
@@ -9528,8 +9535,8 @@ fn contract_refinement_expands_ordinary_helper_proofs() {
         theorem lift(callback: int32 (*)(int32)) {
             requires Source(callback);
             ensures Target(callback) by {
-                unfold(Source(callback));
-                unfold(Target(callback));
+                reveal(Source(callback));
+                reveal(Target(callback));
                 intro() {
                     have result == x implies result >= 0 by {
                         apply(nonnegative_equal(x, result));
@@ -10077,7 +10084,7 @@ fn grouped_post_execution_unfold_retains_its_checked_proof_step() {
             ensures selected(x);
         } by {
             step_until(function.exit);
-            unfold(selected(x));
+            reveal(selected(x));
             close();
         }
     "#;
@@ -12261,7 +12268,7 @@ fn deduce_after_unfold_expands_explicit_conjunction_extraction() {
             theorem equality_transitive_after_unfold(x: int32, y: int32, z: int32) {
                 requires equality_chain(x, y, z);
                 ensures x == z by {
-                    unfold(equality_chain(x, y, z));
+                    reveal(equality_chain(x, y, z));
                     deduce(
                         x == y,
                         y == z
@@ -15885,7 +15892,7 @@ fn grouped_post_execution_predicate_unfold_before_frame_stays_on_proof() {
             ensures is_nine(result);
         } by {
             step_until(function.exit);
-            unfold(is_nine(result));
+            reveal(is_nine(result));
             close();
         }
     "#;
@@ -15902,7 +15909,7 @@ fn grouped_post_execution_predicate_unfold_before_frame_stays_on_proof() {
     assert!(
         tactics.iter().any(|tactic| matches!(
             tactic,
-            ProofTactic::UnfoldFunction(application) if application.name == "is_nine"
+            ProofTactic::Reveal(SyntaxProposition::PredicateCall { name, .. }) if name == "is_nine"
         )),
         "the retained proof lost its predicate unfold: {tactics:#?}"
     );
@@ -15912,13 +15919,13 @@ fn grouped_post_execution_predicate_unfold_before_frame_stays_on_proof() {
     verify_c_sources(&rewritten, &sources)
         .expect("the serialized predicate unfold should independently reverify");
 
-    let corrupted = rewritten.replacen("unfold(is_nine(", "unfold(is_eight(", 1);
+    let corrupted = rewritten.replacen("reveal(is_nine(", "reveal(is_eight(", 1);
     assert_ne!(
         corrupted, rewritten,
         "the expansion should expose the unfold"
     );
     crate::surface::without_proof_search_for_claim(
-        &crate::surface::claim_labels::claim(&corrupted, &sources, "unfold(is_eight(result));"),
+        &crate::surface::claim_labels::claim(&corrupted, &sources, "reveal(is_eight(result));"),
         || verify_c_sources(&corrupted, &sources).map_err(|error| error.report()),
     )
     .expect_err("checked replay requires the recorded predicate unfold");
@@ -17429,7 +17436,7 @@ fn branch_arms_retain_preserved_facts() {
             owns p[0..2];
             ensures result == 7;
         } by {
-            unfold(first_is_seven(p));
+            reveal(first_is_seven(p));
             branch ensuring {
                 fact p[0] == 7;
                 owns p[0..2];
@@ -18566,8 +18573,8 @@ fn expanded_finite_postconditions_replay_enumeration() {
     );
     let sources = crate::cli::source_refs(&sources);
     for claim in [
-        "ensures allpos(p, m) by { step_until(function.exit); unfold(allpos(p, m)); close(); }",
-        "ensures allpos_range(p, m) by { step_until(function.exit); unfold(allpos_range(p, m)); close(); }",
+        "ensures allpos(p, m) by { step_until(function.exit); reveal(allpos(p, m)); close(); }",
+        "ensures allpos_range(p, m) by { step_until(function.exit); reveal(allpos_range(p, m)); close(); }",
     ] {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
@@ -18711,7 +18718,7 @@ fn outcome_predicate_unfold_evidence_survives_nested_have_expansion() {
         int32 sort_three_cells(int32 p[3]) {
             consumes p[0..3];
             ensures permutation::permutation(p, old(p), 0, 3) by {
-                unfold(permutation::permutation(p, old(p), 0, 3));
+                reveal(permutation::permutation(p, old(p), 0, 3));
             }
         }
     "#;
@@ -19786,21 +19793,21 @@ fn outcome_solve_instantiates_an_unfolded_byte_predicate_on_the_checked_proof() 
             requires bytes::all_not_equal(p, 0, 3, 'y');
             ensures p[1] != 'y' by {
                 step_until(function.exit);
-                unfold(bytes::all_not_equal(p, 0, 3, 'y'));
+                reveal(bytes::all_not_equal(p, 0, 3, 'y'));
                 close();
             }
         }
     "#;
     let sources = [("byte_prefix.c", c_source)];
     let ordinary_source = click_source
+        .replace("reveal(bytes::all_not_equal(p, 0, 3, 'y'));", "")
         .replace(
             "bytes::all_not_equal(p, 0, 3, 'y')",
             "(0u64..3u64).all(|k| { p[k] != 'y' })",
-        )
-        .replace("unfold((0u64..3u64).all(|k| { p[k] != 'y' }));", "");
+        );
     for source in [click_source, ordinary_source.as_str()] {
         verify_c_sources(source, &sources)
-            .expect("universal instantiation must work with or without a predicate unfold");
+            .expect("universal instantiation must work with or without a predicate reveal");
         let expanded = expand_c_claim_source(
             source,
             &sources,
@@ -20687,7 +20694,7 @@ fn source_expander_extracts_unfolded_conjuncts_inside_have() {
                 ensures result == x;
             } by {
                 have x == z by {
-                    unfold(equality_chain(x, y, z));
+                    reveal(equality_chain(x, y, z));
                     deduce(
                         x == y,
                         y == z
@@ -20811,7 +20818,7 @@ fn source_expander_synthesizes_an_indexed_load_through_a_pointer_field() {
                 views data[1..2];
                 ensures result == 0;
             } by {
-                unfold(second_is(owner, value));
+                reveal(second_is(owner, value));
                 have data[1] == value by close();
                 step_until(function.exit);
                 close();
@@ -20859,7 +20866,7 @@ fn smart_have_uses_transport_planned_at_the_mutation_boundary() {
                 requires first_is_seven(p);
                 owns p[0..2];
             } by {
-                unfold(first_is_seven(p));
+                reveal(first_is_seven(p));
                 step();
                 have p[0] == 7 by close();
                 step();
@@ -21930,7 +21937,7 @@ fn unfolded_conjunction_have_solve_expands_and_rechecks() {
             } by {
                 step_until(function.exit);
                 have ordered_pair(pair) by {
-                    unfold(ordered_pair(pair));
+                    reveal(ordered_pair(pair));
                     close();
                 }
                 close();
@@ -21994,7 +22001,7 @@ fn outcome_predecessor_bound_solve_expands_to_arithmetic_steps() {
 
                 ensures ordered_pair(pair);
             } by {
-                unfold(ordered_pair(pair));
+                reveal(ordered_pair(pair));
                 step_until(function.exit);
                 close();
                 close();
@@ -22602,7 +22609,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Bi::Zero });
             have bi_code(old(c.model)) == 0 by {
                 rewrite(old(c.model), Bi::Zero);
-                unfold(bi_code(Bi::Zero));
+                reveal(bi_code(Bi::Zero));
                 close();
             }
             close();
@@ -22613,7 +22620,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Bi::Other(value) });
             have bi_code(old(c.model)) == value by {
                 rewrite(old(c.model), Bi::Other(value));
-                unfold(bi_code(Bi::Other(value)));
+                reveal(bi_code(Bi::Other(value)));
                 close();
             }
             close();
@@ -25584,7 +25591,7 @@ fn exceptional_claim_labels_preserve_names_and_covering_proofs_in_projects() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn whole_function_expansion_validates_against_imported_pure_declarations() {
-    let source = "import \"spec.click\"; verifying \"identity.c\"; int32 identity(int32 x) { ensures result == spec(x); } by { step_until(function.exit); unfold(spec(x)); close(); }";
+    let source = "import \"spec.click\"; verifying \"identity.c\"; int32 identity(int32 x) { ensures result == spec(x); } by { step_until(function.exit); reveal(spec(x)); close(); }";
     let project = ClickProject::new(
         "identity.click",
         [
@@ -25808,24 +25815,29 @@ fn empty_fold_difference_source() -> &'static str {
 theorem empty_difference(end: int32, x: int32, y: int32) {
  requires end <= 0;
  ensures marks(end, x) - marks(end, y) == 0 by {
-  unfold(marks(end, x));
-  unfold(marks(end, y));
+  apply(integer_range_fold_empty(marks(end, x)));
+  rewrite(marks(end, x), (0 : Integer));
+  apply(integer_range_fold_empty(marks(end, y)));
+  rewrite(marks(end, y), (0 : Integer));
   deduce();
  }
 }
 theorem empty_product(end: int32, x: int32, y: int32, z: int32) {
  requires end <= 0;
  ensures marks(end, x) - marks(end, y) == (to_integer(y) - to_integer(z)) * marks(end, z) by {
-  unfold(marks(end, x));
-  unfold(marks(end, y));
-  unfold(marks(end, z));
+  apply(integer_range_fold_empty(marks(end, x)));
+  rewrite(marks(end, x), (0 : Integer));
+  apply(integer_range_fold_empty(marks(end, y)));
+  rewrite(marks(end, y), (0 : Integer));
+  apply(integer_range_fold_empty(marks(end, z)));
+  rewrite(marks(end, z), (0 : Integer));
   deduce();
  }
 }
 "#
 }
 
-// Unfolding the last fold must leave a checked spelling for arithmetic expansion.
+// Rewriting the last fold must leave a checked spelling for arithmetic expansion.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_78")]
 fn unfolded_empty_fold_differences_keep_checked_integer_spelling() {
@@ -25867,18 +25879,20 @@ fn empty_fold_order_source() -> &'static str {
 theorem empty_order(end: int32) {
  requires end <= 0;
  ensures 0 <= marks(end) by {
-  unfold(marks(end));
-  deduce(marks(end) == 0);
+  apply(integer_range_fold_empty(marks(end)));
+  rewrite(marks(end), (0 : Integer));
+  deduce();
  }
  ensures marks(end) <= 0 by {
-  unfold(marks(end));
+  apply(integer_range_fold_empty(marks(end)));
+  rewrite(marks(end), (0 : Integer));
   deduce();
  }
 }
 "#
 }
 
-// A constant order after unfolding must retain its relation at the conclusion,
+// A constant order after rewriting must retain its relation at the conclusion,
 // rather than print the generic equality certificate for Boolean truth.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_78")]
@@ -26504,7 +26518,7 @@ fn unfolding_proof_bound_integer_arguments_expands_and_rechecks() {
         let source = fixture
             .click_source
             .unwrap()
-            .replace("unfold(black", "have d == d; unfold(black");
+            .replace("reveal(black", "have d == d; reveal(black");
         verify_c_sources(&source, &[]).unwrap();
         let expanded = expand_c_claim_source_by_label(
             &source,
@@ -26585,14 +26599,16 @@ int32 caller(int32 a, int32 b) {
         step() {
             requires is_positive(a) == 1 or is_positive(b) == 1 by {
                 have is_positive(a) == 1 by {
-                    unfold(is_positive(a));
+                    reveal(is_positive(a));
+                    rewrite(is_positive(a), if a > 0 { 1 } else { 0 });
                     deduce(a > 0);
                 }
                 close();
             }
             requires is_positive(b) == 1 or is_positive(a) == 1 by {
                 have is_positive(a) == 1 by {
-                    unfold(is_positive(a));
+                    reveal(is_positive(a));
+                    rewrite(is_positive(a), if a > 0 { 1 } else { 0 });
                     deduce(a > 0);
                 }
                 close();
@@ -31682,19 +31698,19 @@ fn named_contract_value_arguments_survive_expansion() {
         (
             "named_contract_value_parameter",
             "ensures Adds(&add3, { amount: 3 }) by {",
-            &["unfold(Adds(&add3, { amount: 3 }));"][..],
+            &["reveal(Adds(&add3, { amount: 3 }));"][..],
         ),
         (
             "named_contract_value_parameter_refinement_theorem",
             "ensures Adds(&add3, { amount: 3 }) by {",
-            &["unfold(Adds(&add3, { amount: 3 }));"][..],
+            &["reveal(Adds(&add3, { amount: 3 }));"][..],
         ),
         (
             "named_contract_value_parameter_contract_refinement_theorem",
             "ensures Shifts(f, { offset: 3 }) by {",
             &[
-                "unfold(Adds(f, { amount: 3 }));",
-                "unfold(Shifts(f, { offset: 3 }));",
+                "reveal(Adds(f, { amount: 3 }));",
+                "reveal(Shifts(f, { offset: 3 }));",
             ][..],
         ),
     ] {
@@ -31747,8 +31763,8 @@ fn contract_unfold_rejects_another_application() {
     let (source, sources) =
         mdtest_sources("mdtests/named_contract_value_parameter_contract_refinement_theorem.md");
     let source = source.replace(
-        "unfold(Adds(f, { amount: 3 }))",
-        "unfold(Adds(f, { amount: 4 }))",
+        "reveal(Adds(f, { amount: 3 }))",
+        "reveal(Adds(f, { amount: 4 }))",
     );
     let sources = sources
         .iter()

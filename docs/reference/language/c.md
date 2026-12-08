@@ -2069,7 +2069,7 @@ At the call `first(2, a, b)`, with `int a` and `unsigned int b`, `args` is
 `List::Cons(VarArg::Int(a), List::Cons(VarArg::UInt(b), List::Nil))`. A
 precondition over the list is proved like any other; one that evaluates a
 `match` over the list is proved with `close()` in a `have` before the step,
-or with `unfold` when the function is recursive
+or with `reveal` when the function is recursive
 (`mdtests/a_variadic_contract_reads_its_variable_arguments.md`). A call
 whose list breaks the precondition is refused with the list spelled out
 (`mdtests/a_variable_argument_that_breaks_its_contract_is_refused.md`);
@@ -2287,7 +2287,7 @@ function: `requires Adds(f, { amount: k });`. A call through `f` then binds
 with `amount` fixed to `3`. An unknown, missing, or repeated name is refused.
 A refinement theorem may conclude a contract with value parameters, fixing
 them as an attachment does: `ensures Adds(&add3, { amount: 3 }) by {
-unfold(Adds(&add3, { amount: 3 })); close(); }`, whose `unfold(Adds(&add3, { amount: 3 }))` opens the obligation with
+reveal(Adds(&add3, { amount: 3 })); close(); }`, whose `reveal(Adds(&add3, { amount: 3 }))` opens the obligation with
 `amount` bound to `3`. An abstract refinement fixes the values of both its
 source fact and its conclusion, `requires Adds(f, { amount: 3 }); ensures
 Shifts(f, { offset: 3 })`. See
@@ -2386,14 +2386,14 @@ before the call that needs the contract.
 
 When refinement depends on a conditional footprint, state it as a closed pure
 theorem. The conclusion applies the named contract to one concrete function
-address. `unfold(Contract(callback))` introduces arbitrary values for the contract's
+address. `reveal(Contract(callback))` introduces arbitrary values for the contract's
 call parameters, after which an ordinary proof can use explicit logical cases:
 
 <!-- verified-example: mdtests/c_named_function_contract_refinement_theorem.md -->
 ```click
 theorem set_one_is_make_positive() {
     ensures MakePositive(&set_one_if_active) by {
-        unfold(MakePositive(&set_one_if_active));
+        reveal(MakePositive(&set_one_if_active));
 
         if active != 0 {
             close();
@@ -2460,14 +2460,14 @@ theorem exact_increment_is_progress(
 ) {
     requires ExactIncrement(step);
     ensures ProgressPair(step) by {
-        unfold(ExactIncrement(step));
-        unfold(ProgressPair(step));
+        reveal(ExactIncrement(step));
+        reveal(ProgressPair(step));
         close();
     }
 }
 ```
 
-Both contracts must be unfolded, in either order. The target contract's call
+Both contracts must be revealed, in either order. The target contract's call
 parameter names are the arbitrary call-argument binders available to explicit
 case splits. The resulting universally quantified implication can be applied
 to any exact symbolic callback carrying the source fact. Certification

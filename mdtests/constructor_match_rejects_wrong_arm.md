@@ -8,7 +8,7 @@ function choose(c: Color) -> Color {
 theorem wrong(c: Color) {
     requires c == Color::Black;
     ensures choose(c) == Color::Black by {
-        unfold(choose(c));
+        reveal(choose(c));
         rewrite(c, Color::Black);
         close();
     }
@@ -16,5 +16,5 @@ theorem wrong(c: Color) {
 ```
 
 ```expect
-fail: could not establish `match Color::Black()
+fail: could not establish `choose(Color::Black()) == Color::Black()`
 ```

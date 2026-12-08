@@ -11,7 +11,7 @@ fn sum(bytes: &[u8]) -> i32 {
 } by {
     step_until(region(7).entry);
     have prefix(bytes.as_ptr(), ((i as uint32) as int32)) == 0 by {
-        unfold(prefix(bytes.as_ptr(), ((i as uint32) as int32))); close();
+        reveal(prefix(bytes.as_ptr(), ((i as uint32) as int32))); close();
     }
     have to_integer(total) == 0 by {
         close();
@@ -95,7 +95,7 @@ fn sum(bytes: &[u8]) -> i32 {
                 apply(int32_le_lt_transitive(((i as uint32) as int32), 1000, 2147483647));
             }
             have prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1) == prefix(bytes.as_ptr(), ((i as uint32) as int32)) + to_integer((bytes[((i as uint32) as int32)] as int32)) by {
-                unfold(prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1));
+                reveal(prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1));
                 close();
             }
             have to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1) by {

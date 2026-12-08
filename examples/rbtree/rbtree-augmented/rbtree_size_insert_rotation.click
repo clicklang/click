@@ -76,23 +76,23 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
         SizedInsertThreePhase::After(g, p) => {
             have sized_three_pending(state.phase) != 1 by {
                 rewrite(state.phase, SizedInsertThreePhase::After(g, p));
-                unfold(sized_three_pending(SizedInsertThreePhase::After(g, p))); close();
+                reveal(sized_three_pending(SizedInsertThreePhase::After(g, p))); close();
             }
             close();
         },
         SizedInsertThreePhase::Before(g, p) => {
             let { tree: tree } = unfold(state);
-            unfold(sized_three_before(g, p, node));
+            reveal(sized_three_before(g, p, node));
             have tree.model == SizedTree::Node(g, 0, Color::Black, 3,
                 SizedTree::Node(p, g, Color::Red, 2,
                     SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Empty) by {
                 rewrite(tree.model, sized_three_before(g, p, node));
-                unfold(sized_three_before(g, p, node)); close();
+                reveal(sized_three_before(g, p, node)); close();
             }
             let { metadata: g_size, left: parent_tree, right: g_right } = unfold(tree);
             let { metadata: p_size, left: focus, right: p_right } = unfold(parent_tree);
             let { metadata: n_size, left: n_left, right: n_right } = unfold(focus);
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have (node->__rb_parent_color & 1) == 0 by {
                 rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
                 rewrite(color_bit(Color::Red), 0); close();
@@ -149,10 +149,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
             let g_right = fold(sized_at(0), { model: SizedTree::Empty });
             let parent_tree = fold(sized_at(p), { model: SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), metadata: p_size, left: focus, right: p_right });
             have sized_parent_is(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), g) == 1 by {
-                unfold(sized_parent_is(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), g)); close();
+                reveal(sized_parent_is(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), g)); close();
             }
-            unfold(sized_value(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
-            unfold(sized_value(SizedTree::Empty));
+            reveal(sized_value(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)));
+            reveal(sized_value(SizedTree::Empty));
             have to_integer(3) == 1 + to_integer(sized_value(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty))) + to_integer(sized_value(SizedTree::Empty)) by {
                 rewrite(sized_value(SizedTree::Node(p, g, Color::Red, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty)), 2);
                 rewrite(sized_value(SizedTree::Empty), 0);
@@ -176,12 +176,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                 initialize by close();
                 maintain by {
                     let { tree: loop_tree } = unfold(state);
-                    unfold(sized_three_before(g, p, node));
+                    reveal(sized_three_before(g, p, node));
                     have loop_tree.model == SizedTree::Node(g, 0, Color::Black, 3,
                         SizedTree::Node(p, g, Color::Red, 2,
                             SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Empty) by {
                         rewrite(loop_tree.model, sized_three_before(g, p, node));
-                        unfold(sized_three_before(g, p, node)); close();
+                        reveal(sized_three_before(g, p, node)); close();
                     }
                     let { metadata: g_size, left: parent_tree, right: g_right } = unfold(loop_tree);
                     let { metadata: p_size, left: focus, right: p_right } = unfold(parent_tree);
@@ -190,7 +190,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(g_right); unfold(p_right);
                     let { metadata: n_size, left: n_left, right: n_right } = unfold(focus);
                     let focus = fold(sized_at(node), { model: SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), metadata: n_size, left: n_left, right: n_right });
-                    unfold(color_bit(Color::Red)); unfold(color_bit(Color::Black));
+                    reveal(color_bit(Color::Red)); reveal(color_bit(Color::Black));
                     have p->__rb_parent_color == address(g) by {
                         rewrite(p->__rb_parent_color, address(g) + (p->__rb_parent_color & 1));
                         rewrite((p->__rb_parent_color & 1), color_bit(Color::Red));
@@ -263,17 +263,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(color_bit(Color::Black), 1); close();
                     }
                     have sized_parent_is(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), p) == 1 by {
-                        unfold(sized_parent_is(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), p)); close();
+                        reveal(sized_parent_is(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), p)); close();
                     }
                     have sized_parent_is(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), p) == 1 by {
-                        unfold(sized_parent_is(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), p)); close();
+                        reveal(sized_parent_is(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty), p)); close();
                     }
                     have to_integer(sized_value(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))) == 2 + to_integer(sized_value(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) by {
-                        unfold(sized_value(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_value(SizedTree::Empty));
-                        unfold(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))); close();
+                        reveal(sized_value(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_value(SizedTree::Empty));
+                        reveal(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))); close();
                     }
                     let rotated = fold(sized_rotation_right_at(g, p), {
                         model: SizedTree::Node(p, 0, Color::Black, 2,
@@ -281,10 +281,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)),
                         metadata: p_size, other: focus, demoted: demoted
                     });
-                    unfold(sized_right(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))));
-                    unfold(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                    unfold(sized_value(SizedTree::Empty));
+                    reveal(sized_right(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))));
+                    reveal(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_right(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                    reveal(sized_value(SizedTree::Empty));
                     have 0 <= sized_value(sized_left(sized_right(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))))) by {
                         rewrite(sized_right(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty));
                         rewrite(sized_left(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
@@ -309,22 +309,22 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let { checked: checked } = step(RotateTreeRight, { tree: rotated });
                     have sized_shape(checked.model) == sized_three_after(g, p, node) by {
                         rewrite(sized_shape(checked.model), sized_shape(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))));
-                        unfold(sized_shape(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))));
-                        unfold(sized_shape(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_shape(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
-                        unfold(sized_shape(SizedTree::Empty));
-                        unfold(sized_three_after(g, p, node)); close();
+                        reveal(sized_shape(SizedTree::Node(p, 0, Color::Black, 2, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty))));
+                        reveal(sized_shape(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_shape(SizedTree::Node(g, p, Color::Red, 3, SizedTree::Empty, SizedTree::Empty)));
+                        reveal(sized_shape(SizedTree::Empty));
+                        reveal(sized_three_after(g, p, node)); close();
                     }
                     let state = fold(sized_insert_three_at(node, root), {
                         phase: SizedInsertThreePhase::After(g, p), model: checked.model,
                         tree: checked
                     });
                     have state.phase == sized_three_finish(old(state.phase)) by {
-                        unfold(sized_three_finish(SizedInsertThreePhase::Before(g, p))); close();
+                        reveal(sized_three_finish(SizedInsertThreePhase::Before(g, p))); close();
                     }
                     have sized_shape(state.model) == sized_three_expected(old(state.phase), node) by {
                         rewrite(old(state.phase), SizedInsertThreePhase::Before(g, p));
-                        unfold(sized_three_expected(SizedInsertThreePhase::Before(g, p), node)); close();
+                        reveal(sized_three_expected(SizedInsertThreePhase::Before(g, p), node)); close();
                     }
                     step();
                 }

@@ -4,7 +4,7 @@
 `Integer` field. The arm recorded the binding as an Integer, but stating a fact
 about it in a C function's proof lowered the proposition without the arm's
 Integer bindings. `have depth(c.model) == wd` was refused because Integer
-expressions cannot be compared with C values, and `unfold(depth(..wd..))`
+expressions cannot be compared with C values, and `reveal(depth(..wd..))`
 because `wd` was not an Integer binding. Both now read the arm's Integer
 bindings, as they already read its algebraic ones, and the field takes part in
 arithmetic like any other Integer.

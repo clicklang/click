@@ -1,7 +1,7 @@
 use super::*;
 
 const SHIFT: &str = "function shifted(x: Integer) -> Integer { x + 7 }";
-const BOUND: &str = "theorem shifted_bound(x: Integer) { requires 0 <= x; ensures 7 <= shifted(x) by { unfold(shifted(x)); close(); } }";
+const BOUND: &str = "theorem shifted_bound(x: Integer) { requires 0 <= x; ensures 7 <= shifted(x) by { reveal(shifted(x)); close(); } }";
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -9,7 +9,7 @@ const BOUND: &str = "theorem shifted_bound(x: Integer) { requires 0 <= x; ensure
 fn single_theorem_discovery_expands_and_rechecks() {
     let proof = "by { deduce(0 <= value); }";
     let source = format!(
-        "{SHIFT} theorem too_strong(x: Integer) {{ requires 100 <= x; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} {BOUND} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
+        "{SHIFT} theorem too_strong(x: Integer) {{ requires 100 <= x; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }} {BOUND} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
     );
     let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
     let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
@@ -56,11 +56,11 @@ fn single_theorem_discovery_keeps_unlisted_facts_unavailable() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn single_theorem_discovery_does_not_invent_arguments_or_chain() {
     let hidden = format!(
-        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
     );
     assert!(verify_click_theorems(&hidden).is_err());
     let chain = format!(
-        "{SHIFT} function middle(x: Integer) -> Integer {{ x }} theorem first(x: Integer) {{ requires 0 <= x; ensures 0 <= middle(x) by {{ unfold(middle(x)); close(); }} }} theorem second(x: Integer) {{ requires 0 <= middle(x); ensures 7 <= shifted(x) by {{ unfold(middle(x)); unfold(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
+        "{SHIFT} function middle(x: Integer) -> Integer {{ x }} theorem first(x: Integer) {{ requires 0 <= x; ensures 0 <= middle(x) by {{ reveal(middle(x)); close(); }} }} theorem second(x: Integer) {{ requires 0 <= middle(x); ensures 7 <= shifted(x) by {{ reveal(middle(x)); reveal(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
     );
     assert!(verify_click_theorems(&chain).is_err());
 }
@@ -188,7 +188,7 @@ fn equivalent_comparison_spellings_discover_and_expand() {
     ] {
         let proof = "by { deduce(0 <= value); }";
         let source = format!(
-            "function fixed(x: Integer) -> Integer {{ 7 }} theorem law(x: Integer) {{ requires 0 <= x; ensures {conclusion} by {{ unfold(fixed(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures {goal} {proof} }}"
+            "function fixed(x: Integer) -> Integer {{ 7 }} theorem law(x: Integer) {{ requires 0 <= x; ensures {conclusion} by {{ reveal(fixed(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures {goal} {proof} }}"
         );
         let verified =
             verify_click_theorems(&source).unwrap_or_else(|e| panic!("{source}: {}", e.report()));
@@ -209,7 +209,7 @@ fn equality_orientation_is_disambiguated_by_listed_prerequisites() {
     for (function, operator) in [("0", "=="), ("x", "!=")] {
         let proof = "by { deduce(a < b); }";
         let source = format!(
-            "function image(x: Integer) -> Integer {{ {function} }} theorem law(x: Integer, y: Integer) {{ requires x < y; ensures image(x) {operator} image(y) by {{ unfold(image(x)); unfold(image(y)); close(); }} }} theorem test(a: Integer, b: Integer) {{ requires a < b; ensures image(b) {operator} image(a) {proof} }}"
+            "function image(x: Integer) -> Integer {{ {function} }} theorem law(x: Integer, y: Integer) {{ requires x < y; ensures image(x) {operator} image(y) by {{ reveal(image(x)); reveal(image(y)); close(); }} }} theorem test(a: Integer, b: Integer) {{ requires a < b; ensures image(b) {operator} image(a) {proof} }}"
         );
         let verified =
             verify_click_theorems(&source).unwrap_or_else(|e| panic!("{source}: {}", e.report()));
@@ -258,7 +258,7 @@ fn mirrored_float_orders_do_not_complement_nan_comparisons() {
     ] {
         let proof = "by { deduce(); }";
         let source = format!(
-            "function fixed(x: {ty}) -> {ty} {{ {bits}({one}) }} theorem law(x: {ty}) {{ ensures fixed(x) > {bits}(0) by {{ unfold(fixed(x)); close(); }} }} theorem test(value: {ty}) {{ ensures {bits}(0) < fixed(value) {proof} }}"
+            "function fixed(x: {ty}) -> {ty} {{ {bits}({one}) }} theorem law(x: {ty}) {{ ensures fixed(x) > {bits}(0) by {{ reveal(fixed(x)); close(); }} }} theorem test(value: {ty}) {{ ensures {bits}(0) < fixed(value) {proof} }}"
         );
         let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
         let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
@@ -319,7 +319,7 @@ fn discovery_failures_explain_missing_listed_prerequisites() {
 fn discovery_binds_a_missing_argument_from_a_listed_premise() {
     let proof = "by { deduce(shifted(bad) == value, shifted(k) == value, 0 <= k, 0 <= value); }";
     let source = format!(
-        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires x == shifted(witness); requires 0 <= witness; requires 0 <= x; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }}
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires x == shifted(witness); requires 0 <= witness; requires 0 <= x; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }}
          theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value; requires shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
     );
     let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
@@ -339,7 +339,7 @@ fn discovery_binds_a_missing_argument_from_a_listed_premise() {
 #[test]
 fn discovery_failures_identify_undetermined_arguments() {
     let source = format!(
-        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer, k: Integer) {{ requires 0 <= value; requires value == k; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ reveal(shifted(x)); close(); }} }} theorem test(value: Integer, k: Integer) {{ requires 0 <= value; requires value == k; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
     );
     let report = verify_click_theorems(&source)
         .unwrap_err()

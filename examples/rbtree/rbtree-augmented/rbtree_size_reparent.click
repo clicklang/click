@@ -16,15 +16,15 @@ theorem sized_reparent_observations(tree: SizedTree, parent: struct rb_node*) {
         match tree {
             SizedTree::Empty => {
                 rewrite(tree, SizedTree::Empty);
-                unfold(sized_reparent(SizedTree::Empty, parent));
-                unfold(sized_value(SizedTree::Empty));
+                reveal(sized_reparent(SizedTree::Empty, parent));
+                reveal(sized_value(SizedTree::Empty));
                 close();
             },
             SizedTree::Node(node, before, color, value, left, right) => {
                 rewrite(tree, SizedTree::Node(node, before, color, value, left, right));
-                unfold(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
-                unfold(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
-                unfold(sized_value(SizedTree::Node(node, before, color, value, left, right)));
+                reveal(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
+                reveal(sized_value(SizedTree::Node(node, parent, color, value, left, right)));
+                reveal(sized_value(SizedTree::Node(node, before, color, value, left, right)));
                 close();
             },
         }
@@ -33,15 +33,15 @@ theorem sized_reparent_observations(tree: SizedTree, parent: struct rb_node*) {
         match tree {
             SizedTree::Empty => {
                 rewrite(tree, SizedTree::Empty);
-                unfold(sized_reparent(SizedTree::Empty, parent));
-                unfold(sized_counts_valid(SizedTree::Empty));
+                reveal(sized_reparent(SizedTree::Empty, parent));
+                reveal(sized_counts_valid(SizedTree::Empty));
                 close();
             },
             SizedTree::Node(node, before, color, value, left, right) => {
                 rewrite(tree, SizedTree::Node(node, before, color, value, left, right));
-                unfold(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
-                unfold(sized_counts_valid(SizedTree::Node(node, parent, color, value, left, right)));
-                unfold(sized_counts_valid(SizedTree::Node(node, before, color, value, left, right)));
+                reveal(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
+                reveal(sized_counts_valid(SizedTree::Node(node, parent, color, value, left, right)));
+                reveal(sized_counts_valid(SizedTree::Node(node, before, color, value, left, right)));
                 close();
             },
         }
@@ -50,14 +50,14 @@ theorem sized_reparent_observations(tree: SizedTree, parent: struct rb_node*) {
         match tree {
             SizedTree::Empty => {
                 rewrite(tree, SizedTree::Empty);
-                unfold(sized_reparent(SizedTree::Empty, parent));
-                unfold(sized_parent_is(SizedTree::Empty, parent));
+                reveal(sized_reparent(SizedTree::Empty, parent));
+                reveal(sized_parent_is(SizedTree::Empty, parent));
                 close();
             },
             SizedTree::Node(node, before, color, value, left, right) => {
                 rewrite(tree, SizedTree::Node(node, before, color, value, left, right));
-                unfold(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
-                unfold(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), parent));
+                reveal(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
+                reveal(sized_parent_is(SizedTree::Node(node, parent, color, value, left, right), parent));
                 close();
             },
         }
@@ -66,17 +66,17 @@ theorem sized_reparent_observations(tree: SizedTree, parent: struct rb_node*) {
         match tree {
             SizedTree::Empty => {
                 rewrite(tree, SizedTree::Empty);
-                unfold(sized_reparent(SizedTree::Empty, parent));
-                unfold(sized_shape(SizedTree::Empty));
-                unfold(rb_reparent(RbTree::Empty, parent));
+                reveal(sized_reparent(SizedTree::Empty, parent));
+                reveal(sized_shape(SizedTree::Empty));
+                reveal(rb_reparent(RbTree::Empty, parent));
                 close();
             },
             SizedTree::Node(node, before, color, value, left, right) => {
                 rewrite(tree, SizedTree::Node(node, before, color, value, left, right));
-                unfold(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
-                unfold(sized_shape(SizedTree::Node(node, parent, color, value, left, right)));
-                unfold(sized_shape(SizedTree::Node(node, before, color, value, left, right)));
-                unfold(rb_reparent(RbTree::Node(node, before, color, sized_shape(left), sized_shape(right)), parent));
+                reveal(sized_reparent(SizedTree::Node(node, before, color, value, left, right), parent));
+                reveal(sized_shape(SizedTree::Node(node, parent, color, value, left, right)));
+                reveal(sized_shape(SizedTree::Node(node, before, color, value, left, right)));
+                reveal(rb_reparent(RbTree::Node(node, before, color, sized_shape(left), sized_shape(right)), parent));
                 close();
             },
         }

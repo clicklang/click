@@ -281,7 +281,7 @@ fn adler_resumed::resumed(bytes: &[u8], split: usize) -> u32 {
   close();
  }
  have 65536 * to_integer(load<uint16>(state + 2u64)) + to_integer(load<uint16>(state)) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)) by {
-  unfold(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
+  reveal(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0));
   rewrite(to_integer(load<uint16>(state)), old(adler_spec_a_u64(bytes.as_ptr(), bytes.len(), 1)));
   rewrite(to_integer(load<uint16>(state + 2u64)), old(adler_spec_b_u64(bytes.as_ptr(), bytes.len(), 1, 0)));
   close();

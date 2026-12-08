@@ -18,7 +18,7 @@ fn adler2::adler32_slice(data: &[u8]) -> u32 {
  ensures to_integer(result) == old(adler_spec_checksum_u64(data.as_ptr(), 0u64, 1, 0));
 } by {
  apply(adler_spec_empty_u64(data.as_ptr(), 1, 0));
- unfold(adler_spec_checksum_u64(data.as_ptr(), 0u64, 1, 0));
+ reveal(adler_spec_checksum_u64(data.as_ptr(), 0u64, 1, 0));
  step_until(statement(2).call(0).entry);
  have to_integer(h.a) == old(adler_spec_a_u64(data.as_ptr(), 0u64, 1)) by {
   rewrite(old(adler_spec_a_u64(data.as_ptr(), 0u64, 1)), 1);

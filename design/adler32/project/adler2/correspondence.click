@@ -23,8 +23,10 @@ theorem adler_c_rust_results(c_bytes: uint8[], rust_bytes: uint8[], length: uint
  ensures c_result == rust_result as uint64 by {
   apply(adler_spec_extensional_u64(c_bytes, rust_bytes, length, initial_a, initial_b));
   have adler_spec_checksum_u64(c_bytes, length, initial_a, initial_b) == adler_spec_checksum_u64(rust_bytes, length, initial_a, initial_b) by {
-   unfold(adler_spec_checksum_u64(c_bytes, length, initial_a, initial_b));
-   unfold(adler_spec_checksum_u64(rust_bytes, length, initial_a, initial_b));
+   reveal(adler_spec_checksum_u64(c_bytes, length, initial_a, initial_b));
+   rewrite(adler_spec_checksum_u64(c_bytes, length, initial_a, initial_b), (((65536 * adler_spec_b_u64(c_bytes, length, initial_a, initial_b)) + adler_spec_a_u64(c_bytes, length, initial_a)) : Integer));
+   reveal(adler_spec_checksum_u64(rust_bytes, length, initial_a, initial_b));
+   rewrite(adler_spec_checksum_u64(rust_bytes, length, initial_a, initial_b), (((65536 * adler_spec_b_u64(rust_bytes, length, initial_a, initial_b)) + adler_spec_a_u64(rust_bytes, length, initial_a)) : Integer));
    rewrite(adler_spec_a_u64(c_bytes, length, initial_a), adler_spec_a_u64(rust_bytes, length, initial_a));
    rewrite(adler_spec_b_u64(c_bytes, length, initial_a, initial_b), adler_spec_b_u64(rust_bytes, length, initial_a, initial_b));
    close();

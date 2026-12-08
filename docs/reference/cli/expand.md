@@ -158,10 +158,10 @@ name. A generic theorem is proved once, so its claims have one name at every
 type.
 
 Generated execution arms may retain logical proof operations after their last
-C step, such as unfolding a predicate on the returned state. Their checked
+C step, such as revealing a predicate on the returned state. Their checked
 entry and join still require the C path to finish; a logical operation cannot
 replace a missing C transition. `mdtests/sort3_sorted.md` covers whole-claim
-expansion with predicate unfolds after execution.
+expansion with `reveal` after execution.
 
 Selection never changes how tactics are numbered: `click profile`, `click
 audit`, and tactic timing keep their flat per-claim source indices, and a

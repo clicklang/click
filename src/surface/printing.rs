@@ -1064,19 +1064,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             &prefix,
             &format!("reveal({});", source_click_proposition(target)),
         ),
-        ProofTactic::UnfoldProposition(target) => line(
-            output,
-            &prefix,
-            &format!("unfold({});", source_click_proposition(target)),
-        ),
-        ProofTactic::UnfoldFunction(application) => line(
-            output,
-            &prefix,
-            &format!(
-                "unfold({});",
-                format_click_function_application(application)
-            ),
-        ),
         ProofTactic::UnfoldResource(resource @ ResourceClause::Named { binding, .. })
             if binding.child_bindings.is_some() =>
         {
@@ -1808,16 +1795,6 @@ fn format_theorem_application(application: &TheoremApplication) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
-}
-
-fn format_click_function_application(application: &ClickFunctionApplication) -> String {
-    // The application itself stays a call, which `unfold` names.
-    let arguments = application
-        .arguments
-        .iter()
-        .map(describe_contract_expression)
-        .collect::<Vec<_>>();
-    format!("{}({})", application.name, arguments.join(", "))
 }
 
 fn format_fact_source(source: &ProofFactSource) -> String {

@@ -38,12 +38,12 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
         RbTree::Empty => { close(); },
         RbTree::Node(id, parent_model, color, left, right) => {
             have left == RbTree::Empty by {
-                unfold(rb_left(RbTree::Node(id, parent_model, color, left, right)));
+                reveal(rb_left(RbTree::Node(id, parent_model, color, left, right)));
                 rewrite(left, rb_left(RbTree::Node(id, parent_model, color, left, right)));
                 rewrite(RbTree::Node(id, parent_model, color, left, right), tree.model); close();
             }
             have right == RbTree::Empty by {
-                unfold(rb_right(RbTree::Node(id, parent_model, color, left, right)));
+                reveal(rb_right(RbTree::Node(id, parent_model, color, left, right)));
                 rewrite(right, rb_right(RbTree::Node(id, parent_model, color, left, right)));
                 rewrite(RbTree::Node(id, parent_model, color, left, right), tree.model); close();
             }
@@ -53,7 +53,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
             unfold(l); unfold(r);
             have rb_color(old(tree.model)) == color by {
                 rewrite(old(tree.model), RbTree::Node(id, parent_model, color, left, right));
-                unfold(rb_color(RbTree::Node(id, parent_model, color, left, right))); close();
+                reveal(rb_color(RbTree::Node(id, parent_model, color, left, right))); close();
             }
             apply(erase_context_parent(up.model, id, parent_model, color, left, right));
             have ctx_consistent(old(up.model), RbTree::Empty, 0) == 1 by { rewrite(old(up.model), up.model); close(); }
@@ -62,8 +62,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 have black_height(old(tree.model)) == Nat::Succ(Nat::Zero) by {
                     rewrite(old(tree.model), RbTree::Node(id, parent_model, color, left, right));
                     rewrite(color, Color::Black); rewrite(left, RbTree::Empty);
-                    unfold(black_height(RbTree::Node(id, parent_model, Color::Black, RbTree::Empty, right)));
-                    unfold(black_height(RbTree::Empty)); close();
+                    reveal(black_height(RbTree::Node(id, parent_model, Color::Black, RbTree::Empty, right)));
+                    reveal(black_height(RbTree::Empty)); close();
                 }
                 have ctx_rb(old(up.model), Nat::Succ(Nat::Zero), Color::Black) == 1 by {
                     rewrite(Nat::Succ(Nat::Zero), black_height(old(tree.model)));
@@ -73,12 +73,12 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == erase_flips_red_all_result(old(up.model), RbTree::Empty) by {
                     rewrite(rb_color(old(tree.model)), color);
                     rewrite(color, Color::Black);
-                    unfold(erase_leaf_result(old(up.model), Color::Black));
+                    reveal(erase_leaf_result(old(up.model), Color::Black));
                     deduce();
                 }
                 have (node->__rb_parent_color & 1) == 1 by {
                     rewrite((node->__rb_parent_color & 1), color_bit(color));
-                    rewrite(color, Color::Black); unfold(color_bit(Color::Black)); close();
+                    rewrite(color, Color::Black); reveal(color_bit(Color::Black)); close();
                 }
                 step_until(region(10).entry);
                 have parent == parent_model;
@@ -109,15 +109,15 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                         have parent_model == 0;
                         have erase_flips_red_all_result(remaining.model, RbTree::Empty) == plug(remaining.model, RbTree::Empty) by {
                             rewrite(remaining.model, Context::Top);
-                            unfold(erase_flips_red_all_result(Context::Top, RbTree::Empty));
-                            unfold(plug(Context::Top, RbTree::Empty)); close();
+                            reveal(erase_flips_red_all_result(Context::Top, RbTree::Empty));
+                            reveal(plug(Context::Top, RbTree::Empty)); close();
                         }
                         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == plug(remaining.model, RbTree::Empty) by {
                             rewrite(plug(remaining.model, RbTree::Empty), erase_flips_red_all_result(remaining.model, RbTree::Empty)); close();
                         }
                         have is_rb_root(plug(remaining.model, RbTree::Empty)) == 1 by {
-                            rewrite(remaining.model, Context::Top); unfold(plug(Context::Top, RbTree::Empty));
-                            unfold(is_rb_root(RbTree::Empty)); unfold(is_rb(RbTree::Empty)); unfold(rb_root_black(RbTree::Empty)); close();
+                            rewrite(remaining.model, Context::Top); reveal(plug(Context::Top, RbTree::Empty));
+                            reveal(is_rb_root(RbTree::Empty)); reveal(is_rb(RbTree::Empty)); reveal(rb_root_black(RbTree::Empty)); close();
                         }
                         with(erase_callbacks(augment)) { step_until(function.exit); }
                         let hole = fold(rb_at(0), { model: RbTree::Empty });
@@ -172,8 +172,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 have black_height(old(tree.model)) == Nat::Zero by {
                     rewrite(old(tree.model), RbTree::Node(id, parent_model, color, left, right));
                     rewrite(color, Color::Red); rewrite(left, RbTree::Empty);
-                    unfold(black_height(RbTree::Node(id, parent_model, Color::Red, RbTree::Empty, right)));
-                    unfold(black_height(RbTree::Empty)); close();
+                    reveal(black_height(RbTree::Node(id, parent_model, Color::Red, RbTree::Empty, right)));
+                    reveal(black_height(RbTree::Empty)); close();
                 }
                 have ctx_rb(old(up.model), Nat::Zero, Color::Red) == 1 by {
                     rewrite(Nat::Zero, black_height(old(tree.model)));
@@ -182,11 +182,11 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 }
                 have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == plug(old(up.model), RbTree::Empty) by {
                     rewrite(rb_color(old(tree.model)), color); rewrite(color, Color::Red);
-                    unfold(erase_leaf_result(old(up.model), Color::Red)); close();
+                    reveal(erase_leaf_result(old(up.model), Color::Red)); close();
                 }
                 have (node->__rb_parent_color & 1) == 0 by {
                     rewrite((node->__rb_parent_color & 1), color_bit(color));
-                    rewrite(color, Color::Red); unfold(color_bit(Color::Red)); close();
+                    rewrite(color, Color::Red); reveal(color_bit(Color::Red)); close();
                 }
                 step_until(region(10).entry);
                 have ctx_node_is(up.model, parent) == 1;
@@ -208,7 +208,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                 let { updated: remaining } = attach_erase_links(child, parent, root, { links: linked, frame: outer_frame });
                 apply(ctx_rb_black_focus(old(up.model), Nat::Zero, Color::Red));
                 have ctx_rb(old(up.model), black_height(RbTree::Empty), rb_color(RbTree::Empty)) == 1 by {
-                    unfold(black_height(RbTree::Empty)); unfold(rb_color(RbTree::Empty)); close();
+                    reveal(black_height(RbTree::Empty)); reveal(rb_color(RbTree::Empty)); close();
                 }
                 apply(plug_rb_from_ctx_rb(old(up.model), RbTree::Empty));
                 have is_rb_root(plug(remaining.model, RbTree::Empty)) == 1 by { rewrite(remaining.model, old(up.model)); close(); }
@@ -260,7 +260,7 @@ void rb_erase(struct rb_node* node, struct rb_root* root) {
         have ctx_node_is(deficit.model, rebalance) == 1;
         have ctx_rb(deficit.model, Nat::Succ(Nat::Zero), Color::Black) == 1;
         have ctx_rb(deficit.model, Nat::Succ(black_height(RbTree::Empty)), Color::Black) == 1 by {
-            unfold(black_height(RbTree::Empty)); close();
+            reveal(black_height(RbTree::Empty)); close();
         }
         have erase_leaf_result(old(up.model), rb_color(old(tree.model))) == erase_flips_red_all_result(deficit.model, RbTree::Empty);
         unfold(hole);

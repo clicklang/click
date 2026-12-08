@@ -41,8 +41,10 @@ theorem ctx_rb_red_focus_not_top(ctx: Context, bh: Nat) {
         match ctx {
             Context::Top => {
                 have ctx_rb(Context::Top, bh, Color::Red) != 1 by {
-                    unfold(ctx_rb(Context::Top, bh, Color::Red));
-                    unfold(color_black(Color::Red));
+                    reveal(ctx_rb(Context::Top, bh, Color::Red));
+                    rewrite(ctx_rb(Context::Top, bh, Color::Red), ((if color_black(Color::Red()) == 1 { 1 } else { 0 }) as int32));
+                    reveal(color_black(Color::Red));
+                    rewrite(color_black(Color::Red), (0 as int32));
                     close();
                 }
                 close();
@@ -100,13 +102,15 @@ theorem rb_root_black_node_color_bit(node: struct rb_node*, parent: struct rb_no
         match color {
             Color::Red => {
                 have rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)) != 1 by {
-                    unfold(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)));
+                    reveal(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)));
+                    rewrite(rb_root_black(RbTree::Node(node, parent, Color::Red, left, right)), (0 as int32));
                     close();
                 }
                 close();
             }
             Color::Black => {
-                unfold(color_bit(Color::Black));
+                reveal(color_bit(Color::Black));
+                rewrite(color_bit(Color::Black), (1 as int32));
                 close();
             }
         }
@@ -158,7 +162,7 @@ theorem ctx_holds_top_parent(sub: RbTree) {
     requires ctx_holds(Context::Top, sub) == 1;
 
     ensures rb_has_parent(sub, 0) == 1 by {
-        unfold(ctx_holds(Context::Top, sub));
+        reveal(ctx_holds(Context::Top, sub));
         rewrite(rb_has_parent(sub, 0), ctx_holds(Context::Top, sub));
         close();
     }
@@ -171,7 +175,7 @@ theorem ctx_holds_left_parent(cid: struct rb_node*, grandparent: struct rb_node*
         sub) == 1;
 
     ensures rb_has_parent(sub, cid) == 1 by {
-        unfold(ctx_holds(
+        reveal(ctx_holds(
             Context::Left(cid, grandparent, ccolor, sibling_model, up_model), sub));
         rewrite(rb_has_parent(sub, cid), ctx_holds(Context::Left(cid, grandparent, ccolor, sibling_model, up_model),
                 sub));
@@ -186,7 +190,7 @@ theorem ctx_holds_right_parent(cid: struct rb_node*, grandparent: struct rb_node
         sub) == 1;
 
     ensures rb_has_parent(sub, cid) == 1 by {
-        unfold(ctx_holds(
+        reveal(ctx_holds(
             Context::Right(cid, grandparent, ccolor, sibling_model, up_model), sub));
         rewrite(rb_has_parent(sub, cid), ctx_holds(Context::Right(cid, grandparent, ccolor, sibling_model, up_model),
                 sub));
@@ -205,7 +209,8 @@ theorem ctx_node_is_from_parent(ctx: Context, sub: RbTree, p: struct rb_node*) {
                 apply(ctx_holds_top_parent(sub));
                 apply(rb_has_parent_same(sub, 0, p));
                 have ctx_node_is(Context::Top, p) == 1 by {
-                    unfold(ctx_node_is(Context::Top, p));
+                    reveal(ctx_node_is(Context::Top, p));
+                    rewrite(ctx_node_is(Context::Top, p), ((if p == 0 { 1 } else { 0 }) as int32));
                     close();
                 }
                 close();
@@ -217,8 +222,10 @@ theorem ctx_node_is_from_parent(ctx: Context, sub: RbTree, p: struct rb_node*) {
                 have ctx_node_is(
                     Context::Left(cid, grandparent, ccolor, sibling_model, up_model),
                     p) == 1 by {
-                    unfold(ctx_node_is(
+                    reveal(ctx_node_is(
                         Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p));
+                    rewrite(ctx_node_is(
+                        Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p), ((if p == cid { 1 } else { 0 }) as int32));
                     close();
                 }
                 close();
@@ -230,8 +237,10 @@ theorem ctx_node_is_from_parent(ctx: Context, sub: RbTree, p: struct rb_node*) {
                 have ctx_node_is(
                     Context::Right(cid, grandparent, ccolor, sibling_model, up_model),
                     p) == 1 by {
-                    unfold(ctx_node_is(
+                    reveal(ctx_node_is(
                         Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p));
+                    rewrite(ctx_node_is(
+                        Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p), ((if p == cid { 1 } else { 0 }) as int32));
                     close();
                 }
                 close();
@@ -260,7 +269,8 @@ theorem ctx_node_is_right_identity(cid: struct rb_node*, grandparent: struct rb_
 
 theorem ctx_reroot_top_fixed(p: struct rb_node*) {
     ensures Context::Top == ctx_reroot(Context::Top, p) by {
-        unfold(ctx_reroot(Context::Top, p));
+        reveal(ctx_reroot(Context::Top, p));
+        rewrite(ctx_reroot(Context::Top, p), Context::Top());
         close();
     }
 }
@@ -274,15 +284,19 @@ theorem ctx_reroot_left_fixed(cid: struct rb_node*, grandparent: struct rb_node*
     ensures Context::Left(cid, grandparent, ccolor, sibling_model, up_model)
         == ctx_reroot(Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p) by {
         if p == cid {
-            unfold(ctx_reroot(
+            reveal(ctx_reroot(
                 Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p));
+            rewrite(ctx_reroot(
+                Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p), Context::Left(p, grandparent, ccolor, sibling_model, up_model));
             rewrite(p, cid);
             close();
         } else {
             have ctx_node_is(
                 Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p) != 1 by {
-                unfold(ctx_node_is(
+                reveal(ctx_node_is(
                     Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p));
+                rewrite(ctx_node_is(
+                    Context::Left(cid, grandparent, ccolor, sibling_model, up_model), p), ((if p == cid { 1 } else { 0 }) as int32));
                 have (if p == cid { 1 } else { 0 }) == 0 by close();
                 rewrite(if p == cid { 1 } else { 0 }, 0);
                 close();
@@ -301,15 +315,19 @@ theorem ctx_reroot_right_fixed(cid: struct rb_node*, grandparent: struct rb_node
     ensures Context::Right(cid, grandparent, ccolor, sibling_model, up_model)
         == ctx_reroot(Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p) by {
         if p == cid {
-            unfold(ctx_reroot(
+            reveal(ctx_reroot(
                 Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p));
+            rewrite(ctx_reroot(
+                Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p), Context::Right(p, grandparent, ccolor, sibling_model, up_model));
             rewrite(p, cid);
             close();
         } else {
             have ctx_node_is(
                 Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p) != 1 by {
-                unfold(ctx_node_is(
+                reveal(ctx_node_is(
                     Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p));
+                rewrite(ctx_node_is(
+                    Context::Right(cid, grandparent, ccolor, sibling_model, up_model), p), ((if p == cid { 1 } else { 0 }) as int32));
                 have (if p == cid { 1 } else { 0 }) == 0 by close();
                 rewrite(if p == cid { 1 } else { 0 }, 0);
                 close();
@@ -360,17 +378,20 @@ theorem ctx_depth_is_nonnegative(ctx: Context) {
         let ih = induct(ctx);
         match ctx {
             Context::Top => {
-                unfold(ctx_depth(Context::Top));
+                reveal(ctx_depth(Context::Top));
+                rewrite(ctx_depth(Context::Top), (0 : Integer));
                 close();
             }
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
-                unfold(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
                 deduce(0 <= ctx_depth(up_model));
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
-                unfold(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
                 deduce(0 <= ctx_depth(up_model));
             }
         }
@@ -383,7 +404,8 @@ theorem rb_parent_consistent_parent_is(t: RbTree, p: struct rb_node*) {
         let ih = induct(t);
         match t {
             RbTree::Empty => {
-                unfold(rb_parent_is(RbTree::Empty, p));
+                reveal(rb_parent_is(RbTree::Empty, p));
+                rewrite(rb_parent_is(RbTree::Empty, p), (1 as int32));
                 close();
             }
             RbTree::Node(node, parent, color, left, right) => {
@@ -412,7 +434,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
         },
         Context::Left(identity, grandparent, color, sibling_model, up_model) => {
             have rb_parent_consistent(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), t.model), 0) == 1 by {
-                unfold(rb_tree_parent_consistent(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), t.model)));
+                reveal(rb_tree_parent_consistent(plug(Context::Left(identity, grandparent, color, sibling_model, up_model), t.model)));
                 close();
             }
             apply(plug_parent_consistent_ctx(Context::Left(identity, grandparent, color, sibling_model, up_model), t.model, 0));
@@ -423,7 +445,8 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
             apply(ctx_depth_is_nonnegative(up_model));
             have ctx_depth(old(c.model)) == ctx_depth(up_model) + 1 by {
                 rewrite(old(c.model), Context::Left(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
                 close();
             }
             have ctx_depth(u.model) < ctx_depth(old(c.model));
@@ -434,7 +457,7 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
         },
         Context::Right(identity, grandparent, color, sibling_model, up_model) => {
             have rb_parent_consistent(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), t.model), 0) == 1 by {
-                unfold(rb_tree_parent_consistent(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), t.model)));
+                reveal(rb_tree_parent_consistent(plug(Context::Right(identity, grandparent, color, sibling_model, up_model), t.model)));
                 close();
             }
             apply(plug_parent_consistent_ctx(Context::Right(identity, grandparent, color, sibling_model, up_model), t.model, 0));
@@ -445,7 +468,8 @@ tactic refold_to_root(focus: struct rb_node*, root: struct rb_root*) {
             apply(ctx_depth_is_nonnegative(up_model));
             have ctx_depth(old(c.model)) == ctx_depth(up_model) + 1 by {
                 rewrite(old(c.model), Context::Right(identity, grandparent, color, sibling_model, up_model));
-                unfold(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                reveal(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)), ((ctx_depth(up_model) + 1) : Integer));
                 close();
             }
             have ctx_depth(u.model) < ctx_depth(old(c.model));
@@ -496,14 +520,16 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
         RbTree::Empty => { close(); },
         RbTree::Node(identity, node_parent, color, left_model, right_model) => {
             have color_bit(color) == 0 by {
-                unfold(rb_color_bit(RbTree::Node(identity, node_parent, color, left_model, right_model)));
+                reveal(rb_color_bit(RbTree::Node(identity, node_parent, color, left_model, right_model)));
                 close();
             }
             let { left: l, right: r } = unfold(t);
             have (node->__rb_parent_color & 1) == rb_color_bit(old(t.model)) by {
                 rewrite(old(t.model), RbTree::Node(identity, node_parent, color, left_model, right_model));
-                unfold(rb_color_bit(
+                reveal(rb_color_bit(
                     RbTree::Node(identity, node_parent, color, left_model, right_model)));
+                rewrite(rb_color_bit(
+                    RbTree::Node(identity, node_parent, color, left_model, right_model)), (color_bit(color) as int32));
                 close();
             }
             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == node_parent by close();
@@ -525,9 +551,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
             step(); // Declare tmp.
             have rb_has_parent(t.model, node_parent) == 1 by {
                 rewrite(t.model, RbTree::Node(identity, node_parent, color, left_model, right_model));
-                unfold(rb_has_parent(
+                reveal(rb_has_parent(
                     RbTree::Node(identity, node_parent, color, left_model, right_model),
                     node_parent));
+                rewrite(rb_has_parent(
+                    RbTree::Node(identity, node_parent, color, left_model, right_model),
+                    node_parent), ((if node_parent == node_parent { 1 } else { 0 }) as int32));
                 close();
             }
             have ctx_node_is(c.model, node_parent) == 1 by {
@@ -609,7 +638,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have RbTree::Node(nid, nparent, Color::Black, nleft, nright) == rb_recolor(RbTree::Node(nid, nparent, ncolor, nleft, nright), Color::Black) by {
-                                            unfold(rb_recolor(RbTree::Node(nid, nparent, ncolor, nleft, nright), Color::Black));
+                                            reveal(rb_recolor(RbTree::Node(nid, nparent, ncolor, nleft, nright), Color::Black));
+                                            rewrite(rb_recolor(RbTree::Node(nid, nparent, ncolor, nleft, nright), Color::Black), RbTree::Node(nid, nparent, Color::Black(), nleft, nright));
                                             close();
                                         }
                                         have is_rb(RbTree::Node(nid, nparent, ncolor, nleft, nright)) == 1 by {
@@ -634,14 +664,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have rb_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright)), 0) == 1 by {
-                                            unfold(rb_tree_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright))));
+                                            reveal(rb_tree_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright))));
                                             rewrite(rb_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright)), 0), rb_tree_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright))));
                                             rewrite(Context::Top, c.model);
                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), t.model);
                                             close();
                                         }
                                         have rb_parent_consistent(RbTree::Node(nid, nparent, ncolor, nleft, nright), 0) == 1 by {
-                                            unfold(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright)));
+                                            reveal(plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), plug(Context::Top, RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                             close();
                                         }
@@ -650,7 +680,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have rb_parent_consistent(plug(Context::Top, RbTree::Node(nid, nparent, Color::Black, nleft, nright)), 0) == 1 by {
-                                            unfold(plug(Context::Top, RbTree::Node(nid, nparent, Color::Black, nleft, nright)));
+                                            reveal(plug(Context::Top, RbTree::Node(nid, nparent, Color::Black, nleft, nright)));
+                                            rewrite(plug(Context::Top, RbTree::Node(nid, nparent, Color::Black, nleft, nright)), RbTree::Node(nid, nparent, Color::Black(), nleft, nright));
                                             rewrite(RbTree::Node(nid, nparent, Color::Black, nleft, nright), rb_recolor(RbTree::Node(nid, nparent, ncolor, nleft, nright), Color::Black));
                                             close();
                                         }
@@ -663,7 +694,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                         have (node->__rb_parent_color & 1)
                                             == color_bit(Color::Black) by {
                                             rewrite(node->__rb_parent_color, 1);
-                                            unfold(color_bit(Color::Black));
+                                            reveal(color_bit(Color::Black));
+                                            rewrite(color_bit(Color::Black), (1 as int32));
                                             close();
                                         }
                                         have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == 0 by {
@@ -686,7 +718,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                            unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                            reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                            rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                             rewrite(c.model, Context::Top);
                                             rewrite(t.model, RbTree::Node(nid, nparent, Color::Black, nleft, nright));
                                             close();
@@ -728,7 +761,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have rb_parent_consistent(plug(Context::Left(cid, cgp, ccolor, csib, cup), t.model), 0) == 1 by {
-                                            unfold(rb_tree_parent_consistent(plug(Context::Left(cid, cgp, ccolor, csib, cup), t.model)));
+                                            reveal(rb_tree_parent_consistent(plug(Context::Left(cid, cgp, ccolor, csib, cup), t.model)));
                                             rewrite(rb_parent_consistent(plug(Context::Left(cid, cgp, ccolor, csib, cup), t.model), 0), rb_tree_parent_consistent(plug(Context::Left(cid, cgp, ccolor, csib, cup), t.model)));
                                             rewrite(Context::Left(cid, cgp, ccolor, csib, cup), c.model);
                                             close();
@@ -745,7 +778,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                 have (parent->__rb_parent_color & 1) == 1 by {
                                                     rewrite((parent->__rb_parent_color & 1), color_bit(ccolor));
                                                     rewrite(ccolor, Color::Black);
-                                                    unfold(color_bit(Color::Black));
+                                                    reveal(color_bit(Color::Black));
+                                                    rewrite(color_bit(Color::Black), (1 as int32));
                                                     close();
                                                 }
                                                 have ctx_almost_rb_insert(Context::Left(cid, cgp, Color::Black, csib, cup), black_height(t.model)) == 1 by {
@@ -777,14 +811,16 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                     close();
                                                 }
                                                 have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                    unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                    reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                    rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                 }
                                                 step();
                                             },
                                             Color::Red => {
                                                 have color_bit(ccolor) == 0 by {
                                                     rewrite(ccolor, Color::Red);
-                                                    unfold(color_bit(Color::Red));
+                                                    reveal(color_bit(Color::Red));
+                                                    rewrite(color_bit(Color::Red), (0 as int32));
                                                     close();
                                                 }
                                                 have ctx_rb(Context::Left(cid, cgp,
@@ -971,7 +1007,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have color_bit(ncolor) == 0 by {
-                                                            unfold(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
+                                                            reveal(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(color_bit(ncolor), rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), t.model);
                                                             close();
@@ -1055,7 +1091,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(written_grandparent_link);
                                                                 have rb_reparent(csib, gparent) == RbTree::Empty by {
                                                                     rewrite(csib, RbTree::Empty);
-                                                                    unfold(rb_reparent(RbTree::Empty, gparent)); close();
+                                                                    reveal(rb_reparent(RbTree::Empty, gparent));
+                                                                    rewrite(rb_reparent(RbTree::Empty, gparent), RbTree::Empty()); close();
                                                                 }
                                                                 let sn = fold(rb_at(tmp), { model: RbTree::Empty });
                                                                 have sn.model == rb_reparent(csib, gparent) by {
@@ -1098,7 +1135,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 }
                                                                 have rb_reparent(csib, gparent) == RbTree::Node(sx, gparent, scol, sl, sr) by {
                                                                     rewrite(csib, RbTree::Node(sx, sp, scol, sl, sr));
-                                                                    unfold(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent)); close();
+                                                                    reveal(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent));
+                                                                    rewrite(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent), RbTree::Node(sx, gparent, scol, sl, sr)); close();
                                                                 }
                                                                 step();
                                                                 step();
@@ -1142,7 +1180,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         have (gparent->__rb_parent_color & 1) == 1 by {
                                                             rewrite((gparent->__rb_parent_color & 1), color_bit(ucolor));
                                                             rewrite(ucolor, Color::Black);
-                                                            unfold(color_bit(Color::Black));
+                                                            reveal(color_bit(Color::Black));
+                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                             close();
                                                         }
                                                             have ctx_node_is(uu.model, ugp) == 1 by close();
@@ -1175,14 +1214,16 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             }
                                                             have gparent->__rb_parent_color == address(cid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                             have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == cid by { rewrite(cid, parent); close(); }
-                                                            unfold(color_bit(Color::Red));
+                                                            reveal(color_bit(Color::Red));
                                                             let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), left: sn, right: un });
                                                             have rb_parent_is(RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), cid) == 1 by {
-                                                                unfold(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), cid));
+                                                                reveal(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), cid));
+                                                                rewrite(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), cid), ((if cid == cid { 1 } else { 0 }) as int32));
                                                                 close();
                                                             }
                                                             have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by {
-                                                                unfold(color_bit(Color::Black));
+                                                                reveal(color_bit(Color::Black));
+                                                                rewrite(color_bit(Color::Black), (1 as int32));
                                                                 close();
                                                             }
                                                         let c = fold(ctx_at(node, root), { model: Context::Left(cid, ugp, Color::Black, RbTree::Node(gparent, cid, Color::Red, rb_reparent(csib, gparent), usib), uup), sibling: gn, up: uu });
@@ -1193,7 +1234,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                            unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                            reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                            rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                         }
                                                         step();
                                                         step();
@@ -1208,7 +1250,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         have (tmp->__rb_parent_color & 1) == 0 by {
                                                                             rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
                                                                             rewrite(uncolor, Color::Red);
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have ucolor == Color::Black by {
@@ -1269,11 +1312,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)))) == 1 by {
-                                                                            unfold(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)))));
+                                                                            reveal(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)))));
+                                                                            rewrite(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)))), (rb_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red(), RbTree::Node(cid, gparent, Color::Black(), RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black(), unl, unr))), 0) as int32));
                                                                         }
                                                                         have rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr))) == 0 by {
-                                                                            unfold(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr))));
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr))));
+                                                                            rewrite(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr))), (color_bit(Color::Red()) as int32));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(nid, nparent, ncolor, nleft, nright), parent) == 1 by {
@@ -1281,11 +1327,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Black) == 1 by {
-                                                                            unfold(color_bit(Color::Black));
+                                                                            reveal(color_bit(Color::Black));
+                                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Red) == 0 by {
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
@@ -1321,15 +1369,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have parent == ugp by close();
                                                                         step();
                                                                         have rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp));
+                                                                            reveal(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp));
+                                                                            rewrite(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp), ((if ugp == ugp { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                             unfold(flip_gparent_rb_left);
@@ -1357,7 +1408,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             RbTree::Empty => {
                                                                 have rb_root_black(usib) == 1 by {
                                                                     rewrite(usib, RbTree::Empty);
-                                                                    unfold(rb_root_black(RbTree::Empty)); close();
+                                                                    reveal(rb_root_black(RbTree::Empty));
+                                                                    rewrite(rb_root_black(RbTree::Empty), (1 as int32)); close();
                                                                 }
                                                                 close();
                                                             },
@@ -1523,7 +1575,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have color_bit(ncolor) == 0 by {
-                                                            unfold(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
+                                                            reveal(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(color_bit(ncolor), rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), t.model);
                                                             close();
@@ -1643,7 +1695,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             step();
                                                                             have rb_reparent(nright, cid) == RbTree::Empty by {
                                                                                 rewrite(nright, RbTree::Empty);
-                                                                                unfold(rb_reparent(RbTree::Empty, cid)); close();
+                                                                                reveal(rb_reparent(RbTree::Empty, cid));
+                                                                                rewrite(rb_reparent(RbTree::Empty, cid), RbTree::Empty()); close();
                                                                             }
                                                                             unfold(inner_parent_other);
                                                                             have parent->rb_right == at(before_inner_parent_right, parent->rb_right) by close();
@@ -1678,7 +1731,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             }
                                                                             have rb_reparent(nright, cid) == RbTree::Node(bx, cid, bcol, bl, br) by {
                                                                                 rewrite(nright, RbTree::Node(bx, bp, bcol, bl, br));
-                                                                                unfold(rb_reparent(RbTree::Node(bx, bp, bcol, bl, br), cid)); close();
+                                                                                reveal(rb_reparent(RbTree::Node(bx, bp, bcol, bl, br), cid));
+                                                                                rewrite(rb_reparent(RbTree::Node(bx, bp, bcol, bl, br), cid), RbTree::Node(bx, cid, bcol, bl, br)); close();
                                                                             }
                                                                             let middle_left = fold(insert_left_link(tmp), { link: InsertLink::To(at(before_inner_child_links, bx->rb_left)) }) by { close(); }
                                                                             let middle_right = fold(insert_right_link(tmp), { link: InsertLink::To(at(before_inner_child_links, bx->rb_right)) }) by { close(); }
@@ -1774,7 +1828,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have (parent->__rb_parent_color & 1) == 0 by close();
                                                                     have parent->__rb_parent_color == address(nid) + (parent->__rb_parent_color & 1) by { rewrite(nid, node); close(); }
                                                                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, node); close(); }
-                                                                    unfold(color_bit(Color::Red));
+                                                                    reveal(color_bit(Color::Red));
                                                                     let pn = fold(rb_at(parent), { model: RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib), left: bn, right: cs });
                                                                     mark triangle_old_parent;
                                                                     have at(triangle_old_parent, node->rb_right == parent) by { close(); }
@@ -1817,7 +1871,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             step();
                                                                             have rb_reparent(nleft, gparent) == RbTree::Empty by {
                                                                                 rewrite(nleft, RbTree::Empty);
-                                                                                unfold(rb_reparent(RbTree::Empty, gparent)); close();
+                                                                                reveal(rb_reparent(RbTree::Empty, gparent));
+                                                                                rewrite(rb_reparent(RbTree::Empty, gparent), RbTree::Empty()); close();
                                                                             }
                                                                             unfold(triangle_outer_uncle);
                                                                             have gparent->rb_left == at(triangle_uncle_pointer, tmp) by close();
@@ -1857,7 +1912,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             }
                                                                             have rb_reparent(nleft, gparent) == RbTree::Node(rx, gparent, rcol, rl, rr) by {
                                                                                 rewrite(nleft, RbTree::Node(rx, rp, rcol, rl, rr));
-                                                                                unfold(rb_reparent(RbTree::Node(rx, rp, rcol, rl, rr), gparent)); close();
+                                                                                reveal(rb_reparent(RbTree::Node(rx, rp, rcol, rl, rr), gparent));
+                                                                                rewrite(rb_reparent(RbTree::Node(rx, rp, rcol, rl, rr), gparent), RbTree::Node(rx, gparent, rcol, rl, rr)); close();
                                                                             }
                                                                             step();
                                                                             let triangle_new_gparent = fold(insert_right_link(gparent), { link: InsertLink::To(tmp) });
@@ -1895,7 +1951,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have (gparent->__rb_parent_color & 1) == 1 by {
                                                                         rewrite((gparent->__rb_parent_color & 1), color_bit(ucolor));
                                                                         rewrite(ucolor, Color::Black);
-                                                                        unfold(color_bit(Color::Black));
+                                                                        reveal(color_bit(Color::Black));
+                                                                        rewrite(color_bit(Color::Black), (1 as int32));
                                                                         close();
                                                                     }
                                                                     have ctx_node_is(uu.model, ugp) == 1 by close();
@@ -1928,15 +1985,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, parent); close(); }
                                                                     let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), left: un, right: rn });
                                                                     have rb_parent_is(RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib), nid) == 1 by {
-                                                                        unfold(rb_parent_is(RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib), nid));
+                                                                        reveal(rb_parent_is(RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib), nid));
+                                                                        rewrite(rb_parent_is(RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib), nid), ((if nid == nid { 1 } else { 0 }) as int32));
                                                                         close();
                                                                     }
                                                                     have rb_parent_is(RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), nid) == 1 by {
-                                                                        unfold(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), nid));
+                                                                        reveal(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), nid));
+                                                                        rewrite(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), nid), ((if nid == nid { 1 } else { 0 }) as int32));
                                                                         close();
                                                                     }
                                                                     have (node->__rb_parent_color & 1) == color_bit(Color::Black) by {
-                                                                        unfold(color_bit(Color::Black));
+                                                                        reveal(color_bit(Color::Black));
+                                                                        rewrite(color_bit(Color::Black), (1 as int32));
                                                                         close();
                                                                     }
                                                                     let t = fold(rb_at(node), { model: RbTree::Node(nid, ugp, Color::Black, RbTree::Node(gparent, nid, Color::Red, usib, rb_reparent(nleft, gparent)), RbTree::Node(cid, nid, Color::Red, rb_reparent(nright, cid), csib)), left: gn, right: pn });
@@ -1957,7 +2017,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         close();
                                                                     }
                                                                     have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                                        unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                                        reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                                        rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                                     }
                                                                     step();
                                                                     step();
@@ -1977,7 +2038,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         have (tmp->__rb_parent_color & 1) == 0 by {
                                                                             rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
                                                                             rewrite(uncolor, Color::Red);
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have ucolor == Color::Black by {
@@ -2038,11 +2100,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)))) == 1 by {
-                                                                            unfold(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)))));
+                                                                            reveal(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)))));
+                                                                            rewrite(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)))), (rb_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red(), RbTree::Node(unid, gparent, Color::Black(), unl, unr), RbTree::Node(cid, gparent, Color::Black(), RbTree::Node(nid, nparent, ncolor, nleft, nright), csib))), 0) as int32));
                                                                         }
                                                                         have rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib))) == 0 by {
-                                                                            unfold(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib))));
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib))));
+                                                                            rewrite(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib))), (color_bit(Color::Red()) as int32));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(nid, nparent, ncolor, nleft, nright), parent) == 1 by {
@@ -2050,11 +2115,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Black) == 1 by {
-                                                                            unfold(color_bit(Color::Black));
+                                                                            reveal(color_bit(Color::Black));
+                                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Red) == 0 by {
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
@@ -2090,15 +2157,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have parent == ugp by close();
                                                                         step();
                                                                         have rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)), ugp) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)), ugp));
+                                                                            reveal(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)), ugp));
+                                                                            rewrite(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)), ugp), ((if ugp == ugp { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                             unfold(flip_gparent_rb_left);
@@ -2126,7 +2196,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             RbTree::Empty => {
                                                                 have rb_root_black(usib) == 1 by {
                                                                     rewrite(usib, RbTree::Empty);
-                                                                    unfold(rb_root_black(RbTree::Empty)); close();
+                                                                    reveal(rb_root_black(RbTree::Empty));
+                                                                    rewrite(rb_root_black(RbTree::Empty), (1 as int32)); close();
                                                                 }
                                                                 close();
                                                             },
@@ -2161,7 +2232,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             close();
                                         }
                                         have rb_parent_consistent(plug(Context::Right(cid, cgp, ccolor, csib, cup), t.model), 0) == 1 by {
-                                            unfold(rb_tree_parent_consistent(plug(Context::Right(cid, cgp, ccolor, csib, cup), t.model)));
+                                            reveal(rb_tree_parent_consistent(plug(Context::Right(cid, cgp, ccolor, csib, cup), t.model)));
                                             rewrite(rb_parent_consistent(plug(Context::Right(cid, cgp, ccolor, csib, cup), t.model), 0), rb_tree_parent_consistent(plug(Context::Right(cid, cgp, ccolor, csib, cup), t.model)));
                                             rewrite(Context::Right(cid, cgp, ccolor, csib, cup), c.model);
                                             close();
@@ -2178,7 +2249,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                 have (parent->__rb_parent_color & 1) == 1 by {
                                                     rewrite((parent->__rb_parent_color & 1), color_bit(ccolor));
                                                     rewrite(ccolor, Color::Black);
-                                                    unfold(color_bit(Color::Black));
+                                                    reveal(color_bit(Color::Black));
+                                                    rewrite(color_bit(Color::Black), (1 as int32));
                                                     close();
                                                 }
                                                 have ctx_almost_rb_insert(Context::Right(cid, cgp, Color::Black, csib, cup), black_height(t.model)) == 1 by {
@@ -2210,14 +2282,16 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                     close();
                                                 }
                                                 have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                    unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                    reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                    rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                 }
                                                 step();
                                             },
                                             Color::Red => {
                                                 have color_bit(ccolor) == 0 by {
                                                     rewrite(ccolor, Color::Red);
-                                                    unfold(color_bit(Color::Red));
+                                                    reveal(color_bit(Color::Red));
+                                                    rewrite(color_bit(Color::Red), (0 as int32));
                                                     close();
                                                 }
                                                 have ctx_rb(Context::Right(cid, cgp,
@@ -2413,7 +2487,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have color_bit(ncolor) == 0 by {
-                                                            unfold(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
+                                                            reveal(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(color_bit(ncolor), rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), t.model);
                                                             close();
@@ -2535,7 +2609,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             step();
                                                                             have rb_reparent(nleft, cid) == RbTree::Empty by {
                                                                                 rewrite(nleft, RbTree::Empty);
-                                                                                unfold(rb_reparent(RbTree::Empty, cid)); close();
+                                                                                reveal(rb_reparent(RbTree::Empty, cid));
+                                                                                rewrite(rb_reparent(RbTree::Empty, cid), RbTree::Empty()); close();
                                                                             }
                                                                             unfold(inner_parent_other);
                                                                             have parent->rb_left == at(before_inner_parent_right, parent->rb_left) by close();
@@ -2586,7 +2661,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             }
                                                                             have rb_reparent(nleft, cid) == RbTree::Node(bx, cid, bcol, br, bl) by {
                                                                                 rewrite(nleft, RbTree::Node(bx, bp, bcol, br, bl));
-                                                                                unfold(rb_reparent(RbTree::Node(bx, bp, bcol, br, bl), cid)); close();
+                                                                                reveal(rb_reparent(RbTree::Node(bx, bp, bcol, br, bl), cid));
+                                                                                rewrite(rb_reparent(RbTree::Node(bx, bp, bcol, br, bl), cid), RbTree::Node(bx, cid, bcol, br, bl)); close();
                                                                             }
                                                                             let middle_left = fold(insert_left_link(tmp), { link: InsertLink::To(bx->rb_left) });
                                                                             let middle_right = fold(insert_right_link(tmp), { link: InsertLink::To(bx->rb_right) });
@@ -2684,7 +2760,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have (parent->__rb_parent_color & 1) == 0 by close();
                                                                     have parent->__rb_parent_color == address(nid) + (parent->__rb_parent_color & 1) by { rewrite(nid, node); close(); }
                                                                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, node); close(); }
-                                                                    unfold(color_bit(Color::Red));
+                                                                    reveal(color_bit(Color::Red));
                                                                     let pn = fold(rb_at(parent), { model: RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), right: bn, left: cs });
                                                                     mark triangle_old_parent;
                                                                     have at(triangle_old_parent, node->rb_left == parent) by { close(); }
@@ -2727,7 +2803,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             step();
                                                                             have rb_reparent(nright, gparent) == RbTree::Empty by {
                                                                                 rewrite(nright, RbTree::Empty);
-                                                                                unfold(rb_reparent(RbTree::Empty, gparent)); close();
+                                                                                reveal(rb_reparent(RbTree::Empty, gparent));
+                                                                                rewrite(rb_reparent(RbTree::Empty, gparent), RbTree::Empty()); close();
                                                                             }
                                                                             unfold(triangle_outer_uncle);
                                                                             have gparent->rb_right == at(triangle_uncle_pointer, tmp) by close();
@@ -2767,7 +2844,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             }
                                                                             have rb_reparent(nright, gparent) == RbTree::Node(rx, gparent, rcol, rr, rl) by {
                                                                                 rewrite(nright, RbTree::Node(rx, rp, rcol, rr, rl));
-                                                                                unfold(rb_reparent(RbTree::Node(rx, rp, rcol, rr, rl), gparent)); close();
+                                                                                reveal(rb_reparent(RbTree::Node(rx, rp, rcol, rr, rl), gparent));
+                                                                                rewrite(rb_reparent(RbTree::Node(rx, rp, rcol, rr, rl), gparent), RbTree::Node(rx, gparent, rcol, rr, rl)); close();
                                                                             }
                                                                             step();
                                                                             let triangle_new_gparent = fold(insert_left_link(gparent), { link: InsertLink::To(tmp) });
@@ -2805,7 +2883,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have (gparent->__rb_parent_color & 1) == 1 by {
                                                                         rewrite((gparent->__rb_parent_color & 1), color_bit(ucolor));
                                                                         rewrite(ucolor, Color::Black);
-                                                                        unfold(color_bit(Color::Black));
+                                                                        reveal(color_bit(Color::Black));
+                                                                        rewrite(color_bit(Color::Black), (1 as int32));
                                                                         close();
                                                                     }
                                                                     have ctx_node_is(uu.model, ugp) == 1 by close();
@@ -2838,15 +2917,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, parent); close(); }
                                                                     let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib), right: un, left: rn });
                                                                     have rb_parent_is(RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), nid) == 1 by {
-                                                                        unfold(rb_parent_is(RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), nid));
+                                                                        reveal(rb_parent_is(RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), nid));
+                                                                        rewrite(rb_parent_is(RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), nid), ((if nid == nid { 1 } else { 0 }) as int32));
                                                                         close();
                                                                     }
                                                                     have rb_parent_is(RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib), nid) == 1 by {
-                                                                        unfold(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib), nid));
+                                                                        reveal(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib), nid));
+                                                                        rewrite(rb_parent_is(RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib), nid), ((if nid == nid { 1 } else { 0 }) as int32));
                                                                         close();
                                                                     }
                                                                     have (node->__rb_parent_color & 1) == color_bit(Color::Black) by {
-                                                                        unfold(color_bit(Color::Black));
+                                                                        reveal(color_bit(Color::Black));
+                                                                        rewrite(color_bit(Color::Black), (1 as int32));
                                                                         close();
                                                                     }
                                                                     let t = fold(rb_at(node), { model: RbTree::Node(nid, ugp, Color::Black, RbTree::Node(cid, nid, Color::Red, csib, rb_reparent(nleft, cid)), RbTree::Node(gparent, nid, Color::Red, rb_reparent(nright, gparent), usib)), right: gn, left: pn });
@@ -2867,7 +2949,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         close();
                                                                     }
                                                                     have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                                        unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                                        reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                                        rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                                     }
                                                                     step();
                                                                     step();
@@ -2883,7 +2966,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         have (tmp->__rb_parent_color & 1) == 0 by {
                                                                             rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
                                                                             rewrite(uncolor, Color::Red);
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have ucolor == Color::Black by {
@@ -2948,11 +3032,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)))) == 1 by {
-                                                                            unfold(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)))));
+                                                                            reveal(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)))));
+                                                                            rewrite(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)))), (rb_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red(), RbTree::Node(cid, gparent, Color::Black(), csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black(), unl, unr))), 0) as int32));
                                                                         }
                                                                         have rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr))) == 0 by {
-                                                                            unfold(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr))));
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr))));
+                                                                            rewrite(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr))), (color_bit(Color::Red()) as int32));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(nid, nparent, ncolor, nleft, nright), parent) == 1 by {
@@ -2960,11 +3047,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Black) == 1 by {
-                                                                            unfold(color_bit(Color::Black));
+                                                                            reveal(color_bit(Color::Black));
+                                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Red) == 0 by {
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                             unfold(read_tag);
@@ -3001,15 +3090,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have parent == ugp by close();
                                                                         step();
                                                                         have rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp));
+                                                                            reveal(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp));
+                                                                            rewrite(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)), ugp), ((if ugp == ugp { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                             unfold(flip_gparent_rb_left);
@@ -3037,7 +3129,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             RbTree::Empty => {
                                                                 have rb_root_black(usib) == 1 by {
                                                                     rewrite(usib, RbTree::Empty);
-                                                                    unfold(rb_root_black(RbTree::Empty)); close();
+                                                                    reveal(rb_root_black(RbTree::Empty));
+                                                                    rewrite(rb_root_black(RbTree::Empty), (1 as int32)); close();
                                                                 }
                                                                 close();
                                                             },
@@ -3203,7 +3296,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have color_bit(ncolor) == 0 by {
-                                                            unfold(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
+                                                            reveal(rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(color_bit(ncolor), rb_color_bit(RbTree::Node(nid, nparent, ncolor, nleft, nright)));
                                                             rewrite(RbTree::Node(nid, nparent, ncolor, nleft, nright), t.model);
                                                             close();
@@ -3288,7 +3381,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     unfold(written_grandparent_link);
                                                                 have rb_reparent(csib, gparent) == RbTree::Empty by {
                                                                     rewrite(csib, RbTree::Empty);
-                                                                    unfold(rb_reparent(RbTree::Empty, gparent)); close();
+                                                                    reveal(rb_reparent(RbTree::Empty, gparent));
+                                                                    rewrite(rb_reparent(RbTree::Empty, gparent), RbTree::Empty()); close();
                                                                 }
                                                                 let sn = fold(rb_at(tmp), { model: RbTree::Empty });
                                                                 have sn.model == rb_reparent(csib, gparent) by {
@@ -3331,7 +3425,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 }
                                                                 have rb_reparent(csib, gparent) == RbTree::Node(sx, gparent, scol, sl, sr) by {
                                                                     rewrite(csib, RbTree::Node(sx, sp, scol, sl, sr));
-                                                                    unfold(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent)); close();
+                                                                    reveal(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent));
+                                                                    rewrite(rb_reparent(RbTree::Node(sx, sp, scol, sl, sr), gparent), RbTree::Node(sx, gparent, scol, sl, sr)); close();
                                                                 }
                                                                 step();
                                                                 step();
@@ -3375,7 +3470,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                         have (gparent->__rb_parent_color & 1) == 1 by {
                                                             rewrite((gparent->__rb_parent_color & 1), color_bit(ucolor));
                                                             rewrite(ucolor, Color::Black);
-                                                            unfold(color_bit(Color::Black));
+                                                            reveal(color_bit(Color::Black));
+                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                             close();
                                                         }
                                                             have ctx_node_is(uu.model, ugp) == 1 by close();
@@ -3408,14 +3504,16 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             }
                                                             have gparent->__rb_parent_color == address(cid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                             have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == cid by { rewrite(cid, parent); close(); }
-                                                            unfold(color_bit(Color::Red));
+                                                            reveal(color_bit(Color::Red));
                                                             let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), left: un, right: sn });
                                                             have rb_parent_is(RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), cid) == 1 by {
-                                                                unfold(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), cid));
+                                                                reveal(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), cid));
+                                                                rewrite(rb_parent_is(RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), cid), ((if cid == cid { 1 } else { 0 }) as int32));
                                                                 close();
                                                             }
                                                             have (parent->__rb_parent_color & 1) == color_bit(Color::Black) by {
-                                                                unfold(color_bit(Color::Black));
+                                                                reveal(color_bit(Color::Black));
+                                                                rewrite(color_bit(Color::Black), (1 as int32));
                                                                 close();
                                                             }
                                                         let c = fold(ctx_at(node, root), { model: Context::Right(cid, ugp, Color::Black, RbTree::Node(gparent, cid, Color::Red, usib, rb_reparent(csib, gparent)), uup), sibling: gn, up: uu });
@@ -3426,7 +3524,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             close();
                                                         }
                                                         have rb_tree_parent_consistent(plug(c.model, t.model)) == 1 by {
-                                                            unfold(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                            reveal(rb_tree_parent_consistent(plug(c.model, t.model)));
+                                                            rewrite(rb_tree_parent_consistent(plug(c.model, t.model)), (rb_parent_consistent(plug(c.model, t.model), 0) as int32));
                                                         }
                                                         step();
                                                         step();
@@ -3444,7 +3543,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         have (tmp->__rb_parent_color & 1) == 0 by {
                                                                             rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
                                                                             rewrite(uncolor, Color::Red);
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have ucolor == Color::Black by {
@@ -3509,11 +3609,14 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))))) == 1 by {
-                                                                            unfold(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))))));
+                                                                            reveal(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))))));
+                                                                            rewrite(rb_tree_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))))), (rb_parent_consistent(plug(uup, RbTree::Node(gparent, ugp, Color::Red(), RbTree::Node(unid, gparent, Color::Black(), unl, unr), RbTree::Node(cid, gparent, Color::Black(), csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)))), 0) as int32));
                                                                         }
                                                                         have rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)))) == 0 by {
-                                                                            unfold(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)))));
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)))));
+                                                                            rewrite(rb_color_bit(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)))), (color_bit(Color::Red()) as int32));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(nid, nparent, ncolor, nleft, nright), parent) == 1 by {
@@ -3521,11 +3624,13 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Black) == 1 by {
-                                                                            unfold(color_bit(Color::Black));
+                                                                            reveal(color_bit(Color::Black));
+                                                                            rewrite(color_bit(Color::Black), (1 as int32));
                                                                             close();
                                                                         }
                                                                         have color_bit(Color::Red) == 0 by {
-                                                                            unfold(color_bit(Color::Red));
+                                                                            reveal(color_bit(Color::Red));
+                                                                            rewrite(color_bit(Color::Red), (0 as int32));
                                                                             close();
                                                                         }
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
@@ -3561,15 +3666,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have parent == ugp by close();
                                                                         step();
                                                                         have rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            reveal(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent));
+                                                                            rewrite(rb_parent_is(RbTree::Node(unid, gparent, Color::Black, unl, unr), gparent), ((if gparent == gparent { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                         have rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))), ugp) == 1 by {
-                                                                            unfold(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))), ugp));
+                                                                            reveal(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))), ugp));
+                                                                            rewrite(rb_parent_is(RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))), ugp), ((if ugp == ugp { 1 } else { 0 }) as int32));
                                                                             close();
                                                                         }
                                                                             unfold(flip_gparent_rb_left);
@@ -3597,7 +3705,8 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             RbTree::Empty => {
                                                                 have rb_root_black(usib) == 1 by {
                                                                     rewrite(usib, RbTree::Empty);
-                                                                    unfold(rb_root_black(RbTree::Empty)); close();
+                                                                    reveal(rb_root_black(RbTree::Empty));
+                                                                    rewrite(rb_root_black(RbTree::Empty), (1 as int32)); close();
                                                                 }
                                                                 close();
                                                             },

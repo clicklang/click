@@ -26,7 +26,7 @@ int32 byte_slice_range_predicates(uint8 p[], int32 n) {
 
     ensures opened_contains: bytes::contains(p, 0, n as uint64, 'x') by {
         step_until(function.exit);
-        unfold(bytes::contains(p, 0, n as uint64, 'x'));
+        reveal(bytes::contains(p, 0, n as uint64, 'x'));
         let found = obtain(exists (found: uint64) {
             0u64 <= found and found < n as uint64 and p[found] == 'x'
         });

@@ -36,12 +36,13 @@ theorem append_nil(xs: IntList) {
         let ih = induct(xs);
         match xs {
             IntList::Nil => {
-                unfold(append(IntList::Nil, IntList::Nil));
+                reveal(append(IntList::Nil, IntList::Nil));
                 close();
             }
             IntList::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(append(IntList::Cons(head, tail), IntList::Nil));
+                reveal(append(IntList::Cons(head, tail), IntList::Nil));
+                rewrite(append(IntList::Cons(head, tail), IntList::Nil), IntList::Cons(head, append(tail, IntList::Nil)));
                 rewrite(append(tail, IntList::Nil), tail);
                 close();
             }

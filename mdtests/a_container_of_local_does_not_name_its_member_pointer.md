@@ -56,7 +56,8 @@ void walk(struct rb_node* rb, struct rb_node* stop) {
             have node->rb.rb_left == old(rb)->rb_left by close();
             have rb == old(rb) by close();
             have remaining(rb, stop) == 1 by {
-                unfold(remaining(rb, stop));
+                reveal(remaining(rb, stop));
+                rewrite(remaining(rb, stop), if address(rb) == address(stop) { 0 } else { 1 });
                 deduce(address(rb) != address(stop));
             }
             let { result: status } = step(touch);
@@ -65,7 +66,7 @@ void walk(struct rb_node* rb, struct rb_node* stop) {
                 step();
             } else {
                 step_until(loop.back_edge);
-                have remaining(rb, stop) == 0 by { unfold(remaining(rb, stop)); }
+                have remaining(rb, stop) == 0 by { reveal(remaining(rb, stop)); }
             }
         }
     }

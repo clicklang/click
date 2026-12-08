@@ -472,10 +472,10 @@ uint64 label_copy(char* dst, const char* src) {
     with(cstr_at(src, len)) {
         step();
         mark copied;
-        unfold(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
+        reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
         step();
         have bytes::equal(dst, 0u64, src, 0u64, n) by {
-            unfold(bytes::equal(dst, 0u64, src, 0u64, n));
+            reveal(bytes::equal(dst, 0u64, src, 0u64, n));
             have (0u64..n).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
                 intro() {
                     have separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])) by {

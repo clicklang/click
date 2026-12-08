@@ -546,7 +546,7 @@ uint8 bool_to_u8(bool b) {
 }
 theorem unfolded(a: uint64, d: uint64) {
     ensures shifted_or_zero(a, d) == shifted_or_zero(a, d) by {
-        unfold(shifted_or_zero(a, d));
+        reveal(shifted_or_zero(a, d));
         have shifted_or_zero(a, d) == (if d < 64u64 { a << d } else { 0u64 }) by close();
         close();
     }
@@ -1202,7 +1202,7 @@ int32 short_sum(int32 seed) {
             import click::list;
             theorem nil_has_no_address(target: uint8*) {
                 ensures not list::contains(List<uint64>::Nil, address(target)) by {
-                    unfold(list::contains(List<uint64>::Nil, address(target)));
+                    reveal(list::contains(List<uint64>::Nil, address(target)));
                     close();
                 }
             }
@@ -1238,7 +1238,7 @@ int32 short_sum(int32 seed) {
             int32 touch(struct node* n) {
                 ensures result == 0;
             } by {
-                have is_null(0) == 1 by { unfold(is_null(0)); close(); }
+                have is_null(0) == 1 by { reveal(is_null(0)); close(); }
                 step_until(function.exit);
             }
         "#;
@@ -2944,7 +2944,7 @@ function tally(lo: uint64, hi: uint64) -> Integer {
 theorem tally_append(lo: uint64, hi: uint64) {
     requires lo < hi;
     ensures tally(lo, hi) == tally(lo, hi - 1u64) + 1 by {
-        unfold(tally(lo, hi));
+        apply(integer_range_fold_append(tally(lo, hi - 1u64)));
         close();
     }
 }

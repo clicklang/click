@@ -1,7 +1,7 @@
-# `unfold(f(args))` applies a function that shares an instance's name
+# `reveal(f(args))` applies a function that shares an instance's name
 
 The instance `cell2` and the pure function `cell2` share a name. A bare
-`unfold(cell2)` opens the instance; `unfold(cell2(pv))` applies the function,
+`unfold(cell2)` opens the instance; `reveal(cell2(pv))` applies the function,
 as its arguments say. Before, the application was read as the instance and
 refused with "expected `)`, got `(`".
 

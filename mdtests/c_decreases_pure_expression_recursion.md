@@ -39,14 +39,17 @@ int32 drain(int32 n) {
     branch {
         true => {
             have 0 <= level(n - 1) by {
-                unfold(level(n - 1));
+                reveal(level(n - 1));
+                rewrite(level(n - 1), to_integer(n - 1));
                 deduce(
                     n > 0
                 );
             }
             have level(n - 1) < level(n) by {
-                unfold(level(n - 1));
-                unfold(level(n));
+                reveal(level(n - 1));
+                rewrite(level(n - 1), to_integer(n - 1));
+                reveal(level(n));
+                rewrite(level(n), to_integer(n));
                 deduce(
                     n > 0
                 );

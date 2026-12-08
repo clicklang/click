@@ -2621,7 +2621,7 @@ int32 compare(uint8 bytes[]) {
     // cold check can detect the omitted evidence.
     let incomplete = click_source.replace(
         "close();",
-        "have truth() == 1 by { unfold(truth()); } close();",
+        "have truth() == 1 by { reveal(truth()); } close();",
     );
     verify_c_sources(&incomplete, &[("compare.c", c_source)]).unwrap();
     // Even an unchanged candidate must fail if a bare step still relies on

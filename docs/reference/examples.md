@@ -486,10 +486,10 @@ sequence:
 
 ## Predicates and pure Click functions
 
-- `mdtests/sorted_predicate.md`: named predicate and `unfold`.
+- `mdtests/sorted_predicate.md`: named predicate and `reveal`.
 - `mdtests/memory_predicate_explicit_frame.md`: explicit frame proof for a
   memory-dependent predicate across a separate store.
-- `mdtests/sorted_pair_unfold_requirement.md`: unfolding predicate requirement.
+- `mdtests/sorted_pair_unfold_requirement.md`: revealing a predicate requirement.
 - `mdtests/opaque_predicate_requirement.md`: exact opaque predicate reuse.
 - `mdtests/click_proposition_logic.md`: proposition syntax.
 - `mdtests/forall_array_segment.md`: quantified array segment.
@@ -509,7 +509,7 @@ sequence:
   stdlib `bytes::count` helper over `uint8[]` matched against a C count after
   two branches merge.
 - `mdtests/byte_slice_range_predicates.md`: byte contains/all-not-equal
-  predicates and `let ... = obtain(...)` after explicit predicate unfolding.
+  predicates and `let ... = obtain(...)` after an explicit `reveal`.
 - `mdtests/cstr_stdlib.md`: first C-string predicates over `uint8[]`, including
   exact spec length, bounded terminator, and plain existential string facts.
 - `mdtests/cstr_dynamic_indexed_read.md`: a `strlen` result used for a real

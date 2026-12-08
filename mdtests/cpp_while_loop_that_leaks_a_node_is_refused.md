@@ -52,12 +52,13 @@ theorem length_nonnegative(xs: List<int32>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
+                reveal(length(List<int32>::Nil));
                 close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }
@@ -77,7 +78,7 @@ void destroy(Node* p) {
                 List::Nil => { close(); },
                 List::Cons(value, rest) => {
                     let { tail: tail } = unfold(list);
-                    unfold(length(List::Cons(value, rest)));
+                    reveal(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
                     have 0 <= length(tail.items) by close();
                     have length(tail.items) < length(List::Cons(value, rest)) by deduce(

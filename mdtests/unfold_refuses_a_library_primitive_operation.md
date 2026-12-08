@@ -5,11 +5,11 @@ import click::rust::vec;
 
 theorem open_len(v: Vec<uint32>) {
     ensures vec::len(v) == vec::len(v) by {
-        unfold(vec::len(v));
+        reveal(vec::len(v));
     }
 }
 ```
 
 ```expect
-fail: `unfold` cannot open `click::rust::vec::len`: it is a library primitive operation
+fail: `reveal` cannot open `click::rust::vec::len`: it is a library primitive operation
 ```

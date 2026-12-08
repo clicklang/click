@@ -4997,8 +4997,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                         && matches!(
                                             tactic,
                                             ProofTactic::Reveal(_)
-                                                | ProofTactic::UnfoldProposition(_)
-                                                | ProofTactic::UnfoldFunction(_)
                                                 | ProofTactic::Rewrite(_)
                                                 | ProofTactic::LetSatisfy(_)
                                                 | ProofTactic::Instantiate { .. }

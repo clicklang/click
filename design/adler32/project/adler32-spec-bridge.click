@@ -124,8 +124,10 @@ theorem adler_spec_a_bridge(bytes: uint8[], n: int32, m: uint64, a0: Integer) {
  ensures adler_spec_a(bytes, n, a0) == adler_spec_a_u64(bytes, m, a0) by {
   apply(adler_byte_sum_bridge(bytes, m));
   instantiate(forall (n: int32) { to_integer(n) == to_integer(m) implies adler_byte_sum(bytes, n) == adler_byte_sum_u64(bytes, m) }, n);
-  unfold(adler_spec_a(bytes, n, a0));
-  unfold(adler_spec_a_u64(bytes, m, a0));
+  reveal(adler_spec_a(bytes, n, a0));
+  rewrite(adler_spec_a(bytes, n, a0), (truncating_remainder((to_integer(a0) + adler_byte_sum(bytes, n)), 65521) : Integer));
+  reveal(adler_spec_a_u64(bytes, m, a0));
+  rewrite(adler_spec_a_u64(bytes, m, a0), (truncating_remainder((to_integer(a0) + adler_byte_sum_u64(bytes, m)), 65521) : Integer));
   rewrite(adler_byte_sum(bytes, n), adler_byte_sum_u64(bytes, m));
   close();
  }
@@ -136,8 +138,10 @@ theorem adler_spec_b_bridge(bytes: uint8[], n: int32, m: uint64, a0: Integer, b0
  ensures adler_spec_b(bytes, n, a0, b0) == adler_spec_b_u64(bytes, m, a0, b0) by {
   apply(adler_weighted_sum_bridge(bytes, m, n));
   instantiate(forall (k: int32) { to_integer(k) == to_integer(m) implies adler_weighted_sum(bytes, k, n) == adler_weighted_sum_u64(bytes, m, to_integer(n)) }, n);
-  unfold(adler_spec_b(bytes, n, a0, b0));
-  unfold(adler_spec_b_u64(bytes, m, a0, b0));
+  reveal(adler_spec_b(bytes, n, a0, b0));
+  rewrite(adler_spec_b(bytes, n, a0, b0), (truncating_remainder((to_integer(b0) + (to_integer(n) * to_integer(a0)) + adler_weighted_sum(bytes, n, n)), 65521) : Integer));
+  reveal(adler_spec_b_u64(bytes, m, a0, b0));
+  rewrite(adler_spec_b_u64(bytes, m, a0, b0), (truncating_remainder((to_integer(b0) + (to_integer(m) * to_integer(a0)) + adler_weighted_sum_u64(bytes, m, to_integer(m))), 65521) : Integer));
   rewrite(adler_weighted_sum(bytes, n, n), adler_weighted_sum_u64(bytes, m, to_integer(n)));
   rewrite(to_integer(n), to_integer(m));
   close();
@@ -149,8 +153,10 @@ theorem adler_spec_checksum_bridge(bytes: uint8[], n: int32, m: uint64, a0: Inte
  ensures adler_spec_checksum(bytes, n, a0, b0) == adler_spec_checksum_u64(bytes, m, a0, b0) by {
   apply(adler_spec_a_bridge(bytes, n, m, a0));
   apply(adler_spec_b_bridge(bytes, n, m, a0, b0));
-  unfold(adler_spec_checksum(bytes, n, a0, b0));
-  unfold(adler_spec_checksum_u64(bytes, m, a0, b0));
+  reveal(adler_spec_checksum(bytes, n, a0, b0));
+  rewrite(adler_spec_checksum(bytes, n, a0, b0), (((65536 * adler_spec_b(bytes, n, a0, b0)) + adler_spec_a(bytes, n, a0)) : Integer));
+  reveal(adler_spec_checksum_u64(bytes, m, a0, b0));
+  rewrite(adler_spec_checksum_u64(bytes, m, a0, b0), (((65536 * adler_spec_b_u64(bytes, m, a0, b0)) + adler_spec_a_u64(bytes, m, a0)) : Integer));
   rewrite(adler_spec_a(bytes, n, a0), adler_spec_a_u64(bytes, m, a0));
   rewrite(adler_spec_b(bytes, n, a0, b0), adler_spec_b_u64(bytes, m, a0, b0));
   close();

@@ -159,7 +159,8 @@ documentation inventory keep the following accepted words synchronized.
 | `deduce` | Closes the goal from its listed proposition arguments. |
 | `using` | Retired premise-list keyword. |
 | `mark`, `step`, `step_until` | Execution tactics. `step` and `step_until` are [state tactics](../../concepts/smart-and-simple-tactics.md#state-tactics-and-logical-tactics) that change the program state; `mark` names the current point. |
-| `unfold`, `fold`, `observe`, `with` | Predicate and resource tactics: state tactics that change the resource context. |
+| `reveal` | Add the defining equality or equivalence for a pure application. |
+| `unfold`, `fold`, `observe`, `with` | Resource tactics that change the resource context. |
 | `unfold` and `fold` with `[i]` or `[..]` | Expose or restore an iterated ownership slot, or form or dissolve the whole iterated fact. `forall` inside a resource body starts the iterated clause itself. |
 | `apply`, `have`, `if`, `cases`, `all`, `branch`, `finish`, `outcomes`, `loop` | Theorem application and structural proof tactics. |
 | `both` | Retired conjunction tactic. Use `all { P => { ... } Q => { ... } }`. |
@@ -305,7 +306,7 @@ is an algebraic value, `if list::contains(xs, x) { xs } else { List<T>::Cons(x,
 xs) }`, in definitions and contract clauses alike; branches of two datatypes, or
 one algebraic branch and one that is not, are refused. The kernel term keeps
 the condition and both branches; a constant condition or two equal branches
-leave one branch, so `unfold` followed by `deduce(condition)` or `deduce(not condition)` selects a branch
+leave one branch. Reveal the call and rewrite it to its body before proving the selected branch
 ([`algebraic_conditional_inserts_into_a_generic_list.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_inserts_into_a_generic_list.md),
 [`algebraic_conditional_call_results_select_a_branch.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_call_results_select_a_branch.md),
 [`algebraic_conditional_branches_have_one_type.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_branches_have_one_type.md)).
@@ -433,7 +434,7 @@ Pure functions, predicates, and theorems may declare Rust-like type parameters
 after their name. Calls and theorem applications infer each type argument from
 the concrete argument types; there is no separate call-site type-argument
 syntax. Each inferred function instance has a distinct typed kernel identity,
-and an explicit `unfold` instantiates the signature and body before exposing
+and an explicit `reveal` instantiates the signature and body before exposing
 its defining equation:
 
 <!-- verified-example: mdtests/algebraic_generic_functions.md -->
@@ -508,7 +509,7 @@ constructor is refused with the written form to use, as in
 `mdtests/constructor_type_arguments_that_nothing_fixes_are_refused.md`,
 `mdtests/a_proof_constructor_whose_type_nothing_fixes_is_refused.md` and
 `mdtests/a_generic_call_on_constructors_nothing_types_is_refused.md`. In
-`unfold(list::append(List<int32>::Nil, List<int32>::Nil))` both arguments must
+`reveal(list::append(List<int32>::Nil, List<int32>::Nil))` both arguments must
 be written: neither the call nor its arguments fix `T`. The written form is
 accepted everywhere.
 
@@ -601,7 +602,7 @@ Algebraic quantifiers and resource arguments remain tracked in the algebraic
 data types issue. A recursive pure function may name an algebraic parameter in
 `decreases` and recurse on algebraic fields introduced by exhaustive matches
 of that parameter or an already-smaller field. Such calls stay symbolic until
-explicitly unfolded. A pure theorem may use constructor-branching
+explicitly revealed. A pure theorem may use constructor-branching
 `let ih = induct(value);` followed by
 `match value { Type::Variant(fields) => { ... } ... }`; it requires one
 arm per constructor and permits `ih(field)` for immediate fields of the same

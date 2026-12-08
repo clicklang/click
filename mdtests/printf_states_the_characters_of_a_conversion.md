@@ -28,7 +28,7 @@ int32 report(int32 count) {
     have format_output(report.string_literal(0), 0u64, 3, List::Cons(VarArg::Int(count), List<VarArg>::Nil), FormatState::Text)
         == list::append(argument_output(VarArg::Int(count), field_width(report.string_literal(0), 1u64, 0), 0u64), b"\n") by close();
     have field_width(report.string_literal(0), 1u64, 0) == 0u64 by {
-        unfold(field_width(report.string_literal(0), 1u64, 0));
+        reveal(field_width(report.string_literal(0), 1u64, 0));
         close();
     }
 }

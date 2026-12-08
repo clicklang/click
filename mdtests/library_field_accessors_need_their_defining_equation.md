@@ -2,7 +2,7 @@
 
 Like a locally defined pure function, `option::unwrap_or` stays folded even
 when its argument is a constructor. Expose the defining equation with
-`unfold(option::unwrap_or(Option<uint64>::Some(m), d))` before closing the
+`reveal(option::unwrap_or(Option<uint64>::Some(m), d))` before closing the
 proof.
 
 ```click

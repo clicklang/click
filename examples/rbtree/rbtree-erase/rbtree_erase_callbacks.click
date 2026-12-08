@@ -35,13 +35,13 @@ void dummy_rotate(struct rb_node* old, struct rb_node* new) {
 } by { step_until(function.exit); close(); }
 
 theorem dummy_propagate_contract() {
-    ensures ErasePropagate(&dummy_propagate) by { unfold(ErasePropagate(&dummy_propagate)); close(); }
+    ensures ErasePropagate(&dummy_propagate) by { reveal(ErasePropagate(&dummy_propagate)); close(); }
 }
 theorem dummy_copy_contract() {
-    ensures EraseCopy(&dummy_copy) by { unfold(EraseCopy(&dummy_copy)); close(); }
+    ensures EraseCopy(&dummy_copy) by { reveal(EraseCopy(&dummy_copy)); close(); }
 }
 theorem dummy_rotate_contract() {
-    ensures AugmentRotate(&dummy_rotate) by { unfold(AugmentRotate(&dummy_rotate)); close(); }
+    ensures AugmentRotate(&dummy_rotate) by { reveal(AugmentRotate(&dummy_rotate)); close(); }
 }
 
 

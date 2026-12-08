@@ -43,8 +43,6 @@ impl SourceContext {
                     | ProofTactic::ApplyInduction { .. }
                     | ProofTactic::Induct { .. }
                     | ProofTactic::Reveal(_)
-                    | ProofTactic::UnfoldProposition(_)
-                    | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::Witness(_)
                     | ProofTactic::LetSatisfy(_)
                     | ProofTactic::Choose(_)
@@ -69,8 +67,6 @@ impl SourceContext {
                     | ProofTactic::StepCall(_)
                     | ProofTactic::UserTactic(_)
                     | ProofTactic::Reveal(_)
-                    | ProofTactic::UnfoldProposition(_)
-                    | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::UnfoldResource(_)
                     | ProofTactic::UnfoldWitnesses { .. }
                     | ProofTactic::FoldResource(_)
@@ -92,8 +88,6 @@ impl SourceContext {
                         ..
                     }
                     | ProofTactic::Reveal(_)
-                    | ProofTactic::UnfoldProposition(_)
-                    | ProofTactic::UnfoldFunction(_)
                     | ProofTactic::ApplyFactUsing { .. }
                     | ProofTactic::ApplyTheoremUsing { .. }
                     | ProofTactic::Choose(_)

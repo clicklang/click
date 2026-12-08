@@ -1230,7 +1230,7 @@ fn parses_and_prints_structural_induction_arms() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
-fn parses_and_prints_pure_function_unfold() {
+fn parses_and_prints_pure_function_reveal() {
     let source = r#"
         function clamp(n: int32) -> int32 {
             if n <= 0 { 0 } else { n }
@@ -1239,22 +1239,31 @@ fn parses_and_prints_pure_function_unfold() {
         theorem clamp_nonpositive(n: int32) {
             requires n <= 0;
             ensures clamp(n) == 0 by {
-                unfold(clamp(n));
+                reveal(clamp(n));
                 close();
             }
         }
     "#;
-    let file = parse(source).expect("pure-function unfold should parse");
+    let file = parse(source).expect("pure-function reveal should parse");
     let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
         panic!("expected an explicit theorem proof");
     };
     assert!(matches!(
         &tactics[0],
-        ProofTactic::UnfoldFunction(application)
-            if application.name == "clamp" && application.arguments.len() == 1
+        ProofTactic::Reveal(SyntaxProposition::PredicateCall { name, arguments })
+            if name == "clamp" && arguments.len() == 1
     ));
     let printed = super::printing::format_partial_tactic_sequence(tactics);
-    assert!(printed.contains("unfold(clamp(n));"), "{printed}");
+    assert!(printed.contains("reveal(clamp(n));"), "{printed}");
+
+    let old = source.replace("reveal(clamp(n))", "unfold(clamp(n))");
+    assert!(verify_click_theorems(&old).is_err());
+    let predicate = "predicate positive(n: int32) { n > 0 }
+        theorem check(n: int32) {
+            requires n > 0;
+            ensures positive(n) by { unfold(positive(n)); close(); }
+        }";
+    assert!(verify_click_theorems(predicate).is_err());
 }
 
 #[test]
@@ -1701,7 +1710,7 @@ fn pure_solve_after_unfold_exposes_an_explicit_certificate() {
         theorem equality_transitive_after_unfold(x: int32, y: int32, z: int32) {
             requires equality_chain(x, y, z);
             ensures x == z by {
-                unfold(equality_chain(x, y, z));
+                reveal(equality_chain(x, y, z));
                 close();
             }
         }
@@ -1712,7 +1721,7 @@ fn pure_solve_after_unfold_exposes_an_explicit_certificate() {
         .proof_tactics()
         .expect("unfolded solve should commit a surface certificate");
     assert!(tactics.iter().any(
-        |tactic| matches!(tactic, ProofTactic::UnfoldFunction(application) if application.name == "equality_chain")
+        |tactic| matches!(tactic, ProofTactic::Reveal(SyntaxProposition::PredicateCall { name, .. }) if name == "equality_chain")
     ));
     assert!(
         tactics
@@ -3239,8 +3248,8 @@ fn integer_datatype_match_iota_survives_function_substitution_and_recheck() {
                     Box::Wrapped(nested) => observe(nested),
                 },
             } == observe(value) by {
-                unfold(make(value));
-                unfold(observe(value));
+                reveal(make(value));
+                reveal(observe(value));
                 close();
             }
         }
@@ -3248,7 +3257,7 @@ fn integer_datatype_match_iota_survives_function_substitution_and_recheck() {
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(make(value));\n                unfold(observe(value));\n                close();\n            }",
+        "by {\n                reveal(make(value));\n                reveal(observe(value));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
@@ -3273,7 +3282,7 @@ fn integer_datatype_match_numeral_arm_inherits_integer_result_and_rechecks() {
         }
         theorem extraction(value: Integer) {
             ensures project(Box::Wrapped(value)) == value by {
-                unfold(project(Box::Wrapped(value)));
+                reveal(project(Box::Wrapped(value)));
                 close();
             }
         }
@@ -3287,7 +3296,7 @@ fn integer_datatype_match_numeral_arm_inherits_integer_result_and_rechecks() {
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(project(Box::Wrapped(value)));\n                close();\n            }",
+        "by {\n                reveal(project(Box::Wrapped(value)));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
@@ -3307,7 +3316,7 @@ fn integer_match_constructor_fields_retain_unused_conversion_definedness() {
             ensures match make(value) {
                 Pair::Make(unused, kept) => kept,
             } == 0 by {
-                unfold(make(value));
+                reveal(make(value));
                 close();
             }
         }
@@ -3315,7 +3324,7 @@ fn integer_match_constructor_fields_retain_unused_conversion_definedness() {
     let verified = verify_click_theorems(source).unwrap();
     let expanded = verified[0].expanded_proof_source().unwrap();
     let rechecked = source.replace(
-        "by {\n                unfold(make(value));\n                close();\n            }",
+        "by {\n                reveal(make(value));\n                close();\n            }",
         &expanded,
     );
     verify_click_theorems(&rechecked).unwrap();
@@ -4719,7 +4728,7 @@ fn inline_callback_identity_rejects_ambiguous_translation_units() {
         contract int32 One() { ensures result == 1; }
         int32 callback() { ensures result == 1; } by { step_until(function.exit); close(); }
         theorem callback_contract() {
-            ensures One(&callback) by { unfold(One(&callback)); close(); }
+            ensures One(&callback) by { reveal(One(&callback)); close(); }
         }
     "#;
     let inputs = [
@@ -4757,10 +4766,10 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
             (0..end).fold(0, |acc, k| { acc + to_integer(bytes[k] as int32) })
         }
         theorem three_hundred_is_big() {
-            ensures big(300u32) by { unfold(big(300u32)); close(); }
+            ensures big(300u32) by { reveal(big(300u32)); close(); }
         }
         theorem three_hundred_keeps_its_low_byte() {
-            ensures low(300u32) == 44 by { unfold(low(300u32)); close(); }
+            ensures low(300u32) == 44 by { reveal(low(300u32)); close(); }
         }
         theorem a_comparison_is_a_bool_value(b: bool) {
             requires b == (5u32 > 3u32);
@@ -4773,7 +4782,7 @@ fn a_rust_sidecar_writes_click_types_in_rust() {
     let error = verify_c_sources(
         "verifying \"bytes.rs\"; function big(x: u32) -> bool { x > 255u32 }
          theorem two_hundred_is_big() {
-             ensures big(200u32) by { unfold(big(200u32)); close(); }
+             ensures big(200u32) by { reveal(big(200u32)); close(); }
          }",
         &rust_source,
     )
@@ -5663,7 +5672,7 @@ test_batches! {
     ],
     surface_syntax_batch_07: [
         parses_and_prints_structural_induction_arms,
-        parses_and_prints_pure_function_unfold,
+        parses_and_prints_pure_function_reveal,
         rejects_removed_fold_tactic_syntax,
         parses_and_prints_deduce_premise_lists,
     ],

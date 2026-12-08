@@ -28,7 +28,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
   invariant to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1);
   invariant to_integer(sum2) == adler_spec_b(old(buf), zlib_prefix_count(old(len), len), 1, 0);
   initialize by {
-   have zlib_prefix_count(old(len), len) == 0 by { unfold(zlib_prefix_count(old(len), len)); close(); }
+   have zlib_prefix_count(old(len), len) == 0 by { reveal(zlib_prefix_count(old(len), len)); close(); }
    apply(zlib_batch_empty_components(old(buf)));
    have adler == 1u64 by close();
    have sum2 == 0u64 by close();
@@ -49,7 +49,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
   maintain by {
    have 5552u64 <= len by close();
    have len == 5552u64 by deduce(5552u64 <= len, len <= 5552u64);
-   have zlib_prefix_count(old(len), len) == 0 by { unfold(zlib_prefix_count(old(len), len)); close(); }
+   have zlib_prefix_count(old(len), len) == 0 by { reveal(zlib_prefix_count(old(len), len)); close(); }
    apply(zlib_batch_empty_components(old(buf)));
    have adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1) == 1 by { rewrite(zlib_prefix_count(old(len), len), 0); close(); }
    have adler_spec_b(old(buf), zlib_prefix_count(old(len), len), 1, 0) == 0 by { rewrite(zlib_prefix_count(old(len), len), 0); close(); }
@@ -108,8 +108,8 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
      apply(zlib_batch_nonempty_prefix(n));
      apply(zlib_batch_remaining_limit(n));
      apply(zlib_batch_nonempty_remaining(n));
-     have 16u64 <= 16u64 * n as uint64 by { unfold(zlib_batch_remaining(n)); close(); }
-     have 16u64 * n as uint64 <= 5552u64 by { unfold(zlib_batch_remaining(n)); close(); }
+     have 16u64 <= 16u64 * n as uint64 by { reveal(zlib_batch_remaining(n)); close(); }
+     have 16u64 * n as uint64 <= 5552u64 by { reveal(zlib_batch_remaining(n)); close(); }
      have 1u64 <= 16u64 * n as uint64 by deduce(16u64 <= 16u64 * n as uint64);
      have 16u64 * n as uint64 <= 9223372036854775807u64 by deduce(16u64 * n as uint64 <= 5552u64);
      apply(zlib_batch_cursor(old(buf), n));
@@ -1188,7 +1188,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    have len <= 9223372036854775807u64 by deduce(len == 0u64);
    have viewable(buf[0u64..len]) by deduce(len == 0u64);
    have zlib_prefix_count(old(len), len) == 5552 by {
-    unfold(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
+    reveal(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
    }
    have to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1) by deduce(
     to_integer(adler) == adler_spec_a(old(buf), 5552, 1),
@@ -1220,7 +1220,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
   }
  }
  have zlib_prefix_count(old(len), len) == 5552 by {
-  unfold(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
+  reveal(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
  }
  have to_integer(adler) == adler_spec_a(old(buf), 5552, 1) by deduce(
   to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1),
@@ -1234,7 +1234,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  have sum2 <= 65535u64 by deduce(sum2 <= 65520u64);
  apply(integer::uint64_pack_uint16_to_integer(adler, sum2));
  have to_integer(adler | (sum2 << 16)) == adler_spec_checksum(old(buf), 5552, 1, 0) by {
-  unfold(adler_spec_checksum(old(buf), 5552, 1, 0));
+  reveal(adler_spec_checksum(old(buf), 5552, 1, 0));
   deduce(
    to_integer(adler | (sum2 << 16)) == to_integer(adler) + 65536 * to_integer(sum2),
    to_integer(adler) == adler_spec_a(old(buf), 5552, 1),

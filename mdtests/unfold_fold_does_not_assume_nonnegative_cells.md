@@ -14,7 +14,7 @@ theorem icount_needs_a_range_guard(p: int32[], lo: int32, hi: int32) {
     requires to_integer(lo) <= to_integer(hi - 1);
     requires hi >= 0 and viewable(p[lo..hi]);
     ensures 0 <= icount(p, lo, hi) by {
-        unfold(icount(p, lo, hi));
+        reveal(icount(p, lo, hi));
         close();
     }
 }

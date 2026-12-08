@@ -9769,43 +9769,16 @@ impl Parser {
     }
 
     fn parse_unfold_target(&mut self) -> Result<ProofTactic, ClickError> {
-        // Ownership selectors and counted resource clauses have their own grammar.
         let start = self.position;
         self.position = self.ungrouped_argument_start();
         let indexed = self.indexed_resource_target_follows();
-        let owned = self.starts_named_resource_target()
-            || self.peek_ident() == Some("authority")
-            || self.quantified_resource_target_follows();
-        if !owned
-            && !indexed
-            && self.peek_next() == Some(&Token::RParen)
-            && let Some(name) = self.peek_ident()
-            && !self.names.fact_names.contains_key(name)
-        {
-            if self.names.resource_bindings.contains_key(name) {
-                return Err(self.error(format!(
-                    "resource instance `{name}` is not available as an unfold target"
-                )));
-            }
-            return Err(self.error(
-                "unfold requires an application, such as `unfold(p(x))`, or an owned resource",
-            ));
-        }
         self.position = start;
         if indexed {
             let target = self.parse_grouped_argument(Self::parse_iterated_target)?;
             return Ok(ProofTactic::Iterated(IteratedTactic::Unfold(target)));
         }
-        if owned {
-            let resource = self.parse_grouped_argument(Self::parse_owned_resource_target)?;
-            return Ok(ProofTactic::UnfoldResource(resource));
-        }
-        Ok(match self.parse_proposition_or_call()? {
-            PropositionOrCall::Call(call) => ProofTactic::UnfoldFunction(call),
-            PropositionOrCall::Proposition(proposition) => {
-                ProofTactic::UnfoldProposition(proposition)
-            }
-        })
+        let resource = self.parse_grouped_argument(Self::parse_owned_resource_target)?;
+        Ok(ProofTactic::UnfoldResource(resource))
     }
 
     /// A resource path, application, or saved application followed by a selector.
@@ -20643,9 +20616,7 @@ mod authority_resource_parser_tests {
     #[test]
     fn unfold_grouping_preserves_target_kind() {
         for target in [
-            "pick(n, true)",
-            "at(saved, predicate(x))",
-            "predicate(x) and predicate(y)",
+            "reference(p)",
             "authority(reference(p))",
             "(n + 1) of reference(p)",
             "reference(p)[i]",
@@ -20982,8 +20953,6 @@ mod tactic_classification_tests {
         ("step-until", "step_until(label.entry);"),
         ("reveal-function", "reveal(f(x));"),
         ("reveal-predicate", "reveal(predicate(x));"),
-        ("unfold-predicate", "unfold(predicate(x));"),
-        ("unfold-function", "unfold(f(x));"),
         ("unfold-resource", "unfold(reference(p));"),
         ("fold-resource", "fold(reference(p));"),
         ("release-view", "release_view(*p);"),
@@ -21345,7 +21314,7 @@ mod loop_name_tests {
     #[test]
     fn loop_phase_proofs_require_a_quantified_goal_to_recognize_its_binder() {
         let error = parse_loop(
-            "invariant alias(); initialize by { unfold(alias()); intro() { have introduced == introduced; } }",
+            "invariant alias(); initialize by { reveal(alias()); intro() { have introduced == introduced; } }",
         )
         .unwrap_err();
         assert!(
@@ -21354,7 +21323,7 @@ mod loop_name_tests {
                 .contains("unknown name `introduced` in loop initialize clause"),
             "{error}"
         );
-        parse_loop("invariant alias(); initialize by { unfold(alias()); have forall (introduced: int32) { introduced == introduced } by { intro() { have introduced == introduced; } } }").unwrap();
+        parse_loop("invariant alias(); initialize by { reveal(alias()); have forall (introduced: int32) { introduced == introduced } by { intro() { have introduced == introduced; } } }").unwrap();
     }
 
     #[test]

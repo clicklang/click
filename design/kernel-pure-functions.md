@@ -17,7 +17,7 @@ Design check
   the body grows.
 - Slow: evaluation runs under the closer's existing level budget
   (`MAX_GROUND_RECURSION_LEVELS`) and its "budget exhausted: N levels of `f`"
-  note. Expansion writes one `unfold(f(args))` per level it kept, or
+  note. Expansion writes one `reveal(f(args))` per level it kept, or
   `close()` for a level a decided guard selects. Explicit syntax: `unfold`
   already exists.
 - Fact-stable: lowering a definition reads no facts; instantiation reads
@@ -92,9 +92,9 @@ expansion, from the steps the closer kept, by raising
    there), and continues into the selected arm's recursive call, under the
    existing level budget.
 4. **Raise only for expansion.** The closer records the levels it used.
-   Expansion raises each as `unfold(f(args))` from the kernel application,
+   Expansion raises each as `reveal(f(args))` from the kernel application,
    using retained names and provenance, never by trying spellings.
-   `unfold(f(args))` written by an author lowers `f(args)` and uses the
+   `reveal(f(args))` written by an author lowers `f(args)` and uses the
    same kernel instantiation.
 
 ## What goes away

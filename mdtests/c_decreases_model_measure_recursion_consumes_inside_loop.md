@@ -43,13 +43,14 @@ theorem tree_size_is_nonnegative(m: Tree) {
         let ih = induct(m);
         match m {
             Tree::Leaf => {
-                unfold(tree_size(Tree::Leaf));
+                reveal(tree_size(Tree::Leaf));
                 close();
             }
             Tree::Node(child, sibling) => {
                 apply(ih(child));
                 apply(ih(sibling));
-                unfold(tree_size(Tree::Node(child, sibling)));
+                reveal(tree_size(Tree::Node(child, sibling)));
+                rewrite(tree_size(Tree::Node(child, sibling)), tree_size(child) + tree_size(sibling) + 1);
                 deduce(
                     0 <= tree_size(child),
                     0 <= tree_size(sibling)
@@ -93,7 +94,7 @@ void destroy(struct tree* t) {
                     apply(tree_size_is_nonnegative(sibling_model));
                     have tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1 by {
                         rewrite(x.model, Tree::Node(child_model, sibling_model));
-                        unfold(tree_size(Tree::Node(child_model, sibling_model)));
+                        reveal(tree_size(Tree::Node(child_model, sibling_model)));
                         close();
                     }
                     have tree_size(child_model) < tree_size(old(x.model)) by {

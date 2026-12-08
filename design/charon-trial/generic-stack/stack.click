@@ -46,12 +46,14 @@ theorem length_nonnegative<T>(xs: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(length(List<T>::Nil));
+                reveal(length(List<T>::Nil));
+                rewrite(length(List<T>::Nil), (0 : Integer));
                 close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<T>::Cons(value, rest)));
+                reveal(length(List<T>::Cons(value, rest)));
+                rewrite(length(List<T>::Cons(value, rest)), ((length(rest) + 1) : Integer));
                 deduce(length(rest) >= 0);
             }
         }
@@ -111,7 +113,7 @@ impl<T> generic_stack::Stack<T> {
     } by {
         step_until(function.exit);
         let after = fold(nodes<T>(result.head), { values: List<T>::Nil });
-        unfold(length(List<T>::Nil));
+        reveal(length(List<T>::Nil));
     }
 
     fn push(&mut self, value: T) {
@@ -127,7 +129,7 @@ impl<T> generic_stack::Stack<T> {
         step_until(function.exit);
         have self.head.next == old(self.head);
         let after = fold(nodes<T>(self.head), { values: List::Cons(value, old(before.values)), tail: before });
-        unfold(length(List::Cons(value, old(before.values))));
+        reveal(length(List::Cons(value, old(before.values))));
         have to_integer(old(self.len) + 1u64) == to_integer(old(self.len)) + to_integer(1u64);
         close();
     }
@@ -147,19 +149,19 @@ impl<T> generic_stack::Stack<T> {
                 let {} = unfold(before);
                 step_until(function.exit);
                 let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
-                unfold(first(List<T>::Nil));
-                unfold(rest(List<T>::Nil));
+                reveal(first(List<T>::Nil));
+                reveal(rest(List<T>::Nil));
             }
             List::Cons(v, tail_values) => {
-                unfold(length(List::Cons(v, tail_values)));
+                reveal(length(List::Cons(v, tail_values)));
                 apply(length_nonnegative(tail_values));
                 have to_integer(self.len) >= 1 by deduce(
                     to_integer(self.len) == length(List::Cons(v, tail_values)),
                     length(List::Cons(v, tail_values)) == length(tail_values) + 1,
                     length(tail_values) >= 0
                 );
-                unfold(first(List::Cons(v, tail_values)));
-                unfold(rest(List::Cons(v, tail_values)));
+                reveal(first(List::Cons(v, tail_values)));
+                reveal(rest(List::Cons(v, tail_values)));
                 let { tail: tail } = unfold(before);
                 step_until(function.exit);
                 have self.head == old(self.head.next);
@@ -168,7 +170,7 @@ impl<T> generic_stack::Stack<T> {
                         let {} = unfold(tail);
                         let after = fold(nodes<T>(self.head), { values: List<T>::Nil });
                         have to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - to_integer(1u64);
-                        unfold(length(List<T>::Nil));
+                        reveal(length(List<T>::Nil));
                         have to_integer(old(self.len) - 1u64) == 0 by deduce(
                             to_integer(old(self.len) - 1u64) == to_integer(old(self.len)) - 1,
                             to_integer(old(self.len)) == length(List::Cons(v, List<T>::Nil)),
@@ -215,5 +217,5 @@ fn generic_stack::round_trip(x: u32) -> Option<u32> {
     step_until(statement(2).call(0).entry);
     let { after: remaining } = step(generic_stack::Stack::<u32>::pop, { before: pushed });
     step_until(function.exit);
-    unfold(first(List::Cons(x, List<u32>::Nil)));
+    reveal(first(List::Cons(x, List<u32>::Nil)));
 }

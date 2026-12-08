@@ -39,12 +39,13 @@ theorem explicit_induction_application(xs: List<int32>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<int32>::Nil, List<int32>::Nil));
+                reveal(list::append(List<int32>::Nil, List<int32>::Nil));
                 close();
             }
             List::Cons(head, tail) => {
                 apply(list::append_right_identity(tail));
-                unfold(list::append(List<int32>::Cons(head, tail), List<int32>::Nil));
+                reveal(list::append(List<int32>::Cons(head, tail), List<int32>::Nil));
+                rewrite(list::append(List<int32>::Cons(head, tail), List<int32>::Nil), List<int32>::Cons(head, list::append(tail, List<int32>::Nil)));
                 rewrite(list::append(tail, List<int32>::Nil), tail);
                 close();
             }

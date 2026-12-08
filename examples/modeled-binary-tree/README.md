@@ -278,7 +278,7 @@ cite.
   model's left test needs, with no range lemma.
 - `plug_top_frame`, `plug_left_frame`, and `plug_right_frame` each state one
   step of `plug`: taking one frame off the stack rebuilds one node. The walk
-  proofs take that step inline with `unfold(plug(...))`; the theorems name it
+  proofs take that step inline with `reveal(plug(...))`; the theorems name it
   for a proof that cannot unfold in place.
 - `plug_inorder_transport` is the theorem a fixup needs: if two subtrees have
   the same in-order sequence, so do the whole trees they sit in.

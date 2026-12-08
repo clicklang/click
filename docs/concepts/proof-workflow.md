@@ -187,7 +187,7 @@ expansion output.
   conclusions and leaves the resource context intact.
 - `have proposition by { ... }`: run a scoped fixed-state proof and add its proposition
   to the current pure facts. The nested proof accepts
-  `unfold`, `apply`, `obtain`, `witness`, `close()`, nested `have`, and proof-level
+  `reveal`, `apply`, `obtain`, `witness`, `close()`, nested `have`, and proof-level
   `if` case analysis; it cannot execute C or transform resources. Both `if`
   branches prove the local proposition, after which the surrounding proof
   continues. At function exit, the `have` is proved on the current path, where
@@ -213,7 +213,7 @@ expansion output.
 - `witness(expression);`: prove the current existential goal by substituting
   the given int32 expression for binder `k`.
 - `close();` checks for the goal among the available facts and can use bounded
-  proof search. For a computation, first use any needed `unfold` or `rewrite`.
+  proof search. For a computation, first use any needed `reveal` or `rewrite`.
 - `rewrite(from, to);`: rewrite the current proposition once using an exact
   available equality; the [tactic reference](../reference/tactics/index.md)
   lists the supported integer, pointer, and native unsigned forms.
@@ -234,7 +234,7 @@ expansion output.
   It runs no C.
 
 An opaque predicate does not expose the memory footprint needed for framing.
-When a predicate fact must cross execution, unfold it before those execution
+When a predicate fact must cross execution, reveal it before those execution
 steps, then prove that the unfolded definition still holds.
 
 The implicit tail at the end of a per-claim `by { ... }` block closes that
@@ -404,7 +404,7 @@ ensures exists (a: Integer, b: Integer) { a == b } by {
 }
 ```
 
-For a predicate requirement that hides an existential, unfold the predicate
+For a predicate requirement that hides an existential, reveal the predicate
 first:
 
 <!-- verified-example: mdtests/byte_slice_range_predicates.md -->
@@ -412,7 +412,7 @@ first:
 requires bytes::contains(p, 0, n as uint64, 'x');
 ensures opened_contains: bytes::contains(p, 0, n as uint64, 'x') by {
     step_until(function.exit);
-    unfold(bytes::contains(p, 0, n as uint64, 'x'));
+    reveal(bytes::contains(p, 0, n as uint64, 'x'));
     let found = obtain(exists (found: uint64) {
         0u64 <= found and found < n as uint64 and p[found] == 'x'
     });
@@ -564,7 +564,7 @@ on every proof branch. It can use ordinary tactics, including `have`,
 resource operations, proof-level `if`, and branch execution.
 
 An explicit initialization proof is an ordinary pure proof at the actual loop
-entry. It can use `apply`, nested `have`, proof-level `if`, `unfold`, and `close()`,
+entry. It can use `apply`, nested `have`, proof-level `if`, `reveal`, and `close()`,
 but it cannot execute C or transform resources. A named loop's entry point
 is bound while this proof runs. The facts it proves are checked against the
 kernel invariant instances before rule construction.

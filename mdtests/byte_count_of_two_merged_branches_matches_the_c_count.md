@@ -52,7 +52,8 @@ int32 count_byte2(uint8 p[], uint8 x) {
             true => {
                 step();
                 have count == bytes::count(p, 0, 2, x) by {
-                    unfold(bytes::count(p, 0, 2, x));
+                    reveal(bytes::count(p, 0, 2, x));
+                    rewrite(bytes::count(p, 0, 2, x), (to_integer(0 + (if p[0] == x { 1 } else { 0 }) + (if p[1] == x { 1 } else { 0 })) : Integer));
                     rewrite(at(statement(3).entry, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
                     have p[1] == x by close();
                     have (if p[1] == x { 1 } else { 0 }) == 1 by close();
@@ -62,7 +63,8 @@ int32 count_byte2(uint8 p[], uint8 x) {
             }
             false => {
                 have count == bytes::count(p, 0, 2, x) by {
-                    unfold(bytes::count(p, 0, 2, x));
+                    reveal(bytes::count(p, 0, 2, x));
+                    rewrite(bytes::count(p, 0, 2, x), (to_integer(0 + (if p[0] == x { 1 } else { 0 }) + (if p[1] == x { 1 } else { 0 })) : Integer));
                     rewrite(at(statement(3).entry, count), (if at(first, p[0]) == at(first, x) { 1 } else { 0 }));
                     have p[1] != x by close();
                     have (if p[1] == x { 1 } else { 0 }) == 0 by close();

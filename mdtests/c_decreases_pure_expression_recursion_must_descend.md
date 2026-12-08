@@ -34,7 +34,7 @@ int32 drain(int32 n) {
     step();
     branch {
         true => {
-            have 0 <= level(n) by { unfold(level(n)); close(); }
+            have 0 <= level(n) by { reveal(level(n)); close(); }
             step();
             step();
             close();

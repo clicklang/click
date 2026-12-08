@@ -50,7 +50,7 @@ A pure function can return a pointer, including one selected from a model:
 function identity(p: int32*) -> int32* { p }
 ```
 
-The result stays opaque until `unfold(identity(p))` establishes its defining
+The result stays opaque until `reveal(identity(p))` establishes its defining
 equation. It retains its pointer type and arguments, and equality rewriting
 can enter nested calls. Returning a pointer grants no ownership of the memory
 it names and does not make it distinct from other pointers.

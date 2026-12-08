@@ -22,7 +22,7 @@ theorem sized_double_outer_right_valid(g: struct rb_node*, node: struct rb_node*
             rewrite(sized_value(sized_reparent(moved, g)), sized_value(moved)); close();
         }
         apply(sized_valid_node(g, node, Color::Red, demoted, sized_reparent(moved, g), uncle));
-        unfold(sized_value(SizedTree::Node(g, node, Color::Red, demoted, sized_reparent(moved, g), uncle)));
+        reveal(sized_value(SizedTree::Node(g, node, Color::Red, demoted, sized_reparent(moved, g), uncle)));
         have to_integer(gv) == 1 + to_integer(sized_value(repaired))
                 + to_integer(sized_value(SizedTree::Node(g, node, Color::Red, demoted, sized_reparent(moved, g), uncle))) by {
             rewrite(sized_value(SizedTree::Node(g, node, Color::Red, demoted, sized_reparent(moved, g), uncle)), demoted); close();
@@ -55,7 +55,7 @@ theorem sized_double_outer_left_valid(g: struct rb_node*, node: struct rb_node*,
             rewrite(sized_value(sized_reparent(moved, g)), sized_value(moved)); close();
         }
         apply(sized_valid_node(g, node, Color::Red, demoted, uncle, sized_reparent(moved, g)));
-        unfold(sized_value(SizedTree::Node(g, node, Color::Red, demoted, uncle, sized_reparent(moved, g))));
+        reveal(sized_value(SizedTree::Node(g, node, Color::Red, demoted, uncle, sized_reparent(moved, g))));
         have to_integer(gv) == 1 + to_integer(demoted) + to_integer(sized_value(repaired)) by {
             deduce(to_integer(gv) == 1 + to_integer(sized_value(repaired)) + to_integer(demoted));
         }

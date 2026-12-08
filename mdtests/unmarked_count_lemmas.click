@@ -13,7 +13,7 @@ theorem unmarked_nonnegative(v: int32[], lo: int32, n: int32, hi: int32) {
     ensures 0 <= unmarked(v, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(unmarked(v, lo, hi));
+            apply(integer_range_fold_empty(unmarked(v, lo, hi)));
             close();
         } else {
             have 0 <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
@@ -22,7 +22,8 @@ theorem unmarked_nonnegative(v: int32[], lo: int32, n: int32, hi: int32) {
             apply(ih(hi - 1));
             have to_integer(lo) <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
             have to_integer(hi - 1) < 2147483647 by { deduce(0 <= lo, lo < hi); }
-            unfold(unmarked(v, lo, hi));
+            apply(integer_range_fold_append(unmarked(v, lo, hi - 1)));
+            rewrite(unmarked(v, lo, hi), unmarked(v, lo, hi - 1) + to_integer(if v[(hi - 1)] == 0 { 1 } else { 0 }));
             have 0 <= (if v[hi - 1] == 0 { 1 } else { 0 });
             have to_integer(0) <= to_integer((if v[hi - 1] == 0 { 1 } else { 0 }));
             have 0 <= unmarked(v, lo, hi - 1)
@@ -58,8 +59,8 @@ theorem unmarked_frame(
     ensures unmarked(a, lo, hi) == unmarked(b, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(unmarked(a, lo, hi));
-            unfold(unmarked(b, lo, hi));
+            apply(integer_range_fold_empty(unmarked(a, lo, hi)));
+            apply(integer_range_fold_empty(unmarked(b, lo, hi)));
             close();
         } else {
             have 0 <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
@@ -76,8 +77,10 @@ theorem unmarked_frame(
                 }, hi - 1);
                 close();
             }
-            unfold(unmarked(a, lo, hi));
-            unfold(unmarked(b, lo, hi));
+            apply(integer_range_fold_append(unmarked(a, lo, hi - 1)));
+            rewrite(unmarked(a, lo, hi), unmarked(a, lo, hi - 1) + to_integer(if a[(hi - 1)] == 0 { 1 } else { 0 }));
+            apply(integer_range_fold_append(unmarked(b, lo, hi - 1)));
+            rewrite(unmarked(b, lo, hi), unmarked(b, lo, hi - 1) + to_integer(if b[(hi - 1)] == 0 { 1 } else { 0 }));
             have to_integer(if a[hi - 1] == 0 { 1 } else { 0 })
                 == to_integer(if b[hi - 1] == 0 { 1 } else { 0 }) by {
                 deduce(a[hi - 1] == b[hi - 1]);
@@ -142,8 +145,10 @@ theorem unmarked_point_update(
                 apply(unmarked_frame(a, b, lo, n, j, hi - 1));
                 have a[hi - 1] == 0 by { deduce(a[j] == 0, to_integer(j) == to_integer(hi - 1)); }
                 have b[hi - 1] != 0 by { deduce(b[j] != 0, to_integer(j) == to_integer(hi - 1)); }
-                unfold(unmarked(a, lo, hi));
-                unfold(unmarked(b, lo, hi));
+                apply(integer_range_fold_append(unmarked(a, lo, hi - 1)));
+                rewrite(unmarked(a, lo, hi), unmarked(a, lo, hi - 1) + to_integer(if a[(hi - 1)] == 0 { 1 } else { 0 }));
+                apply(integer_range_fold_append(unmarked(b, lo, hi - 1)));
+                rewrite(unmarked(b, lo, hi), unmarked(b, lo, hi - 1) + to_integer(if b[(hi - 1)] == 0 { 1 } else { 0 }));
                 have (if a[hi - 1] == 0 { 1 } else { 0 }) == 1 by {
                     close();
                 }
@@ -180,8 +185,10 @@ theorem unmarked_point_update(
                     }, hi - 1);
                     close();
                 }
-                unfold(unmarked(a, lo, hi));
-                unfold(unmarked(b, lo, hi));
+                apply(integer_range_fold_append(unmarked(a, lo, hi - 1)));
+                rewrite(unmarked(a, lo, hi), unmarked(a, lo, hi - 1) + to_integer(if a[(hi - 1)] == 0 { 1 } else { 0 }));
+                apply(integer_range_fold_append(unmarked(b, lo, hi - 1)));
+                rewrite(unmarked(b, lo, hi), unmarked(b, lo, hi - 1) + to_integer(if b[(hi - 1)] == 0 { 1 } else { 0 }));
                 have to_integer(if a[hi - 1] == 0 { 1 } else { 0 })
                     == to_integer(if b[hi - 1] == 0 { 1 } else { 0 }) by {
                     deduce(a[hi - 1] == b[hi - 1]);

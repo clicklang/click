@@ -87,15 +87,15 @@ impl recursive_drop::Stack {
                 let {} = unfold(before);
                 step_until(function.exit);
                 let after = fold(nodes(self.head), { values: List<u32>::Nil });
-                unfold(first(List<u32>::Nil));
-                unfold(rest(List<u32>::Nil));
+                reveal(first(List<u32>::Nil));
+                reveal(rest(List<u32>::Nil));
             }
             List::Cons(v, tail_values) => {
                 let { tail: tail } = unfold(before);
                 step_until(function.exit);
                 have self.head == old(self.head.next);
-                unfold(first(List::Cons(v, tail_values)));
-                unfold(rest(List::Cons(v, tail_values)));
+                reveal(first(List::Cons(v, tail_values)));
+                reveal(rest(List::Cons(v, tail_values)));
                 match tail_values {
                     List::Nil => {
                         let {} = unfold(tail);
@@ -161,5 +161,5 @@ fn recursive_drop::round_trip(x: u32) -> Option<u32> {
 } by {
     step_until(statement(2).call(0).entry);
     step_until(function.exit);
-    unfold(first(List::Cons(x, List<u32>::Nil)));
+    reveal(first(List::Cons(x, List<u32>::Nil)));
 }

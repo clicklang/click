@@ -1431,7 +1431,6 @@ fn tactic_form_inventory_is_bidirectional() {
             "intro" => surface == "`intro() { ... }`",
             "close" | "solve" => surface == format!("`{}`", form.syntax),
             "deduce" => surface == "`deduce(P, ...)`",
-            "unfold-function" => surface == "`unfold(function(args))`",
             "fold-slot" | "fold-iterated-clause" => surface == format!("`{}`", form.syntax),
             _ => surface.contains(form.syntax),
         };

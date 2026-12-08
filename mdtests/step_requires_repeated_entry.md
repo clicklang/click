@@ -30,13 +30,15 @@ int32 caller(int32 a, int32 b) {
         step() {
             requires is_positive(a) == 1 or is_positive(b) == 1 by {
                 have is_positive(a) == 1 by {
-                    unfold(is_positive(a)); deduce(a > 0);
+                    reveal(is_positive(a));
+                    rewrite(is_positive(a), if a > 0 { 1 } else { 0 }); deduce(a > 0);
                 }
                 close();
             }
             requires is_positive(a) == 1 or is_positive(b) == 1 by {
                 have is_positive(a) == 1 by {
-                    unfold(is_positive(a)); deduce(a > 0);
+                    reveal(is_positive(a));
+                    rewrite(is_positive(a), if a > 0 { 1 } else { 0 }); deduce(a > 0);
                 }
                 close();
             }

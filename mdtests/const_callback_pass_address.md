@@ -17,7 +17,7 @@ int use_view(const int *(*f)(int *), int *p) {
 }
 theorem view_satisfies_View() {
     ensures View(&view) by {
-        unfold(View(&view));
+        reveal(View(&view));
         close();
     }
 }

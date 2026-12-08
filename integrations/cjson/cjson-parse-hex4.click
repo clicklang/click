@@ -12,11 +12,11 @@ function hex_value(c: uint8) -> Integer {
 theorem decimal_digit(c: uint8) {
     requires 48 <= c and c <= 57;
     ensures is_hex(c) by {
-        unfold(is_hex(c));
+        reveal(is_hex(c));
         close();
     }
     ensures hex_value(c) == to_integer(c) - 48 by {
-        unfold(hex_value(c));
+        reveal(hex_value(c));
         have 1 == (if 48 <= c { if c <= 57 { 1 } else { 0 } } else { 0 }) by { close(); }
         close();
     }
@@ -25,13 +25,13 @@ theorem decimal_digit(c: uint8) {
 theorem upper_hex_digit(c: uint8) {
     requires 65 <= c and c <= 70;
     ensures is_hex(c) by {
-        unfold(is_hex(c));
+        reveal(is_hex(c));
         have 48 <= c by { close(); }
         have not (c <= 57) by { close(); }
         close();
     }
     ensures hex_value(c) == to_integer(c) - 55 by {
-        unfold(hex_value(c));
+        reveal(hex_value(c));
         have 48 <= c by { close(); }
         have not (c <= 57) by { close(); }
         have 0 == (if 48 <= c { if c <= 57 { 1 } else { 0 } } else { 0 }) by { close(); }
@@ -43,7 +43,7 @@ theorem upper_hex_digit(c: uint8) {
 theorem lower_hex_digit(c: uint8) {
     requires 97 <= c and c <= 102;
     ensures is_hex(c) by {
-        unfold(is_hex(c));
+        reveal(is_hex(c));
         have 48 <= c by { close(); }
         have not (c <= 57) by { close(); }
         have 65 <= c by { close(); }
@@ -51,7 +51,7 @@ theorem lower_hex_digit(c: uint8) {
         close();
     }
     ensures hex_value(c) == to_integer(c) - 87 by {
-        unfold(hex_value(c));
+        reveal(hex_value(c));
         have 48 <= c by { close(); }
         have not (c <= 57) by { close(); }
         have 65 <= c by { close(); }
@@ -67,7 +67,7 @@ theorem not_hex_digit(c: uint8) {
     requires not (65 <= c and c <= 70);
     requires not (97 <= c and c <= 102);
     ensures not is_hex(c) by {
-        unfold(is_hex(c));
+        reveal(is_hex(c));
         if c < 48 {
             have not (48 <= c) by { close(); }
             have not (65 <= c) by { close(); }

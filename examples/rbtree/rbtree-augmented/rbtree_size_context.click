@@ -87,7 +87,7 @@ theorem sized_plug_preserves_shape(ctx: SizedContext, sub: SizedTree) {
                 rewrite(sized_context_shape(SizedContext::Left(node, parent, color, value, sibling, up)), Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)));
                 reveal(plug(Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
                 rewrite(plug(Context::Left(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)), plug(sized_context_shape(up), RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))));
-                unfold(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                reveal(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
                 close();
             },
             SizedContext::Right(node, parent, color, value, sibling, up) => {
@@ -98,7 +98,7 @@ theorem sized_plug_preserves_shape(ctx: SizedContext, sub: SizedTree) {
                 rewrite(sized_context_shape(SizedContext::Right(node, parent, color, value, sibling, up)), Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)));
                 reveal(plug(Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)));
                 rewrite(plug(Context::Right(node, parent, color, sized_shape(sibling), sized_context_shape(up)), sized_shape(sub)), plug(sized_context_shape(up), RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))));
-                unfold(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                reveal(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
                 close();
             },
         }
@@ -251,7 +251,8 @@ theorem sized_plug_contains_focus(ctx: SizedContext, sub: SizedTree) {
             SizedContext::Left(node, parent, color, value, sibling, up) => {
                 apply(rb_subtree_size_nonnegative(sized_shape(sibling)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling))) by {
-                    unfold(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                    reveal(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)));
+                    rewrite(sized_shape(SizedTree::Node(node, parent, color, value, sub, sibling)), RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling)));
                     reveal(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))));
                     rewrite(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sub), sized_shape(sibling))), ((rb_subtree_size(sized_shape(sub)) + rb_subtree_size(sized_shape(sibling)) + 1) : Integer));
                     deduce(rb_subtree_size(sized_shape(sibling)) >= 0);
@@ -270,7 +271,8 @@ theorem sized_plug_contains_focus(ctx: SizedContext, sub: SizedTree) {
             SizedContext::Right(node, parent, color, value, sibling, up) => {
                 apply(rb_subtree_size_nonnegative(sized_shape(sibling)));
                 have rb_subtree_size(sized_shape(sub)) <= rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub))) by {
-                    unfold(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                    reveal(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)));
+                    rewrite(sized_shape(SizedTree::Node(node, parent, color, value, sibling, sub)), RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub)));
                     reveal(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))));
                     rewrite(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(sibling), sized_shape(sub))), ((rb_subtree_size(sized_shape(sibling)) + rb_subtree_size(sized_shape(sub)) + 1) : Integer));
                     deduce(rb_subtree_size(sized_shape(sibling)) >= 0);

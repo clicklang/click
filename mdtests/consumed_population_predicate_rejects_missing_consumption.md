@@ -51,7 +51,7 @@ void consume_population(struct owner* owner, int32 amount) {
     ensures valid_capacity(owner);
 } by {
     with(accounting(owner)) {
-        unfold(valid_capacity(owner));
+        reveal(valid_capacity(owner));
         step();
         have to_integer(owner->used) == to_integer(old(owner->used)) by { close(); }
         have to_integer(old(owner->capacity)) ==
@@ -73,7 +73,7 @@ void consume_population(struct owner* owner, int32 amount) {
         }
     }
     step_until(function.exit);
-    unfold(valid_capacity(owner));
+    reveal(valid_capacity(owner));
     close();
 }
 ```

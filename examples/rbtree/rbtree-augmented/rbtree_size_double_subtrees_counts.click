@@ -137,12 +137,14 @@ theorem sized_double_subtrees_inner_valid(p: struct rb_node*, node: struct rb_no
         }
         apply(sized_valid_node(p, node, Color::Red, pv - 1 - sized_value(other), far,
             sized_recolor(sized_reparent(middle, p), Color::Black)));
-        unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
+        reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
             sized_recolor(sized_reparent(middle, p), Color::Black))));
         have to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
                     sized_recolor(sized_reparent(middle, p), Color::Black)))) + to_integer(sized_value(other)) by {
-            unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
+            reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
                     sized_recolor(sized_reparent(middle, p), Color::Black))));
+            rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1 - sized_value(other), far,
+            sized_recolor(sized_reparent(middle, p), Color::Black))), ((pv - 1 - sized_value(other)) as int32));
             deduce(
                 to_integer(pv) == 2 + to_integer(sized_value(far)) + to_integer(sized_value(middle)) + to_integer(sized_value(other)),
                 to_integer(pv - 1 - sized_value(other)) == 1 + to_integer(sized_value(far)) + to_integer(sized_value(middle))
