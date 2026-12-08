@@ -6793,11 +6793,47 @@ fn canonical_address(address: &Address) -> Address {
     address.with_offset(canonical_offset_term(&address.offset))
 }
 
+fn held_predicate_read(root: &KernelTerm) -> Option<&WrittenMachineRead> {
+    if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+        Some(read)
+    } else {
+        root.written_machine_slot()?
+            .written_machine_read()
+            .map(|(_, read)| read)
+    }
+}
+
+/// Resolve a predicate operand that already owns its selected read, using
+/// its held load and recorded point.
+fn canonical_predicate_read(
+    operator: BitvectorComparisonOp,
+    operand: MachineOperandView<'_>,
+) -> Option<crate::kernel::memory_history::CanonicalReadValue> {
+    let MachineOperandView::Shared(root) = operand else {
+        return None;
+    };
+    let read = held_predicate_read(root)?;
+    let format = read.borrowed_identity().1.written_integer_format()?;
+    if format.format().width() != operator.format().format().width()
+        || !read.is_registered_at_format(format)
+    {
+        return None;
+    }
+    canonical_selected_read_value(read)
+}
+
 pub(crate) fn canonical_machine_condition(
     view: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
     use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm};
-    let (operator, operands) = view.machine_predicate()?;
+    let (operator, roots) = view.root().machine_predicate_roots()?;
+    let operands = roots.map(|root| {
+        if held_predicate_read(root).is_some() {
+            MachineOperandView::Shared(root)
+        } else {
+            root.predicate_operand_view(operator)
+        }
+    });
     if operands.iter().any(|operand| {
         matches!(operand, MachineOperandView::Shared(root)
             if matches!(root.node(), KernelTermNode::MachineWordCall { .. } | KernelTermNode::Call { .. }))
@@ -6825,12 +6861,27 @@ pub(crate) fn canonical_machine_condition(
         Written(OldMachineTerm),
     }
     let operands = operands.map(|operand| {
+        use crate::kernel::memory_history::CanonicalReadValue;
+        let format = operator.format();
         if let MachineOperandView::Shared(root) = operand
-            && let Some(root) = root.canonical_plain_machine_operand(operator.format())
+            && let Some(root) = root.canonical_plain_machine_operand(format)
         {
-            CanonicalOperand::Shared(root)
-        } else {
-            CanonicalOperand::Written(canonical_term(&operand.written_predicate_operand()))
+            return CanonicalOperand::Shared(root);
+        }
+        match canonical_predicate_read(operator, operand) {
+            Some(CanonicalReadValue::RetainedRead(_, read)) => {
+                let root = match operator {
+                    BitvectorComparisonOp::Compare(..) => {
+                        StoredConditionTerm::written_comparison_read_operand(format, &read)
+                    }
+                    BitvectorComparisonOp::Overflows(..) => {
+                        KernelTerm::from_owned_machine_read(format, read)
+                    }
+                };
+                CanonicalOperand::Shared(root)
+            }
+            Some(CanonicalReadValue::Written(word)) => CanonicalOperand::Written(word),
+            None => CanonicalOperand::Written(canonical_term(&operand.written_predicate_operand())),
         }
     });
     Some(
@@ -13777,6 +13828,49 @@ mod structural_read_connective_tests {
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 let expected = views.map(|view| canonical_term(&view.written_predicate_operand()));
                 let expected = op.build_written(expected.each_ref().map(MachineOperandView::Old));
+                assert_eq!(actual.root(), expected.root());
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_predicate_read_keeps_the_held_word_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = SymbolicMemory::global_pointer("held-predicate-read");
+        let memory = SymbolicMemory::new().with_block("held-predicate-read", 4);
+        let stored = memory
+            .clone()
+            .store(cell.clone(), crate::kernel::int32(13u32));
+        let zero = KernelTerm::int32_literal(0);
+
+        for memory in [&memory, &stored] {
+            let point = ProgramPoint::starting_at(memory).for_exact_read();
+            let read = WrittenMachineRead::named(point, Box::new(cell.clone()), LoadKind::Int32);
+            assert!(read.is_registered_at_format(format));
+            let root = KernelTerm::from_owned_machine_read(format, read.clone());
+            let Some(WrittenWordSlot::Read(_, legacy)) = root.node().written_word_slot() else {
+                panic!("expected a held predicate read");
+            };
+            for operator in [
+                BitvectorComparisonOp::Compare(format, CompareRelation::Equal),
+                BitvectorComparisonOp::Overflows(format, OverflowOperation::Add),
+            ] {
+                let operands = [
+                    MachineOperandView::Shared(&root),
+                    MachineOperandView::Shared(&zero),
+                ];
+                let field = operator.build_written(operands);
+                let exports = KernelTermExport::machine_export_count();
+                let actual = canonical_machine_condition(field.producer_view()).unwrap();
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(legacy.get().is_none());
+
+                let expected_read = canonical_term(&read.clone().into_word());
+                let expected = operator.build_written([
+                    MachineOperandView::Old(&expected_read),
+                    MachineOperandView::Shared(&zero),
+                ]);
                 assert_eq!(actual.root(), expected.root());
             }
         }
