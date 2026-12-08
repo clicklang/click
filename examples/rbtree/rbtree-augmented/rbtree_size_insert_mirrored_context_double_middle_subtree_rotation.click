@@ -281,6 +281,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(loop_grandparent);
                     have gparent == g by close();
                     have parent == p by close();
+                    mark before_inner_rotation;
                     let grandparent_tag = fold(mirrored_context_double_middle_tag(g, above), { color: Color::Black, word: g->__rb_parent_color });
                     let grandparent_right = fold(mirrored_context_double_middle_link(&g->rb_right), { child: g->rb_right });
                     let grandparent_left = fold(mirrored_context_double_middle_link(&g->rb_left), { child: g->rb_left });
@@ -332,6 +333,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have p->__rb_parent_color == at(before_inner_reparent_call, p->__rb_parent_color) by {
                         preserve(memory(p->__rb_parent_color), statement(1).statement(4).statement(12).statement(3).statement(0));
+                    }
+                    // Retain the masked pointer meaning across the mirrored rotation prefix.
+                    have ((p->__rb_parent_color & ~3) as (struct rb_node *)) == at(before_inner_rotation, ((p->__rb_parent_color & ~3) as (struct rb_node *))) by {
+                        close();
                     }
                     have p->rb_left == m by close();
                     have sized_parent_is(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right), p) == 1 by {
