@@ -2213,34 +2213,37 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
             bitvector_terms_proven_equal_for_memory_resolution(left_a, right_a, assumptions)
                 && bitvector_terms_proven_equal_for_memory_resolution(left_b, right_b, assumptions)
         }
-        (
-            OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-        ) => {
-            // Equal addresses are not enough: two reads there are one value
-            // only when they are one kind of read.
-            left_kind == right_kind
-                && pointers_proven_equal_for_memory_resolution(
-                    left_pointer,
-                    right_pointer,
-                    assumptions,
-                )
-                && !loads_lack_recorded_equality(
-                    left_memory,
-                    right_memory,
-                    left_pointer,
-                    *left_kind,
-                )
-                && memory_states_match_for_resolution(
-                    &left_memory.seen_memory(),
-                    &right_memory.seen_memory(),
-                    left_pointer,
-                    read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
-                    assumptions,
-                )
+        (OldMachineTerm::MemoryLoad(..), OldMachineTerm::MemoryLoad(..)) => {
+            selected_read_values_equal(left.into(), right.into(), assumptions)
         }
         _ => false,
     }
+}
+
+/// A structural state comparison needs positive evidence for the two
+/// selected reads, including the full width recorded at either point.
+fn selected_read_values_equal(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (
+        Some((left_point, left_pointer, left_kind)),
+        Some((right_point, right_pointer, right_kind)),
+    ) = (left.written_read_parts(), right.written_read_parts())
+    else {
+        return false;
+    };
+    left_kind == right_kind
+        && pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
+        && !loads_lack_recorded_equality(left_point, right_point, left_pointer, left_kind)
+        && memory_states_match_for_resolution(
+            &left_point.seen_memory(),
+            &right_point.seen_memory(),
+            left_pointer,
+            read_pair_access_width(left_point, right_point, left_pointer, left_kind),
+            assumptions,
+        )
 }
 
 pub(in crate::kernel) fn bitvector_terms_proven_equal_for_memory_resolution(
@@ -2284,18 +2287,40 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         ResolutionQueryKey::OperandEqual(id, bridging, operands[0].clone(), operands[1].clone())
     });
     memoized_resolution_query(key, || {
+        // Selected read derivations can answer without preparing either
+        // read as a graph input. Stated equalities can still match on a miss.
+        if left.written_read_parts().is_some()
+            && right.written_read_parts().is_some()
+            && crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
+        {
+            return true;
+        }
         if assumptions.equality_graph.are_int32_equal(left, right) {
             return true;
         }
-        // Constants and selected reads are fixed-size leaves, not tree exports.
-        fn leaf(v: V<'_>) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-            v.literal()
-                .or_else(|| v.variable().copied().map(OldMachineTerm::var))
-                .map(std::borrow::Cow::Owned)
-                .or_else(|| v.read_source())
-        }
-        if let (Some(left), Some(right)) = (leaf(left), leaf(right)) {
-            return int32_values_proven_equal_for_memory_resolution(&left, &right, assumptions);
+        let origin = |operand: V<'_>| {
+            let variable = operand
+                .variable()
+                .filter(|v| crate::kernel::is_load_variable(v))?;
+            crate::kernel::eval::registered_load_origin_read_for_variable(variable)?
+                .integer_operand()
+        };
+        let origins = [origin(left), origin(right)];
+        // A shared read with a usable selected address can stay in operand form.
+        // Retain compatibility for leaves whose written address needs decoding.
+        let borrowed_read = |operand: V<'_>| {
+            matches!(operand, V::Shared(_)) && operand.written_read_parts().is_some()
+        };
+        if !borrowed_read(left) && !borrowed_read(right) && origins.iter().all(Option::is_none) {
+            fn leaf(v: V<'_>) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+                v.literal()
+                    .or_else(|| v.variable().copied().map(OldMachineTerm::var))
+                    .map(std::borrow::Cow::Owned)
+                    .or_else(|| v.read_source())
+            }
+            if let (Some(left), Some(right)) = (leaf(left), leaf(right)) {
+                return int32_values_proven_equal_for_memory_resolution(&left, &right, assumptions);
+            }
         }
         if let (Some(a), Some(b)) = (
             crate::kernel::assumptions::exact_signed_constant_view(left, assumptions),
@@ -2315,15 +2340,10 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         let equal = |a: V<'_>, b: V<'_>| {
             int32_operand_values_equal_for_memory_resolution(a, b, assumptions)
         };
-        let origins = [left, right].map(|operand| {
-            operand
-                .variable()
-                .and_then(crate::kernel::eval::registered_load_origin_term_for_variable)
-        });
         if origins.iter().any(Option::is_some)
             && equal(
-                origins[0].as_ref().map(V::Old).unwrap_or(left),
-                origins[1].as_ref().map(V::Old).unwrap_or(right),
+                origins[0].as_ref().map(V::Shared).unwrap_or(left),
+                origins[1].as_ref().map(V::Shared).unwrap_or(right),
             )
         {
             return true;
@@ -2344,13 +2364,18 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
             return true;
         }
         for (read, other) in [(left, right), (right, left)] {
-            if let Some((memory, pointer, LoadKind::Int32)) = read.read()
+            if let Some((point, pointer, LoadKind::Int32)) = read.written_read_parts()
                 && let Some(ProgramValue::Int32(value)) =
-                    stored_value_at_equal_pointer(&memory, pointer, assumptions)
-                && equal(V::Shared(value.operand_root()), other)
+                    stored_value_at_equal_pointer(&point.seen_memory(), pointer, assumptions)
             {
-                return true;
+                let stored = V::Shared(value.operand_root());
+                if !stored.same_predicate_operand(read) && equal(stored, other) {
+                    return true;
+                }
             }
+        }
+        if selected_read_values_equal(left, right, assumptions) {
+            return true;
         }
         let comparison = NativeComparisonView {
             format: T::Int32,
@@ -2622,7 +2647,7 @@ fn with_fact_transport_read(
     operand: MachineOperandView<'_>,
     check: impl FnOnce(crate::kernel::memory_history::AtomicReadParts<'_>) -> bool,
 ) -> bool {
-    if let Some(parts) = operand.borrowed_written_read_parts() {
+    if let Some(parts) = operand.written_read_parts() {
         return check(parts);
     }
     let read = if let Some(word) = operand.read_source() {
@@ -2716,22 +2741,13 @@ pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
-    let load = |term: &OldMachineTerm| match term {
-        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
-        OldMachineTerm::RetainedVariable(variable) => {
-            crate::kernel::eval::registered_load_origin_read_for_variable(variable.variable())
-        }
-        _ => None,
-    };
-    let (Some(left), Some(right)) = (load(left), load(right)) else {
-        return false;
-    };
-    let (left_memory, left_pointer, left_kind) = left.written_read_parts();
-    let (right_memory, right_pointer, right_kind) = right.written_read_parts();
-    // Different read kinds remain distinct even at the same address.
-    left_pointer != right_pointer
-        || left_kind != right_kind
-        || loads_lack_recorded_equality(left_memory, right_memory, left_pointer, left_kind)
+    with_fact_transport_read(left.into(), |(left_point, left_pointer, left_kind)| {
+        with_fact_transport_read(right.into(), |(right_point, right_pointer, right_kind)| {
+            left_pointer != right_pointer
+                || left_kind != right_kind
+                || loads_lack_recorded_equality(left_point, right_point, left_pointer, left_kind)
+        })
+    })
 }
 
 /// How many bytes two reads of one kind at one address access: the wider of
