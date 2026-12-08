@@ -3936,6 +3936,15 @@ impl Elaborator<'_> {
             },
             // A call with no C value, which no form above reads, is refused
             // as lowering refuses the application.
+            // A proof binder the scope neither types nor binds is unbound,
+            // as an argument's is.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Generated(_),
+            )) if typing.binding_click_type(&name).is_none() && !typing.binds_value(&name) => {
+                SurfaceTerm::Unbound {
+                    name: name.to_string(),
+                }
+            }
             term => match self.refusal_as_c_value(&term, typing) {
                 Some(message) => SurfaceTerm::Refused { message },
                 None => SurfaceTerm::Untyped(term),
@@ -4572,7 +4581,19 @@ impl Elaborator<'_> {
                                     name: name.to_string(),
                                 })
                             }
-                            argument => crate::surface::SurfaceArgument::Untyped(argument),
+                            argument => match self.pointee_less_operand(&argument, typing) {
+                                // A pointee-less pointer is no array, as
+                                // lowering refuses it.
+                                Some(spelling) => {
+                                    crate::surface::SurfaceArgument::Native(SurfaceTerm::Refused {
+                                        message:
+                                            crate::surface::validation::pointee_less_access_message(
+                                                spelling,
+                                            ),
+                                    })
+                                }
+                                None => crate::surface::SurfaceArgument::Untyped(argument),
+                            },
                         },
                     }
                 }
@@ -4797,7 +4818,17 @@ impl Elaborator<'_> {
                 };
                 Some(pointer(term, element_type))
             }
-            term => Some(pointer(term, self.pointee_element_type(term, typing)?)),
+            // Any other pointer steps by its pointee, or, where no type for
+            // the pointee is known and the pointer is no pointee-less one,
+            // by lowering's placeholder element, as lowering reads it.
+            term => Some(pointer(
+                term,
+                self.pointee_element_type(term, typing).or_else(|| {
+                    self.pointee_less_operand(term, typing)
+                        .is_none()
+                        .then(super::unrepresented_pointee_placeholder)
+                })?,
+            )),
         }
     }
 
