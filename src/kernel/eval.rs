@@ -175,7 +175,7 @@ pub(crate) use memory_loads::registered_load_bytes_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
-pub(in crate::kernel) use memory_loads::registered_load_read_for_variable;
+pub(crate) use memory_loads::registered_load_read_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;

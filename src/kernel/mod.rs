@@ -211,7 +211,10 @@ pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
 #[cfg(test)]
 pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
-pub(crate) use eval::{registered_load_kind_for_variable, registered_load_term_for_variable};
+pub(crate) use eval::{
+    registered_load_kind_for_variable, registered_load_read_for_variable,
+    registered_load_term_for_variable,
+};
 pub(crate) use functions::ResourceModelArmDecision;
 pub(crate) use functions::ResourceModelArmSelection;
 pub(crate) use functions::ResourceRewriteRefusal;
