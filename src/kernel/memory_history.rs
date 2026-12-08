@@ -501,14 +501,22 @@ fn word64_for_canonicalization<const SIGNED: bool>(
 /// registered reads. Other constructors still use the compatibility walker.
 pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     root: &KernelTerm,
+    resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
+) -> Option<KernelTerm> {
+    canonicalize_retained_tree(root, resolve_read, |term| term.plain_word_depth().is_some())
+}
+
+fn canonicalize_retained_tree(
+    root: &KernelTerm,
     mut resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
+    plain_is_identity: impl Fn(&KernelTerm) -> bool,
 ) -> Option<KernelTerm> {
     enum Step<'a> {
         Visit(&'a KernelTerm),
         Ready(&'a KernelTerm),
     }
 
-    if root.plain_word_depth().is_some() {
+    if plain_is_identity(root) {
         return Some(root.clone());
     }
     fn children(term: &KernelTerm) -> Option<&[KernelTerm]> {
@@ -552,7 +560,7 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     while let Some(step) = pending.pop() {
         match step {
             Step::Visit(term) if seen.insert(term.id()) => {
-                if term.plain_word_depth().is_some() {
+                if plain_is_identity(term) {
                     order.push((term, None));
                     continue;
                 }
@@ -630,7 +638,7 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     KernelTerm::owned_written_machine_operand(carrier, word)
                 }
             }
-        } else if term.plain_word_depth().is_some() {
+        } else if plain_is_identity(term) {
             term.clone()
         } else {
             match term.node() {
@@ -4956,7 +4964,7 @@ enum AtomicCanonicalizationTask<'a> {
 
 pub(in crate::kernel) enum CanonicalReadValue {
     Written(OldMachineTerm),
-    /// A decoded plain integer atom, already canonical in its written form.
+    /// A read-free integer producer already canonical in its written form.
     RetainedOperand(StoredMachineTerm),
     RetainedRead(MachineIntegerType, WrittenMachineRead),
 }
@@ -4996,7 +5004,7 @@ impl CanonicalReadValue {
                 }
                 if producer
                     .root()
-                    .is_some_and(|root| root.plain_word_depth() == Some(1))
+                    .is_some_and(|root| root.plain_word_depth().is_some())
                 {
                     return Self::RetainedOperand(producer.clone());
                 }
@@ -5098,11 +5106,15 @@ fn plain_canonical_read_operand(
     let (carrier, MachineOperandView::Shared(root)) = operand? else {
         return None;
     };
-    if carrier.format().bits() <= 64 && root.plain_word_depth() == Some(1) {
-        StoredMachineTerm::from_root(root.clone())
-    } else {
-        None
+    if carrier.format().bits() > 64 {
+        return None;
     }
+    root.plain_word_depth()?;
+    // A stored expression takes the structural pass once even without
+    // reads: the legacy decoder normalizes literals at every written parent.
+    let canonical =
+        canonicalize_retained_tree(root, |_, _| None, |term| term.plain_word_depth() == Some(1))?;
+    StoredMachineTerm::from_root(canonical)
 }
 
 /// Decode the cell at the selected address. A checked read producer can
@@ -5266,6 +5278,64 @@ fn decoded_canonical_integer_atoms_stay_retained_in_both_memos() {
         let legacy = canonicalize_atomic_loads(&read.into_word());
         let (_, expected) = value.written_integer_operand().unwrap();
         assert!(MachineOperandView::Old(&legacy).same_predicate_operand(expected));
+    }
+}
+
+#[test]
+fn decoded_canonical_integer_expression_stays_retained_in_both_memos() {
+    use crate::kernel::{ExecutionState, KernelMemoryRead, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt32;
+    let kind = LoadKind::UInt32;
+    let variable = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(9152));
+    let inner = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            variable,
+            KernelTerm::machine_word(MachineIntegerType::Int32, 13),
+        ],
+    );
+    let root =
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [inner.clone(), inner]);
+    let value = ProgramValue::from_word32_root(&root).expect("typed UInt32 expression");
+    let cell = SymbolicMemory::global_pointer("canonical-expression");
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("global:canonical-expression", 8))
+        .begin_function_entry_memory();
+    let stored = entry
+        .clone()
+        .with_memory(entry.memory().clone().store(cell.clone(), value));
+    let read =
+        KernelMemoryRead::at(stored.program_point().for_exact_read(), &cell).written_read(kind);
+    let key = canonical_written_read_key(&read);
+    let exports = KernelTermExport::machine_export_count();
+    let actual = [
+        canonicalize_atomic_written_read(&read, &key, format),
+        canonicalize_atomic_written_read(&read, &key, format),
+        crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
+        crate::kernel::eval::canonical_selected_read_value(&read).unwrap(),
+    ];
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    for result in &actual {
+        let CanonicalReadValue::RetainedOperand(operand) = result else {
+            panic!("decoded compound should retain its written producer");
+        };
+        assert_eq!(operand.format(), format);
+        assert!(!operand.has_written_output());
+        let KernelTermNode::MachineBinary { arguments, .. } = operand.root().unwrap().node() else {
+            panic!("outer addition must stay written");
+        };
+        assert_eq!(arguments[0], arguments[1]);
+        let KernelTermNode::MachineBinary { arguments, .. } = arguments[0].node() else {
+            panic!("inner addition must stay written");
+        };
+        assert_eq!(arguments[1], KernelTerm::machine_word(format, 13));
+    }
+    let legacy = canonicalize_atomic_loads_deep(&read.into_word());
+    for result in actual {
+        assert_eq!(result.into_word(), legacy);
     }
 }
 
