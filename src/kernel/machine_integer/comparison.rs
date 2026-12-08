@@ -507,11 +507,10 @@ pub(crate) fn is_bounded_machine_comparison(condition: BooleanOperandView<'_>) -
     let a = bounded_comparison_operand(format, format, left, true);
     let b = bounded_comparison_operand(format, format, right, true);
     (a.is_some() || b.is_some())
-        && (a.is_some() || comparison_leaf_operand(left).is_some())
-        && (b.is_some() || comparison_leaf_operand(right).is_some())
+        && (a.is_some() || comparison_atom_root(format, left, false).is_some())
+        && (b.is_some() || comparison_atom_root(format, right, false).is_some())
 }
 
-/// Read one literal/variable leaf without exporting an arithmetic root.
 /// An address word `address(p)` as its comparison atom.
 fn pointer_address_operand(
     operand: crate::kernel::MachineOperandView<'_>,
@@ -531,14 +530,6 @@ fn pointer_address_operand(
     }
 }
 
-fn comparison_leaf_operand(
-    operand: crate::kernel::MachineOperandView<'_>,
-) -> Option<OldMachineTerm> {
-    operand
-        .literal()
-        .or_else(|| operand.variable().copied().map(OldMachineTerm::var))
-}
-
 /// Read a bounded bitwise, shift, unsigned arithmetic, or word cast operand.
 /// Inspect only immediate leaves. Use the established word encoding for
 /// unsigned 32-bit arithmetic.
@@ -552,9 +543,11 @@ fn bounded_comparison_operand(
         && matches!(format.format().bits(), 32 | 64)
     {
         crate::instrumentation::record_deterministic_work(1);
-        let leaf = comparison_leaf_operand(child)?;
-        let written = OldMachineTerm::written_unary(format, op, leaf);
-        return Some(KernelTermImport::for_exact_field_inputs().machine(result, &written));
+        let child = comparison_atom_root(format, child, false)?;
+        return Some(
+            KernelTerm::machine_unary_shared(format, op, child)
+                .with_machine_observation_type(result),
+        );
     }
     if in_conditional
         && let Some((spelling, source, destination, child)) = operand.cast()
@@ -627,19 +620,30 @@ fn bounded_comparison_operand(
         _ => return None,
     };
     crate::instrumentation::record_deterministic_work(1);
-    let [left, right] = arguments.map(comparison_leaf_operand);
-    let (left, right) = (left?, right?);
-    let (format, left, right) = if normalize_word32 {
-        (
-            MachineIntegerType::Int32,
-            left.into_word32(),
-            right.into_word32(),
-        )
+    let format = if normalize_word32 {
+        MachineIntegerType::Int32
     } else {
-        (format, left, right)
+        format
     };
-    let word = OldMachineTerm::written_binary(format, operator, left, right);
-    Some(KernelTermImport::for_exact_field_inputs().machine(result, &word))
+    let [left, right] = arguments;
+    // A literal shift count carries its own written format. A variable
+    // count has no width in the written operator and inherits its format.
+    let right_format = if operator.is_shift() {
+        right
+            .written_literal_bits()
+            .map_or(format, |(written, _)| written)
+    } else {
+        format
+    };
+    Some(KernelTerm::machine_binary_shared_as(
+        result,
+        format,
+        operator,
+        [
+            comparison_atom_root(format, left, normalize_word32)?,
+            comparison_atom_root(right_format, right, normalize_word32)?,
+        ],
+    ))
 }
 
 /// Read a fixed-size retained conditional, including an immediate conditional
@@ -657,8 +661,7 @@ fn conditional_operand_atom(
     root: &crate::kernel::KernelTerm,
 ) -> Option<KernelTerm> {
     let operand = crate::kernel::MachineOperandView::Shared(root);
-    comparison_leaf_operand(operand)
-        .map(|word| KernelTermImport::for_exact_field_inputs().machine(format, &word))
+    comparison_atom_root(format, operand, false)
         .or_else(|| bounded_comparison_operand(format, format, operand, true))
 }
 
@@ -700,10 +703,9 @@ fn read_conditional_atom(
                 return None;
             };
             let normalize = |root: KernelTerm| {
-                if format.format().bits() == 32
-                    && let Some(word) = MachineOperandView::Shared(&root).literal()
-                {
-                    import_comparison_leaf(*format, word)
+                if format.format().bits() == 32 && matches!(root.node(), N::MachineLiteral(_)) {
+                    comparison_leaf_root(*format, MachineOperandView::Shared(&root))
+                        .expect("comparison literal")
                 } else {
                     root
                 }
@@ -2530,6 +2532,78 @@ mod stored_spelling_tests {
                 exports
             );
         }
+    }
+
+    #[test]
+    fn bounded_comparison_operators_preserve_written_children_and_refusals() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineUnaryOp};
+        use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
+
+        let _session = VerificationSession::enter();
+        let name = Variable(crate::kernel::eval::LOAD_VARIABLE_RANGE.start);
+        let variable = |format: MachineIntegerType| {
+            KernelTerm::variable(KernelType::Program(format.program_type()), name)
+        };
+        let check = |format, operator, source, bits, written_format, written_source| {
+            let result = if format == UInt64 { Int64 } else { format };
+            let root = KernelTerm::machine_binary_shared(
+                format,
+                operator,
+                [variable(format), KernelTerm::machine_word(source, bits)],
+            );
+            let expected = OldMachineTerm::written_binary(
+                written_format,
+                operator,
+                OldMachineTerm::var(name),
+                OldMachineTerm::literal_word(written_source, bits),
+            );
+            let expected = KernelTermImport::for_exact_field_inputs().machine(result, &expected);
+            let actual =
+                bounded_comparison_operand(format, result, MachineOperandView::Shared(&root), true);
+            assert_eq!(actual, Some(expected));
+            root
+        };
+
+        let exports = KernelTermExport::machine_export_count();
+        check(UInt32, Op::Subtract, UInt32, 7, Int32, Int32);
+        check(UInt32, Op::BitwiseAnd, UInt32, 7, UInt32, UInt32);
+        check(UInt64, Op::ShiftRight, Int32, 31, UInt64, Int32);
+        check(UInt64, Op::Divide, UInt64, u64::MAX as u128, UInt64, UInt64);
+
+        let complement =
+            KernelTerm::machine_unary_shared(UInt64, MachineUnaryOp::BitwiseNot, variable(UInt64));
+        let expected = OldMachineTerm::written_unary(
+            UInt64,
+            MachineUnaryOp::BitwiseNot,
+            OldMachineTerm::var(name),
+        );
+        assert_eq!(
+            bounded_comparison_operand(
+                UInt64,
+                Int64,
+                MachineOperandView::Shared(&complement),
+                false,
+            ),
+            Some(KernelTermImport::for_exact_field_inputs().machine(Int64, &expected))
+        );
+
+        for (format, operator, count, bits) in [
+            (Int32, Op::ShiftRight, Int32, 32),
+            (UInt64, Op::ShiftRight, Int32, u32::MAX as u128),
+            (UInt64, Op::Divide, UInt64, 0),
+            (Int64, Op::Remainder, Int64, u64::MAX as u128),
+        ] {
+            let root = KernelTerm::machine_binary_shared(
+                format,
+                operator,
+                [variable(format), KernelTerm::machine_word(count, bits)],
+            );
+            assert!(
+                bounded_comparison_operand(format, format, MachineOperandView::Shared(&root), true)
+                    .is_none()
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
