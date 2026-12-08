@@ -3109,7 +3109,7 @@ pub(crate) fn atomic_loads_equal_along_memory_derivations(
     right: MachineOperandView<'_>,
 ) -> bool {
     let left_word;
-    let left = if let Some(read) = borrowed_named_atomic_read(left) {
+    let left = if let Some(read) = left.written_read_parts() {
         read
     } else {
         left_word = left.read_source();
@@ -3122,7 +3122,7 @@ pub(crate) fn atomic_loads_equal_along_memory_derivations(
         read
     };
     let right_word;
-    let right = if let Some(read) = borrowed_named_atomic_read(right) {
+    let right = if let Some(read) = right.written_read_parts() {
         read
     } else {
         right_word = right.read_source();
@@ -3251,6 +3251,16 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         MachineOperandView::Shared(&kept),
         &PureFactContext::new(),
     ));
+    let assumptions = PureFactContext::new();
+    let resolves = |left: MachineOperandView<'_>, right: &KernelTerm| {
+        crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
+            left,
+            MachineOperandView::Shared(right),
+            &assumptions,
+        )
+    };
+    assert!(resolves(source, &kept));
+    assert!(resolves(MachineOperandView::Shared(&held), &kept));
     assert!(!held.has_cached_machine_leaf());
 
     // Produce and replay an equality certificate from the same cold
@@ -3286,6 +3296,8 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         assert!(!term.has_cached_machine_leaf());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!resolves(source, &changed));
+    assert!(!resolves(MachineOperandView::Shared(&held), &changed));
 }
 
 #[test]
