@@ -130,31 +130,37 @@ impl From<KernelTerm> for ExecutionValue {
 }
 
 impl LoadKind {
-    /// Decode a terminal word32 cell without opening its compatibility word.
+    /// Decode a terminal integer cell through 64 bits without opening its word.
     /// A symbolic sign cast, complete pointer word, or compound value needs
     /// its existing decoding path.
-    pub(in crate::kernel) fn read_retained_word32_cell(
+    pub(in crate::kernel) fn read_retained_integer_cell(
         self,
         stored: &ExecutionValue,
     ) -> Option<KernelTerm> {
-        use MachineIntegerType::{Int32, UInt32};
-
-        let decoding = match self {
-            Self::Int32 => Int32,
-            Self::UInt32 => UInt32,
-            _ => return None,
-        };
         if stored.is_pointer_integer() {
             return None;
         }
-        let (source @ (Int32 | UInt32), MachineOperandView::Shared(operand)) =
-            stored.written_machine()?
-        else {
+        let (source, MachineOperandView::Shared(operand)) = stored.written_machine()? else {
             return None;
         };
-        if stored.program_type() != source.program_type() {
+        if stored.program_type() != source.program_type() || source.format().bits() > 64 {
             return None;
         }
+        let decoding = if Self::of_type(source.program_type()) == Some(self) {
+            // Bits64 reads preserve the signedness of the stored carrier.
+            source
+        } else if matches!(
+            self,
+            Self::Int8 | Self::UInt8 | Self::Int16 | Self::UInt16 | Self::Int32 | Self::UInt32
+        ) {
+            let destination = self.written_integer_format()?;
+            if source.format().width() != destination.format().width() {
+                return None;
+            }
+            destination
+        } else {
+            return None;
+        };
         match operand.node() {
             KernelTermNode::MachineLiteral(_) if source == decoding => Some(operand.clone()),
             KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(

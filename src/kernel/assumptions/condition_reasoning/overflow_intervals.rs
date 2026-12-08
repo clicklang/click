@@ -1194,7 +1194,10 @@ impl PureFactContext {
             let (c, d) = self.signed_interval_view(right)?;
             return Some((a.min(c), b.max(d)));
         }
-        if let MachineOperandView::Old(term) = term
+        if (matches!(term, MachineOperandView::Old(_))
+            || term
+                .written_read_parts()
+                .is_some_and(|(_, _, kind)| kind.is_word32()))
             && let Some(resolved) = self.resolve_memory_load_operand(term)
             && let Some((lo, hi)) = match resolved {
                 ResolvedMemoryLoad::Retained(root) => self
