@@ -765,9 +765,8 @@ fn structural_arithmetic_read(
     ))
 }
 
-/// Canonical arithmetic for an order key whose selected reads all resolve.
-/// A surviving read still needs the context-local written key used by order
-/// reasoning, so only read-free results can cross this boundary.
+/// Canonical arithmetic for order keys whose reads resolve or have a checked
+/// scalar comparison identity.
 pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
     root: &KernelTerm,
 ) -> Option<KernelTerm> {
@@ -775,15 +774,75 @@ pub(in crate::kernel) fn canonicalize_retained_order_arithmetic(
         root,
         |read, carrier| {
             let result = structural_arithmetic_read(read, carrier)?;
-            let CanonicalReadValue::RetainedOperand(value) = &result else {
-                return None;
-            };
-            value.root()?.plain_word_depth()?;
-            Some(result)
+            match &result {
+                CanonicalReadValue::RetainedOperand(value) => {
+                    value.root()?.plain_word_depth()?;
+                    Some(result)
+                }
+                CanonicalReadValue::RetainedRead(_, source) => {
+                    let (point, address, kind) = source.written_read_parts();
+                    if !matches!(address.offset.view(), OffsetView::Constant(_))
+                        || LoadKind::of_type(carrier.program_type()) != Some(kind)
+                        || crate::kernel::eval::read_access_width(point, address, kind)
+                            != Some(kind.byte_width())
+                    {
+                        return None;
+                    }
+                    let CanonicalReadValue::RetainedRead(_, selected) =
+                        crate::kernel::eval::canonical_selected_read_value(read)?
+                    else {
+                        return None;
+                    };
+                    let (point, address, kind) = selected.written_read_parts();
+                    if crate::kernel::eval::read_access_width(point, address, kind)
+                        .is_some_and(|width| width != kind.byte_width())
+                    {
+                        return None;
+                    }
+                    // Project just the numeric observation. The exact selected
+                    // load remains in the memo and in the written fact.
+                    let operand = StoredMachineTerm::from_root(selected.producer(carrier)?)?;
+                    Some(CanonicalReadValue::RetainedOperand(operand))
+                }
+                CanonicalReadValue::Written(_) => None,
+            }
         },
         true,
     )?;
-    resolved.plain_word_depth()?;
+    if resolved.plain_word_depth().is_none() {
+        // The legacy importer interprets each child at its written operator's
+        // format. Refuse trees where that projection could retag an operand.
+        let mut pending = vec![&resolved];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(term) = pending.pop() {
+            if !seen.insert(term.id()) {
+                continue;
+            }
+            let (children, formats): (&[KernelTerm], [_; 2]) = match term.node() {
+                KernelTermNode::MachineBinary {
+                    format,
+                    operator,
+                    arguments,
+                } => {
+                    let right = MachineOperandView::Shared(&arguments[1])
+                        .binary_right_format(*operator, *format);
+                    (arguments, [*format, right])
+                }
+                KernelTermNode::MachineUnary {
+                    format, operand, ..
+                } => (std::slice::from_ref(operand), [*format; 2]),
+                _ => continue,
+            };
+            if children
+                .iter()
+                .zip(formats)
+                .any(|(child, format)| child.ty() != &KernelType::Program(format.program_type()))
+            {
+                return None;
+            }
+            pending.extend(children);
+        }
+    }
     Some(resolved)
 }
 
