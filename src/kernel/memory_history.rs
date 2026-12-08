@@ -517,14 +517,27 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
             KernelTermNode::MachineUnary { operand, .. } => Some(std::slice::from_ref(operand)),
             KernelTermNode::MachineCast {
                 encoding, operand, ..
-            } if *encoding != MachineCastSpelling::Generic => Some(std::slice::from_ref(operand)),
+            } if *encoding != MachineCastSpelling::Generic
+                || operand.is_shared_machine_operand() =>
+            {
+                Some(std::slice::from_ref(operand))
+            }
             KernelTermNode::MachineIf { arguments } => {
                 let guard = BooleanOperandView::Shared(&arguments[0]);
-                (guard.is_bool_value_form()
-                    || guard.is_integer_comparison()
-                    || matches!(arguments[0].node(), KernelTermNode::BoolLiteral(_)))
-                .then_some(&arguments[1..])
+                if matches!(
+                    arguments[0].node(),
+                    KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. }
+                ) {
+                    Some(arguments)
+                } else {
+                    (guard.is_bool_value_form()
+                        || guard.is_integer_comparison()
+                        || matches!(arguments[0].node(), KernelTermNode::BoolLiteral(_)))
+                    .then_some(&arguments[1..])
+                }
             }
+            KernelTermNode::BoolCompare { arguments, .. }
+            | KernelTermNode::BoolOverflow { arguments, .. } => Some(arguments),
             _ => None,
         }
     }
@@ -580,6 +593,21 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
     let mut results = std::collections::HashMap::<u64, KernelTerm>::new();
     for (term, read) in order {
         crate::instrumentation::record_deterministic_work(1);
+        if let KernelTermNode::BoolCompare { arguments, .. }
+        | KernelTermNode::BoolOverflow { arguments, .. } = term.node()
+        {
+            let [left, right] = arguments.each_ref().map(|child| &results[&child.id()]);
+            let guard = if left == &arguments[0] && right == &arguments[1] {
+                term.clone()
+            } else {
+                let (operator, _) = BooleanOperandView::Shared(term).machine_predicate()?;
+                operator
+                    .build_written([left, right].map(MachineOperandView::Shared))
+                    .kernel_operand()
+            };
+            results.insert(term.id(), guard);
+            continue;
+        }
         let KernelType::Program(ty) = term.ty() else {
             return None;
         };
@@ -653,6 +681,18 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     operand,
                 } => {
                     let child = &results[&operand.id()];
+                    if *encoding == MachineCastSpelling::Generic {
+                        if !child.is_shared_machine_operand() {
+                            return None;
+                        }
+                        results.insert(
+                            term.id(),
+                            child
+                                .checking_machine_cast_preserving_sign_pairs(*source, *destination)
+                                .with_machine_observation_type(carrier),
+                        );
+                        continue;
+                    }
                     let child = if matches!(
                         encoding,
                         MachineCastSpelling::Int64From32
@@ -675,12 +715,13 @@ pub(in crate::kernel) fn canonicalize_retained_arithmetic(
                     arguments: [guard, yes, no],
                 } => {
                     let [left, right] = [yes, no].map(|arm| &results[&arm.id()]);
-                    if left == yes && right == no {
+                    let resolved_guard = results.get(&guard.id()).unwrap_or(guard);
+                    if left == yes && right == no && resolved_guard == guard {
                         term.clone()
                     } else {
                         KernelTerm::machine_if_shared(
                             carrier,
-                            [guard.clone(), left.clone(), right.clone()],
+                            [resolved_guard.clone(), left.clone(), right.clone()],
                         )
                     }
                 }
@@ -5242,7 +5283,26 @@ fn retained_casts_and_conditionals_keep_the_legacy_written_operands() {
         MachineBinaryOp::Add,
         [read, KernelTerm::int32_literal(3)],
     );
-    for input in [&conditional, &sum] {
+    let arithmetic_guard = KernelTerm::boolean_comparison_raw(
+        narrow,
+        CompareRelation::LessThan,
+        [sum.clone(), KernelTerm::machine_word(narrow, 4)],
+    );
+    let narrowed = KernelTerm::machine_cast_shared(
+        MachineCastSpelling::Generic,
+        narrow,
+        MachineIntegerType::UInt8,
+        sum.clone(),
+    );
+    let guarded_cast = KernelTerm::machine_if_shared(
+        MachineIntegerType::UInt8,
+        [
+            arithmetic_guard,
+            narrowed,
+            KernelTerm::machine_word(MachineIntegerType::UInt8, 0),
+        ],
+    );
+    for input in [&conditional, &sum, &guarded_cast] {
         let written = KernelTermExport::condition_machine_operand(input).unwrap();
         let structural = canonicalize_retained_arithmetic(input, structural_arithmetic_read)
             .expect("retained structural operand");
