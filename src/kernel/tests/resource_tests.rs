@@ -1632,7 +1632,7 @@ fn resource_instances_validate_fields_without_expanding_symbolic_values() {
             fields,
         )
     };
-    assert!(make(ResourceFieldSchema::new(vec![]).unwrap(), vec![].into()).is_none());
+    assert!(make(ResourceFieldSchema::new(vec![]).unwrap(), vec![].into()).is_some());
     assert!(make(instance.schema().clone(), vec![].into()).is_none());
     assert!(
         make(

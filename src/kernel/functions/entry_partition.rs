@@ -133,7 +133,7 @@ pub(crate) fn admit_declared_entry_resources(
             Resource::Instance(instance) => instance_body_evaluation(&state, instance, definition)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?,
             Resource::Composite { arguments, .. } => {
-                if definition.instance_schema.is_some() || !definition.witnesses.is_empty() {
+                if definition.has_model_fields() || !definition.witnesses.is_empty() {
                     // A witness or field-bearing body has no native frontier
                     // until its own opening supplies those values.
                     continue;

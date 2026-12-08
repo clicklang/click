@@ -1374,7 +1374,7 @@ impl ConstructedReturnBodies {
             crate::instrumentation::record_deterministic_work(1);
             witness.program_type().is_pointer()
         });
-        let valid = definition.instance_schema.is_none()
+        let valid = !definition.has_model_fields()
             && definition.matched.is_none()
             && explicit_witnesses
             && definition.children.is_empty()

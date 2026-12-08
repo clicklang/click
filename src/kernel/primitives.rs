@@ -14191,8 +14191,8 @@ impl ResourceInstance {
         Self::new_with_resource_arguments(identity, name, arguments, schema, fields, Vec::new())
     }
 
-    /// Construct an exclusive atom with proof-only arguments. As for `new`, a
-    /// countable schema is rejected; references do not change countability.
+    /// Construct an exclusive atom with proof-only arguments. A schema may
+    /// be empty when the instance names a resource with body witnesses.
     pub fn new_with_resource_arguments(
         identity: InstanceId,
         name: String,
@@ -14201,7 +14201,7 @@ impl ResourceInstance {
         fields: ResourceFieldValues,
         resource_arguments: Vec<super::ResourceReference>,
     ) -> Option<Self> {
-        if schema.is_fieldless() || schema.fields().len() != fields.len() {
+        if schema.fields().len() != fields.len() {
             return None;
         }
         if !fields.matches_schema(&schema) {
