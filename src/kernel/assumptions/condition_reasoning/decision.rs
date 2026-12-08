@@ -2584,13 +2584,13 @@ impl PureFactContext {
 
     pub(in crate::kernel) fn load_address_congruence_evidence(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
     ) -> Option<LoadAddressCongruenceEvidence> {
-        let left = crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(left))?;
-        let right = crate::kernel::eval::scalar_read_observation(MachineOperandView::Old(right))?;
-        let (left_point, left_pointer, left_kind) = (left.point, left.pointer, left.kind);
-        let (right_point, right_pointer, right_kind) = (right.point, right.pointer, right.kind);
+        let (left_point, left_pointer, left_kind) =
+            crate::kernel::load_address_read_coordinates(left)?;
+        let (right_point, right_pointer, right_kind) =
+            crate::kernel::load_address_read_coordinates(right)?;
         // Congruence retains the exact state and read kind.
         if left_point != right_point
             || left_kind != right_kind

@@ -1185,6 +1185,19 @@ impl SelectedFacts<'_> {
                 Some(_) => false,
                 None => true,
             };
+        // A fully typed memory witness still has priority over address
+        // congruence. Only try the borrowed congruence first after the
+        // selected reads supplied no such memory witness.
+        if !needs_written_memory_operands
+            && let Some([left, right]) = crate::kernel::load_address_equality_operands(proposition)
+            && let Some(evidence) = self.load_address_congruence_evidence(left, right)
+        {
+            let result = Some(AtomicPropositionDerivationEvidence::LoadAddressCongruence(
+                Box::new(evidence),
+            ));
+            remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
+            return (result, premises_id);
+        }
         let written_machine = match proposition {
             Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
             _ => None,
@@ -1226,8 +1239,8 @@ impl SelectedFacts<'_> {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-            )) => self
-                .load_address_congruence_evidence(left, right)
+            )) if needs_written_memory_operands => self
+                .load_address_congruence_evidence(left.into(), right.into())
                 .map(Box::new)
                 .map(AtomicPropositionDerivationEvidence::LoadAddressCongruence),
             _ => None,
