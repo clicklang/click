@@ -3517,23 +3517,26 @@ pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile)
                 }),
         );
     }
-    // A resource body names the resource's parameters and the witnesses it
-    // asserts, at their declared types.
+    // A resource body names the resource's parameters, fields, witnesses, and
+    // any match-arm bindings, at their declared types.
+    let datatypes = &file.algebraic_type_definitions;
     for resource in &mut file.resource_definitions {
         let Some(body) = &mut resource.composite_body else {
             continue;
         };
-        let function = declared_parameters_function(
+        let base_parameters: Vec<_> = resource
+            .parameters
+            .iter()
+            .filter_map(declared_parameter)
+            .collect();
+        elaborate_resource_body_range_types(
             &resource.name,
-            resource
-                .parameters
-                .iter()
-                .filter_map(declared_parameter)
-                .chain(body_witnesses(body)),
+            body,
+            &base_parameters,
+            &[],
+            datatypes,
+            definitions,
         );
-        let mut clauses = Vec::new();
-        resource_body_clauses(body, &mut clauses);
-        elaborate_clause_range_types(&function, definitions, &mut [], clauses.into_iter());
     }
 }
 
@@ -3596,50 +3599,93 @@ fn declared_parameter(
     )
 }
 
-/// The pointers a resource body asserts to exist and the program-typed
-/// fields it declares, in every match arm.
-fn body_witnesses(
-    body: &CompositeResourceBody,
-) -> Vec<crate::languages::interface::ImportedParameter> {
-    let mut witnesses = body
-        .witnesses
-        .iter()
-        .map(|witness| {
+/// Elaborate every plain range in a resource body, extending the declared
+/// scope with each body's witnesses, fields, and match-arm bindings.
+fn elaborate_resource_body_range_types(
+    resource_name: &str,
+    body: &mut CompositeResourceBody,
+    outer_parameters: &[crate::languages::interface::ImportedParameter],
+    outer_fields: &[ResourceFieldDefinition],
+    datatypes: &[AlgebraicTypeDefinition],
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut parameters = outer_parameters.to_vec();
+    for witness in &body.witnesses {
+        parameters.push(
             crate::languages::interface::ImportedParameter::from_binding(
                 witness.interface_type,
                 witness.name.as_str(),
                 None,
-            )
-        })
-        // A field of a program type names its value, as a parameter does.
-        .chain(body.fields.iter().filter_map(|field| {
-            Some(
+            ),
+        );
+    }
+    for field in &body.fields {
+        if let Some(interface_type) = field.click_type.interface_type() {
+            parameters.push(
                 crate::languages::interface::ImportedParameter::from_binding(
-                    field.click_type.interface_type()?,
+                    interface_type,
                     field.name.as_str(),
                     None,
                 ),
-            )
-        }))
-        .collect::<Vec<_>>();
-    if let Some(matched) = &body.matched {
-        for arm in &matched.arms {
-            witnesses.extend(body_witnesses(&arm.body));
+            );
         }
     }
-    witnesses
-}
-
-/// Every resource clause a resource body holds, in every match arm.
-fn resource_body_clauses<'b>(
-    body: &'b mut CompositeResourceBody,
-    clauses: &mut Vec<&'b mut ResourceClause>,
-) {
-    clauses.extend(body.contains.iter_mut());
-    if let Some(matched) = &mut body.matched {
-        for arm in &mut matched.arms {
-            resource_body_clauses(&mut arm.body, clauses);
+    let function = declared_parameters_function(resource_name, parameters.iter().cloned());
+    elaborate_clause_range_types(&function, definitions, &mut [], body.contains.iter_mut());
+    let Some(matched) = &mut body.matched else {
+        return;
+    };
+    let mut all_fields = outer_fields.to_vec();
+    all_fields.extend(body.fields.iter().cloned());
+    let matched_application = all_fields
+        .iter()
+        .find(|field| field.name == matched.field)
+        .and_then(|field| match &field.click_type {
+            ClickType::Algebraic(application) => Some(application),
+            _ => None,
+        });
+    let matched_datatype = matched_application.and_then(|application| {
+        datatypes
+            .iter()
+            .find(|datatype| datatype.name() == application.name)
+    });
+    for arm in &mut matched.arms {
+        let mut arm_parameters = parameters.clone();
+        if let (Some(application), Some(datatype)) = (matched_application, matched_datatype)
+            && let Some(variant) = datatype
+                .variants()
+                .iter()
+                .find(|variant| variant.name() == arm.variant)
+        {
+            for (binding_name, field_type) in arm.bindings.iter().zip(variant.fields()) {
+                if let Ok(click_type) = crate::surface::validation::instantiate_field_type(
+                    datatype,
+                    application,
+                    field_type,
+                ) && let Some(interface_type) = click_type.interface_type()
+                {
+                    let struct_name = match &click_type {
+                        ClickType::CObjectPointer { struct_name, .. } => Some(struct_name.clone()),
+                        _ => None,
+                    };
+                    arm_parameters.push(
+                        crate::languages::interface::ImportedParameter::from_binding(
+                            interface_type,
+                            binding_name.as_str(),
+                            struct_name,
+                        ),
+                    );
+                }
+            }
         }
+        elaborate_resource_body_range_types(
+            resource_name,
+            &mut arm.body,
+            &arm_parameters,
+            &all_fields,
+            datatypes,
+            definitions,
+        );
     }
 }
 
