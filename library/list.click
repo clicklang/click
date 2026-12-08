@@ -26,7 +26,7 @@ function contains<T>(xs: List<T>, value: T) -> Bool
 
 theorem append_left_identity<T>(xs: List<T>) {
     ensures list::append(List<T>::Nil, xs) == xs by {
-        unfold(list::append(List<T>::Nil, xs));
+        reveal(list::append(List<T>::Nil, xs));
         close();
     }
 }
@@ -36,12 +36,14 @@ theorem append_right_identity<T>(xs: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, List<T>::Nil));
+                reveal(list::append(List<T>::Nil, List<T>::Nil));
                 close();
             }
             List::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(list::append(List<T>::Cons(head, tail), List<T>::Nil));
+                reveal(list::append(List<T>::Cons(head, tail), List<T>::Nil));
+                rewrite(list::append(List<T>::Cons(head, tail), List<T>::Nil),
+                    List<T>::Cons(head, list::append(tail, List<T>::Nil)));
                 rewrite(list::append(tail, List<T>::Nil), tail);
                 close();
             }
@@ -52,7 +54,7 @@ theorem append_right_identity<T>(xs: List<T>) {
 theorem append_cons<T>(head: T, tail: List<T>, ys: List<T>) {
     ensures list::append(List<T>::Cons(head, tail), ys)
         == List<T>::Cons(head, list::append(tail, ys)) by {
-        unfold(list::append(List<T>::Cons(head, tail), ys));
+        reveal(list::append(List<T>::Cons(head, tail), ys));
         close();
     }
 }
@@ -63,8 +65,8 @@ theorem append_associative<T>(xs: List<T>, ys: List<T>, zs: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::append(List<T>::Nil, list::append(ys, zs)));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::append(List<T>::Nil, list::append(ys, zs)));
                 close();
             }
             List::Cons(head, tail) => {
@@ -84,7 +86,7 @@ theorem append_associative<T>(xs: List<T>, ys: List<T>, zs: List<T>) {
 
 theorem contains_nil<T>(value: T) {
     ensures list::contains(List<T>::Nil, value) == false by {
-        unfold(list::contains(List<T>::Nil, value));
+        reveal(list::contains(List<T>::Nil, value));
         close();
     }
 }
@@ -92,7 +94,7 @@ theorem contains_nil<T>(value: T) {
 theorem contains_cons<T>(head: T, tail: List<T>, value: T) {
     ensures list::contains(List<T>::Cons(head, tail), value)
         == if head == value { true } else { list::contains(tail, value) } by {
-        unfold(list::contains(List<T>::Cons(head, tail), value));
+        reveal(list::contains(List<T>::Cons(head, tail), value));
         close();
     }
 }
@@ -103,8 +105,8 @@ theorem contains_append<T>(xs: List<T>, ys: List<T>, value: T) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::contains(List<T>::Nil, value));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::contains(List<T>::Nil, value));
                 close();
             }
             List::Cons(head, tail) => {
@@ -152,14 +154,14 @@ theorem length_nil<T>(xs: List<T>) {
     requires xs == List<T>::Nil;
     ensures list::length(xs) == Nat::Zero by {
         rewrite(xs, List<T>::Nil);
-        unfold(list::length(List<T>::Nil));
+        reveal(list::length(List<T>::Nil));
         close();
     }
 }
 
 theorem length_cons<T>(head: T, tail: List<T>) {
     ensures list::length(List<T>::Cons(head, tail)) == Nat::Succ(list::length(tail)) by {
-        unfold(list::length(List<T>::Cons(head, tail)));
+        reveal(list::length(List<T>::Cons(head, tail)));
         close();
     }
 }
@@ -169,9 +171,9 @@ theorem length_append<T>(xs: List<T>, ys: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::length(List<T>::Nil));
-                unfold(nat::add(Nat::Zero, list::length(ys)));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::length(List<T>::Nil));
+                reveal(nat::add(Nat::Zero, list::length(ys)));
                 close();
             }
             List::Cons(head, tail) => {

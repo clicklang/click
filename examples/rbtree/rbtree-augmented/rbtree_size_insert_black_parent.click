@@ -47,7 +47,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
             have (node->__rb_parent_color & 1) == color_bit(Color::Red) by {
                 rewrite(Color::Red, shade); close();
             }
-            unfold(color_bit(Color::Red));
+            reveal(color_bit(Color::Red));
             have (node->__rb_parent_color & 1) == 0 by {
                 rewrite((node->__rb_parent_color & 1), color_bit(Color::Red));
                 rewrite(color_bit(Color::Red), 0); close();

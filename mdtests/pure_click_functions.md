@@ -129,14 +129,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 1 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 1 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
@@ -151,14 +153,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 1 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 0 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
@@ -177,14 +181,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 0 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 1 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
@@ -199,14 +205,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 0 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 0 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 1);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
@@ -229,14 +237,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 1 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 1 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
@@ -251,14 +261,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 1 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 0 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 1);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
@@ -277,14 +289,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 0 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 1 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 1);
@@ -299,14 +313,16 @@ int32 count_three_matches(int32 p[3], int32 x) {
                 have (if p[1] == x { 1 } else { 0 }) == 0 by close();
                 have (if p[2] == x { 1 } else { 0 }) == 0 by close();
                 have result == count3(p, x) by {
-                    unfold(count3(p, x));
+                    reveal(count3(p, x));
+                    rewrite(count3(p, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);
                     close();
                 }
                 have result == permutation::count(p, 0, 3, x) by {
-                    unfold(permutation::count(p, 0, 3, x));
+                    reveal(permutation::count(p, 0, 3, x));
+                    rewrite(permutation::count(p, 0, 3, x), (0..3).fold(0, |acc, k| { acc + if p[k] == x { 1 } else { 0 } }));
                     rewrite(if p[0] == x { 1 } else { 0 }, 0);
                     rewrite(if p[1] == x { 1 } else { 0 }, 0);
                     rewrite(if p[2] == x { 1 } else { 0 }, 0);

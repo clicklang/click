@@ -104,7 +104,7 @@ theorem len_is_viewable(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures viewable(bytes[0..len + 1u64]) by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }
@@ -113,7 +113,7 @@ theorem len_has_prefix(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures string::prefix(bytes, len) by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }
@@ -122,7 +122,7 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures bytes[len] == '\0' by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }

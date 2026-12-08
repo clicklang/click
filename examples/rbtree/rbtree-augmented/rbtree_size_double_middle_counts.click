@@ -72,10 +72,10 @@ theorem sized_double_middle_valid(p: struct rb_node*, node: struct rb_node*, pv:
         }
         apply(sized_valid_node(p, node, Color::Red, pv - 1, far,
             sized_recolor(sized_reparent(middle, p), Color::Black)));
-        unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, far,
+        reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, far,
             sized_recolor(sized_reparent(middle, p), Color::Black))));
-        unfold(sized_value(SizedTree::Empty));
-        unfold(sized_counts_valid(SizedTree::Empty));
+        reveal(sized_value(SizedTree::Empty));
+        reveal(sized_counts_valid(SizedTree::Empty));
         have to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, far,
                     sized_recolor(sized_reparent(middle, p), Color::Black)))) + to_integer(sized_value(SizedTree::Empty)) by {
             rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, far,
@@ -115,10 +115,10 @@ theorem sized_mirrored_double_middle_valid(p: struct rb_node*, node: struct rb_n
         }
         apply(sized_valid_node(p, node, Color::Red, pv - 1,
             sized_recolor(sized_reparent(middle, p), Color::Black), far));
-        unfold(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1,
+        reveal(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1,
             sized_recolor(sized_reparent(middle, p), Color::Black), far)));
-        unfold(sized_value(SizedTree::Empty));
-        unfold(sized_counts_valid(SizedTree::Empty));
+        reveal(sized_value(SizedTree::Empty));
+        reveal(sized_counts_valid(SizedTree::Empty));
         have to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Empty))
                 + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1,
                     sized_recolor(sized_reparent(middle, p), Color::Black), far))) by {

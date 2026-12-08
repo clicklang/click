@@ -3660,14 +3660,14 @@ theorem power_of_two_positive(k: int32) {
     ensures 1 <= integer::power_of_two(k) by {
         let ih = induct(k);
         if k <= 0 {
-            unfold(integer::power_of_two(k));
+            reveal(integer::power_of_two(k));
             close();
         } else {
             have 0 < k by { close(); }
             apply(integer::int32_positive_predecessor_is_nonnegative(k));
             apply(integer::int32_positive_predecessor_strictly_decreases(k));
             apply(ih(k - 1));
-            unfold(integer::power_of_two(k));
+            reveal(integer::power_of_two(k));
             close();
         }
     }
@@ -3697,10 +3697,10 @@ theorem uint64_and_low_mask_bit(k: int32, j: int32, x: uint64, m: uint64) {
         have not (k <= 0) by { close(); }
         have k - 1 == j by { close(); }
         have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
         have integer::uint64_shift_down(x / 2u64, k - 1) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
-        unfold(integer::uint64_shift_down(x, k));
+        reveal(integer::uint64_shift_down(x, k));
         have integer::uint64_shift_down(x, k) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
         have to_integer(m) == (integer::power_of_two(j) - 1) * 2 + 1 by { close(); }
         apply(integer::nonnegative_remainder_from_reconstruction(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
@@ -3748,8 +3748,8 @@ theorem uint64_and_low_mask_base(k: int32, x: uint64, m: uint64) {
     requires k <= 0;
     requires to_integer(m) == integer::power_of_two(k) - 1;
     ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
-        unfold(integer::power_of_two(k));
-        unfold(integer::uint64_shift_down(x, k));
+        reveal(integer::power_of_two(k));
+        reveal(integer::uint64_shift_down(x, k));
         have m == 0u64 by { close(); }
         apply(integer::uint64_and_zero(x));
         close();
@@ -3820,7 +3820,7 @@ theorem uint64_or_low_bits_bit(k: int32, j: int32, x: uint64, y: uint64, q: Inte
         have not (k <= 0) by { close(); }
         have k - 1 == j by { close(); }
         have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
         apply(integer::power_of_two_positive(j));
         have integer::power_of_two(k) * q == (2 * integer::power_of_two(j)) * q by {
@@ -3873,7 +3873,7 @@ theorem uint64_or_low_bits_base(k: int32, x: uint64, y: uint64) {
     requires k <= 0;
     requires to_integer(y) <= integer::power_of_two(k) - 1;
     ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 1 by { close(); }
         have to_integer(y) <= 0 by { close(); }
         have to_integer(y) == 0 by { close(); }

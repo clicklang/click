@@ -36,14 +36,16 @@ theorem unmarked_nonnegative(v: int32[], lo: int32, hi: int32) {
     ensures 0 <= unmarked(v, lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(unmarked(v, lo, hi));
+            apply(integer_range_fold_empty(unmarked(v, lo, hi)));
             close();
         } else {
             have lo < hi;
             apply(array_fold_induction_bounds(lo, hi));
             have viewable(v[lo..hi - 1]);
             apply(ih(hi - 1));
-            unfold(unmarked(v, lo, hi));
+            apply(integer_range_fold_append(unmarked(v, lo, hi - 1)));
+            rewrite(unmarked(v, lo, hi),
+                unmarked(v, lo, hi - 1) + to_integer(if v[hi - 1] == 0 { 1 } else { 0 }));
             have 0 <= (if v[hi - 1] == 0 { 1 } else { 0 });
             deduce(0 <= unmarked(v, lo, hi - 1), to_integer(0) <= to_integer(if v[hi - 1] == 0 { 1 } else { 0 }));
         }

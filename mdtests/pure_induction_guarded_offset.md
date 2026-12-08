@@ -20,7 +20,7 @@ theorem guarded_count(base: int32, n: int32) {
         let ih = induct(n);
         if n <= 0 {
             all {
-                guarded_countdown(n) == 0 => { unfold(guarded_countdown(n)); deduce(n <= 0); }
+                guarded_countdown(n) == 0 => { reveal(guarded_countdown(n)); rewrite(guarded_countdown(n), if n <= 0 { 0 } else { guarded_countdown(n - 1) }); deduce(n <= 0); }
                 base + n == base + n => { close(); }
             }
         } else {
@@ -36,7 +36,8 @@ theorem guarded_count(base: int32, n: int32) {
             apply(ih(n - 1));
             all {
                 guarded_countdown(n) == 0 => {
-                    unfold(guarded_countdown(n));
+                    reveal(guarded_countdown(n));
+                    rewrite(guarded_countdown(n), if n <= 0 { 0 } else { guarded_countdown(n - 1) });
                     rewrite(guarded_countdown(n - 1), 0);
                     deduce(not(n <= 0));
                 }

@@ -58,11 +58,14 @@ int32 drain(int32 n) {
                 close();
             }
             have 0 <= level(n - 1) by {
-                unfold(level(n - 1));
+                reveal(level(n - 1));
+                rewrite(level((n - 1)), (to_integer(((n - 1) as int32)) : Integer));
             }
             have level(n - 1) < level(n) by {
-                unfold(level(n - 1));
-                unfold(level(n));
+                reveal(level(n - 1));
+                rewrite(level((n - 1)), (to_integer(((n - 1) as int32)) : Integer));
+                reveal(level(n));
+                rewrite(level(n), (to_integer(n) : Integer));
                 have to_integer(n - 1) == to_integer(n) - to_integer(1);
                 deduce(
                     to_integer(n - 1) == to_integer(n) - to_integer(1)

@@ -48,7 +48,8 @@ theorem frame_null_is_null(up: struct cell*) {
             close();
         } else {
             have frame_null(Frame::Above(up)) == 0 by {
-                unfold(frame_null(Frame::Above(up)));
+                reveal(frame_null(Frame::Above(up)));
+                rewrite(frame_null(Frame::Above(up)), if up == 0 { 1 } else { 0 });
                 close();
             }
             have frame_null(Frame::Above(up)) != 1 by {

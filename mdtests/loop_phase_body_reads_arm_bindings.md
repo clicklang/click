@@ -106,7 +106,7 @@ int spin(struct node* p, int n) {
                     have i <= n;
                     have t.model == Tree::Node(id, value, left_model) by {
                         have head_value(Tree::Node(id, value, left_model)) == value by {
-                            unfold(head_value(Tree::Node(id, value, left_model)));
+                            reveal(head_value(Tree::Node(id, value, left_model)));
                             close();
                         }
                         close();
@@ -115,7 +115,7 @@ int spin(struct node* p, int n) {
                 }
                 maintain by {
                     have head_value(Tree::Node(id, value, left_model)) == value by {
-                        unfold(head_value(Tree::Node(id, value, left_model)));
+                        reveal(head_value(Tree::Node(id, value, left_model)));
                         close();
                     }
                     have 0 <= to_integer(n - i - 1) by { deduce(i < n, i >= 0, n >= 0); }
@@ -149,7 +149,7 @@ int spin_ranked(struct node* p, int n) {
                 initialize by close();
                 maintain by {
                     have head_value(Tree::Node(id, value, left_model)) == value by {
-                        unfold(head_value(Tree::Node(id, value, left_model)));
+                        reveal(head_value(Tree::Node(id, value, left_model)));
                         close();
                     }
                     step();

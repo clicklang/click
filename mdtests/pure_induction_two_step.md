@@ -12,13 +12,15 @@ theorem by_two_is_zero(n: int32) {
     ensures by_two(n) == 0 by {
         let ih = induct(n);
         if n <= 1 {
-            unfold(by_two(n));
+            reveal(by_two(n));
+            rewrite(by_two(n), if n <= 1 { 0 } else { by_two(n - 2) });
             deduce(n <= 1);
         } else {
             have 0 <= to_integer(n - 2);
             have to_integer(n - 2) < to_integer(n);
             apply(ih(n - 2));
-            unfold(by_two(n));
+            reveal(by_two(n));
+            rewrite(by_two(n), if n <= 1 { 0 } else { by_two(n - 2) });
             rewrite(by_two(n - 2), 0);
             close();
         }

@@ -54,12 +54,13 @@ theorem length_nonnegative(xs: List<int32>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
+                reveal(length(List<int32>::Nil));
                 close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                unfold(length(List<int32>::Cons(value, rest)));
+                reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }
@@ -94,20 +95,20 @@ bool pop(struct stack* s, int32* out) {
             unfold(before);
             step_until(function.exit);
             let after = fold(nodes(s->head), { items: List<int32>::Nil });
-            unfold(length(List<int32>::Nil));
+            reveal(length(List<int32>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
-            unfold(length(List::Cons(value, tail_items)));
+            reveal(length(List::Cons(value, tail_items)));
             apply(length_nonnegative(tail_items));
             step_until(function.exit);
-            unfold(first(List::Cons(value, tail_items)));
-            unfold(rest(List::Cons(value, tail_items)));
+            reveal(first(List::Cons(value, tail_items)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
                     let after = fold(nodes(s->head), { items: List<int32>::Nil });
-                    unfold(length(List<int32>::Nil));
+                    reveal(length(List<int32>::Nil));
                     have length(tail_items) == 0 by close();
                     have to_integer(old(s->count)) == 1 by deduce(
                         to_integer(old(s->count)) == length(List::Cons(value, tail_items)),

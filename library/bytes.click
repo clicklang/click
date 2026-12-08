@@ -54,7 +54,7 @@ theorem comparison_negative_after_prefix(left: uint8[], right: uint8[], length: 
     requires bytes::equal_range(left, right, 0u64, first);
     requires left[first] < right[first];
     ensures cmp < 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         instantiate(forall (k: uint64) {
             k < length and bytes::equal_range(left, right, 0u64, k) implies
                 (left[k] < right[k] implies cmp < 0) and
@@ -70,7 +70,7 @@ theorem comparison_positive_after_prefix(left: uint8[], right: uint8[], length: 
     requires bytes::equal_range(left, right, 0u64, first);
     requires right[first] < left[first];
     ensures cmp > 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         instantiate(forall (k: uint64) {
             k < length and bytes::equal_range(left, right, 0u64, k) implies
                 (left[k] < right[k] implies cmp < 0) and
@@ -84,7 +84,7 @@ theorem comparison_zero_when_equal(left: uint8[], right: uint8[], length: uint64
     requires bytes::comparison(left, right, length, cmp);
     requires bytes::equal(left, 0u64, right, 0u64, length);
     ensures cmp == 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         close();
     }
 }

@@ -69,8 +69,10 @@ theorem walk_frame(a: int32[], b: int32[], c: int32[], d: int32[], n: int32, fro
         let ih = induct(path);
         match path {
             Path::Here => {
-                unfold(walk(a, b, from, Path::Here));
-                unfold(walk(c, d, from, Path::Here));
+                reveal(walk(a, b, from, Path::Here));
+                rewrite(walk(a, b, from, Path::Here()), (from as int32));
+                reveal(walk(c, d, from, Path::Here));
+                rewrite(walk(c, d, from, Path::Here()), (from as int32));
                 close();
             }
             Path::Left(rest) => {
@@ -83,8 +85,10 @@ theorem walk_frame(a: int32[], b: int32[], c: int32[], d: int32[], n: int32, fro
                     close();
                 }
                 apply(ih(a, b, c, d, n, a[from], rest));
-                unfold(walk(a, b, from, Path::Left(rest)));
-                unfold(walk(c, d, from, Path::Left(rest)));
+                reveal(walk(a, b, from, Path::Left(rest)));
+                rewrite(walk(a, b, from, Path::Left(rest)), (walk(a, b, a[from], rest) as int32));
+                reveal(walk(c, d, from, Path::Left(rest)));
+                rewrite(walk(c, d, from, Path::Left(rest)), (walk(c, d, c[from], rest) as int32));
                 deduce(
                     a[from] == c[from],
                     walk(a, b, a[from], rest) == walk(c, d, a[from], rest)
@@ -100,8 +104,10 @@ theorem walk_frame(a: int32[], b: int32[], c: int32[], d: int32[], n: int32, fro
                     close();
                 }
                 apply(ih(a, b, c, d, n, b[from], rest));
-                unfold(walk(a, b, from, Path::Right(rest)));
-                unfold(walk(c, d, from, Path::Right(rest)));
+                reveal(walk(a, b, from, Path::Right(rest)));
+                rewrite(walk(a, b, from, Path::Right(rest)), (walk(a, b, b[from], rest) as int32));
+                reveal(walk(c, d, from, Path::Right(rest)));
+                rewrite(walk(c, d, from, Path::Right(rest)), (walk(c, d, d[from], rest) as int32));
                 deduce(
                     b[from] == d[from],
                     walk(a, b, b[from], rest) == walk(c, d, b[from], rest)
@@ -123,7 +129,8 @@ theorem closed_marks_exclude_target(left: int32[], right: int32[], v: int32[], n
             Path::Here => {
                 instantiate(forall (k: int32) { 0 <= k and k < n and v[k] != 0 implies k != to and (v[left[k]] != 0 and v[right[k]] != 0) }, from);
                 have from != to;
-                unfold(walk(left, right, from, Path::Here));
+                reveal(walk(left, right, from, Path::Here));
+                rewrite(walk(left, right, from, Path::Here()), (from as int32));
                 close();
             }
             Path::Left(rest) => {

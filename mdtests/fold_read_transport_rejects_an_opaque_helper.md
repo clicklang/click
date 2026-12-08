@@ -47,8 +47,10 @@ theorem same_through(p: int32[], q: int32[], lo: int32, n: int32, hi: int32) {
             have to_integer(hi - 1) < 2147483647 by { close(); }
             unfold(through(p, lo, hi));
             unfold(through(q, lo, hi));
-            unfold(cell(p, hi - 1));
-            unfold(cell(q, hi - 1));
+            reveal(cell(p, hi - 1));
+            rewrite(cell(p, (hi - 1)), (to_integer(p[((hi - 1) as int32)]) : Integer));
+            reveal(cell(q, hi - 1));
+            rewrite(cell(q, (hi - 1)), (to_integer(q[((hi - 1) as int32)]) : Integer));
             rewrite(p[hi - 1], q[hi - 1]);
             close();
         }
