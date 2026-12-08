@@ -2143,7 +2143,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // are equal after a bounded walk over named edges, with no state
     // comparison at all (see `atomic_loads_equal_along_memory_derivations`). The
     // walk applies only to two load terms of one pointer.
-    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right) {
+    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left.into(), right.into()) {
         return true;
     }
     // Do not construct scaled query operands when there are no exact offset

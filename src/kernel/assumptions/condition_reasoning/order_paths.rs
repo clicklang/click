@@ -1239,9 +1239,7 @@ impl PureFactContext {
         let terms_match = |a: V<'_>, b: V<'_>| {
             key(a) == key(b)
                 || (bridging
-                    && a.read_source().zip(b.read_source()).is_some_and(|(a, b)| {
-                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(&a, &b)
-                    }))
+                    && crate::kernel::api::atomic_loads_equal_along_memory_derivations(a, b))
         };
         // A constant node reads only the facts from a constant whose upper
         // end can still reach `right`, found once by walking back from
@@ -1537,14 +1535,7 @@ impl PureFactContext {
         let bridging = crate::kernel::api::extended_dag_bridging_active();
         let loads_match = |current: V<'_>, other: V<'_>| {
             bridging
-                && current
-                    .read_source()
-                    .zip(other.read_source())
-                    .is_some_and(|(current, other)| {
-                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                            &current, &other,
-                        )
-                    })
+                && crate::kernel::api::atomic_loads_equal_along_memory_derivations(current, other)
         };
         let constant = |operand: V<'_>| {
             operand
@@ -1698,14 +1689,9 @@ impl PureFactContext {
                         .map(|(value, upper)| i64::from(upper as i32) < value);
                     let matches = constant_join.is_some()
                         || Key::for_format(format, edge_right) == current_key
-                        || current
-                            .read_source()
-                            .zip(edge_right.read_source())
-                            .is_some_and(|(current, other)| {
-                                crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                                    &current, &other,
-                                )
-                            });
+                        || crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                            current, edge_right,
+                        );
                     if matches {
                         stack.push((
                             Key::for_format(format, edge_left),
