@@ -16604,7 +16604,7 @@ mod pointer_index_walk_tests {
                     ty,
                     shared_view,
                     MachineOperandView::Old(&native),
-                    &|a, b| a == b,
+                    &|a, b| a.same_predicate_operand(b),
                 ));
                 for current in [&memory, &changed] {
                     let (mut actual, mut expected) = (Vec::new(), Vec::new());
