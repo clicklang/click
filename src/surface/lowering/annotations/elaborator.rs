@@ -68,11 +68,11 @@ impl<'a> Elaborator<'a> {
     }
 }
 
-/// Debug builds: the Surface stored for a clause, with its binder forms
-/// read as written, refines what elaborating the clause where it is
-/// lowered gives (`SurfaceProposition::refines`): where both type a
-/// construct they agree, and the stored Surface may type what the lowering
-/// context, knowing less, leaves `Untyped` (`design/typed-surface.md`).
+/// Debug builds: the Surface stored for a clause refines what elaborating
+/// the clause where it is lowered gives (`SurfaceProposition::refines`):
+/// where both type a construct they agree, and the stored Surface may type
+/// what the lowering context, knowing less, could not
+/// (`design/typed-surface.md`).
 #[cfg(debug_assertions)]
 pub(super) fn check_stored_elaboration(
     lowerer: &AnnotationLowerer<'_>,
@@ -1804,8 +1804,8 @@ pub(super) fn check_binder_body_elaboration(
 ) {
     crate::instrumentation::uncharged_debug_check(|| {
         let elaborator = lowerer.elaborator();
-        // The declared binder may type what its lowered context leaves
-        // `Untyped`; where both type a node, they agree.
+        // The declared binder may type what its lowered context could not;
+        // where both type a node, they agree.
         let declared_body = elaborator.elaborate_proposition(
             body,
             &TypingEnvironment::of(outer).with_declared(name, declared.clone()),
