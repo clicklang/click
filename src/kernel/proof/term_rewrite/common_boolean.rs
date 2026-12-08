@@ -74,9 +74,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             if *format == MachineIntegerType::Int64 && *relation == CompareRelation::Equal {
                 let views = arguments.each_ref().map(MachineOperandView::Shared);
                 if [(views[0], views[1]), (views[1], views[0])].into_iter().any(|(address, zero)| {
-                    zero.uint64_constant() == Some(0)
-                        && matches!(address, MachineOperandView::Shared(root)
-                            if matches!(root.machine_conversion_leaf(), Some(OldMachineTerm::IntegerAddress(..))))
+                    zero.uint64_constant() == Some(0) && address.is_written_integer_address()
                 }) {
                     return Ok(KernelTerm::boolean_comparison(*format, *relation, arguments));
                 }
