@@ -3184,10 +3184,7 @@ fn pointer_offsets_equal_with_resolved_atoms(
             left,
             right,
             assumptions,
-        ) || left
-            .read_source()
-            .zip(right.read_source())
-            .is_some_and(|(left, right)| assumptions.memory_loads_proven_equal(&left, &right))
+        ) || assumptions.memory_load_operands_proven_equal(left, right)
             || crate::kernel::explicit_atomic_equality_from_memory_derivations_views(
                 left,
                 right,
