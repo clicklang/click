@@ -7397,10 +7397,12 @@ fn prepare_verified_function_call<'a>(
         let Some(range) = fact.memory_view_range().or_else(|| fact.memory_own_range()) else {
             continue;
         };
-        let order = match range.wide_bounds() {
-            Some((start, end)) => {
-                StoredConditionTerm::uint64_less_equal(start.clone(), end.clone())
-            }
+        let order = match range.wide_bound_operands() {
+            Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+                CompareRelation::LessEqual,
+                start,
+                end,
+            ),
             None => {
                 StoredConditionTerm::signed_less_equal(range.start().clone(), range.end().clone())
             }

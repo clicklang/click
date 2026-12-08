@@ -91,18 +91,19 @@ pub(crate) fn admit_declared_entry_resources(
             });
         let name = match fact.resource() {
             Resource::Memory(range) => {
-                let (format, start, end) = match range.wide_bounds() {
-                    Some((start, end)) => (MachineIntegerType::UInt64, start, end),
-                    None => (MachineIntegerType::Int32, range.start(), range.end()),
+                let format = if range.has_wide_bounds() {
+                    MachineIntegerType::UInt64
+                } else {
+                    MachineIntegerType::Int32
                 };
+                let (start, end) = range.retained_bounds();
                 if multiple
                     && range.element_width() > 0
-                    && quantity_comparison_holds(
+                    && crate::kernel::quantity_comparison_holds_views(
                         assumptions,
                         format,
                         CompareRelation::LessThan,
-                        start,
-                        end,
+                        [start.operand_view(), end.operand_view()],
                     )
                 {
                     return Err(RuntimeError::OverlappingOwnedMemoryResources {

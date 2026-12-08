@@ -4581,10 +4581,10 @@ impl ResourceContext {
             return self.reserve_symbolic_object_from_pieces(required, assumptions);
         }
         let range = required.memory_own_range()?;
-        let end = match range.wide_bounds() {
+        let end = match range.wide_bound_operands() {
             Some((start, end)) => i64::try_from(
-                end.uint64_as_const()?
-                    .checked_sub(start.uint64_as_const()?)?
+                end.written_unsigned64_constant()?
+                    .checked_sub(start.written_unsigned64_constant()?)?
                     .checked_mul(u64::from(range.element_width()))?,
             )
             .ok()?,
@@ -4630,7 +4630,7 @@ impl ResourceContext {
             }
             let base = entries.address()?;
             let (bytes, piece) = if let Some((available_start, available_end)) =
-                available.wide_bounds()
+                available.wide_bound_operands()
             {
                 // Keep native suppliers in their original coordinates. Only
                 // concrete, aligned pieces are consumed; never narrow a bound.
@@ -4648,12 +4648,12 @@ impl ResourceContext {
                 .ok()?;
                 // After the first piece, compose only exact adjacency; a
                 // covering supplier may overlap bytes already consumed.
-                if cursor > 0 && at != available_start.uint64_as_const()? {
+                if cursor > 0 && at != available_start.written_unsigned64_constant()? {
                     return None;
                 }
                 let width = u64::from(available.element_width());
                 let bytes = available_end
-                    .uint64_as_const()?
+                    .written_unsigned64_constant()?
                     .checked_sub(at)?
                     .checked_mul(width)?
                     .min(u64::try_from(end - cursor).ok()?);
@@ -12428,8 +12428,12 @@ pub(in crate::kernel) fn pointer_formation_in_range(
         return true;
     }
     let width = range.element_width();
-    let nonempty = match range.wide_bounds() {
-        Some((start, end)) => StoredConditionTerm::uint64_less_than(start.clone(), end.clone()),
+    let nonempty = match range.wide_bound_operands() {
+        Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessThan,
+            start,
+            end,
+        ),
         None => StoredConditionTerm::signed_less_than(range.start().clone(), range.end().clone()),
     };
     // Re-spell only checked nonnegative endpoints. This does not
@@ -12438,8 +12442,10 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     let narrow = if !range.has_wide_bounds() {
         Some(range.clone())
     } else {
-        range.wide_bounds().and_then(|(start, end)| {
-            let (start, end) = start.uint64_as_const().zip(end.uint64_as_const())?;
+        range.wide_bound_operands().and_then(|(start, end)| {
+            let (start, end) = start
+                .written_unsigned64_constant()
+                .zip(end.written_unsigned64_constant())?;
             (start <= end && end <= i32::MAX as u64 / u64::from(width)).then(|| {
                 MemoryRange::new_with_element_width(
                     range.base().clone(),
@@ -12641,17 +12647,19 @@ pub(in crate::kernel) fn symbolic_object_covers_field(
     }
     // The required bytes from the field's start: a count, or the whole
     // object of an abstract type.
-    let extent = match required.wide_bounds() {
-        Some((start, end)) if start.uint64_as_const() == Some(0) => match end.uint64_as_const() {
-            Some(count) => u32::try_from(count)
-                .ok()
-                .and_then(|count| count.checked_mul(required.element_width()))
-                .map(crate::kernel::AccessExtent::Bytes),
-            None => field
-                .filter(|_| required.element_width() == 1)
-                .map(|(layout, field)| layout.field_extent(field))
-                .filter(|extent| extent.term() == *end),
-        },
+    let extent = match required.wide_bound_operands() {
+        Some((start, end)) if start.written_unsigned64_constant() == Some(0) => {
+            match end.written_unsigned64_constant() {
+                Some(count) => u32::try_from(count)
+                    .ok()
+                    .and_then(|count| count.checked_mul(required.element_width()))
+                    .map(crate::kernel::AccessExtent::Bytes),
+                None => field
+                    .filter(|_| required.element_width() == 1)
+                    .map(|(layout, field)| layout.field_extent(field))
+                    .filter(|extent| extent.matches_written_operand(end)),
+            }
+        }
         Some(_) => None,
         None => (required.constant_start() == Some(0))
             .then(|| required.constant_end())
@@ -15492,6 +15500,20 @@ mod shared_wide_bound_tests {
         };
         let range_with_size = range(0, &size);
         let exports = KernelTermExport::machine_export_count();
+        assert_eq!(range_with_size.symbolic_object(), Some(layout));
+        assert_eq!(range(0, &offset).symbolic_object(), None);
+        let one = KernelTerm::machine_word(MachineIntegerType::UInt64, 1);
+        let field_range = range(0, &one).with_base(field.clone());
+        assert_eq!(
+            field_range.symbolic_field(),
+            Some((base.clone(), layout, 0))
+        );
+        assert!(!field_range.retained_bounds().1.has_written_output());
+        assert!(symbolic_object_covers_field(&range_with_size, &field_range));
+        let two = KernelTerm::machine_word(MachineIntegerType::UInt64, 2);
+        let too_wide = range(0, &two).with_base(field.clone());
+        assert_eq!(too_wide.symbolic_field(), None);
+        assert!(!symbolic_object_covers_field(&range_with_size, &too_wide));
         assert!(pointer_formation_in_range(
             &field,
             &base,

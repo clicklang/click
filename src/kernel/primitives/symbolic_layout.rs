@@ -74,6 +74,16 @@ impl AccessExtent {
         }
     }
 
+    pub(crate) fn matches_written_operand(self, operand: super::MachineOperandView<'_>) -> bool {
+        match self {
+            Self::Bytes(bytes) => {
+                operand.written_literal_bits()
+                    == Some((super::MachineIntegerType::UInt64, u128::from(bytes)))
+            }
+            Self::Object(parameter) => parameter.matches_size_operand(operand),
+        }
+    }
+
     /// The extent as a 64-bit term: its count, or `sizeof(T)`.
     pub fn term(self) -> OldMachineTerm {
         match self {
