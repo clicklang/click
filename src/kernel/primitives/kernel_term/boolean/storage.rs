@@ -209,6 +209,66 @@ impl StoredConditionTerm {
         Some((format, relation, operands))
     }
 
+    /// Borrow exact word32 leaves whose read selection and written carrier
+    /// can be inspected without opening the legacy predicate operands.
+    pub(in crate::kernel) fn borrowed_word32_equality_atoms(
+        &self,
+    ) -> Option<[MachineOperandView<'_>; 2]> {
+        let (
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            operands,
+        ) = self.producer_view().comparison()?
+        else {
+            return None;
+        };
+        let safe_endpoint = |operand: MachineOperandView<'_>| {
+            if let MachineOperandView::Shared(root) = operand
+                && !matches!(
+                    root.ty(),
+                    KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
+                )
+            {
+                return false;
+            }
+            if let Some((_, _, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
+                return kind.is_word32();
+            }
+            let plain_written_atom = match operand {
+                MachineOperandView::Shared(root) => matches!(
+                    root.node(),
+                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                ),
+                MachineOperandView::Old(word) => matches!(
+                    word,
+                    OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
+                ),
+            };
+            plain_written_atom
+                && (operand
+                    .variable()
+                    .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
+                    || operand.written_literal().is_some_and(|literal| {
+                        matches!(
+                            literal.written_bits().0,
+                            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                        )
+                    }))
+        };
+        operands.into_iter().all(safe_endpoint).then_some(operands)
+    }
+
+    /// Preserve the existing written comparison for shapes outside the
+    /// borrowed leaf family.
+    pub(in crate::kernel) fn word32_equality_operand_views(
+        &self,
+    ) -> Option<[MachineOperandView<'_>; 2]> {
+        self.borrowed_word32_equality_atoms().or_else(|| {
+            self.written_word32_equality_operands()
+                .map(|operands| operands.map(MachineOperandView::Old))
+        })
+    }
+
     pub(in crate::kernel) fn written_word32_equality_operands(
         &self,
     ) -> Option<[&OldMachineTerm; 2]> {
