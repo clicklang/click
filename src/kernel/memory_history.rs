@@ -4938,7 +4938,7 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let _session = VerificationSession::enter();
     let cell = SymbolicMemory::global_pointer("canonical-wide-read");
     let initial = ExecutionState::new()
-        .with_memory(SymbolicMemory::new().with_block("canonical-wide-read", 16))
+        .with_memory(SymbolicMemory::new().with_block("global:canonical-wide-read", 16))
         .begin_function_entry_memory();
     let word = |n| crate::kernel::uint64(OldMachineTerm::uint64_constant(n)).unwrap();
     let stored = initial
@@ -4963,14 +4963,21 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
     let changed = read(&overlapping);
     assert!(canonical_read_values_equal(&origin, &preserved));
     assert!(!canonical_read_values_equal(&origin, &changed));
-    assert!(wide_loads_have_same_canonical_value(
-        &origin.clone().into_word(),
-        &preserved.into_word(),
-    ));
-    assert!(!wide_loads_have_same_canonical_value(
-        &origin.into_word(),
-        &changed.into_word(),
-    ));
+    let native_origin = origin.into_word();
+    for (read, expected) in [(preserved, true), (changed, false)] {
+        let native_read = read.into_word();
+        let same_native = crate::kernel::canonical_term(&native_origin)
+            == crate::kernel::canonical_term(&native_read)
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
+                &native_origin,
+                &native_read,
+            );
+        assert_eq!(same_native, expected);
+        assert_eq!(
+            wide_loads_have_same_canonical_value(&native_origin, &native_read),
+            expected,
+        );
+    }
 }
 
 /// Compare only the two named wide reads, retaining their kind and recorded
