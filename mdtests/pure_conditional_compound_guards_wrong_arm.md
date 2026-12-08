@@ -8,7 +8,7 @@ theorem wrong(x: uint64, y: uint64) {
     requires not(x == 0);
     requires not(y == 1);
     ensures or_value(x, y) == 7 by {
-        unfold(or_value(x, y)); deduce(not(x == 0), not(y == 1));
+        reveal(or_value(x, y)); deduce(not(x == 0), not(y == 1));
     }
 }
 ```

@@ -8,7 +8,7 @@ int32 convert(double x) { return (int32)x; }
 verifying "cast.c";
 
 int32 convert(double x) {
-    requires x == float64_from_bits(0x41e0000000000000u64);
+    requires ieee_eq(x, float64_from_bits(0x41e0000000000000u64));
     ensures true;
 }
 ```

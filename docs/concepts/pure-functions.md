@@ -202,7 +202,7 @@ the measure minus a positive constant (or as a smaller nonnegative constant)
 under an explicit comparison guard. Lexicographic measures and recursive
 array summaries are not yet supported.
 
-All calls remain symbolic logical applications. An explicit `unfold` exposes
+All calls remain symbolic logical applications. An explicit `reveal` exposes
 one defining equation and preserves the next unknown-depth call as an opaque
 pure-function application, even when the selected call has constructor or
 constant arguments. The same application is structurally equal to itself, but
@@ -221,13 +221,15 @@ theorem countdown_is_zero(n: int32) {
     ensures countdown(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             deduce(n <= 0);
         } else {
             have 0 <= to_integer(n - 1);
             have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(countdown(n));
+            reveal(countdown(n));
+            rewrite(countdown(n), if n <= 0 { 0 } else { countdown(n - 1) });
             rewrite(countdown(n - 1), 0);
             close();
         }
@@ -329,19 +331,20 @@ Expression-level `match` remains symbolic and does not itself split a proof or
 introduce proof-scope names. A proof-level `match` performs case analysis; after an induction declaration,
 its immediate recursive fields also admit applications of the hypothesis.
 
-`unfold(function(args))` explicitly exposes one symbolic defining equation.
+`reveal(function(args))` adds one symbolic defining equation. Use `rewrite`
+when the proof needs to substitute that equation into its goal.
 A recursive call produced by that layer stays opaque. Neither `close()` nor
 repeated evaluation silently starts induction or unfolds to a depth limit.
 Pure theorem induction is also unrelated to a C function's optional
 termination evidence: it proves a proposition about specification values, not
 that a C call returns.
 
-### Unfolding a fold-bodied function over a symbolic range
+### Applying fold laws over a symbolic range
 
 A function whose body is a range fold can summarize an array range.
-`unfold(function(args))` opens the range-fold law selected by the available
-range conditions, stated over that function call. Any remaining law guards
-are ordinary obligations, so the proof uses the same syntax as other unfolds.
+Choose the law explicitly with `apply`. The empty law takes the whole
+range, and the append law takes the prefix to extend by one element.
+Any remaining law guards are ordinary theorem obligations.
 
 <!-- verified-example: mdtests/unfold_fold_function_empty_range.md -->
 ```click
@@ -352,8 +355,10 @@ function icount(p: int32[], lo: int32, hi: int32, x: int32) -> Integer {
 }
 ```
 
-With `hi <= lo` established, the step opens `icount(p, lo, hi, x) == 0`. With
-`lo <= hi - 1` and `hi - 1 < 2147483647` established, it opens
+With `hi <= lo` established, `apply(integer_range_fold_empty(icount(p, lo, hi, x)))`
+gives `icount(p, lo, hi, x) == 0`. With `lo <= hi - 1` and
+`hi - 1 < 2147483647` established,
+`apply(integer_range_fold_append(icount(p, lo, hi - 1, x)))` gives
 `icount(p, lo, hi, x) == icount(p, lo, hi - 1, x) + <the cell at hi - 1>`. Both
 sides of that equation are the same function, so the shorter range is the term
 an induction hypothesis already speaks about, and a range property follows by

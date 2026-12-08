@@ -79,7 +79,7 @@ void bump_n(struct cell* node, int32 n) {
                 CellList::Cons(identity, value, tail_model) => {
                     let { tail: t } = unfold(l);
                     have list_nonempty_or_null(CellList::Cons(node, 7, tail_model), node) == 1 by {
-                        unfold(list_nonempty_or_null(CellList::Cons(node, 7, tail_model), node));
+                        reveal(list_nonempty_or_null(CellList::Cons(node, 7, tail_model), node));
                         close();
                     }
                     step();

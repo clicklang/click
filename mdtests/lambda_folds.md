@@ -16,8 +16,8 @@ function inline_total(lo: int32, hi: int32, offset: Integer) -> Integer {
 
 theorem lambda_and_inline_folds_match(lo: int32, hi: int32, offset: Integer) {
     ensures lambda_total(lo, hi, offset) == inline_total(lo, hi, offset) by {
-        unfold(lambda_total(lo, hi, offset));
-        unfold(inline_total(lo, hi, offset));
+        reveal(lambda_total(lo, hi, offset));
+        reveal(inline_total(lo, hi, offset));
         close();
     }
 }
@@ -43,19 +43,19 @@ function lambda_capture_shadow(lo: int32, hi: int32, __click_fold_0: Integer) ->
 
 theorem lambda_fold_carriers(lo: Integer, hi: Integer, a: uint64, b: uint64, c: int32, d: int32) {
     ensures lambda_integer_total(lo, hi) == (lo..hi).fold(0, |acc, k| { acc + k }) by {
-        unfold(lambda_integer_total(lo, hi));
+        reveal(lambda_integer_total(lo, hi));
         close();
     }
     ensures lambda_unsigned_total(a, b) == (a..b).fold(0, |acc, k| { acc + to_integer(k) }) by {
-        unfold(lambda_unsigned_total(a, b));
+        reveal(lambda_unsigned_total(a, b));
         close();
     }
     ensures lambda_machine_total(c, d) == (c..d).fold(0, |acc, k| { acc }) by {
-        unfold(lambda_machine_total(c, d));
+        reveal(lambda_machine_total(c, d));
         close();
     }
     ensures lambda_capture_shadow(c, d, 5) == (c..d).fold(to_integer(0), |acc, k| { acc + 5 }) by {
-        unfold(lambda_capture_shadow(c, d, 5));
+        reveal(lambda_capture_shadow(c, d, 5));
         close();
     }
 }
@@ -64,7 +64,7 @@ theorem lambda_fold_append(lo: int32, hi: int32, offset: Integer) {
     requires lo <= hi;
     requires hi < 2147483647;
     ensures lambda_total(lo, hi + 1, offset) == lambda_total(lo, hi, offset) + to_integer(hi) + offset by {
-        unfold(lambda_total(lo, hi + 1, offset));
+        reveal(lambda_total(lo, hi + 1, offset));
         close();
     }
 }

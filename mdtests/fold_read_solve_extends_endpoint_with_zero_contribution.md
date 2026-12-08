@@ -105,7 +105,7 @@ void set_end(int32 *v, int32 i, int32 n) {
     have i <= i by { close(); }
     apply(zeros_frame(v, at(statement(0).entry, v), 0, n, i, i));
     have zeros(v, 0, i + 1) == zeros(v, 0, i) by {
-        unfold(zeros(v, 0, i + 1));
+        apply(integer_range_fold_append(zeros(v, 0, (i + 1 - 1))));
         close();
     }
 }

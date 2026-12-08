@@ -33,7 +33,7 @@ int32 set_then_read_end(int32* data, int32 index, int32 len, int32 cap) {
     ensures result == 0;
 } by {
     unfold(zero_terminated(data, len, cap));
-    unfold(at(function.entry, terminated_at(data, len)));
+    reveal(at(function.entry, terminated_at(data, len)));
     have index < cap;
     step();
     step();
@@ -52,7 +52,7 @@ int32 set_then_read_end(int32* data, int32 index, int32 len, int32 cap) {
         preserve(memory(data[len]), statement(1));
     }
     have terminated_at(data, len) by {
-        unfold(terminated_at(data, len));
+        reveal(terminated_at(data, len));
         close();
     }
     step();

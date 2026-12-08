@@ -329,3 +329,6 @@ try_unchanged_struct_operand
 try_struct_field_equality
 try_struct_field_store_bridge
 try_selected_float_interval
+try_reveal_function_for_goal
+try_rewrite_revealed_equation
+plan_function_definition

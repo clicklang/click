@@ -4,6 +4,14 @@ use super::*;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
 use crate::kernel::{IntegerTerm, SharedIntegerTerm, StoredResourceField};
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::surface::proof) enum DefinitionAction {
+    Reveal,
+    LegacyUnfold,
+    RangeFoldEmpty,
+    RangeFoldAppend,
+}
+
 impl<'a> Proof<'a> {
     /// Whether `resource` names a declared family that is not an
     /// `authorized resource`. Population accounting covers only authorized
@@ -1417,20 +1425,81 @@ impl<'a> Proof<'a> {
         Ok(locals)
     }
 
+    pub(in crate::surface::proof) fn named_range_fold_candidates(
+        &self,
+        application: &ClickFunctionApplication,
+    ) -> Vec<TheoremApplication> {
+        let definitions = match self.context.as_ref() {
+            ProofContext::Pure(context) => context.spec_definitions,
+            ProofContext::FixedState(context) => context.spec_definitions,
+            ProofContext::Execution(context) => context.spec_definitions,
+        };
+        let Some(definition) = definitions.functions.get(&application.name) else {
+            return Vec::new();
+        };
+        let make = |law: &str, arguments: Vec<SyntaxTerm>| TheoremApplication {
+            name: format!("integer_range_fold_{law}"),
+            arguments: vec![SyntaxTerm::Call {
+                name: application.name.clone(),
+                arguments,
+            }],
+        };
+        let mut candidates = vec![make("empty", application.arguments.clone())];
+        if let Ok(position) = self.function_range_fold_endpoint_position(definition)
+            && position < application.arguments.len()
+        {
+            let mut arguments = application.arguments.clone();
+            arguments[position] = SyntaxTerm::Subtract(
+                Box::new(arguments[position].clone()),
+                Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+            );
+            candidates.push(make("append", arguments));
+        }
+        candidates
+    }
+
+    pub(in crate::surface::proof) fn named_range_fold_law(
+        &self,
+        application: &TheoremApplication,
+    ) -> Option<(ClickFunctionApplication, DefinitionAction)> {
+        let action = match application.name.as_str() {
+            "integer_range_fold_empty" => DefinitionAction::RangeFoldEmpty,
+            "integer_range_fold_append" => DefinitionAction::RangeFoldAppend,
+            _ => return None,
+        };
+        let [SyntaxTerm::Call { name, arguments }] = application.arguments.as_slice() else {
+            return None;
+        };
+        let definitions = match self.context.as_ref() {
+            ProofContext::Pure(context) => context.spec_definitions,
+            ProofContext::FixedState(context) => context.spec_definitions,
+            ProofContext::Execution(context) => context.spec_definitions,
+        };
+        definitions.functions.get(name)?;
+        Some((
+            ClickFunctionApplication {
+                name: name.clone(),
+                arguments: arguments.clone(),
+            },
+            action,
+        ))
+    }
+
     pub(super) fn apply_function_unfold(
         &self,
         application: &ClickFunctionApplication,
     ) -> Result<CheckedFocusedTransition, ClickError> {
-        self.apply_function_unfold_at(application, None)
+        self.apply_function_definition_at(application, None, DefinitionAction::LegacyUnfold)
     }
 
     /// `unfold(f(args))`, or with `selector` `unfold(at(selector, f(args)))`:
     /// the defining equation of the application at that program point,
     /// `at(selector, f(args)) == at(selector, body)`.
-    pub(super) fn apply_function_unfold_at(
+    pub(super) fn apply_function_definition_at(
         &self,
         application: &ClickFunctionApplication,
         selector: Option<&ProgramPointSelector>,
+        action: DefinitionAction,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
@@ -1438,10 +1507,17 @@ impl<'a> Proof<'a> {
             ProofContext::Execution(context) => context.spec_definitions,
         };
         if definitions.predicates.get(&application.name).is_some() {
-            return self.apply_local_predicate_unfold(&SyntaxProposition::PredicateCall {
+            let mut target = SyntaxProposition::PredicateCall {
                 name: application.name.clone(),
                 arguments: application.arguments.clone(),
-            });
+            };
+            if let Some(selector) = selector {
+                target = SyntaxProposition::At {
+                    selector: selector.clone(),
+                    proposition: Box::new(target),
+                };
+            }
+            return self.apply_definition(&target, action == DefinitionAction::LegacyUnfold);
         }
         let mut referenced = crate::surface::binders::BinderSet::new();
         for argument in &application.arguments {
@@ -1452,7 +1528,9 @@ impl<'a> Proof<'a> {
         // that goal available while it is lowered again. This remains
         // output-sensitive: unrelated proof locals are never scanned or
         // cloned.
-        if let Some(goal) = self.surface_goal() {
+        if action == DefinitionAction::LegacyUnfold
+            && let Some(goal) = self.surface_goal()
+        {
             collect_click_proposition_referenced_binders(goal, &mut referenced);
         }
         let referenced_names = referenced.into_iter().collect::<Vec<_>>();
@@ -1494,6 +1572,7 @@ impl<'a> Proof<'a> {
                     ParameterBinding::default(),
                     Some(&context.theorem_context.native_parameter_types),
                     selector,
+                    action,
                 )
             }
             ProofContext::FixedState(context) => {
@@ -1516,6 +1595,7 @@ impl<'a> Proof<'a> {
                     context.parameter_binding,
                     None,
                     selector,
+                    action,
                 )
             }
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
@@ -1541,6 +1621,7 @@ impl<'a> Proof<'a> {
                     view.parameter_binding,
                     None,
                     selector,
+                    action,
                 )
             }
             ProofContext::Execution(context) => {
@@ -1573,6 +1654,7 @@ impl<'a> Proof<'a> {
                     context.parameter_binding(),
                     None,
                     selector,
+                    action,
                 )
             }
         }
@@ -1591,6 +1673,7 @@ impl<'a> Proof<'a> {
         parameters: ParameterBinding<'_>,
         click_parameter_types: Option<&BTreeMap<String, ClickType>>,
         selector: Option<&ProgramPointSelector>,
+        action: DefinitionAction,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         // The parameters the unfolded arguments name, which the lowering
         // declares them as: their widths and the structs they point to.
@@ -1615,21 +1698,68 @@ impl<'a> Proof<'a> {
             },
             None => expression,
         };
+        let tactic = match action {
+            DefinitionAction::LegacyUnfold => "unfold",
+            DefinitionAction::Reveal => "reveal",
+            DefinitionAction::RangeFoldEmpty | DefinitionAction::RangeFoldAppend => "apply",
+        };
         let definition = spec_definitions
             .functions
             .get(&application.name)
             .ok_or_else(|| {
                 self.step_error(format!(
-                    "unknown pure function `{}` in `unfold`",
+                    "unknown pure function `{}` in `{tactic}`",
                     application.name
                 ))
             })?;
+        let written_application = application;
+        let expanded_application;
+        let application = if action == DefinitionAction::RangeFoldAppend {
+            let position = self.function_range_fold_endpoint_position(definition)?;
+            let mut arguments = application.arguments.clone();
+            let endpoint = arguments.get_mut(position).ok_or_else(|| {
+                self.step_error("named range-fold append is missing its endpoint argument")
+            })?;
+            let one = SyntaxTerm::IntegerLiteral("1".to_string());
+            let unsigned_one =
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
+            // The checked append law still requires the predecessor to
+            // lie below the carrier maximum. In that range, extending a
+            // written predecessor recovers the original endpoint exactly.
+            *endpoint = match &*endpoint {
+                SyntaxTerm::Subtract(original, offset)
+                    if **offset == one || **offset == unsigned_one =>
+                {
+                    original.as_ref().clone()
+                }
+                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
+            };
+            expanded_application = ClickFunctionApplication {
+                name: application.name.clone(),
+                arguments,
+            };
+            &expanded_application
+        } else {
+            application
+        };
         let checked_arguments = application
             .arguments
             .iter()
             .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
             .collect::<Result<Vec<_>, _>>()?;
         let variable_types = generics::concrete_variable_types(&values, &algebraic_values);
+        let argument_type = |argument: &SyntaxTerm| {
+            generics::syntactic_expression_type(argument, &variable_types).or_else(|| {
+                let SyntaxTerm::Call { name, .. } = argument else {
+                    return None;
+                };
+                let called = spec_definitions.functions.get(name)?;
+                called
+                    .type_parameters()
+                    .is_empty()
+                    .then(|| called.return_type().clone())
+            })
+        };
         let definition = generics::instantiate_function_for_surface_call_with_variables(
             definition,
             &checked_arguments,
@@ -1638,7 +1768,7 @@ impl<'a> Proof<'a> {
         .map_err(|message| self.step_error(message))?;
         let Some(definition_body) = definition.body() else {
             return Err(self.step_error(format!(
-                "`unfold` cannot open `{}`: it is a library primitive operation with no definition; cite its axioms instead",
+                "`{tactic}` cannot open `{}`: it is a library primitive operation with no definition; cite its axioms instead",
                 application.name
             )));
         };
@@ -1661,7 +1791,7 @@ impl<'a> Proof<'a> {
                     crate::surface::lowering::pure_function_parameter_argument_of_type(
                         parameter,
                         argument,
-                        generics::syntactic_expression_type(argument, &variable_types).as_ref(),
+                        argument_type(argument).as_ref(),
                     ),
                 )
             })
@@ -1669,7 +1799,7 @@ impl<'a> Proof<'a> {
         let checked_body = substitute_contract_expression(definition_body, &checked_substitutions)
             .map_err(|message| {
                 self.step_error(format!(
-                    "could not instantiate function `{}` for `unfold`: {message}",
+                    "could not instantiate function `{}` for `{tactic}`: {message}",
                     application.name
                 ))
             })?;
@@ -1713,15 +1843,24 @@ impl<'a> Proof<'a> {
             ))
         })?;
 
-        // A decided range exposes its empty or append equation over the
-        // named function, with ordinary obligations for its guards.
-        let fold_equation = if matches!(equality.written_integer_comparison(), Some((crate::kernel::IntegerComparisonOperator::Equal, [_, folded], true)) if matches!(folded.as_ref(), IntegerTerm::RangeFold { .. }))
-            && !self.goal().is_some_and(|goal| {
-                crate::kernel::proof::propositions_are_alpha_equal(goal, &equality)
-            }) {
-            self.derive_function_range_fold_equation(application, &definition, &equality)?
-        } else {
-            None
+        let fold_equation = match action {
+            DefinitionAction::Reveal => None,
+            DefinitionAction::RangeFoldEmpty | DefinitionAction::RangeFoldAppend => self
+                .derive_function_range_fold_equation(
+                    application,
+                    &definition,
+                    &equality,
+                    Some(action == DefinitionAction::RangeFoldEmpty),
+                )?,
+            DefinitionAction::LegacyUnfold
+                if matches!(equality.written_integer_comparison(), Some((crate::kernel::IntegerComparisonOperator::Equal, [_, folded], true)) if matches!(folded.as_ref(), IntegerTerm::RangeFold { .. }))
+                    && !self.goal().is_some_and(|goal| {
+                        crate::kernel::proof::propositions_are_alpha_equal(goal, &equality)
+                    }) =>
+            {
+                self.derive_function_range_fold_equation(application, &definition, &equality, None)?
+            }
+            DefinitionAction::LegacyUnfold => None,
         };
         if let Some((derived, predecessor_equation)) = fold_equation {
             let mut facts = self.facts().clone();
@@ -1742,7 +1881,7 @@ impl<'a> Proof<'a> {
             }
             facts = facts.with_kernel_checked_fact(derived.clone());
             let branch = match self.focused_obligation() {
-                Some(Obligation::Proposition(goal)) => {
+                Some(Obligation::Proposition(goal)) if action == DefinitionAction::LegacyUnfold => {
                     let Some((
                         crate::kernel::IntegerComparisonOperator::Equal,
                         [unfolded, replacement],
@@ -1807,27 +1946,51 @@ impl<'a> Proof<'a> {
                         false,
                     ))
                 }
-                Some(Obligation::Frontier(_) | Obligation::FunctionOutcome(_)) => Some(
+                Some(_) => Some(
                     self.focused_branch()
                         .expect("function unfold requires an open branch")
                         .with_state(self.refined_branch_state(facts.clone())),
                 ),
                 None => return Err(self.step_error("function `unfold` requires an open goal")),
             };
+            let mut locals = self.state().locals().clone();
+            if action != DefinitionAction::LegacyUnfold {
+                if let Some(spelling) = self.named_range_fold_equation_surface(
+                    application,
+                    written_application,
+                    &definition,
+                    action == DefinitionAction::RangeFoldAppend,
+                )? {
+                    locals
+                        .checked_lowerings
+                        .record_lowering(&spelling, &derived)?;
+                }
+            }
+            let mut checked_facts = added.clone();
+            if checked_facts.last() != Some(&derived) {
+                checked_facts.push(derived);
+            }
             return Ok(CheckedFocusedTransition {
-                locals: self.state().locals().clone(),
+                locals,
                 branch,
-                added_facts: added.clone(),
-                checked_facts: added,
+                added_facts: added,
+                checked_facts,
             });
         }
 
+        let mut locals = self.state().locals().clone();
+        if action == DefinitionAction::Reveal {
+            locals
+                .checked_lowerings
+                .record_lowering(&checked_equality, &equality)?;
+        }
         let mut facts = self.facts().clone();
         let added_facts = (!facts.contains_top_level(&equality))
             .then(|| equality.clone())
             .into_iter()
             .collect::<Vec<_>>();
         facts = facts.with_kernel_checked_fact(equality.clone());
+        let checked_facts = vec![equality.clone()];
 
         // Unfold constructed this equation under the pre-step facts. Retain
         // that completed judgment on its return path, so a later `have` or
@@ -1862,15 +2025,15 @@ impl<'a> Proof<'a> {
             let mut state = self.refined_branch_state(facts);
             state.execution = Some(Arc::new(execution));
             return Ok(CheckedFocusedTransition::replacing(
-                self.state().locals().clone(),
+                locals,
                 Some(OpenBranch::function_outcome(goal.clone(), state)),
-                added_facts.clone(),
                 added_facts,
+                checked_facts,
             ));
         }
 
         let branch = match self.focused_obligation() {
-            Some(Obligation::Proposition(goal)) => {
+            Some(Obligation::Proposition(goal)) if action == DefinitionAction::LegacyUnfold => {
                 let mut original_surface = goal.surface.as_deref().cloned();
                 let substitutions = definition
                     .parameters()
@@ -1882,11 +2045,7 @@ impl<'a> Proof<'a> {
                             crate::surface::lowering::pure_function_parameter_argument_of_type(
                                 parameter,
                                 argument,
-                                generics::syntactic_expression_type(
-                                    checked_argument,
-                                    &variable_types,
-                                )
-                                .as_ref(),
+                                argument_type(checked_argument).as_ref(),
                             ),
                         )
                     })
@@ -1894,7 +2053,7 @@ impl<'a> Proof<'a> {
                 let surface_body = substitute_contract_expression(definition_body, &substitutions)
                     .map_err(|message| {
                         self.step_error(format!(
-                            "could not instantiate surface function `{}` for `unfold`: {message}",
+                            "could not instantiate surface function `{}` for `{tactic}`: {message}",
                             application.name
                         ))
                     })?;
@@ -1961,19 +2120,19 @@ impl<'a> Proof<'a> {
                     false,
                 ))
             }
-            Some(Obligation::Frontier(_) | Obligation::FunctionOutcome(_)) => Some(
+            Some(_) => Some(
                 self.focused_branch()
-                    .expect("function unfold requires an open branch")
+                    .expect("a focused obligation has an open branch")
                     .with_state(self.refined_branch_state(facts.clone())),
             ),
             None => return Err(self.step_error("function `unfold` requires an open goal")),
         };
 
         Ok(CheckedFocusedTransition {
-            locals: self.state().locals().clone(),
+            locals,
             branch,
-            added_facts: added_facts.clone(),
-            checked_facts: added_facts,
+            added_facts,
+            checked_facts,
         })
     }
 
@@ -1985,13 +2144,14 @@ impl<'a> Proof<'a> {
         application: &ClickFunctionApplication,
         definition: &ClickFunctionDefinition,
         equality: &Proposition,
+        select_empty: Option<bool>,
     ) -> Result<Option<(Proposition, Option<Proposition>)>, ClickError> {
         let name = &application.name;
         let Some((crate::kernel::IntegerComparisonOperator::Equal, [whole, folded], true)) =
             &equality.written_integer_comparison()
         else {
             return Err(self.step_error(format!(
-                "`unfold({name}(...))` applies to an `Integer`-valued pure function whose body is a range fold"
+                "range-fold laws require an `Integer`-valued function with a range-fold body: `{name}`"
             )));
         };
         let IntegerTerm::RangeFold {
@@ -2002,7 +2162,9 @@ impl<'a> Proof<'a> {
             body,
         } = folded.as_ref()
         else {
-            return Ok(None);
+            return Err(self.step_error(format!(
+                "range-fold laws require an Integer range-fold definition for `{name}`"
+            )));
         };
 
         let empty = crate::kernel::prove_integer_range_fold_over_equal_terms(
@@ -2019,7 +2181,9 @@ impl<'a> Proof<'a> {
                 "the Integer fold empty law could not be stated over `{name}`: {reason}"
             ))
         })?;
-        let empty_range = {
+        let empty_range = if let Some(empty) = select_empty {
+            empty
+        } else {
             let Proposition::Implies(guard, _) = empty.proposition() else {
                 return Err(self.step_error("the Integer fold law must be guarded"));
             };
@@ -2064,7 +2228,7 @@ impl<'a> Proof<'a> {
             }
             return Ok(Some((conclusion.as_ref().clone(), None)));
         }
-        {
+        if select_empty.is_none() {
             // Folds that capture their end, or do not have an endpoint
             // parameter, still admit their ordinary defining equation. Check
             // this source shape explicitly; do not hide a failed kernel law.
@@ -2152,7 +2316,7 @@ impl<'a> Proof<'a> {
             return Ok(());
         }
         crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
-            self.step_error("`unfold` has an unproved range-fold guard")
+            self.step_error("range-fold law has an unproved guard")
                 .with_unresolved_requirement(
                     &crate::kernel::ProofObligation::verification_condition(guard.clone()),
                 ),
@@ -2176,7 +2340,21 @@ impl<'a> Proof<'a> {
         definition: &ClickFunctionDefinition,
         whole: &SharedIntegerTerm,
     ) -> Result<IntegerTerm, ClickError> {
-        let name = &application.name;
+        let position = self.function_range_fold_endpoint_position(definition)?;
+        crate::kernel::integer_range_fold_predecessor_application(whole.as_ref(), position)
+            .ok_or_else(|| {
+                self.step_error(format!(
+                    "the append law requires an opaque call to `{}(...)` with a range-fold endpoint",
+                    application.name
+                ))
+            })
+    }
+
+    fn function_range_fold_endpoint_position(
+        &self,
+        definition: &ClickFunctionDefinition,
+    ) -> Result<usize, ClickError> {
+        let name = definition.name();
         let fold_body = definition
             .body()
             .map(lambdas::reduce_head_fully)
@@ -2191,12 +2369,12 @@ impl<'a> Proof<'a> {
         }) = fold_body.as_deref()
         else {
             return Err(self.step_error(format!(
-                "`unfold({name}(...))` requires the body of `{name}` to be exactly a range fold"
+                "the append law requires the body of `{name}` to be a range fold"
             )));
         };
         let Some(end_parameter) = fold_end_parameter_binding(end) else {
             return Err(self.step_error(format!(
-                "`unfold({name}(...))`: the append-last-cell equation restates the shorter fold as `{name}` at the predecessor endpoint, so the fold's end must be a parameter of `{name}`"
+                "the append law requires the fold end to be a parameter of `{name}`"
             )));
         };
         for (part, what) in [
@@ -2206,25 +2384,78 @@ impl<'a> Proof<'a> {
         ] {
             if contract_expression_reads_binding(part, &end_parameter) {
                 return Err(self.step_error(format!(
-                    "`unfold({name}(...))`: the fold's {what} also reads `{end_parameter}`, so the shorter fold is not `{name}` at the predecessor endpoint"
+                    "the fold's {what} also reads endpoint parameter `{end_parameter}` in `{name}`"
                 )));
             }
         }
-        let position = definition
+        definition
             .parameters()
             .iter()
             .position(|parameter| parameter.binding_name() == end_parameter)
             .ok_or_else(|| {
                 self.step_error(format!(
-                    "`unfold({name}(...))`: `{end_parameter}` is not a parameter of `{name}`"
-                ))
-            })?;
-        crate::kernel::integer_range_fold_predecessor_application(whole.as_ref(), position)
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "`unfold({name}(...))` requires the call to remain the opaque application `{name}(...)` with an `int32` or `uint64` argument for `{end_parameter}`"
+                    "the fold end `{end_parameter}` is not a parameter of `{name}`"
                 ))
             })
+    }
+
+    /// Name the law's conclusion using the written prefix and the bound
+    /// variables of the definition that supplied the checked fold.
+    fn named_range_fold_equation_surface(
+        &self,
+        whole: &ClickFunctionApplication,
+        written: &ClickFunctionApplication,
+        definition: &ClickFunctionDefinition,
+        append: bool,
+    ) -> Result<Option<SyntaxProposition>, ClickError> {
+        let body = definition
+            .body()
+            .expect("checked fold definition has a body");
+        let body = lambdas::reduce_head_fully(body).map_err(|error| self.step_error(error))?;
+        let SyntaxTerm::RangeFold {
+            initial,
+            accumulator,
+            item,
+            body,
+            ..
+        } = body.as_ref()
+        else {
+            return Ok(None);
+        };
+        let call = |application: &ClickFunctionApplication| SyntaxTerm::Call {
+            name: application.name.clone(),
+            arguments: application.arguments.clone(),
+        };
+        let mut substitutions = definition
+            .parameters()
+            .iter()
+            .zip(&written.arguments)
+            .map(|(parameter, argument)| {
+                (
+                    parameter.binding_name(),
+                    crate::surface::lowering::pure_function_parameter_argument(parameter, argument),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let replacement = if append {
+            let position = self.function_range_fold_endpoint_position(definition)?;
+            let item_value = crate::surface::lowering::pure_function_parameter_argument(
+                &definition.parameters()[position],
+                &written.arguments[position],
+            );
+            substitutions.insert(accumulator.clone().into(), call(written));
+            substitutions.insert(item.clone().into(), item_value);
+            body
+        } else {
+            initial
+        };
+        let replacement = substitute_contract_expression(replacement, &substitutions)
+            .map_err(|error| self.step_error(error))?;
+        Ok(Some(SyntaxProposition::Comparison {
+            left: call(whole),
+            operator: ComparisonOperator::Equal,
+            right: crate::surface::lowering::pure_function_result_value(definition, replacement),
+        }))
     }
 
     /// The Surface spelling of the goal `unfold(f(args))` just

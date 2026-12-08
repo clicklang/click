@@ -39,7 +39,7 @@ void inspect(struct node *p) {
  loop { owns t: parent(root); invariant p == tree_identity(t.model); decreases 0; initialize by close(); maintain by {
  match t.model { Tree::At(pid, cm) => {
  have p == tree_identity(Tree::At(pid, cm)) by { rewrite(Tree::At(pid, cm), t.model); close(); }
- have p == pid by { unfold(tree_identity(Tree::At(pid, cm))); close(); }
+ have p == pid by { reveal(tree_identity(Tree::At(pid, cm))); close(); }
  let { child: c } = unfold(t);
  match c.model {
   Pair::At(identity) => {

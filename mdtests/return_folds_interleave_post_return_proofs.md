@@ -24,9 +24,9 @@ int32 f(int32* p, int32* q) {
     ensures result == 0;
 } by {
     step_until(function.exit);
-    have reflexive(p) == 1 by { unfold(reflexive(p)); close(); }
+    have reflexive(p) == 1 by { reveal(reflexive(p)); close(); }
     let left = fold(Cell(p), { tag: 1 });
-    have reflexive(q) == 1 by { unfold(reflexive(q)); close(); }
+    have reflexive(q) == 1 by { reveal(reflexive(q)); close(); }
     let right = fold(Cell(q), { tag: 2 });
     close();
 }
@@ -39,7 +39,7 @@ int32 g(int32* p, int32* q) {
 } by {
     step_until(function.exit);
     let left = fold(PlainCell(p), { tag: 1 });
-    have reflexive(q) == 1 by { unfold(reflexive(q)); close(); }
+    have reflexive(q) == 1 by { reveal(reflexive(q)); close(); }
     let right = fold(Cell(q), { tag: 2 });
     close();
 }

@@ -55,7 +55,8 @@ theorem length_nonnegative(xs: List<int32>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(length(List<int32>::Nil));
+                reveal(length(List<int32>::Nil));
+                rewrite(length(List<int32>::Nil()), (0 : Integer));
                 close();
             }
             List::Cons(value, rest) => {

@@ -26,11 +26,11 @@ void copy_u(uint8* dst, const uint8* src) {
     requires separate(memory(dst[0..5]), memory(src[0..4]));
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
 } by {
-    unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+    reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
     step();
     step();
     have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-        unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+        reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
         have (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] }) by {
             intro() {
                 have separate(memory(dst[4u64]), memory(dst[k])) by {
@@ -77,11 +77,11 @@ void copy_u_smart(uint8* dst, const uint8* src) {
     requires separate(memory(dst[0..5]), memory(src[0..4]));
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
 } by {
-    unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+    reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
     step();
     step();
     have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-        unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+        reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
         have (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] }) by {
             intro() {
                 have separate(memory(dst[4u64]), memory(dst[k])) by {

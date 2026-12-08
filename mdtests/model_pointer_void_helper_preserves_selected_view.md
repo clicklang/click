@@ -22,10 +22,10 @@ void keep(struct pair* p) {
     ensures link(&p->first) == Link::At(&p->first);
 } by {
     step_until(function.exit);
-    unfold(identity(0));
-    unfold(link(0));
-    unfold(identity(&p->first));
-    unfold(link(&p->first));
+    reveal(identity(0));
+    reveal(link(0));
+    reveal(identity(&p->first));
+    reveal(link(&p->first));
     close();
 }
 ```

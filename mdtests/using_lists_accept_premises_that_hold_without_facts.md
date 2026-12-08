@@ -71,7 +71,7 @@ void empty_prefix(int32 a[], int32 n) {
 } by {
     step();
     have icount(a, 0, 0) == 0 by {
-        unfold(icount(a, 0, 0));
+        reveal(icount(a, 0, 0));
         close();
     }
 }
@@ -82,7 +82,7 @@ void empty_suffix(int32 a[], int32 n) {
 } by {
     step();
     have icount(a, n, n) == 0 by {
-        unfold(icount(a, n, n));
+        reveal(icount(a, n, n));
         close();
     }
 }

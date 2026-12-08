@@ -21,7 +21,7 @@ int32 echo(int32 x) {
     ensures result == old(exact_integer(x));
 } by {
     step_until(function.exit);
-    unfold(exact_integer(x));
+    reveal(exact_integer(x));
 }
 ```
 

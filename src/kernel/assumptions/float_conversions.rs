@@ -235,6 +235,7 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             KernelTermNode::BoolIf { .. }
             | KernelTermNode::BoolEqual { .. }
             | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::FloatIdentity { .. }
             | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
                 let (_, operands) = root

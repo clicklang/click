@@ -81,7 +81,7 @@ void set_parent_red(struct rb_node* node, struct rb_node* parent) {
         RbTree::Node(identity, old_parent, color, left_model, right_model) => {
             unfold(t);
             have color_bit(Color::Red) == 0 by {
-                unfold(color_bit(Color::Red));
+                reveal(color_bit(Color::Red));
                 close();
             }
             step_until(function.exit);
@@ -100,7 +100,7 @@ void set_parent_red(struct rb_node* node, struct rb_node* parent) {
             have u.model == rb_reparent_color(old(t.model), parent, Color::Red) by {
                 rewrite(u.model, RbTree::Node(identity, parent, Color::Red, left_model, right_model));
                 rewrite(old(t.model), RbTree::Node(identity, old_parent, color, left_model, right_model));
-                unfold(rb_reparent_color(
+                reveal(rb_reparent_color(
                     RbTree::Node(identity, old_parent, color, left_model, right_model),
                     parent, Color::Red));
                 close();

@@ -848,6 +848,25 @@ fn memcmp_stored_byte_order_expands_without_normalize() {
 }
 
 #[test]
+fn nested_bool_function_reveal_expands_and_replays() {
+    let (source, _) = mdtest_sources("mdtests/a_bool_pure_function_states_a_claim.md");
+    let claim = crate::surface::claim_labels::claim(
+        &source,
+        &[],
+        "requires a[0] == 7;\n    ‸ensures guarded_head(positive(x), a) by {",
+    );
+    let expanded = expand_c_claim_source_by_label(&source, &[], &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("reveal("), "{expanded}");
+    assert!(expanded.contains("rewrite("), "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &[], &claim),
+        || verify_click_theorems(&expanded).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and cold-verifies five decimal and padding calculations"]
 fn closed_decimal_calculations_expand_without_normalize() {
@@ -891,7 +910,7 @@ fn closed_decimal_calculations_expand_without_normalize() {
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
         assert!(
-            expanded.contains("unfold(") && expanded.contains("close();"),
+            expanded.contains("reveal(") && expanded.contains("close();"),
             "{label}\n{expanded}"
         );
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
@@ -942,7 +961,7 @@ fn decimal_call_requirements_expand_without_normalize() {
         assert!(
             expanded
                 .lines()
-                .any(|line| line.contains("unfold(") && line.contains("stdio::decimal_length(")),
+                .any(|line| line.contains("reveal(") && line.contains("stdio::decimal_length(")),
             "{label}\n{expanded}"
         );
         assert!(expanded.contains("close();"), "{label}\n{expanded}");
@@ -8292,7 +8311,7 @@ fn whole_claim_expansion_retains_logical_steps_after_terminal_c_steps() {
         "ensures sorted: sorted(p, 3) by {",
     )
     .unwrap_or_else(|error| panic!("{}", error.message()));
-    assert!(expanded.contains("unfold(sorted_range("), "{expanded}");
+    assert!(expanded.contains("reveal(sorted_range("), "{expanded}");
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
         verify_c_sources(&expanded, &sources)
     });
@@ -13083,7 +13102,7 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
     let expanded =
         expand_c_tactic_source_at(click_source, &[("compare_swap2.c", c_source)], line, column);
     let expanded = expanded.expect("post-execution predicate goal should expand");
-    assert!(expanded.contains("unfold(sorted_pair("), "{expanded}");
+    assert!(expanded.contains("reveal(sorted_pair("), "{expanded}");
     assert!(expanded.contains("have p[0] <= p[1] by {"), "{expanded}");
     assert!(expanded.contains("implies sorted_pair("), "{expanded}");
     assert!(
@@ -13095,7 +13114,7 @@ fn post_execution_solve_unfolds_predicate_goal_explicitly() {
     let reverified = { verify_c_sources(&expanded, &[("compare_swap2.c", c_source)]) };
     reverified.expect("expanded predicate-goal proof should independently reverify");
 
-    let corrupted = expanded.replacen("unfold(sorted_pair(", "unfold(missing(", 1);
+    let corrupted = expanded.replacen("reveal(sorted_pair(", "reveal(missing(", 1);
     assert_ne!(
         corrupted, expanded,
         "the expansion should expose its checked predicate unfold"
@@ -18652,7 +18671,7 @@ fn outcome_predicate_unfold_relowers_resource_counts_on_the_checked_proof() {
         expanded.contains("have valid_pool(pool) by {"),
         "{expanded}"
     );
-    assert!(expanded.contains("unfold(valid_pool("), "{expanded}");
+    assert!(expanded.contains("reveal(valid_pool("), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .expect("the retained predicate closure should check independently without search");
 }
@@ -18714,7 +18733,7 @@ fn outcome_predicate_unfold_evidence_survives_nested_have_expansion() {
     )
     .expect("expand each outcome proof after the branch join");
     assert!(
-        expanded.contains("unfold(permutation::permutation("),
+        expanded.contains("reveal(permutation::permutation("),
         "{expanded}"
     );
     assert!(expanded.contains("intro() {"), "{expanded}");
@@ -20601,7 +20620,7 @@ fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
                 ensures result == x;
             } by {
                 have reflexive(x) by {
-                    unfold(reflexive(x));
+                    reveal(reflexive(x));
                     close();
                 }
                 step_until(function.exit);
@@ -20639,7 +20658,7 @@ fn source_expander_lowers_smart_solve_after_unfold_inside_have() {
             .find("step_until(function.exit)")
             .expect("expanded proof should retain its suffix")];
     assert!(
-        expanded_have.contains("unfold(reflexive("),
+        expanded_have.contains("reveal(reflexive("),
         "{expanded_have}"
     );
     assert!(expanded_have.contains("close();"), "{expanded_have}");
@@ -25970,7 +25989,7 @@ fn unfolded_empty_fold_order_rejects_false_comparisons() {
     let false_conclusion = expanded.replacen("0 <= marks(end)", "0 < marks(end)", 1);
     assert_ne!(false_conclusion, expanded);
     verify_c_sources(&false_conclusion, &[]).expect_err("false expanded conclusion accepted");
-    assert!(expanded.contains("unfold(marks(end));"), "{expanded}");
+    assert!(expanded.contains("reveal(marks(end));"), "{expanded}");
 }
 
 // The arithmetic planner's affine sum is constant even though this goal
@@ -32274,7 +32293,7 @@ fn match_arm_can_establish_false_in_its_bridge_at_function_exit() {
                 Tag::A => {
                     have tag_code(r.model) == 0 by {
                         rewrite(r.model, Tag::A);
-                        unfold(tag_code(Tag::A));
+                        reveal(tag_code(Tag::A));
                         close();
                     }
                     close();
@@ -32286,7 +32305,7 @@ fn match_arm_can_establish_false_in_its_bridge_at_function_exit() {
     "#;
     let sources = [("id.c", "int id(int x) { return x; }")];
     let expanded = expand_function_proof_source(source, &sources, "id").unwrap();
-    assert!(expanded.contains("unfold(tag_code(Tag::A())"), "{expanded}");
+    assert!(expanded.contains("reveal(tag_code(Tag::A())"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
     let reachable = source.replace("requires tag_code(r.model) != 0;", "");
     verify_c_sources(&reachable, &sources).unwrap();
@@ -32444,7 +32463,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
     let refutation = r#"{
         have tag_code(r.model) == 0 by {
             rewrite(r.model, Tag::A);
-            unfold(tag_code(Tag::A));
+            reveal(tag_code(Tag::A));
             close();
         }
         close();
@@ -32459,7 +32478,7 @@ fn if_and_cases_close_refuted_arms_before_c_executes() {
         let source = source.replace("SPLIT", &split);
         let expanded = expand_function_proof_source(&source, &sources, "id")
             .unwrap_or_else(|error| panic!("{}\n{source}", error.report()));
-        assert!(expanded.contains("unfold(tag_code(Tag::A())"), "{expanded}");
+        assert!(expanded.contains("reveal(tag_code(Tag::A())"), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &sources))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
         let reachable = expanded.replace("requires tag_code(r.model) != 0;", "");
@@ -32506,7 +32525,7 @@ fn a_sole_live_proof_arm_checks_every_ensuring_assertion() {
     let refutation = r#"{
         have tag_code(r.model) == 0 by {
             rewrite(r.model, Tag::A);
-            unfold(tag_code(Tag::A));
+            reveal(tag_code(Tag::A));
             close();
         }
         close();

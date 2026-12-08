@@ -32,13 +32,13 @@ int32 caller(bool should_throw) {
 } by {
     outcomes ensuring { fact checked_call(); } {
         returned => {
-            have checked_call() by { unfold(checked_call()); close(); }
-            have common_fact() by { unfold(common_fact()); close(); }
+            have checked_call() by { reveal(checked_call()); close(); }
+            have common_fact() by { reveal(common_fact()); close(); }
         }
         threw => {
             step();
-            have checked_call() by { unfold(checked_call()); close(); }
-            have common_fact() by { unfold(common_fact()); close(); }
+            have checked_call() by { reveal(checked_call()); close(); }
+            have common_fact() by { reveal(common_fact()); close(); }
         }
     }
     have common_fact();

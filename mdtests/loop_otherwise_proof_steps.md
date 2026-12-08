@@ -25,7 +25,7 @@ function common(k: int32) -> int32 { k }
 
 theorem zero_application(k: int32) {
     requires k == 0;
-    ensures applied(k) == k by { unfold(applied(k)); close(); }
+    ensures applied(k) == k by { reveal(applied(k)); close(); }
 }
 
 void count_down(int32 n, int32 route) {

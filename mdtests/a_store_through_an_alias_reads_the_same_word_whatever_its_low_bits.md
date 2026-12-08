@@ -31,7 +31,7 @@ void with_fact(struct node *parent, struct node *id) {
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
     have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
+        reveal(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
     have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);
@@ -48,7 +48,7 @@ void with_wide_fact(struct node *parent, struct node *id) {
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
     have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
+        reveal(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
     have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);
@@ -64,7 +64,7 @@ void without_fact(struct node *parent, struct node *id) {
     have parent->pc == id->pc by { rewrite(parent, id); close(); }
     step();
     have id->pc == integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64) by {
-        unfold(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
+        reveal(integer::uint64_wrapping_add(at(statement(0).entry, id->pc), 1u64)); close();
     }
     have parent->pc == integer::uint64_wrapping_add(at(statement(0).entry, parent->pc), 1u64) by {
         rewrite(parent->pc, id->pc);

@@ -43,13 +43,13 @@ int32 even(int32 n) {
     branch {
         true => {
             have 0 <= level(n - 1) by {
-                unfold(level(n - 1));
+                reveal(level(n - 1));
                 have 0 <= n - 1;
                 close();
             }
             have level(n - 1) < level(n) by {
-                unfold(level(n - 1));
-                unfold(level(n));
+                reveal(level(n - 1));
+                reveal(level(n));
                 have n - 1 < n;
                 close();
             }
@@ -72,12 +72,12 @@ int32 odd(int32 n) {
     branch {
         true => {
             have 0 <= level(n - 1) by {
-                unfold(level(n - 1));
+                reveal(level(n - 1));
                 have 0 <= n - 1;
             }
             have level(n - 1) < level(n) by {
-                unfold(level(n - 1));
-                unfold(level(n));
+                reveal(level(n - 1));
+                reveal(level(n));
                 have n - 1 < n;
             }
             step();

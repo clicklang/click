@@ -9,7 +9,7 @@ function read_value(c: Choice) -> Integer {
 
 theorem concrete(x: Integer) {
     ensures read_value(Choice::Full(x)) == x + 1 by {
-        unfold(read_value(Choice::Full(x)));
+        reveal(read_value(Choice::Full(x)));
         close();
     }
     ensures (match Choice::Full(x) { Choice::Empty => 0, Choice::Full(n) => n + 1 }) == x + 1 by {
@@ -23,7 +23,7 @@ theorem concrete(x: Integer) {
 theorem symbolic(c: Choice, x: Integer) {
     requires c == Choice::Full(x);
     ensures read_value(c) == x + 1 by {
-        unfold(read_value(c));
+        reveal(read_value(c));
         rewrite(c, Choice::Full(x));
         close();
     }

@@ -21,16 +21,20 @@ theorem parity_is_complementary(n: int32) {
     ensures parity_even(n) + parity_odd(n) == 1 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(parity_even(n));
-            unfold(parity_odd(n));
+            reveal(parity_even(n));
+            rewrite(parity_even(n), if n <= 0 { 1 } else { parity_odd(n - 1) });
+            reveal(parity_odd(n));
+            rewrite(parity_odd(n), if n <= 0 { 0 } else { parity_even(n - 1) });
             deduce(n <= 0);
         } else {
             have parity_even(n) == parity_odd(n - 1) by {
-                unfold(parity_even(n));
+                reveal(parity_even(n));
+                rewrite(parity_even(n), if n <= 0 { 1 } else { parity_odd(n - 1) });
                 deduce(not(n <= 0));
             }
             have parity_odd(n) == parity_even(n - 1) by {
-                unfold(parity_odd(n));
+                reveal(parity_odd(n));
+                rewrite(parity_odd(n), if n <= 0 { 0 } else { parity_even(n - 1) });
                 deduce(not(n <= 0));
             }
             rewrite(parity_even(n), parity_odd(n - 1));

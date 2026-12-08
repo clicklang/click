@@ -199,9 +199,9 @@ template<class T> bool Stack<T>::pop(T& out) {
             unfold(state);
             step_until(function.exit);
             let state = fold(nodes<T>(this->head), { items: List<T>::Nil });
-            unfold(is_cons(List<T>::Nil));
-            unfold(first_or(List<T>::Nil, old(out)));
-            unfold(rest(List<T>::Nil));
+            reveal(is_cons(List<T>::Nil));
+            reveal(first_or(List<T>::Nil, old(out)));
+            reveal(rest(List<T>::Nil));
         },
         List::Cons(value, tail_items) => {
             unfold(length(List::Cons(value, tail_items)));
@@ -323,11 +323,11 @@ int local_round_trip(int x) {
 } by {
     step_until(region(2).entry);
     let state = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
+    reveal(length(List<int32>::Nil));
     step_until(call(round_trip, 0).argument(0).binding.entry);
     let { object_resource(): packed } = step(call(round_trip, 0).argument(0).binding, { state: state });
     step_until(function.exit);
-    unfold(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
+    reveal(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
     close();
 }
 unsigned long pushed_size(Container<int>& container, int x) {

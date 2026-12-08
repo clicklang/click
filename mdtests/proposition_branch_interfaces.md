@@ -39,13 +39,13 @@ theorem via_match(choice: Choice) {
             Choice::A => {
                 have value(choice) == 0 by {
                     rewrite(choice, Choice::A);
-                    unfold(value(Choice::A));
+                    reveal(value(Choice::A));
                 }
             },
             Choice::B => {
                 have value(choice) == 0 by {
                     rewrite(choice, Choice::B);
-                    unfold(value(Choice::B));
+                    reveal(value(Choice::B));
                 }
             },
         }

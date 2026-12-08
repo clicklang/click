@@ -28,7 +28,7 @@ int32 keep(int32 a[]) {
     ensures result == 7;
 } by {
     step();
-    have first_is(a, 7) by { unfold(first_is(a, 7)); close(); }
+    have first_is(a, 7) by { reveal(first_is(a, 7)); close(); }
     step();
     step();
     step();

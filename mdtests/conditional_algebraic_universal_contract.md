@@ -23,7 +23,7 @@ int32 report(int32 *v) {
         intro() {
             intro() {
                 instantiate(forall (k: int32) { v[k] == 0 }, 0);
-                unfold(pick(v, choice)); close();
+                reveal(pick(v, choice)); close();
             }
         }
     }

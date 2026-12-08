@@ -21,7 +21,7 @@ function first(s: Shape) -> int32 {
     }
 }
 theorem first_pair(a: int32, b: int32) {
-    ensures first(Shape::Pair(a, b)) == a by { unfold(first(Shape::Pair(a, b))); close(); }
+    ensures first(Shape::Pair(a, b)) == a by { reveal(first(Shape::Pair(a, b))); close(); }
 }
 resource Cell(p: int32*) {
     field model: int32;

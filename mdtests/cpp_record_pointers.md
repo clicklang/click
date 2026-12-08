@@ -131,7 +131,7 @@ int relink(Node* first, Node* second) {
     have at(region(11).exit, first->next) == at(region(11).entry, first->next) by {
         preserve(memory(first->next), region(11));
     }
-    unfold(head_or(List<int32>::Nil, second->value));
+    reveal(head_or(List<int32>::Nil, second->value));
     close();
 }
 ```

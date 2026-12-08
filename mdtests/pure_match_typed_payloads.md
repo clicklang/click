@@ -14,17 +14,17 @@ theorem integer_identity(count: Integer) { ensures count == count by { close(); 
 theorem payload_identity(item: Payload<Shade>) {
     ensures rebuild_payload(item) == item by {
         match item {
-            Payload::Empty => { rewrite(item, Payload<Shade>::Empty); unfold(rebuild_payload(Payload<Shade>::Empty)); close(); },
+            Payload::Empty => { rewrite(item, Payload<Shade>::Empty); reveal(rebuild_payload(Payload<Shade>::Empty)); close(); },
             Payload::Link(pointer, wide, count, shade) => {
                 apply(pointer_identity(pointer));
                 apply(integer_identity(count));
                 rewrite(item, Payload<Shade>::Link(pointer, wide, count, shade));
                 match shade {
                     Shade::Red => {
-                        unfold(rebuild_payload(Payload<Shade>::Link(pointer, wide, count, Shade::Red))); close();
+                        reveal(rebuild_payload(Payload<Shade>::Link(pointer, wide, count, Shade::Red))); close();
                     },
                     Shade::Black => {
-                        unfold(rebuild_payload(Payload<Shade>::Link(pointer, wide, count, Shade::Black))); close();
+                        reveal(rebuild_payload(Payload<Shade>::Link(pointer, wide, count, Shade::Black))); close();
                     },
                 }
             },

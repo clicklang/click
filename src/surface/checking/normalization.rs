@@ -261,6 +261,7 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             | KernelTermNode::Call { .. }
             | KernelTermNode::AddressEqual { .. }
             | KernelTermNode::AddressOffsetEqual { .. }
+            | KernelTermNode::FloatIdentity { .. }
             | KernelTermNode::FloatCompare { .. }
             | KernelTermNode::FloatClassify { .. } => return None,
             _ => {}

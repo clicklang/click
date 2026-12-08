@@ -62,7 +62,7 @@ void countdown(int32 n) {
                 Chain::Link(rest_model) => {
                     have chain_nat(c.model) == Nat::Succ(chain_nat(rest_model)) by {
                         rewrite(c.model, Chain::Link(rest_model));
-                        unfold(chain_nat(Chain::Link(rest_model)));
+                        reveal(chain_nat(Chain::Link(rest_model)));
                         close();
                     }
                     apply(nat::to_integer_succ(chain_nat(rest_model)));

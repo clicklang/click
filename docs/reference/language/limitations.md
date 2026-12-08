@@ -291,7 +291,7 @@ Predicate calls are not unfolded automatically. Exact predicate facts can be
 reused, but proving a predicate body or using its consequences generally needs:
 
 ```text
-unfold(predicate(args));
+reveal(predicate(args));
 ```
 
 For small concrete bounded `.all` facts, the prover can instantiate the

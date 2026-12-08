@@ -62,9 +62,9 @@ int joined(int x) throws int32 {
         returned => { step(); close(); }
         threw(error) => {
             if x < 0 {
-                have seven(error) by { unfold(seven(error)); close(); }
+                have seven(error) by { reveal(seven(error)); close(); }
             } else {
-                have seven(error) by { unfold(seven(error)); close(); }
+                have seven(error) by { reveal(seven(error)); close(); }
             }
             cases ensuring { fact seven(exception); } {
                 x < 7 => { have seven(exception); },

@@ -4996,7 +4996,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     || opened_claim.is_some()
                                         && matches!(
                                             tactic,
-                                            ProofTactic::UnfoldProposition(_)
+                                            ProofTactic::Reveal(_)
+                                                | ProofTactic::UnfoldProposition(_)
                                                 | ProofTactic::UnfoldFunction(_)
                                                 | ProofTactic::Rewrite(_)
                                                 | ProofTactic::LetSatisfy(_)

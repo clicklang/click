@@ -30,7 +30,7 @@ theorem or_guard_is_false(x: uint64, y: uint64) {
 theorem or_left(x: uint64, y: uint64) {
     requires x == 0;
     ensures or_value(x, y) == 7 by {
-        unfold(or_value(x, y));
+        reveal(or_value(x, y));
         rewrite(x, 0);
         close();
     }
@@ -39,7 +39,7 @@ theorem or_right(x: uint64, y: uint64) {
     requires not(x == 0);
     requires y == 1;
     ensures or_value(x, y) == 7 by {
-        unfold(or_value(x, y));
+        reveal(or_value(x, y));
         rewrite(y, 1);
         close();
     }
@@ -48,7 +48,7 @@ theorem or_neither(x: uint64, y: uint64) {
     requires not(x == 0);
     requires not(y == 1);
     ensures or_value(x, y) == 9 by {
-        unfold(or_value(x, y));
+        reveal(or_value(x, y));
         apply(or_guard_is_false(x, y));
         close();
     }
@@ -57,7 +57,7 @@ theorem and_both(x: uint64, y: uint64) {
     requires x == 0;
     requires not(y == 1);
     ensures and_value(x, y) == 7 by {
-        unfold(and_value(x, y));
+        reveal(and_value(x, y));
         have (if x == 0u64 { if y == 1u64 { 0 } else { 1 } } else { 0 }) == 1 by {
             have (if y == 1u64 { 0 } else { 1 }) == 1 by { close(); }
             rewrite((if y == 1u64 { 0 } else { 1 }), 1);
@@ -69,7 +69,7 @@ theorem and_both(x: uint64, y: uint64) {
 theorem and_left_false(x: uint64, y: uint64) {
     requires not(x == 0);
     ensures and_value(x, y) == 9 by {
-        unfold(and_value(x, y));
+        reveal(and_value(x, y));
         have (if x == 0u64 { if y == 1u64 { 0 } else { 1 } } else { 0 }) != 1 by {
             have (if x == 0u64 { if y == 1u64 { 0 } else { 1 } } else { 0 }) == 0 by { close(); }
             rewrite((if x == 0u64 { if y == 1u64 { 0 } else { 1 } } else { 0 }), 0);
@@ -81,7 +81,7 @@ theorem and_left_false(x: uint64, y: uint64) {
 theorem and_right_false(x: uint64, y: uint64) {
     requires y == 1;
     ensures and_value(x, y) == 9 by {
-        unfold(and_value(x, y));
+        reveal(and_value(x, y));
         rewrite(y, 1);
         close();
     }
@@ -90,7 +90,7 @@ theorem negated_neither(x: uint64, y: uint64) {
     requires not(x == 0);
     requires not(y == 1);
     ensures negated_value(x, y) == 7 by {
-        unfold(negated_value(x, y));
+        reveal(negated_value(x, y));
         apply(or_guard_is_false(x, y));
         close();
     }

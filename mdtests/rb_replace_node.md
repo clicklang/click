@@ -327,13 +327,13 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
     have old(t.model) == RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty) by close();
     have u.model == rb_substitute(old(t.model), new) by {
         rewrite(old(t.model), RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty));
-        unfold(rb_substitute(RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty), new));
+        reveal(rb_substitute(RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty), new));
         close();
     }
     match c.model {
         Context::Top => {
             have context_parent(Context::Top) == 0 by {
-                unfold(context_parent(Context::Top));
+                reveal(context_parent(Context::Top));
                 close();
             }
             have context_parent(c.model) == 0 by {
@@ -349,7 +349,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
         },
         Context::Left(identity, grandparent, color, sibling, up) => {
             have context_parent(Context::Left(identity, grandparent, color, sibling, up)) == identity by {
-                unfold(context_parent(Context::Left(identity, grandparent, color, sibling, up)));
+                reveal(context_parent(Context::Left(identity, grandparent, color, sibling, up)));
                 close();
             }
             have context_parent(c.model) == identity by {
@@ -362,7 +362,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
                 rewrite(Context::Left(identity, grandparent, color, sibling, up), c.model);
                 close();
             }
-            unfold(no_splice_sibling(Context::Left(identity, grandparent, color, sibling, up)));
+            reveal(no_splice_sibling(Context::Left(identity, grandparent, color, sibling, up)));
             have sibling == RbTree::Empty by close();
             let { sibling: s, up: outer } = unfold(c);
             let saved_tag = fold(parent_tag_frame(identity, grandparent), { color: color });
@@ -380,7 +380,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
         },
         Context::Right(identity, grandparent, color, sibling, up) => {
             have context_parent(Context::Right(identity, grandparent, color, sibling, up)) == identity by {
-                unfold(context_parent(Context::Right(identity, grandparent, color, sibling, up)));
+                reveal(context_parent(Context::Right(identity, grandparent, color, sibling, up)));
                 close();
             }
             have context_parent(c.model) == identity by {
@@ -393,7 +393,7 @@ void rb_replace_node(struct rb_node* victim, struct rb_node* new, struct rb_root
                 rewrite(Context::Right(identity, grandparent, color, sibling, up), c.model);
                 close();
             }
-            unfold(no_splice_sibling(Context::Right(identity, grandparent, color, sibling, up)));
+            reveal(no_splice_sibling(Context::Right(identity, grandparent, color, sibling, up)));
             have sibling == RbTree::Empty by close();
             let { sibling: s, up: outer } = unfold(c);
             let saved_tag = fold(parent_tag_frame(identity, grandparent), { color: color });
@@ -433,12 +433,12 @@ void replace_root_node(struct rb_node* victim, struct rb_node* new_node,
 } by {
     have context_parent(c.model) == parent by {
         rewrite(c.model, Context::Top);
-        unfold(context_parent(Context::Top));
+        reveal(context_parent(Context::Top));
         close();
     }
     have no_splice_sibling(c.model) by {
         rewrite(c.model, Context::Top);
-        unfold(no_splice_sibling(Context::Top));
+        reveal(no_splice_sibling(Context::Top));
         close();
     }
     have t.model == RbTree::Node(victim, context_parent(c.model), Color::Black, RbTree::Empty, RbTree::Empty) by {
@@ -476,12 +476,12 @@ void replace_left_child(struct rb_node* victim, struct rb_node* new_node,
 } by {
     have context_parent(c.model) == parent by {
         rewrite(c.model, Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top));
-        unfold(context_parent(Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
+        reveal(context_parent(Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
         close();
     }
     have no_splice_sibling(c.model) by {
         rewrite(c.model, Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top));
-        unfold(no_splice_sibling(Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
+        reveal(no_splice_sibling(Context::Left(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
         close();
     }
     have t.model == RbTree::Node(victim, context_parent(c.model), Color::Black, RbTree::Empty, RbTree::Empty) by {
@@ -517,12 +517,12 @@ void replace_right_child(struct rb_node* victim, struct rb_node* new_node,
 } by {
     have context_parent(c.model) == parent by {
         rewrite(c.model, Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top));
-        unfold(context_parent(Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
+        reveal(context_parent(Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
         close();
     }
     have no_splice_sibling(c.model) by {
         rewrite(c.model, Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top));
-        unfold(no_splice_sibling(Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
+        reveal(no_splice_sibling(Context::Right(parent, grandparent, Color::Black, RbTree::Empty, Context::Top)));
         close();
     }
     have t.model == RbTree::Node(victim, context_parent(c.model), Color::Black, RbTree::Empty, RbTree::Empty) by {

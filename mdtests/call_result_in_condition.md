@@ -42,7 +42,8 @@ int classify(int x) {
         true => {
             step();
             have result == classified(x) by {
-                unfold(classified(x));
+                reveal(classified(x));
+                rewrite(classified(x), if x == 0 { 0 } else { 1 });
                 deduce(x == 0);
             }
             close();
@@ -51,7 +52,8 @@ int classify(int x) {
     }
     step();
     have result == classified(x) by {
-        unfold(classified(x));
+        reveal(classified(x));
+        rewrite(classified(x), if x == 0 { 0 } else { 1 });
         deduce(not(x == 0));
     }
     close();

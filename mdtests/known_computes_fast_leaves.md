@@ -17,7 +17,7 @@ theorem computed_leaves(x: Integer, y: Integer) {
     ensures x < y and x + 1 > x by close();
     ensures y < x or x + 1 > x by close();
     ensures not(Choice::Empty == Choice::Full(x)) by close();
-    ensures twice(x) == x + x by { unfold(twice(x)); close(); }
+    ensures twice(x) == x + x by { reveal(twice(x)); close(); }
 }
 
 theorem native_identity(x: uint32, y: uint32) {

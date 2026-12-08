@@ -10,9 +10,12 @@ pub(in crate::surface::proof) fn explicit_loop_preservation_tactics(
     let SourceProof::Script(tactics) = clause.preserve_proof()? else {
         return None;
     };
-    (!tactics
-        .iter()
-        .all(|tactic| matches!(tactic, ProofTactic::UnfoldProposition(_))))
+    (!tactics.iter().all(|tactic| {
+        matches!(
+            tactic,
+            ProofTactic::Reveal(_) | ProofTactic::UnfoldProposition(_)
+        )
+    }))
     .then_some(tactics)
 }
 

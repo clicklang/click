@@ -9,7 +9,7 @@ function shifted(x: Integer) -> Integer { x + 7 }
 
 theorem shifted_bound(x: Integer) {
     requires 0 <= x;
-    ensures 7 <= shifted(x) by { unfold(shifted(x)); close(); }
+    ensures 7 <= shifted(x) by { reveal(shifted(x)); close(); }
 }
 
 theorem use_bound(value: Integer) {
@@ -25,8 +25,8 @@ predicate small(x: int32) { x <= 10 }
 theorem bounded_is_small(x: int32, limit: int32) {
     requires bounded_by(x, limit);
     ensures small(x) by {
-        unfold(bounded_by(x, limit));
-        unfold(small(x));
+        reveal(bounded_by(x, limit));
+        reveal(small(x));
         have x <= 10 by {
             deduce(x <= limit, limit <= 10);
         }

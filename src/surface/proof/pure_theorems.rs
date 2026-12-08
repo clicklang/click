@@ -1798,7 +1798,7 @@ fn verify_contract_refinement_theorem(
     // Compare the lowered applications, including callback and value arguments.
     let selected_application = |tactic: &ProofTactic| -> Result<Option<Proposition>, ClickError> {
         let target = match tactic {
-            ProofTactic::UnfoldProposition(target) => target.clone(),
+            ProofTactic::Reveal(target) | ProofTactic::UnfoldProposition(target) => target.clone(),
             ProofTactic::UnfoldFunction(application) => SyntaxProposition::PredicateCall {
                 name: application.name.clone(),
                 arguments: application.arguments.clone(),

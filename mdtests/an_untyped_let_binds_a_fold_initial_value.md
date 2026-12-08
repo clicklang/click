@@ -37,7 +37,7 @@ int32 count_first(int32 p[1], int32 x) {
         step_until(function.exit);
         have (if p[0] == x { 1 } else { 0 }) == 1 by close();
         have result == count1(p, x) by {
-            unfold(count1(p, x));
+            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = 0; (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
             rewrite(if p[0] == x { 1 } else { 0 }, 1);
             close();
         }
@@ -46,7 +46,7 @@ int32 count_first(int32 p[1], int32 x) {
         step_until(function.exit);
         have (if p[0] == x { 1 } else { 0 }) == 0 by close();
         have result == count1(p, x) by {
-            unfold(count1(p, x));
+            reveal(count1(p, x)); rewrite(count1(p, x), ((let initial = 0; (0..1).fold(initial, |acc, k| { (acc + (if p[k] == x { 1 } else { 0 })) })) as int32));
             rewrite(if p[0] == x { 1 } else { 0 }, 0);
             close();
         }

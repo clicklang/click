@@ -202,7 +202,8 @@ pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> 
     let Proposition::ConditionIs(condition, true) = leaf else {
         return None;
     };
-    let mirror = match condition.root()?.node() {
+    let root = condition.root()?;
+    let mirror = match root.node() {
         KernelTermNode::BoolCompare {
             format,
             relation: CompareRelation::Equal,
@@ -225,6 +226,7 @@ pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> 
             arguments: [a, b],
         } => KernelTerm::float_compare(*format, ComparisonOperator::Equal, [b.clone(), a.clone()])
             .ok()?,
+        KernelTermNode::FloatIdentity { .. } => root.mirrored_float_identity()?,
         KernelTermNode::BoolEqual { arguments: [a, b] } => {
             KernelTerm::boolean_equal_raw([b.clone(), a.clone()])
         }

@@ -215,7 +215,9 @@ fn initialize_script_layout<'a>(
     let helper_end = tactics
         .iter()
         .position(|tactic| match tactic {
-            ProofTactic::UnfoldProposition(_) | ProofTactic::UnfoldFunction(_) => false,
+            ProofTactic::Reveal(_)
+            | ProofTactic::UnfoldProposition(_)
+            | ProofTactic::UnfoldFunction(_) => false,
             ProofTactic::Have(_) => names_an_invariant(tactic),
             _ => true,
         })
@@ -458,15 +460,12 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         // its source position, as the other phases address theirs.
         phase = phase.at_source_tactic(*source_index);
         let checkpoint = phase.checkpoint();
-        phase = match helper {
-            ProofTactic::UnfoldProposition(target) => phase
-                .driver()
-                .apply_step(ProofStep::UnfoldProposition(target.clone()))?,
-            ProofTactic::UnfoldFunction(application) => phase
-                .driver()
-                .apply_step(ProofStep::UnfoldFunction(application.clone()))?,
-            ProofTactic::Have(have) => check_loop_phase_have(&phase, have, "initialization")?,
-            _ => unreachable!("only unfold and have steps are phase helpers"),
+        phase = if let ProofTactic::Have(have) = helper {
+            check_loop_phase_have(&phase, have, "initialization")?
+        } else {
+            let step = ProofStep::from_leaf_tactic(helper)
+                .expect("definition helpers have certificate steps");
+            phase.driver().apply_step(step)?
         };
         if let Some(site) = initialize_site
             && capture_selects_source(expansion_capture.as_deref(), site, *source_index)

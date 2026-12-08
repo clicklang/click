@@ -117,16 +117,16 @@ template<class T> bool Stack<T>::pop(T& out) {
             unfold(state);
             step_until(function.exit);
             let state = fold(nodes<T>(this->head), { items: List<T>::Nil });
-            unfold(is_cons(List<T>::Nil));
-            unfold(first_or(List<T>::Nil, old(out)));
-            unfold(rest(List<T>::Nil));
+            reveal(is_cons(List<T>::Nil));
+            reveal(first_or(List<T>::Nil, old(out)));
+            reveal(rest(List<T>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(state);
             step_until(function.exit);
-            unfold(is_cons(List::Cons(value, tail_items)));
-            unfold(first_or(List::Cons(value, tail_items), old(out)));
-            unfold(rest(List::Cons(value, tail_items)));
+            reveal(is_cons(List::Cons(value, tail_items)));
+            reveal(first_or(List::Cons(value, tail_items), old(out)));
+            reveal(rest(List::Cons(value, tail_items)));
             match tail_items {
                 List::Nil => {
                     unfold(tail);
@@ -151,7 +151,7 @@ int caller(Stack<int>& stack, int x) {
     ensures result == x;
 } by {
     step_until(function.exit);
-    unfold(first_or(List<int>::Cons(x, old(state.items)), 0));
+    reveal(first_or(List<int>::Cons(x, old(state.items)), 0));
     close();
 }
 ```

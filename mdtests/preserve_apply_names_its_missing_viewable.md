@@ -56,7 +56,8 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
                     }, walk(next, from, previous));
                     close();
                 }
-                unfold(walk(next, from, Nat::Succ(previous)));
+                reveal(walk(next, from, Nat::Succ(previous)));
+                rewrite(walk(next, from, Nat::Succ(previous)), (next[walk(next, from, previous)] as int32));
                 close();
             }
         }
@@ -79,8 +80,10 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
         let ih = induct(fuel);
         match fuel {
             Nat::Zero => {
-                unfold(walk(a, from, Nat::Zero));
-                unfold(walk(b, from, Nat::Zero));
+                reveal(walk(a, from, Nat::Zero));
+                rewrite(walk(a, from, Nat::Zero()), (from as int32));
+                reveal(walk(b, from, Nat::Zero));
+                rewrite(walk(b, from, Nat::Zero()), (from as int32));
                 close();
             }
             Nat::Succ(previous) => {
@@ -93,8 +96,10 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
                     }, walk(a, from, previous));
                     close();
                 }
-                unfold(walk(a, from, Nat::Succ(previous)));
-                unfold(walk(b, from, Nat::Succ(previous)));
+                reveal(walk(a, from, Nat::Succ(previous)));
+                rewrite(walk(a, from, Nat::Succ(previous)), (a[walk(a, from, previous)] as int32));
+                reveal(walk(b, from, Nat::Succ(previous)));
+                rewrite(walk(b, from, Nat::Succ(previous)), (b[walk(b, from, previous)] as int32));
                 deduce(
                     walk(a, from, previous) == walk(b, from, previous),
                     a[walk(a, from, previous)] == b[walk(a, from, previous)]
@@ -259,7 +264,8 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                     deduce(walk(next, from, previous) == at(iter, cur));
                 }
                 have walk(next, from, Nat::Succ(previous)) == cur by {
-                    unfold(walk(next, from, Nat::Succ(previous)));
+                    reveal(walk(next, from, Nat::Succ(previous)));
+                    rewrite(walk(next, from, Nat::Succ(previous)), (next[walk(next, from, previous)] as int32));
                     close();
                 }
                 apply(walk_in_range(next, n, from, Nat::Succ(previous)));

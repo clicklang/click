@@ -365,6 +365,23 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(next)
     }
 
+    /// Run the definition planner on the current nested proof.
+    pub(in crate::surface::proof) fn plan_function_definition(
+        &self,
+        application: &ClickFunctionApplication,
+    ) -> Result<Option<ProofScope<'a>>, ClickError> {
+        let Some(body) = crate::kernel::search::ProofSearch::try_reveal_function_for_goal(
+            self.proof.body(),
+            application,
+        )?
+        else {
+            return Ok(None);
+        };
+        let mut next = self.proof.clone();
+        next.body = body;
+        Ok(Some(next))
+    }
+
     /// [`ProofDriver::apply_cited_arithmetic`] inside the nested body.
     pub(in crate::surface::proof) fn apply_cited_arithmetic(
         &self,

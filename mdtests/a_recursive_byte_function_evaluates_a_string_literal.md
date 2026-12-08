@@ -49,15 +49,15 @@ int32 greet(FILE* file) {
 } by {
     step();
     have output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 2u64, 0) == List::Nil by {
-        unfold(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 2u64, 0));
+        reveal(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 2u64, 0));
         close();
     }
     have output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 1u64, 1) == b"i" by {
-        unfold(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 1u64, 1));
+        reveal(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 1u64, 1));
         close();
     }
     have output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 0u64, 2) == b"hi" by {
-        unfold(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 0u64, 2));
+        reveal(output_from("a_recursive_byte_function_evaluates_a_string_literal.c"::greet.string_literal(0), 0u64, 2));
         close();
     }
     step();

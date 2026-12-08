@@ -13,8 +13,8 @@ function joined(x: Payload, unused: int32) -> int32 {
 }
 theorem identity(x: Payload, a: int32, b: int32) {
     ensures joined(x, a) == joined(x, b) by {
-        unfold(joined(x, a));
-        unfold(joined(x, b));
+        reveal(joined(x, a));
+        reveal(joined(x, b));
         close();
     }
 }

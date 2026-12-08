@@ -27,7 +27,7 @@ void probe(int32 n) {
     ensures widened(n) == 0;
 } by {
     step_until(function.exit);
-    unfold(widened(n));
+    reveal(widened(n));
     close();
 }
 ```

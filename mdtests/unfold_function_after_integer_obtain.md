@@ -9,7 +9,7 @@ theorem unfold_an_obtained_integer(rest: Walk) {
     requires exists (d: Integer) { black(Walk::At(d, rest)) == 1 };
     ensures black(rest) == 1 by {
         let d = obtain(exists (d: Integer) { black(Walk::At(d, rest)) == 1 });
-        unfold(black(Walk::At(d, rest)));
+        reveal(black(Walk::At(d, rest)));
         close();
     }
 }

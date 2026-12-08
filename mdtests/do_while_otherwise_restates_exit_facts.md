@@ -66,7 +66,7 @@ void walk(struct Node* p) {
         Chain::Node(first, rest0) => {
             let c = fold(path(p), { model: Path::Top });
             have glue(c.model, t.model) == Chain::Node(first, rest0) by {
-                rewrite(c.model, Path::Top); unfold(glue(Path::Top, t.model)); close();
+                rewrite(c.model, Path::Top); reveal(glue(Path::Top, t.model)); rewrite(glue(Path::Top(), t.model), t.model); close();
             }
             loop {
                 owns t: list(p);
@@ -84,7 +84,8 @@ void walk(struct Node* p) {
                         Chain::Node(identity, rest) => {
                             let { tail: next } = unfold(t);
                             have glue(Path::Step(identity, c.model), rest) == Chain::Node(first, rest0) by {
-                                unfold(glue(Path::Step(identity, c.model), rest));
+                                reveal(glue(Path::Step(identity, c.model), rest));
+                                rewrite(glue(Path::Step(identity, c.model), rest), glue(c.model, Chain::Node(identity, rest)));
                                 rewrite(Chain::Node(identity, rest), t.model); close();
                             }
                             let frame = fold(path(p->next), { model: Path::Step(identity, c.model), up: c });

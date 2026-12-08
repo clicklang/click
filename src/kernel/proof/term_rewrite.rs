@@ -714,6 +714,7 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
             }
             KernelTermNode::BoolCompare { arguments, .. }
             | KernelTermNode::BoolOverflow { arguments, .. }
+            | KernelTermNode::FloatIdentity { arguments, .. }
             | KernelTermNode::FloatCompare { arguments, .. } => {
                 collect_numeric_carriers(arguments, variables)
             }
@@ -2672,6 +2673,7 @@ pub(crate) struct TermRewrite<'a> {
     algebraic: Option<(&'a AlgebraicTerm, &'a AlgebraicTerm)>,
     bitvector: Option<(MachineOperandView<'a>, MachineOperandView<'a>)>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
+    float_exact: Option<(FloatOperandView<'a>, FloatOperandView<'a>)>,
     /// The exact source's variables by carrier, collected once when the
     /// walker first enters a fold or match-arm scope.
     exact_source_carriers: Option<CarrierVariables>,
@@ -3064,6 +3066,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             changed: false,
@@ -3165,6 +3168,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: Some((from, to)),
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             changed: false,
@@ -3327,6 +3331,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             conditions: Some(conditions),
@@ -3430,6 +3435,13 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
+    pub(crate) fn for_float_exact(from: FloatOperandView<'a>, to: FloatOperandView<'a>) -> Self {
+        let mut rewrite = Self::empty();
+        rewrite.float_exact = Some((from, to));
+        rewrite.enforce_integer_work_limit = true;
+        rewrite
+    }
+
     pub(crate) fn for_pointer_offset_exact(from: &'a AddressOffset, to: &'a AddressOffset) -> Self {
         let mut rewrite = Self::empty();
         rewrite.pointer_offset_exact = Some(OffsetReplacement::new(from, to));
@@ -3484,6 +3496,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             pointer_variable: Some((from, to)),
@@ -3585,6 +3598,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             pointer_variable: None,
@@ -3822,6 +3836,7 @@ impl<'a> TermRewrite<'a> {
             algebraic: None,
             bitvector: None,
             integer_exact: None,
+            float_exact: None,
             exact_source_carriers: None,
             exact_binder_mention: None,
             pointer_variable: None,
@@ -5513,8 +5528,12 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
             }
-            ProgramValue::Float32(v) => crate::kernel::float32(self.bits(v.old_form())),
-            ProgramValue::Float64(v) => crate::kernel::float64(self.bits(v.old_form())),
+            ProgramValue::Float32(v) => crate::kernel::float32(self.float_word(
+                FloatOperandView::Native(KernelFloatType::Float32, v.old_form()),
+            )),
+            ProgramValue::Float64(v) => crate::kernel::float64(self.float_word(
+                FloatOperandView::Native(KernelFloatType::Float64, v.old_form()),
+            )),
             ProgramValue::Pointer(v) => {
                 // A wide value equals only a wide one; an equality between a
                 // slice and a thin pointer is false and substitutes nothing.
@@ -6590,14 +6609,21 @@ impl<'a> TermRewrite<'a> {
     /// nothing, so the walker enters the scope unchanged, as a quantifier.
     /// The source's variables are collected once; each binder is a lookup.
     fn exact_source_mentions(&mut self, carrier: BindingCarrier, variable: Variable) -> bool {
-        let Some((from, to)) = self.integer_exact else {
+        if self.integer_exact.is_none() && self.float_exact.is_none() {
             return false;
-        };
+        }
         if self.exact_source_carriers.is_none() {
             let mut variables = self.new_carrier_variables();
-            let mut seen = BTreeSet::new();
-            collect_integer_carriers(from.as_ref(), &mut variables, &mut seen);
-            collect_integer_carriers(to.as_ref(), &mut variables, &mut seen);
+            if let Some((from, to)) = self.integer_exact {
+                let mut seen = BTreeSet::new();
+                collect_integer_carriers(from.as_ref(), &mut variables, &mut seen);
+                collect_integer_carriers(to.as_ref(), &mut variables, &mut seen);
+            }
+            if let Some((from, to)) = self.float_exact {
+                for operand in [from, to] {
+                    collect_numeric_program_carriers(&operand.retained_operand(), &mut variables);
+                }
+            }
             self.integer_work_exhausted |= variables.work_exhausted;
             self.exact_source_carriers = Some(variables);
         }
@@ -7892,7 +7918,7 @@ impl<'a> TermRewrite<'a> {
             // An explicit replacement can keep the same native value while
             // changing the read site or declaration needed by the next proof.
             let previously_changed = std::mem::take(&mut self.changed);
-            let mapped = self.bits(written);
+            let mapped = self.float_word(operand);
             let operand_changed = self.changed;
             self.changed |= previously_changed;
             if self.checked_work_exhausted() {
@@ -9044,6 +9070,95 @@ impl<'a> TermRewrite<'a> {
             return None;
         }
         crate::kernel::WrittenMachineRead::from_word(rewritten).ok()
+    }
+
+    fn float_word(&mut self, operand: FloatOperandView<'_>) -> OldMachineTerm {
+        let written = operand.written_operand().expect("float operand");
+        let Some((from, to)) = self.float_exact else {
+            return self.bits(written);
+        };
+        let root = operand.retained_operand();
+        let source_disabled = self.source_disabled;
+        let rewritten = root.map_children_cached(
+            |candidate| {
+                (!source_disabled && FloatOperandView::Shared(candidate).syntax_equal(from))
+                    .then(|| to.retained_operand())
+            },
+            |candidate| match candidate.node() {
+                KernelTermNode::FloatNegate { operand } => Some(std::slice::from_ref(operand)),
+                KernelTermNode::FloatBinary { arguments, .. } => Some(arguments),
+                KernelTermNode::FloatConvert { operand, .. }
+                    if FloatOperandView::from_shared(operand).is_some() =>
+                {
+                    Some(std::slice::from_ref(operand))
+                }
+                _ => None,
+            },
+            |leaf| {
+                self.visit();
+                if self.checked_work_exhausted() {
+                    return Err(());
+                }
+                let operand = FloatOperandView::Shared(leaf);
+                let source = operand.written_operand().expect("float operand");
+                let format = operand.format();
+                let mapped = match source {
+                    // Both branches have the result's type. Keep the guard
+                    // and the written branches through exact substitution.
+                    OldMachineTerm::If {
+                        condition,
+                        then_term,
+                        else_term,
+                    } => OldMachineTerm::If {
+                        condition: self.rewrite_conditional_guard(condition, true),
+                        then_term: Box::new(
+                            self.float_word(FloatOperandView::Native(format, then_term)),
+                        ),
+                        else_term: Box::new(
+                            self.float_word(FloatOperandView::Native(format, else_term)),
+                        ),
+                    },
+                    _ => self.bits(source),
+                };
+                if self.checked_work_exhausted() {
+                    return Err(());
+                }
+                Ok(if &mapped == source {
+                    leaf.clone()
+                } else {
+                    KernelTermImport::for_exact_field_inputs().float(format, &mapped)
+                })
+            },
+            |operation, children| {
+                let format = FloatOperandView::Shared(operation).format();
+                if operation.children() == children.as_slice() {
+                    return Ok(operation.clone());
+                }
+                let mut children = children.into_iter();
+                let left = children.next().expect("float arithmetic operand");
+                let result = match operation.node() {
+                    KernelTermNode::FloatNegate { .. } => KernelTerm::float_negate(format, left),
+                    KernelTermNode::FloatBinary { operator, .. } => KernelTerm::float_binary(
+                        format,
+                        *operator,
+                        [left, children.next().expect("float right operand")],
+                    ),
+                    KernelTermNode::FloatConvert { source, .. } => {
+                        KernelTerm::float_convert(format, *source, left)
+                    }
+                    _ => unreachable!("float arithmetic"),
+                };
+                Ok(result.expect("operand types preserved by float rewrite"))
+            },
+        );
+        let Ok(rewritten) = rewritten else {
+            return written.clone();
+        };
+        self.changed |= rewritten != root;
+        FloatOperandView::Shared(&rewritten)
+            .written_operand()
+            .expect("float operand")
+            .clone()
     }
 
     pub(crate) fn bits(&mut self, v: &OldMachineTerm) -> OldMachineTerm {

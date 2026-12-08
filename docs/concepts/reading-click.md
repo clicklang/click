@@ -73,7 +73,7 @@ Only after you understand the claim should you read the proof script:
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click
 by {
-    unfold(sorted(p, n));
+    reveal(sorted(p, n));
 }
 ```
 

@@ -7,7 +7,9 @@ function fixed_float(x: double) -> double {
 
 theorem positive_float(x: double) {
     ensures fixed_float(x) > float64_from_bits(0) by {
-        unfold(fixed_float(x)); close();
+        reveal(fixed_float(x));
+        rewrite(fixed_float(x), float64_from_bits(0x3ff0000000000000));
+        close();
     }
 }
 

@@ -39,7 +39,7 @@ function drop(t: T) -> T {
 theorem drop_single(t: T, a: struct node*, b: struct node*) {
     requires t == T::Node(a, b, T::Empty);
     ensures drop(t) == T::Empty by {
-        unfold(drop(t));
+        reveal(drop(t)); rewrite(drop(t), match t { T::Empty() => T::Empty(), T::Node(n, parent, rest) => reparent(rest, parent) });
         close();
     }
 }

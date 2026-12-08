@@ -129,10 +129,22 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
             ComparisonOperator::GreaterThan,
             ComparisonOperator::GreaterEqual,
         ] {
-            let condition = FloatCondition::Comparison {
+            let equal = operator == ComparisonOperator::Equal;
+            let identity = matches!(
                 operator,
-                left: Box::new(left.clone()),
-                right: Box::new(right.clone()),
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            );
+            let condition = if identity {
+                FloatCondition::Identity {
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                }
+            } else {
+                FloatCondition::Comparison {
+                    operator,
+                    left: Box::new(left.clone()),
+                    right: Box::new(right.clone()),
+                }
             };
             let condition = format.written_predicate(&condition);
             assert_eq!(
@@ -141,7 +153,7 @@ fn float_comparison_lowering_preserves_symbolic_operator_polarity() {
                     operator,
                     &format.value(right.clone())
                 ),
-                Some(Proposition::condition_is(condition, true))
+                Some(Proposition::condition_is(condition, !identity || equal))
             );
         }
     }
@@ -154,17 +166,17 @@ fn float_comparison_keeps_the_widened_operand_in_its_written_position() {
     let wide = crate::kernel::float64(OldMachineTerm::var(Variable(10993751)));
     for (left, right, widened) in [(&narrow, &wide, 0), (&wide, &narrow, 1)] {
         let Some(Proposition::ConditionIs(condition, true)) =
-            program_value_comparison_proposition(left, ComparisonOperator::NotEqual, right)
+            program_value_comparison_proposition(left, ComparisonOperator::LessThan, right)
         else {
             panic!("expected a positive float comparison");
         };
         let KernelTermNode::FloatCompare {
             format: KernelFloatType::Float64,
-            operator: ComparisonOperator::NotEqual,
+            operator: ComparisonOperator::LessThan,
             arguments,
         } = condition.root().expect("shared comparison").node()
         else {
-            panic!("expected a Float64 inequality");
+            panic!("expected Float64 ordering");
         };
         let KernelTermNode::FloatConvert {
             source: ProgramType::Float32,
@@ -222,12 +234,13 @@ fn float_inequality_lowering_preserves_ieee_constant_results() {
                 (ComparisonOperator::NotEqual, unequal),
                 (ComparisonOperator::Equal, !unequal),
             ] {
+                let left_value = value(left);
+                let right_value = value(right);
+                let left_view = FloatOperandView::from_value(&left_value).unwrap();
+                let right_view = FloatOperandView::from_value(&right_value).unwrap();
                 assert_eq!(
-                    program_value_comparison_proposition(&value(left), operator, &value(right)),
-                    Some(Proposition::condition_is(
-                        crate::kernel::StoredConditionTerm::constant(expected),
-                        true
-                    )),
+                    left_view.program_comparison(operator, right_view),
+                    Some(KernelTerm::boolean_literal(expected)),
                     "{format:?}: {left:x} {operator:?} {right:x}"
                 );
             }

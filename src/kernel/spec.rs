@@ -1706,6 +1706,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 left,
                 *operator,
                 right,
+                false,
                 assumptions,
                 budget,
             );
@@ -4832,7 +4833,7 @@ fn sequence_member_comparisons<'a>(
         if let (Some(left), Some(right)) = (element.value().float(), values.float_operand(index))
             && left.format() == right.format()
         {
-            return program_float_comparison(left, ComparisonOperator::Equal, right);
+            return left.exact_equality(right, true);
         }
         if matches!(element.program_type(), ProgramType::Parameter(_)) {
             let left = sequence_member_algebraic(element.value())?;
@@ -5393,6 +5394,7 @@ fn literal_float_predicate_operand(
 fn literal_float_predicate_path(
     root: KernelTerm,
     steps: usize,
+    holds: bool,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
     for _ in 0..steps {
@@ -5403,7 +5405,7 @@ fn literal_float_predicate_path(
         introductions: Vec::new(),
         proposition: Proposition::condition_is(
             StoredConditionTerm::from_root(root).expect("float predicate"),
-            true,
+            holds,
         ),
         facts: ExecutionFacts::new(),
         obligations: Vec::new(),
@@ -5423,7 +5425,7 @@ fn lower_spec_float_classification_proposition_at_state_in(
     {
         let root = KernelTerm::float_classify(format, classification, operand)
             .expect("float classification operand");
-        return literal_float_predicate_path(root, steps, budget);
+        return literal_float_predicate_path(root, steps, true, budget);
     }
     Ok(evaluate_spec_expression_paths_with_algebraic_bindings_in(
         scope,
@@ -6180,6 +6182,7 @@ fn lower_spec_comparison_proposition_at_state_in(
     left: &SpecExpression,
     operator: ComparisonOperator,
     right: &SpecExpression,
+    ieee_equality: bool,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
@@ -6189,11 +6192,26 @@ fn lower_spec_comparison_proposition_at_state_in(
         && let Some((right_format, right, right_steps)) = literal_float_predicate_operand(right)
         && format == right_format
     {
-        let root =
-            KernelTerm::float_compare(format, operator, [left, right]).expect("same float format");
-        return literal_float_predicate_path(root, left_steps + right_steps, budget);
+        let exact = !ieee_equality
+            && matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            );
+        let root = if exact {
+            KernelTerm::float_identity(format, [left, right])
+        } else {
+            KernelTerm::float_compare(format, operator, [left, right])
+        }
+        .expect("same float format");
+        return literal_float_predicate_path(
+            root,
+            left_steps + right_steps,
+            !exact || operator == ComparisonOperator::Equal,
+            budget,
+        );
     }
-    let share_operand = if let SpecExpression::AlgebraicMatch { scrutinee, arms } = left
+    let share_operand = if !ieee_equality
+        && let SpecExpression::AlgebraicMatch { scrutinee, arms } = left
         && left == right
         && matches!(
             operator,
@@ -6250,11 +6268,16 @@ fn lower_spec_comparison_proposition_at_state_in(
                 merge_failure_count = merge_failure_count.saturating_add(1);
                 continue;
             };
-            if let Some(proposition) = left_path.value.comparison_in(
-                operator,
-                &right_path.value,
-                budget.conditional_guard,
-            )? {
+            let proposition = if ieee_equality {
+                left_path.value.ieee_float_equality(&right_path.value)
+            } else {
+                left_path.value.comparison_in(
+                    operator,
+                    &right_path.value,
+                    budget.conditional_guard,
+                )?
+            };
+            if let Some(proposition) = proposition {
                 paths.push(SpecPropositionPath {
                     conjuncts: None,
                     introductions: Vec::new(),
@@ -6360,6 +6383,24 @@ fn lower_spec_predicate_proposition_at_state_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
+    if name == "ieee_eq" {
+        let [
+            SpecPredicateArgument::Value(left),
+            SpecPredicateArgument::Value(right),
+        ] = arguments
+        else {
+            return Ok(Vec::new());
+        };
+        return lower_spec_comparison_proposition_at_state_in(
+            scope,
+            left,
+            ComparisonOperator::Equal,
+            right,
+            true,
+            assumptions,
+            budget,
+        );
+    }
     let state = scope.state;
     let loop_entry_state = scope.loop_entry_state;
     // Byte order belongs to the target, not to a memory or resource state.
@@ -11658,6 +11699,15 @@ pub(super) fn program_value_comparison_proposition(
         None
     };
     if let Some(target_type) = target_type {
+        if matches!(
+            operator,
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual
+        ) {
+            return FloatOperandView::from_value(left)?.exact_equality(
+                FloatOperandView::from_value(right)?,
+                operator == ComparisonOperator::Equal,
+            );
+        }
         let mut obligations = Vec::new();
         let left = coerce_program_value_to_type(
             left.clone(),

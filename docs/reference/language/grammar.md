@@ -70,6 +70,15 @@ payloads. It uses the same negation as C float expressions; integer unary
 minus retains its existing arithmetic and definedness conditions
 (`mdtests/float_unary_negation_preserves_signed_zero.md`).
 
+Click's `==` and `!=` compare the exact representations of two floats of the
+same width. Positive and negative zero differ under `==`, and two NaNs with
+identical bits are equal. An exact equality can be cited by `rewrite`.
+
+Use `ieee_eq(a, b)` for the comparison performed by C's floating-point `==`,
+and `not ieee_eq(a, b)` for C's `!=`. IEEE equality equates signed zeros and
+is false if either operand is NaN. Give both operands the same width, using
+an explicit cast if needed. Ordered comparisons keep IEEE semantics.
+
 <!-- verified-example: mdtests/float_bit_literals_preserve_ieee_values.md -->
 ```click
 theorem float_bits() {
@@ -511,7 +520,7 @@ function singleton(x: int32) -> List<int32> {
 
 theorem append_nothing(xs: List<int32>) {
     ensures list::append(List::Nil, xs) == xs by {
-        unfold(list::append(List::Nil, xs));
+        reveal(list::append(List::Nil, xs));
         close();
     }
 }
@@ -799,7 +808,7 @@ function every(predicate: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop {
 A `Prop` function parses its body as a proposition and elaborates its calls
 directly to that proposition. Ordinary `intro` and `witness` rules therefore
 apply to its returned quantifier. Scalar and `Integer` helpers retain the
-usual `unfold(f(args))` syntax. Arbitrary-function theorem parameters,
+usual `reveal(f(args))` syntax. Arbitrary-function theorem parameters,
 function-valued results, function equality, and recursive callback-taking
 functions remain unsupported. A named specification function is not implicitly
 a callback value; wrap its call in a typed lambda.

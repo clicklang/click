@@ -153,7 +153,7 @@ template<class T> void Stack<T>::push(T value) {
 } by {
     step_until(function.exit);
     let after = fold(nodes<T>(this->head), { items: List::Cons(value, old(before.items)), tail: before });
-    unfold(length(List<T>::Cons(value, old(before.items))));
+    reveal(length(List<T>::Cons(value, old(before.items))));
     have to_integer(old(this->count) + 1u64) == to_integer(old(this->count)) + to_integer(1u64);
     have to_integer(old(this->count) + 1u64) == length(List::Cons(value, old(before.items))) by {
         rewrite(to_integer(old(this->count) + 1u64), to_integer(old(this->count)) + to_integer(1u64));
@@ -181,9 +181,9 @@ template<class T> bool Stack<T>::pop(T& out) {
             step_until(function.exit);
             let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
             unfold(length(List<T>::Nil));
-            unfold(is_cons(List<T>::Nil));
-            unfold(first_or(List<T>::Nil, old(out)));
-            unfold(rest(List<T>::Nil));
+            reveal(is_cons(List<T>::Nil));
+            reveal(first_or(List<T>::Nil, old(out)));
+            reveal(rest(List<T>::Nil));
         },
         List::Cons(value, tail_items) => {
             let { tail: tail } = unfold(before);
@@ -274,13 +274,13 @@ int round_trip(int x) {
 } by {
     step_until(region(2).entry);
     let empty = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
+    reveal(length(List<int32>::Nil));
     have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     step();
     let { after: pushed } = step(Stack<int>::push, { before: empty });
     step_until(function.exit);
-    unfold(length(List<int32>::Cons(x, List<int32>::Nil)));
-    unfold(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
+    reveal(length(List<int32>::Cons(x, List<int32>::Nil)));
+    reveal(first_or(List<int32>::Cons(x, List<int32>::Nil), 0));
     close();
 }
 
@@ -289,17 +289,17 @@ unsigned long pushed_size(int x) {
 } by {
     step_until(region(2).entry);
     let empty = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
-    unfold(length(List<int32>::Nil));
+    reveal(length(List<int32>::Nil));
     have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     step();
     let { after: one } = step(Stack<int>::push, { before: empty });
-    unfold(length(List<int32>::Cons(x, List<int32>::Nil)));
+    reveal(length(List<int32>::Cons(x, List<int32>::Nil)));
     have length(List<int32>::Cons(x, List<int32>::Nil)) < 1000000 by deduce(
         length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,
         length(List<int32>::Nil) == 0
     );
     step_until(function.exit);
-    unfold(length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))));
+    reveal(length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))));
     have length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == 2 by deduce(
         length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == length(List<int32>::Cons(x, List<int32>::Nil)) + 1,
         length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,

@@ -32,7 +32,7 @@ int32 get_zero(int32* p) {
         Choice::First => {
             have can_continue(c.model) by {
                 rewrite(c.model, Choice::First);
-                unfold(can_continue(Choice::First));
+                reveal(can_continue(Choice::First));
                 close();
             }
         },
@@ -40,7 +40,7 @@ int32 get_zero(int32* p) {
         Choice::Last(value) => {
             have can_continue(c.model) by {
                 rewrite(c.model, Choice::Last(value));
-                unfold(can_continue(Choice::Last(value)));
+                reveal(can_continue(Choice::Last(value)));
                 close();
             }
         },
@@ -58,7 +58,7 @@ int32 get_zero_bare(int32* p) {
         Choice::First => {
             have can_continue(c.model) by {
                 rewrite(c.model, Choice::First);
-                unfold(can_continue(Choice::First));
+                reveal(can_continue(Choice::First));
                 close();
             }
         },
@@ -66,7 +66,7 @@ int32 get_zero_bare(int32* p) {
         Choice::Last(value) => {
             have can_continue(c.model) by {
                 rewrite(c.model, Choice::Last(value));
-                unfold(can_continue(Choice::Last(value)));
+                reveal(can_continue(Choice::Last(value)));
                 close();
             }
         },

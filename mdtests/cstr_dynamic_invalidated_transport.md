@@ -25,7 +25,7 @@ uint64 read_terminator(uint8 bytes[], uint64 known_len) {
     owns bytes[0..known_len + 1u64];
     ensures result < 18446744073709551615u64;
 } by {
-    unfold(click::c::string::readable_len(bytes, known_len));
+    reveal(click::c::string::readable_len(bytes, known_len));
     step();
     have forall (k: uint64) {
         to_integer(k) < to_integer(known_len) + 1 implies defined(bytes[k])

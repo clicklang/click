@@ -635,6 +635,17 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         .byte_width()
                         * 8;
                     match condition {
+                        FloatCondition::Identity { left, right } => {
+                            let _ = write!(identity, "fc{width}identity(");
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                right.written_operand().expect("float operand").clone(),
+                            ));
+                            tasks.push(HavocIdentityTask::Text(","));
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                left.written_operand().expect("float operand").clone(),
+                            ));
+                        }
                         FloatCondition::Comparison {
                             operator,
                             left,

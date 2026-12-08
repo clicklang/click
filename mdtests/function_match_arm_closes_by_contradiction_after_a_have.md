@@ -53,7 +53,7 @@ int32 peek(struct node* p) {
                 close();
             }
             have is_present(Cell::Missing) == 0 by {
-                unfold(is_present(Cell::Missing));
+                reveal(is_present(Cell::Missing));
                 close();
             }
             close();

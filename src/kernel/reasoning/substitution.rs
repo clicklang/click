@@ -4421,6 +4421,7 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 }
             }
             KernelTermNode::IntegerCompare { .. }
+            | KernelTermNode::FloatIdentity { .. }
             | KernelTermNode::FloatCompare { .. }
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::AlgebraicEqual { .. } => {

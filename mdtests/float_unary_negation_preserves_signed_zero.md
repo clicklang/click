@@ -1,9 +1,8 @@
 # Click unary negation uses IEEE sign negation
 
 The reciprocal distinguishes negative zero from positive zero. A pure Click
-call also keeps the same unary operation as the C function. The symbolic
-contracts assume self-equality to exclude NaN without asking automation to
-derive that fact from a classification predicate.
+call also keeps the same unary operation as the C function. The exact
+representation equality in the contracts also holds for NaN.
 
 ```c filename=float_unary_negation.c
 float negate32(float x) { return -x; }
@@ -16,13 +15,16 @@ verifying "float_unary_negation.c";
 function flip(x: double) -> double { -x }
 
 float negate32(float x) {
-    requires -x == -x;
     ensures result == -x;
 }
 
 double negate64(double x) {
-    requires -x == -x;
-    ensures result == flip(x) by { step(); unfold(flip(x)); close(); }
+    ensures result == flip(x) by {
+        step();
+        reveal(flip(x));
+        rewrite(flip(x), -x);
+        close();
+    }
 }
 
 theorem negate_zero() {

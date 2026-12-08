@@ -4286,23 +4286,34 @@ fn synthesize_surface_atomic_proposition(
             Some(raised)
         }
     };
-    let float_predicate =
-        if let Some((_, operator, [left, right])) = condition.operand_view().float_comparison() {
-            Some(SyntaxProposition::Comparison {
-                left: raise_float(left)?,
-                operator: surface_float_comparison_operator(operator),
-                right: raise_float(right)?,
-            })
-        } else if let Some((_, classification, operand)) =
-            condition.operand_view().float_classification()
-        {
-            Some(SyntaxProposition::FloatClassification {
-                expression: raise_float(operand)?,
-                classification: surface_float_classification(classification),
-            })
-        } else {
-            None
-        };
+    let float_predicate = if let Some([left, right]) =
+        condition.operand_view().float_identity_operands()
+    {
+        return Some(SyntaxProposition::Comparison {
+            left: raise_float(left)?,
+            operator: if *value {
+                ComparisonOperator::Equal
+            } else {
+                ComparisonOperator::NotEqual
+            },
+            right: raise_float(right)?,
+        });
+    } else if let Some((_, operator, [left, right])) = condition.operand_view().float_comparison() {
+        Some(surface_float_comparison(
+            operator,
+            raise_float(left)?,
+            raise_float(right)?,
+        ))
+    } else if let Some((_, classification, operand)) =
+        condition.operand_view().float_classification()
+    {
+        Some(SyntaxProposition::FloatClassification {
+            expression: raise_float(operand)?,
+            classification: surface_float_classification(classification),
+        })
+    } else {
+        None
+    };
     if let Some(predicate) = float_predicate {
         // Opposite order operators are not equivalent under IEEE NaN semantics.
         return Some(if *value {
@@ -5149,6 +5160,30 @@ fn surface_float_classification(
     }
 }
 
+fn surface_float_comparison(
+    operator: crate::kernel::ComparisonOperator,
+    left: SyntaxTerm,
+    right: SyntaxTerm,
+) -> SyntaxProposition {
+    use crate::kernel::ComparisonOperator as C;
+    if matches!(operator, C::Equal | C::NotEqual) {
+        let equal = SyntaxProposition::PredicateCall {
+            name: "ieee_eq".into(),
+            arguments: vec![left, right],
+        };
+        return if operator == C::Equal {
+            equal
+        } else {
+            SyntaxProposition::Not(Box::new(equal))
+        };
+    }
+    SyntaxProposition::Comparison {
+        left,
+        operator: surface_float_comparison_operator(operator),
+        right,
+    }
+}
+
 fn surface_float_comparison_operator(
     operator: crate::kernel::ComparisonOperator,
 ) -> ComparisonOperator {
@@ -5203,9 +5238,15 @@ fn raise_float_expression(
             operator,
             arguments,
             ..
-        } => noted_bool_value(SyntaxProposition::Comparison {
+        } => noted_bool_value(surface_float_comparison(
+            *operator,
+            recurse(&arguments[0])?,
+            recurse(&arguments[1])?,
+        ))
+        .ok()?,
+        Node::FloatIdentity { arguments, .. } => noted_bool_value(SyntaxProposition::Comparison {
             left: recurse(&arguments[0])?,
-            operator: surface_float_comparison_operator(*operator),
+            operator: ComparisonOperator::Equal,
             right: recurse(&arguments[1])?,
         })
         .ok()?,
@@ -6488,6 +6529,26 @@ fn raise_kernel_term_dispatch(
         },
         Node::MachineObservation { format, operand } => {
             let expression = recurse(operand)?;
+            // A narrow arithmetic expression reparses with C's integer
+            // promotions unless a typed binding supplies its result type.
+            let expression = if let Node::MachineBinary { .. } = operand.node()
+                && let Some(ty) = match format {
+                    MachineIntegerType::Int8 => Some(InterfaceType::Int8),
+                    MachineIntegerType::UInt8 => Some(InterfaceType::UInt8),
+                    MachineIntegerType::Int16 => Some(InterfaceType::Int16),
+                    MachineIntegerType::UInt16 => Some(InterfaceType::UInt16),
+                    _ => None,
+                } {
+                let name = "word";
+                SyntaxTerm::Let {
+                    name: name.into(),
+                    click_type: Some(ClickType::Program(ty)),
+                    value: Box::new(expression),
+                    body: Box::new(SyntaxTerm::Binding(name.into())),
+                }
+            } else {
+                expression
+            };
             SyntaxTerm::Call {
                 name: "to_integer".into(),
                 arguments: vec![match format {
@@ -6683,7 +6744,8 @@ fn raise_kernel_term_dispatch(
             state,
             bound_variables,
         )?,
-        Node::FloatCompare { .. }
+        Node::FloatIdentity { .. }
+        | Node::FloatCompare { .. }
         | Node::FloatClassify { .. }
         | Node::FloatConvert { .. }
         | Node::FloatNegate { .. }

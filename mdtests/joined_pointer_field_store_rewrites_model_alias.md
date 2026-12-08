@@ -85,7 +85,7 @@ void inspect(struct node* parent) {
                     have parent == parent_identity(Parent::At(pid, sm, fm)) by {
                         deduce(parent == parent_identity(tree_context.model), tree_context.model == Parent::At(pid, sm, fm));
                     }
-                    have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
             match c.model {
                 Pair::At(model, lm) => {

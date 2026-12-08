@@ -23,7 +23,7 @@ uint64 f(uint64 size) {
     ensures result == size;
 } by {
     have two(size) <= 20u64 by {
-        unfold(two(size));
+        reveal(two(size)); rewrite(two(size), ((1u64 + (if size < 10u64 { 0u64 } else { 1u64 })) as uint64));
         have two(size) <= 20u64;
         close();
     }

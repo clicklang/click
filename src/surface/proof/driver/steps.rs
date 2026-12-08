@@ -197,14 +197,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 false,
             );
         }
+        let named_fold = match &step {
+            ProofStep::ApplyTheorem(application) => driver_proof.named_range_fold_law(application),
+            _ => None,
+        };
         if !super::execution_statements::implicit_solve_disabled()
-            && matches!(
-                &step,
-                ProofStep::UnfoldProposition(_)
-                    | ProofStep::UnfoldFunction(_)
-                    | ProofStep::UnfoldResource(_)
-                    | ProofStep::UnfoldWitnesses { .. }
-            )
+            && (named_fold.is_some()
+                || matches!(
+                    &step,
+                    ProofStep::Reveal(_)
+                        | ProofStep::UnfoldProposition(_)
+                        | ProofStep::UnfoldFunction(_)
+                        | ProofStep::UnfoldResource(_)
+                        | ProofStep::UnfoldWitnesses { .. }
+                ))
         {
             // The outer dispatcher records this accepted operation once.
             // Probes and retries must not re-enter its census/trace wrapper.
@@ -258,7 +264,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }
             };
         }
-        if let ProofStep::ApplyTheorem(application) = &step {
+        if let ProofStep::ApplyTheorem(application) = &step
+            && named_fold.is_none()
+        {
             return driver_proof
                 .driver()
                 .apply_prepared_theorem(application, false);
@@ -527,6 +535,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             );
         }
         let mut transition = match &step {
+            ProofStep::ApplyTheorem(application)
+                if let Some((call, action)) = driver_proof.named_range_fold_law(application) =>
+            {
+                driver_proof.apply_function_definition_at(&call, None, action)
+            }
             ProofStep::Induct {
                 parameter,
                 hypothesis,
@@ -535,9 +548,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
-            ProofStep::UnfoldProposition(target) => {
-                driver_proof.apply_local_predicate_unfold(target)
-            }
+            ProofStep::Reveal(target) => driver_proof.apply_definition(target, false),
+            ProofStep::UnfoldProposition(target) => driver_proof.apply_definition(target, true),
             ProofStep::UnfoldFunction(application) => {
                 driver_proof.apply_function_unfold(application)
             }

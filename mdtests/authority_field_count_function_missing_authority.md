@@ -42,12 +42,12 @@ int32 run() { ensures result == 0; } by {
     step();
     fold(authority(cell(p)));
     let first = fold(cell(p), { model: List<int32>::Cons(7, List<int32>::Nil) });
-    unfold(population(p));
+    reveal(population(p));
     have population(p) == List<int32>::Cons(1, List<int32>::Nil) by close();
     fold(control(p));
-    unfold(population(p));
+    reveal(population(p));
     step(read_cell, { member: first });
-    unfold(population(p));
+    reveal(population(p));
     have population(p) == List<int32>::Cons(1, List<int32>::Nil) by close();
     have first.model == List<int32>::Cons(7, List<int32>::Nil) by close();
     have count(cell(p)) == 1 by close();

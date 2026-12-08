@@ -50,12 +50,12 @@ int32 first(int32* p, int32* q) {
     views p[0..1];
     ensures result == captured_pointer(p, q) by {
         step_until(function.exit);
-        unfold(captured_pointer(p, q));
+        reveal(captured_pointer(p, q));
         close();
     }
     ensures result == (|i: int32| -> int32 { read_helper(p, i) })(0) by {
         step_until(function.exit);
-        unfold(read_helper(p, 0));
+        reveal(read_helper(p, 0));
         close();
     }
 }
@@ -78,7 +78,7 @@ int32 unchanged(int32* p, int32 lo, int32 hi) {
     ensures (|i: int32| -> Prop { is_zero(p, i) })(lo) by {
         step_until(function.exit);
         have is_zero(p, lo) by {
-            unfold(is_zero(p, lo));
+            reveal(is_zero(p, lo));
             instantiate((lo..hi).all(|i: int32| -> Prop { p[i] == 0 }), lo);
             close();
         }
@@ -86,8 +86,8 @@ int32 unchanged(int32* p, int32 lo, int32 hi) {
     }
     ensures typed_sum(p, lo, hi) == shorthand_sum(p, lo, hi) by {
         step_until(function.exit);
-        unfold(typed_sum(p, lo, hi));
-        unfold(shorthand_sum(p, lo, hi));
+        reveal(typed_sum(p, lo, hi));
+        reveal(shorthand_sum(p, lo, hi));
         close();
     }
 }

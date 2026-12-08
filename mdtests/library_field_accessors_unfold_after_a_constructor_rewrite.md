@@ -13,11 +13,11 @@ theorem payload_after_rewrite(o: Option<uint64>, m: uint64, d: uint64) {
     requires o == Option<uint64>::Some(m);
     ensures option::unwrap_or(o, d) == m by {
         rewrite(o, Option<uint64>::Some(m));
-        unfold(option::unwrap_or(Option<uint64>::Some(m), d));
+        reveal(option::unwrap_or(Option<uint64>::Some(m), d));
         close();
     }
     ensures option::unwrap_or(o, d) == m by {
-        unfold(option::unwrap_or(o, d));
+        reveal(option::unwrap_or(o, d));
         rewrite(o, Option<uint64>::Some(m));
         close();
     }
@@ -25,11 +25,11 @@ theorem payload_after_rewrite(o: Option<uint64>, m: uint64, d: uint64) {
 
 theorem direct_payload(m: uint64, d: uint64) {
     ensures option::unwrap_or(Option<uint64>::Some(m), d) == m by {
-        unfold(option::unwrap_or(Option<uint64>::Some(m), d));
+        reveal(option::unwrap_or(Option<uint64>::Some(m), d));
         close();
     }
     ensures option::unwrap_or(Option<uint64>::None, d) == d by {
-        unfold(option::unwrap_or(Option<uint64>::None, d));
+        reveal(option::unwrap_or(Option<uint64>::None, d));
         close();
     }
 }

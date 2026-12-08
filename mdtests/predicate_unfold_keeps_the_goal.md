@@ -11,7 +11,7 @@ predicate reflexive_below(n: int32) {
 
 theorem reflexive_below_intro(n: int32) {
     ensures reflexive_below(n) by {
-        unfold(reflexive_below(n));
+        reveal(reflexive_below(n));
         intro() {}
     }
 }

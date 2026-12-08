@@ -1609,9 +1609,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         if scope.is_complete() {
                             break;
                         }
-                        scope = scope
-                            .driver()
-                            .apply_step(ProofStep::UnfoldFunction(application.clone()))?;
+                        if let Some(refined) =
+                            scope.driver().plan_function_definition(application)?
+                        {
+                            scope = refined;
+                        }
                     }
                     if !scope.is_complete() {
                         if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {

@@ -205,7 +205,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
                     have plug(up_model,
                               RbTree::Node(identity, color, t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Left(identity, grandparent, color,
+                        reveal(plug(Context::Left(identity, grandparent, color,
                                                   sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      RbTree::Node(identity, color, t.model, sibling_model)), plug(Context::Left(identity, grandparent, color,
@@ -226,7 +226,7 @@ struct rb_node* rb_up_while_right_child(struct rb_node* node, struct rb_node* pa
                     have plug(up_model,
                               RbTree::Node(identity, color, sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Right(identity, grandparent, color,
+                        reveal(plug(Context::Right(identity, grandparent, color,
                                                    sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      RbTree::Node(identity, color, sibling_model, t.model)), plug(Context::Right(identity, grandparent, color,

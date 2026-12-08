@@ -18,9 +18,9 @@ function repeat_value(n: int32, value: uint64) -> List<uint64>
 theorem two_copies(value: uint64) {
     ensures repeat_value(2, value)
         == List::Cons(value, List::Cons(value, List::Nil)) by {
-        unfold(repeat_value(0, value));
-        unfold(repeat_value(1, value));
-        unfold(repeat_value(2, value));
+        reveal(repeat_value(0, value));
+        reveal(repeat_value(1, value));
+        reveal(repeat_value(2, value)); rewrite(repeat_value(2, value), (if 2 <= 0 { List<uint64>::Nil() } else { List<uint64>::Cons(value, repeat_value((2 - 1), value)) }));
         close();
     }
 }

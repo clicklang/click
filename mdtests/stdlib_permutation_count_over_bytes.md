@@ -36,11 +36,11 @@ int32 swap_bytes(uint8 p[2]) {
         step();
         if at(region(1).entry, p[1]) < at(region(1).entry, p[0]) {
             step_until(function.exit);
-            unfold(byte_permutation(p, old(p), 0, 2));
+            reveal(byte_permutation(p, old(p), 0, 2));
             have forall (x: uint8) { permutation::count(p, 0, 2, x) == permutation::count(old(p), 0, 2, x) } by {
                 intro() {
-                    unfold(permutation::count(p, 0, 2, x));
-                    unfold(permutation::count(old(p), 0, 2, x));
+                    reveal(permutation::count(p, 0, 2, x));
+                    reveal(permutation::count(old(p), 0, 2, x));
                     have (0 + (if old(p[1]) == x { 1 } else { 0 }) + (if old(p[0]) == x { 1 } else { 0 })) == (0 + (if old(p[0]) == x { 1 } else { 0 }) + (if old(p[1]) == x { 1 } else { 0 })) by {
                         apply(permutation::two_indicator_counts_commute(
                             if old(p[1]) == x { true } else { false },
@@ -54,7 +54,7 @@ int32 swap_bytes(uint8 p[2]) {
             close();
         } else {
             step_until(function.exit);
-            unfold(byte_permutation(p, old(p), 0, 2));
+            reveal(byte_permutation(p, old(p), 0, 2));
             have forall (x: uint8) { permutation::count(p, 0, 2, x) == permutation::count(old(p), 0, 2, x) } by {
                 intro() {
                     close();

@@ -3151,9 +3151,8 @@ impl LoopExitRestatement {
     /// Records that this exit's `held` value became the successor's `fresh`
     /// one.
     fn pin(&mut self, fresh: &ProgramValue, held: &ProgramValue) {
-        // The C comparison form, not a raw term equality: a proof after the
-        // loop spells this disjunct as `x == <value>`, and `cases` needs the
-        // exported fact to be exactly what that spelling lowers to.
+        // A proof after the loop spells this disjunct as `x == <value>`.
+        // Export the same comparison that Click lowers from that spelling.
         self.equations.push(
             program_value_comparison_proposition(fresh, ComparisonOperator::Equal, held)
                 .unwrap_or_else(|| {

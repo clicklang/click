@@ -19,7 +19,7 @@ theorem bound_through_wrapper(a: Ctx, b: Ctx) {
     requires 0 <= d(a);
     requires 0 <= d(b);
     ensures 0 <= w2(a, b) by {
-        unfold(w2(a, b));
+        reveal(w2(a, b)); rewrite(w2(a, b), ((d(a) + d(b)) : Integer));
         deduce(0 <= d(a), 0 <= d(b));
     }
 }
@@ -27,8 +27,8 @@ theorem bound_through_wrapper(a: Ctx, b: Ctx) {
 theorem bound_between_wrappers(a: Ctx, b: Ctx, c: Ctx) {
     requires d(a) < d(b);
     ensures w2(a, c) < w2(b, c) by {
-        unfold(w2(a, c));
-        unfold(w2(b, c));
+        reveal(w2(a, c)); rewrite(w2(a, c), ((d(a) + d(c)) : Integer));
+        reveal(w2(b, c)); rewrite(w2(b, c), ((d(b) + d(c)) : Integer));
         deduce(d(a) < d(b));
     }
 }

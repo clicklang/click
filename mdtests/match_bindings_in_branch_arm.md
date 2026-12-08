@@ -75,7 +75,7 @@ int chain_has_next(struct node* p) {
                     let c = fold(chain_at(p), { model: old(c.model), rest: n });
                     have chain_rest(old(c.model)) == rest_model by {
                         rewrite(old(c.model), Chain::Link(identity, rest_model));
-                        unfold(chain_rest(Chain::Link(identity, rest_model)));
+                        reveal(chain_rest(Chain::Link(identity, rest_model)));
                         close();
                     }
                     have c.model == Chain::Link(p, chain_rest(old(c.model))) by {
@@ -91,7 +91,7 @@ int chain_has_next(struct node* p) {
             let c = fold(chain_at(p), { model: old(c.model), rest: n });
             have chain_rest(old(c.model)) == rest_model by {
                 rewrite(old(c.model), Chain::Link(identity, rest_model));
-                unfold(chain_rest(Chain::Link(identity, rest_model)));
+                reveal(chain_rest(Chain::Link(identity, rest_model)));
                 close();
             }
             have c.model == Chain::Link(p, chain_rest(old(c.model))) by {

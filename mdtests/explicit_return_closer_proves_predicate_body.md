@@ -16,7 +16,7 @@ int32 echo(int32 x) {
     ensures same(result, x);
 } by {
     step();
-    unfold(same(result, x));
+    reveal(same(result, x));
     close();
 }
 ```

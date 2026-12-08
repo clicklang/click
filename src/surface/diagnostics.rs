@@ -9968,14 +9968,35 @@ fn describe_float_condition(
 ) -> String {
     let binding = ParameterBinding::default();
     match condition {
+        FloatCondition::Identity { left, right } => format!(
+            "{} == {}",
+            describe_float_diagnostic_operand(left, binding),
+            describe_float_diagnostic_operand(right, binding),
+        ),
         FloatCondition::Comparison {
             operator,
             left,
             right,
         } => {
+            if matches!(
+                operator,
+                KernelComparisonOperator::Equal | KernelComparisonOperator::NotEqual
+            ) {
+                let prefix = if operator == KernelComparisonOperator::Equal {
+                    ""
+                } else {
+                    "not "
+                };
+                return format!(
+                    "{prefix}ieee_eq({}, {})",
+                    describe_float_diagnostic_operand(left, binding),
+                    describe_float_diagnostic_operand(right, binding),
+                );
+            }
             let operator = match operator {
-                KernelComparisonOperator::Equal => "==",
-                KernelComparisonOperator::NotEqual => "!=",
+                KernelComparisonOperator::Equal | KernelComparisonOperator::NotEqual => {
+                    unreachable!()
+                }
                 KernelComparisonOperator::LessThan => "<",
                 KernelComparisonOperator::LessEqual => "<=",
                 KernelComparisonOperator::GreaterThan => ">",

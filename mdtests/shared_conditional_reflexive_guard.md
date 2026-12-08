@@ -11,7 +11,7 @@ function joined(a: Payload, b: Payload) -> int32 { if a == b { 1 } else { 0 } }
 theorem identity(a: Payload, b: Payload) {
     requires b == a;
     ensures joined(a, b) == 1 by {
-        unfold(joined(a, b));
+        reveal(joined(a, b));
         rewrite(b, a);
         have a == a by { close(); }
         close();
@@ -21,7 +21,7 @@ function joined_uint32(a: Payload, b: Payload) -> uint32 { if a == b { 1 as uint
 theorem identity_uint32(a: Payload, b: Payload) {
     requires b == a;
     ensures joined_uint32(a, b) == (1 as uint32) by {
-        unfold(joined_uint32(a, b));
+        reveal(joined_uint32(a, b));
         rewrite(b, a);
         close();
     }
@@ -30,7 +30,7 @@ function joined_int64(a: Payload, b: Payload) -> int64 { if a == b { 1 as int64 
 theorem identity_int64(a: Payload, b: Payload) {
     requires b == a;
     ensures joined_int64(a, b) == (1 as int64) by {
-        unfold(joined_int64(a, b));
+        reveal(joined_int64(a, b));
         rewrite(b, a);
         close();
     }
@@ -39,7 +39,7 @@ function joined_uint64(a: Payload, b: Payload) -> uint64 { if a == b { 1 as uint
 theorem identity_uint64(a: Payload, b: Payload) {
     requires b == a;
     ensures joined_uint64(a, b) == (1 as uint64) by {
-        unfold(joined_uint64(a, b));
+        reveal(joined_uint64(a, b));
         rewrite(b, a);
         close();
     }

@@ -44,7 +44,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Quad::Zero });
             have quad_code(old(c.model)) == 0 by {
                 rewrite(old(c.model), Quad::Zero);
-                unfold(quad_code(Quad::Zero));
+                reveal(quad_code(Quad::Zero));
                 close();
             }
             close();
@@ -55,7 +55,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Quad::One });
             have quad_code(old(c.model)) == 1 by {
                 rewrite(old(c.model), Quad::One);
-                unfold(quad_code(Quad::One));
+                reveal(quad_code(Quad::One));
                 close();
             }
             close();
@@ -66,7 +66,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Quad::Two });
             have quad_code(old(c.model)) == 2 by {
                 rewrite(old(c.model), Quad::Two);
-                unfold(quad_code(Quad::Two));
+                reveal(quad_code(Quad::Two));
                 close();
             }
             close();
@@ -77,7 +77,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Quad::Other(value) });
             have quad_code(old(c.model)) == value by {
                 rewrite(old(c.model), Quad::Other(value));
-                unfold(quad_code(Quad::Other(value)));
+                reveal(quad_code(Quad::Other(value)));
                 close();
             }
             close();

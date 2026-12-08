@@ -42,7 +42,7 @@ void sweep(int32 visited[], int32 n) {
     step();
     have 0 <= 0;
     have unmarked(visited, 0, 0) == 0 by {
-        unfold(unmarked(visited, 0, 0));
+        reveal(unmarked(visited, 0, 0));
         close();
     }
     loop {
@@ -85,7 +85,7 @@ void sweep(int32 visited[], int32 n) {
                 close();
             }
             have unmarked(visited, 0, i + 1) == 0 by {
-                unfold(unmarked(visited, 0, i + 1));
+                reveal(unmarked(visited, 0, i + 1));
                 close();
             }
             step();

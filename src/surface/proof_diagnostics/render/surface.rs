@@ -951,15 +951,32 @@ impl Printer<'_> {
             let single =
                 float.operands().next()?.format() == crate::kernel::KernelFloatType::Float32;
             return match float {
+                crate::kernel::FloatCondition::Identity { left, right } => {
+                    let left = self.float_operand(left.written_operand()?, single, depth)?;
+                    let right = self.float_operand(right.written_operand()?, single, depth)?;
+                    let symbol = if polarity { "==" } else { "!=" };
+                    Some(atom(format!(
+                        "{} {symbol} {}",
+                        operand(left, SHIFT),
+                        operand(right, SHIFT)
+                    )))
+                }
                 crate::kernel::FloatCondition::Comparison {
                     operator,
                     left,
                     right,
                 } => {
                     use crate::kernel::ComparisonOperator as C;
+                    if matches!(operator, C::Equal | C::NotEqual) {
+                        let left = self.float_operand(left.written_operand()?, single, depth)?;
+                        let right = self.float_operand(right.written_operand()?, single, depth)?;
+                        return Some(negate(
+                            format!("ieee_eq({}, {})", left.text, right.text),
+                            polarity == (operator == C::Equal),
+                        ));
+                    }
                     let symbol = match operator {
-                        C::Equal => "==",
-                        C::NotEqual => "!=",
+                        C::Equal | C::NotEqual => unreachable!(),
                         C::LessThan => "<",
                         C::LessEqual => "<=",
                         C::GreaterThan => ">",

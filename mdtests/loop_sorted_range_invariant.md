@@ -41,8 +41,8 @@ int32 loop_sorted_range_invariant(int32 p[3]) {
     requires sorted(p, 3);
     ensures still_sorted: sorted(p, 3);
 } by {
-    unfold(sorted(p, 3));
-    unfold(sorted_range(p, 0, 3));
+    reveal(sorted(p, 3));
+    reveal(sorted_range(p, 0, 3));
     step();
     step();
     loop carry_sorted {
@@ -51,14 +51,14 @@ int32 loop_sorted_range_invariant(int32 p[3]) {
         invariant sorted(old(p), 3);
 
         initialize by {
-            unfold(sorted(old(p), 3));
-            unfold(sorted_range(p, 0, 3));
+            reveal(sorted(old(p), 3));
+            reveal(sorted_range(p, 0, 3));
             have i >= 0 and i <= 3 by {
                 all { i >= 0 => { close(); } i <= 3 => { close(); } }
             }
             have sorted(old(p), 3) by {
-                unfold(sorted(old(p), 3));
-                unfold(sorted_range(old(p), 0, 3));
+                reveal(sorted(old(p), 3));
+                reveal(sorted_range(old(p), 0, 3));
                 have forall (i: int32, j: int32) { 0 <= i and 0 <= j and 0 <= i and i < j and j < 3 implies old(p)[i] <= old(p)[j] } by {
                     intro() {
                         intro() {
@@ -80,13 +80,13 @@ int32 loop_sorted_range_invariant(int32 p[3]) {
             }
         }
         maintain by {
-            unfold(sorted(old(p), 3));
-            unfold(sorted_range(p, 0, 3));
+            reveal(sorted(old(p), 3));
+            reveal(sorted_range(p, 0, 3));
         }
     }
     step();
-    unfold(sorted(old(p), 3));
-    unfold(sorted_range(p, 0, 3));
+    reveal(sorted(old(p), 3));
+    reveal(sorted_range(p, 0, 3));
     close();
 }
 ```

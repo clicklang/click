@@ -12533,15 +12533,17 @@ fn literal_float_comparisons_preserve_ieee_truth_and_round_trip() {
     ] {
         let literal = |bits: u64| format!("float{width}_from_bits(0x{bits:x}u{width})");
         for (left, operator, right, token, truth) in [
-            (negative_zero, C::Equal, 0, "==", true),
-            (nan, C::Equal, nan, "==", false),
-            (nan, C::NotEqual, nan, "!=", true),
-            (nan, C::LessEqual, one, "<=", false),
-            (negative_one, C::LessThan, one, "<", true),
-            (one, C::GreaterThan, 0, ">", true),
-            (negative_zero, C::GreaterEqual, 0, ">=", true),
+            (negative_zero, C::Equal, 0, None, true),
+            (nan, C::Equal, nan, None, false),
+            (nan, C::LessEqual, one, Some("<="), false),
+            (negative_one, C::LessThan, one, Some("<"), true),
+            (one, C::GreaterThan, 0, Some(">"), true),
+            (negative_zero, C::GreaterEqual, 0, Some(">="), true),
         ] {
-            let written = format!("{} {token} {}", literal(left), literal(right));
+            let written = match token {
+                Some(token) => format!("{} {token} {}", literal(left), literal(right)),
+                None => format!("ieee_eq({}, {})", literal(left), literal(right)),
+            };
             let Proposition::ConditionIs(condition, true) = fixture.lower(&written) else {
                 panic!("expected a comparison: {written}");
             };

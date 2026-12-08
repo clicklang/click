@@ -87,7 +87,8 @@ int cell_same(struct cell* p, struct cell* q) {
                     have address(identity) == address(q) by { rewrite(identity, p); deduce(address(p) == address(q)); }
                     have result == cell_member(old(c.model), q) by {
                         rewrite(old(c.model), CellModel::Present(identity, value));
-                        unfold(cell_member(CellModel::Present(identity, value), q));
+                        reveal(cell_member(CellModel::Present(identity, value), q));
+                        rewrite(cell_member(CellModel::Present(identity, value), q), ((if address(identity) == address(q) { 1 } else { 0 }) as int32));
                         deduce(address(identity) == address(q));
                     }
                     close();
@@ -99,7 +100,8 @@ int cell_same(struct cell* p, struct cell* q) {
             have not(address(identity) == address(q)) by { rewrite(identity, p); deduce(not(address(p) == address(q))); }
             have result == cell_member(old(c.model), q) by {
                 rewrite(old(c.model), CellModel::Present(identity, value));
-                unfold(cell_member(CellModel::Present(identity, value), q));
+                reveal(cell_member(CellModel::Present(identity, value), q));
+                rewrite(cell_member(CellModel::Present(identity, value), q), ((if address(identity) == address(q) { 1 } else { 0 }) as int32));
                 deduce(not(address(identity) == address(q)));
             }
             close();

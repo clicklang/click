@@ -135,7 +135,7 @@ void inner(struct rb_node* node) {
         InnerPhase::After(g, p) => {
             have inner_pending(state.phase) != 1 by {
                 rewrite(state.phase, InnerPhase::After(g, p));
-                unfold(inner_pending(InnerPhase::After(g, p))); close();
+                reveal(inner_pending(InnerPhase::After(g, p))); close();
             }
             close();
         },
@@ -192,7 +192,7 @@ void inner(struct rb_node* node) {
                     let state = fold(inner_state(node), { phase: InnerPhase::After(g, p), gvalue: old(state.gvalue), pvalue: old(state.pvalue), nvalue: old(state.nvalue), parent_model: old(state.parent_model), gs: gs, ps: ps, ns: ns });
                     have state.phase == inner_finish(old(state.phase)) by {
                         rewrite(old(state.phase), InnerPhase::Before(g, p));
-                        unfold(inner_finish(InnerPhase::Before(g, p))); close();
+                        reveal(inner_finish(InnerPhase::Before(g, p))); close();
                     }
                     step();
                 }

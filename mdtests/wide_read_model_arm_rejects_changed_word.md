@@ -72,9 +72,9 @@ void inspect(struct node* parent, int32 side) {
             match tree_context.model {
                 Parent::Left(pid, sm) => {
                     have parent == parent_identity(Parent::Left(pid, sm)) by { rewrite(Parent::Left(pid, sm), tree_context.model); close(); }
-                    have parent == pid by { unfold(parent_identity(Parent::Left(pid, sm))); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::Left(pid, sm))); close(); }
                     have side == direction(Parent::Left(pid, sm)) by { rewrite(Parent::Left(pid, sm), tree_context.model); close(); }
-                    have side == 1 by { unfold(direction(Parent::Left(pid, sm))); close(); }
+                    have side == 1 by { reveal(direction(Parent::Left(pid, sm))); close(); }
                     let { c: c } = unfold(tree_context);
                     mark tag_inputs;
             match c.model {
@@ -99,9 +99,9 @@ void inspect(struct node* parent, int32 side) {
                 },
                 Parent::Right(pid, sm) => {
                     have parent == parent_identity(Parent::Right(pid, sm)) by { rewrite(Parent::Right(pid, sm), tree_context.model); close(); }
-                    have parent == pid by { unfold(parent_identity(Parent::Right(pid, sm))); close(); }
+                    have parent == pid by { reveal(parent_identity(Parent::Right(pid, sm))); close(); }
                     have side == direction(Parent::Right(pid, sm)) by { rewrite(Parent::Right(pid, sm), tree_context.model); close(); }
-                    have side == 0 by { unfold(direction(Parent::Right(pid, sm))); close(); }
+                    have side == 0 by { reveal(direction(Parent::Right(pid, sm))); close(); }
                     let { c: c } = unfold(tree_context);
                     mark tag_inputs;
             match c.model {

@@ -38,9 +38,9 @@ int32 drain(int32 box[4]) {
     branch {
         true => {
             step();
-            have 0 <= head(box) by { unfold(head(box)); close(); }
+            have 0 <= head(box) by { reveal(head(box)); close(); }
             have head(box) < old(head(box)) by {
-                unfold(head(box));
+                reveal(head(box));
                 close();
             }
             step();

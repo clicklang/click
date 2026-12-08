@@ -11,8 +11,8 @@ function rebuild(item: Item) -> Item {
 theorem rebuild_is_identity(item: Item) {
     ensures rebuild(item) == item by {
         match item {
-            Item::Empty => { rewrite(item, Item::Empty); unfold(rebuild(Item::Empty)); close(); },
-            Item::Value(value) => { rewrite(item, Item::Value(value)); unfold(rebuild(Item::Value(value))); close(); },
+            Item::Empty => { rewrite(item, Item::Empty); reveal(rebuild(Item::Empty)); close(); },
+            Item::Value(value) => { rewrite(item, Item::Value(value)); reveal(rebuild(Item::Value(value))); close(); },
         }
     }
 }

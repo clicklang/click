@@ -51,12 +51,12 @@ int32 walk(int32 n) {
         initialize by close();
         maintain by {
             have 0 <= level(i) by {
-                unfold(level(i));
+                reveal(level(i));
                 close();
             }
             have level(i) < level(n) by {
-                unfold(level(i));
-                unfold(level(n));
+                reveal(level(i));
+                reveal(level(n));
                 close();
             }
             step();

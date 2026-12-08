@@ -18,14 +18,14 @@ function zero_or_shifted(a: uint64, d: uint64) -> uint64 {
 
 theorem unfolds_without_a_count_premise(a: uint64, d: uint64) {
     ensures shifted_or_zero(a, d) == shifted_or_zero(a, d) by {
-        unfold(shifted_or_zero(a, d));
+        reveal(shifted_or_zero(a, d)); rewrite(shifted_or_zero(a, d), ((if d < 64u64 { (a << d) } else { 0u64 }) as uint64));
         close();
     }
 }
 
 theorem the_else_arm_is_guarded_too(a: uint64, d: uint64) {
     ensures zero_or_shifted(a, d) == zero_or_shifted(a, d) by {
-        unfold(zero_or_shifted(a, d));
+        reveal(zero_or_shifted(a, d)); rewrite(zero_or_shifted(a, d), ((if d >= 64u64 { 0u64 } else { (a << d) }) as uint64));
         close();
     }
 }

@@ -40,14 +40,14 @@ function add(left: Nat, right: Nat) -> Nat
 
 theorem add_left_identity(n: Nat) {
     ensures nat::add(Nat::Zero, n) == n by {
-        unfold(nat::add(Nat::Zero, n));
+        reveal(nat::add(Nat::Zero, n));
         close();
     }
 }
 
 theorem add_succ_left(n: Nat, m: Nat) {
     ensures nat::add(Nat::Succ(n), m) == Nat::Succ(nat::add(n, m)) by {
-        unfold(nat::add(Nat::Succ(n), m));
+        reveal(nat::add(Nat::Succ(n), m));
         close();
     }
 }
@@ -57,13 +57,14 @@ theorem to_integer_add(n: Nat, m: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, m));
+                reveal(nat::add(Nat::Zero, m));
                 apply(nat::to_integer_zero());
                 rewrite(to_integer(Nat::Zero), 0);
                 close();
             }
             Nat::Succ(previous) => {
-                unfold(nat::add(Nat::Succ(previous), m));
+                reveal(nat::add(Nat::Succ(previous), m));
+                rewrite(nat::add(Nat::Succ(previous), m), Nat::Succ(nat::add(previous, m)));
                 apply(nat::to_integer_succ(nat::add(previous, m)));
                 apply(ih(previous));
                 apply(nat::to_integer_succ(previous));
@@ -81,12 +82,13 @@ theorem add_right_identity(n: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, Nat::Zero));
+                reveal(nat::add(Nat::Zero, Nat::Zero));
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), Nat::Zero));
+                reveal(nat::add(Nat::Succ(previous), Nat::Zero));
+                rewrite(nat::add(Nat::Succ(previous), Nat::Zero), Nat::Succ(nat::add(previous, Nat::Zero)));
                 rewrite(nat::add(previous, Nat::Zero), previous);
                 close();
             }
@@ -99,14 +101,16 @@ theorem add_succ_right(n: Nat, m: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, Nat::Succ(m)));
-                unfold(nat::add(Nat::Zero, m));
+                reveal(nat::add(Nat::Zero, Nat::Succ(m)));
+                reveal(nat::add(Nat::Zero, m));
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), Nat::Succ(m)));
-                unfold(nat::add(Nat::Succ(previous), m));
+                reveal(nat::add(Nat::Succ(previous), Nat::Succ(m)));
+                rewrite(nat::add(Nat::Succ(previous), Nat::Succ(m)), Nat::Succ(nat::add(previous, Nat::Succ(m))));
+                reveal(nat::add(Nat::Succ(previous), m));
+                rewrite(nat::add(Nat::Succ(previous), m), Nat::Succ(nat::add(previous, m)));
                 rewrite(nat::add(previous, Nat::Succ(m)), Nat::Succ(nat::add(previous, m)));
                 close();
             }
@@ -119,8 +123,8 @@ theorem add_associative(a: Nat, b: Nat, c: Nat) {
         let ih = induct(a);
         match a {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, b));
-                unfold(nat::add(Nat::Zero, nat::add(b, c)));
+                reveal(nat::add(Nat::Zero, b));
+                reveal(nat::add(Nat::Zero, nat::add(b, c)));
                 close();
             }
             Nat::Succ(previous) => {
@@ -143,14 +147,15 @@ theorem add_commutative(a: Nat, b: Nat) {
         let ih = induct(a);
         match a {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, b));
+                reveal(nat::add(Nat::Zero, b));
                 apply(nat::add_right_identity(b));
                 rewrite(nat::add(b, Nat::Zero), b);
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), b));
+                reveal(nat::add(Nat::Succ(previous), b));
+                rewrite(nat::add(Nat::Succ(previous), b), Nat::Succ(nat::add(previous, b)));
                 apply(nat::add_succ_right(b, previous));
                 rewrite(nat::add(b, Nat::Succ(previous)), Nat::Succ(nat::add(b, previous)));
                 rewrite(nat::add(previous, b), nat::add(b, previous));

@@ -39,7 +39,7 @@ int32 set_before_terminator(
     ensures terminated(data, length);
     ensures result == 0;
 } by {
-    unfold(terminated(data, length));
+    reveal(terminated(data, length));
     step();
     have data[length] == 0 by {
         have length != index by {
@@ -66,7 +66,7 @@ int32 set_before_terminator(
         close();
     }
     have terminated(data, length) by {
-        unfold(terminated(data, length));
+        reveal(terminated(data, length));
         close();
     }
     step();

@@ -95,7 +95,7 @@ int32 write_selected(int32 cells[], int32 index, int32 enabled) {
             }
             have selected_index(old(before.shape)) == index by {
                 rewrite(old(before.shape), WriteShape::Skip);
-                unfold(selected_index(WriteShape::Skip));
+                reveal(selected_index(WriteShape::Skip));
                 rewrite(index, 0);
                 close();
             }
@@ -127,7 +127,7 @@ int32 write_selected(int32 cells[], int32 index, int32 enabled) {
             });
             have selected_index(old(before.shape)) == index by {
                 rewrite(old(before.shape), WriteShape::At(position));
-                unfold(selected_index(WriteShape::At(position)));
+                reveal(selected_index(WriteShape::At(position)));
                 rewrite(index, position);
                 close();
             }

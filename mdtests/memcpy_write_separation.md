@@ -54,9 +54,9 @@ void copy_beside_view(uint8* dst, uint8* src, const uint8* q) {
             }
         }
         step();
-        unfold(click::bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
+        reveal(click::bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have click::bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-            unfold(click::bytes::equal(dst, 0u64, src, 0u64, 4u64));
+            reveal(click::bytes::equal(dst, 0u64, src, 0u64, 4u64));
             have (0u64..4u64).all(|k| { dst[0u64 + k] == src[0u64 + k] }) by {
                 intro() {
                     instantiate(forall (k1: uint64) { true and k1 < 4u64 implies dst[0u64 + k1] == old(src[0u64 + k1]) }, k);

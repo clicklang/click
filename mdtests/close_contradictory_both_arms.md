@@ -20,11 +20,11 @@ int demo(int n) {
 } by {
     branch ensuring { fact n == 2; } {
         true => {
-            unfold(impossible(n));
+            reveal(impossible(n));
             close();
         }
         false => {
-            unfold(impossible(n));
+            reveal(impossible(n));
             close();
         }
     }

@@ -19,7 +19,7 @@ function width(shape: Shape) -> int32 {
 theorem width_from_match(shape: Shape) {
     requires match shape { Shape::Dot => 0, Shape::Pair(left, right) => right } == 3;
     ensures width(shape) == 3 by {
-        unfold(width(shape));
+        reveal(width(shape)); rewrite(width(shape), ((match shape { Shape::Dot() => 0, Shape::Pair(left, right) => right }) as int32));
         close();
     }
 }
@@ -27,7 +27,7 @@ theorem width_from_match(shape: Shape) {
 theorem shadowed(shape: Shape, left: int32) {
     requires match shape { Shape::Dot => 0, Shape::Pair(a, b) => b } == 3;
     ensures width(shape) == 3 by {
-        unfold(width(shape));
+        reveal(width(shape)); rewrite(width(shape), ((match shape { Shape::Dot() => 0, Shape::Pair(left, right) => right }) as int32));
         close();
     }
 }

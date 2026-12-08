@@ -36,7 +36,7 @@ int32 drain(int32 n, int32 m) {
         maintain by {
             have 0 <= to_integer(m - 1);
             have 0 <= level(n) by {
-                unfold(level(n));
+                reveal(level(n));
             }
             step();
         }

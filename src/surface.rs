@@ -7827,6 +7827,7 @@ pub enum ProofTactic {
     Synthetic(Box<ProofTactic>),
     SmartExecute,
     ExecuteUntil(ExecutionPoint),
+    Reveal(SyntaxProposition),
     UnfoldProposition(SyntaxProposition),
     UnfoldFunction(ClickFunctionApplication),
     UnfoldResource(ResourceClause),
@@ -7978,6 +7979,7 @@ pub enum SimpleTactic {
     StatementTransition,
     /// One application of a user-defined tactic's verified contract.
     UserTactic,
+    Reveal,
     UnfoldPredicate,
     UnfoldFunction,
     UnfoldResource,
@@ -8130,6 +8132,16 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         id: "step-until",
         syntax: "step_until",
         class: "smart",
+    },
+    PublicTacticForm {
+        id: "reveal-function",
+        syntax: "reveal(f(args))",
+        class: "simple",
+    },
+    PublicTacticForm {
+        id: "reveal-predicate",
+        syntax: "reveal(P(args))",
+        class: "simple",
     },
     PublicTacticForm {
         id: "unfold-predicate",
@@ -8460,6 +8472,7 @@ impl ProofTactic {
                 TacticClass::Simple(SimpleTactic::StatementTransition)
             }
             Self::UserTactic(_) => TacticClass::Simple(SimpleTactic::UserTactic),
+            Self::Reveal(_) => TacticClass::Simple(SimpleTactic::Reveal),
             Self::UnfoldProposition(_) => TacticClass::Simple(SimpleTactic::UnfoldPredicate),
             Self::UnfoldFunction(_) => TacticClass::Simple(SimpleTactic::UnfoldFunction),
             Self::UnfoldResource(_) | Self::UnfoldWitnesses { .. } => {

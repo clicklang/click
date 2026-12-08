@@ -9736,6 +9736,38 @@ impl Parser {
         self.parse_proposition().map(ProofTactic::ApplyFact)
     }
 
+    fn parse_reveal_target(&mut self) -> Result<SyntaxProposition, ClickError> {
+        if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
+            self.position += 2;
+            let selector = self.parse_program_point_selector()?;
+            self.expect(Token::Comma)?;
+            let proposition = self.parse_grouped_argument(Self::parse_reveal_application)?;
+            self.expect(Token::RParen)?;
+            return Ok(SyntaxProposition::At {
+                selector,
+                proposition: Box::new(proposition),
+            });
+        }
+        self.parse_reveal_application()
+    }
+
+    fn parse_reveal_application(&mut self) -> Result<SyntaxProposition, ClickError> {
+        match self.parse_proposition_or_call()? {
+            PropositionOrCall::Call(call) => Ok(SyntaxProposition::PredicateCall {
+                name: call.name,
+                arguments: call.arguments,
+            }),
+            PropositionOrCall::Proposition(
+                target @ (SyntaxProposition::PredicateCall { .. }
+                | SyntaxProposition::ForAll { .. }
+                | SyntaxProposition::Exists { .. }
+                | SyntaxProposition::RangeAll { .. }
+                | SyntaxProposition::RangeAny { .. }),
+            ) => Ok(target),
+            _ => Err(self.error("reveal requires one defined function or predicate application")),
+        }
+    }
+
     fn parse_unfold_target(&mut self) -> Result<ProofTactic, ClickError> {
         // Ownership selectors and counted resource clauses have their own grammar.
         let start = self.position;
@@ -12747,6 +12779,12 @@ impl Parser {
                 }
                 self.expect(Token::RParen)?;
                 ProofTactic::ReleaseView(resource)
+            }
+            "reveal" => {
+                self.expect(Token::LParen)?;
+                let target = self.parse_grouped_argument(Self::parse_reveal_target)?;
+                self.expect(Token::RParen)?;
+                ProofTactic::Reveal(target)
             }
             "unfold" => {
                 self.expect(Token::LParen)?;
@@ -20942,6 +20980,8 @@ mod tactic_classification_tests {
         ),
         ("user-tactic", "name(x, { cell: c });"),
         ("step-until", "step_until(label.entry);"),
+        ("reveal-function", "reveal(f(x));"),
+        ("reveal-predicate", "reveal(predicate(x));"),
         ("unfold-predicate", "unfold(predicate(x));"),
         ("unfold-function", "unfold(f(x));"),
         ("unfold-resource", "unfold(reference(p));"),

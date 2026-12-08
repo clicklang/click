@@ -36,7 +36,7 @@ void reset(struct counter* c, int32 limit) {
     step();
     fold(limit of slot(c));
     step();
-    unfold(valid(c));
+    reveal(valid(c));
     have to_integer(c->limit) == to_integer(c->used) + to_integer(count(slot(c))) by {
         close();
     }

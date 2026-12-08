@@ -363,7 +363,7 @@ axiom float32_bounded_reciprocal_upper(n: float, y: float, b: float, bound: floa
 
 // Signed zero has one numeric value. The smallest positive value has bits 1.
 axiom float32_strictly_positive_minimum(z: float, y: float) {
-    requires z == float32_from_bits(0);
+    requires ieee_eq(z, float32_from_bits(0));
     requires z < y;
     ensures float32_from_bits(1) <= y;
 }
@@ -386,7 +386,7 @@ axiom float64_bounded_reciprocal_upper(n: double, y: double, b: double, bound: d
 
 // Signed zero has one numeric value. The smallest positive value has bits 1.
 axiom float64_strictly_positive_minimum(z: double, y: double) {
-    requires z == float64_from_bits(0u64);
+    requires ieee_eq(z, float64_from_bits(0u64));
     requires z < y;
     ensures float64_from_bits(1u64) <= y;
 }

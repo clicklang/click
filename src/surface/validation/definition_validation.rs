@@ -138,6 +138,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
     let theorems = declarations.arities(DeclarationKind::Theorem);
     let mut proposition_calls = predicates.clone();
     proposition_calls.insert("same_allocation".to_string(), 2);
+    proposition_calls.insert("ieee_eq".to_string(), 2);
     proposition_calls.insert("little_endian".to_string(), 0);
     proposition_calls.insert("held".to_string(), 1);
     proposition_calls.extend(

@@ -1399,6 +1399,10 @@ path = "reference/tactics/index.md#proposition-reasoning"
 
 
 [[item]]
+id = "tactic.reveal"
+path = "reference/tactics/index.md#revealing-definitions"
+
+[[item]]
 id = "tactic.unfold"
 path = "reference/tactics/index.md#resources-and-transport"
 
@@ -1453,6 +1457,12 @@ path = "reference/tactics/index.md#resources-and-transport"
 [[item]]
 id = "tactic-form.step-until"
 path = "reference/tactics/index.md#execution"
+[[item]]
+id = "tactic-form.reveal-function"
+path = "reference/tactics/index.md#revealing-definitions"
+[[item]]
+id = "tactic-form.reveal-predicate"
+path = "reference/tactics/index.md#revealing-definitions"
 [[item]]
 id = "tactic-form.unfold-predicate"
 path = "reference/tactics/index.md#resources-and-transport"

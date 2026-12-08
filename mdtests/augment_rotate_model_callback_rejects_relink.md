@@ -297,12 +297,12 @@ struct node* rotate_left(
             });
             have shape_left(old(r.model)) == middle_model by {
                 rewrite(old(r.model), Shape::Node(pivot_node, middle_model, far_model));
-                unfold(shape_left(Shape::Node(pivot_node, middle_model, far_model)));
+                reveal(shape_left(Shape::Node(pivot_node, middle_model, far_model)));
                 close();
             }
             have shape_right(old(r.model)) == far_model by {
                 rewrite(old(r.model), Shape::Node(pivot_node, middle_model, far_model));
-                unfold(shape_right(Shape::Node(pivot_node, middle_model, far_model)));
+                reveal(shape_right(Shape::Node(pivot_node, middle_model, far_model)));
                 close();
             }
             have 0 <= node->augmented by {

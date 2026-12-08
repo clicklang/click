@@ -32,7 +32,7 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
         let ih = induct(fuel);
         match fuel {
             Nat::Zero => {
-                unfold(walk(next, from, Nat::Zero));
+                reveal(walk(next, from, Nat::Zero));
                 close();
             }
             Nat::Succ(previous) => {
@@ -45,7 +45,7 @@ theorem walk_in_range(next: int32[], n: int32, from: int32, fuel: Nat) {
                     }, walk(next, from, previous));
                     close();
                 }
-                unfold(walk(next, from, Nat::Succ(previous)));
+                reveal(walk(next, from, Nat::Succ(previous)));
                 close();
             }
         }

@@ -90,6 +90,16 @@ impl DeclarationTable {
 }
 
 fn refuse_reserved_name(kind: DeclarationKind, name: &str) -> Result<(), ClickError> {
+    if name == "ieee_eq"
+        && matches!(
+            kind,
+            DeclarationKind::Predicate | DeclarationKind::Contract | DeclarationKind::Function
+        )
+    {
+        return Err(ClickError::new(
+            "`ieee_eq` is a built-in proposition and cannot be redefined",
+        ));
+    }
     match kind {
         DeclarationKind::Predicate | DeclarationKind::Contract => {
             if matches!(

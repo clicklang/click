@@ -45,11 +45,11 @@ int32 bubble_pass3(int32 p[3]) {
         invariant j >= 0 and j <= 2;
         invariant all_le_range(p, 0, j, p[j]);
         initialize by {
-            unfold(all_le_range(p, 0, j, p[j]));
+            reveal(all_le_range(p, 0, j, p[j]));
             close();
         }
         maintain by {
-            unfold(all_le_range(p, 0, j, p[j]));
+            reveal(all_le_range(p, 0, j, p[j]));
             have p[0] <= p[j] by {
                 if j == 0 {
                     rewrite(j, 0);
@@ -83,7 +83,7 @@ int32 bubble_pass3(int32 p[3]) {
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
                         if j == 0 {
-                            unfold(all_le_range(p, 0, j, p[j + 1]));
+                            reveal(all_le_range(p, 0, j, p[j + 1]));
                             close();
                         } else {
                             have j == 1 by close();
@@ -107,7 +107,7 @@ int32 bubble_pass3(int32 p[3]) {
                             have at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0]) by {
                                 preserve(memory(p[0]), loop(0).statement(0).statement(2));
                             }
-                            unfold(all_le_range(p, 0, j, p[j + 1]));
+                            reveal(all_le_range(p, 0, j, p[j + 1]));
                             have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j + 1] } by {
                                 intro() {
                                     intro() {
@@ -124,18 +124,18 @@ int32 bubble_pass3(int32 p[3]) {
                 false => {
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
-                        unfold(all_le_range(p, 0, j, p[j + 1]));
+                        reveal(all_le_range(p, 0, j, p[j + 1]));
                         close();
                     }
                 }
             }
             step();
-            unfold(all_le_range(p, 0, j, p[j + 1]));
+            reveal(all_le_range(p, 0, j, p[j + 1]));
         }
         owns p[0..3];
     }
     step();
-    unfold(all_le_range(p, 0, j, p[j + 1]));
+    reveal(all_le_range(p, 0, j, p[j + 1]));
     close();
 }
 ```

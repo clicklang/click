@@ -54,7 +54,7 @@ int32 caller(int32 x) throws int32 {
             }
         }
         threw => {
-            unfold(at(function.exit, positive(exception)));
+            reveal(at(function.exit, positive(exception)));
             apply(positive_seven(exception));
             close();
         }

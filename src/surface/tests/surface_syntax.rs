@@ -1359,7 +1359,7 @@ fn float_reflexive_smart_expansion_replays_as_known() {
     let source = r#"
         theorem finite_float_reflexive(value: float) {
             requires isfinite(value);
-            ensures value == value by { close(); }
+            ensures ieee_eq(value, value) by { close(); }
         }
         theorem finite_double_reflexive(value: double) {
             requires isfinite(value);
@@ -1388,9 +1388,9 @@ fn float_reflexive_smart_expansion_replays_as_known() {
     assert_eq!(planning, 0, "ordinary float recheck must not plan");
 
     for source in [
-        "theorem missing(x: float) { ensures x == x by close(); }",
-        "theorem omitted(x: double) { requires isfinite(x); ensures x == x by { deduce(); } }",
-        "theorem other(x: float, y: float) { requires isfinite(y); ensures x == x by close(); }",
+        "theorem missing(x: float) { ensures ieee_eq(x, x) by close(); }",
+        "theorem omitted(x: double) { requires isfinite(x); ensures ieee_eq(x, x) by { deduce(); } }",
+        "theorem other(x: float, y: float) { requires isfinite(y); ensures ieee_eq(x, x) by close(); }",
         "theorem wrong(x: double) { requires isfinite(x); ensures x < x by close(); }",
     ] {
         crate::surface::parse(source).expect("refusal control should parse");

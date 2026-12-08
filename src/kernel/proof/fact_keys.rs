@@ -99,6 +99,10 @@ pub(crate) enum MemoryErasedFloatConditionKey {
         classification: FloatClassification,
         value: MemoryErasedBitvectorKey,
     },
+    Identity {
+        left: MemoryErasedBitvectorKey,
+        right: MemoryErasedBitvectorKey,
+    },
 }
 
 mod fold_keys;
@@ -247,7 +251,7 @@ impl MemoryErasedConditionKey {
 impl MemoryErasedFloatConditionKey {
     fn requires_checked_match(&self) -> bool {
         match self {
-            Self::Comparison { left, right, .. } => {
+            Self::Identity { left, right } | Self::Comparison { left, right, .. } => {
                 left.requires_checked_match() || right.requires_checked_match()
             }
             Self::Classification { value, .. } => value.requires_checked_match(),
@@ -557,6 +561,13 @@ fn memory_erased_boolean_operand_key(
         .float_predicate()
         .expect("Integer comparisons and Boolean value expressions use exact keys");
     let (format, key) = match predicate {
+        crate::kernel::FloatCondition::Identity { left, right } => (
+            left.format(),
+            MemoryErasedFloatConditionKey::Identity {
+                left: memory_erased_float_operand_key(left),
+                right: memory_erased_float_operand_key(right),
+            },
+        ),
         crate::kernel::FloatCondition::Comparison {
             operator,
             left,
@@ -636,6 +647,10 @@ fn memory_erased_condition_key(condition: &StoredConditionTerm) -> MemoryErasedC
 #[cfg(test)]
 fn memory_erased_float_condition_key(condition: &FloatCondition) -> MemoryErasedFloatConditionKey {
     match condition {
+        FloatCondition::Identity { left, right } => MemoryErasedFloatConditionKey::Identity {
+            left: memory_erased_bitvector_key(left),
+            right: memory_erased_bitvector_key(right),
+        },
         FloatCondition::Comparison {
             operator,
             left,

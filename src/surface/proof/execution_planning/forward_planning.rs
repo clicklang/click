@@ -290,7 +290,11 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                                     .unwrap_or_default()
                                     .iter()
                                     .filter(|tactic| {
-                                        matches!(tactic, ProofTactic::UnfoldProposition(_))
+                                        matches!(
+                                            tactic,
+                                            ProofTactic::Reveal(_)
+                                                | ProofTactic::UnfoldProposition(_)
+                                        )
                                     })
                                     .cloned()
                                     .collect::<Vec<_>>();

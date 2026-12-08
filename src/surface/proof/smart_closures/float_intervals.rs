@@ -524,10 +524,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         "strictly_positive_minimum",
                         vec![source_bound.clone(), divisor.clone()],
                         vec![
-                            SyntaxProposition::Comparison {
-                                left: source_bound,
-                                operator: ComparisonOperator::Equal,
-                                right: zero.clone(),
+                            SyntaxProposition::PredicateCall {
+                                name: "ieee_eq".into(),
+                                arguments: vec![source_bound, zero.clone()],
                             },
                             source_surface.clone(),
                         ],

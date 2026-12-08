@@ -17,7 +17,7 @@ uint64 seed(uint64 word, uint64 len) {
  requires observe(0, to_integer(decode(word))) == to_integer(decode(word));
  ensures result == decode(old(word));
 } by {
- unfold(decode(word));
+ reveal(decode(word));
  step_until(loop(0).entry);
  loop {
   decreases to_integer(len);
@@ -25,7 +25,7 @@ uint64 seed(uint64 word, uint64 len) {
   invariant word == decode(old(word));
   initialize by {
    have to_integer(len) <= to_integer(15u64);
-   have count(old(len), len) == 0 by { unfold(count(old(len), len)); close(); }
+   have count(old(len), len) == 0 by { reveal(count(old(len), len)); rewrite(count(old(len), len), ((((old(len) - len) as uint32) as int32) as int32)); close(); }
    have word == decode(old(word)) by close();
    have to_integer(word) == observe(count(old(len), len), to_integer(decode(old(word)))) by {
     rewrite(count(old(len), len), 0);

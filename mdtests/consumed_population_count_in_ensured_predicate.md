@@ -68,7 +68,7 @@ void consume_population(struct owner* owner, int32 amount) {
     ensures valid_capacity(owner);
 } by {
     with(accounting(owner)) {
-        unfold(valid_capacity(owner));
+        reveal(valid_capacity(owner));
         have defined(owner->used + count(slot(owner)));
         apply(subtract_from_sum(owner->capacity, owner->used, count(slot(owner)), amount));
         unfold(amount of slot(owner));
@@ -77,7 +77,7 @@ void consume_population(struct owner* owner, int32 amount) {
     }
     step_until(function.exit);
     have valid_capacity(owner) by {
-        unfold(valid_capacity(owner));
+        reveal(valid_capacity(owner));
         close();
     }
     close();

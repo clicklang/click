@@ -22,6 +22,8 @@ use super::{ComparisonOperator, SyntaxTerm};
 pub(crate) enum ComparisonKind {
     /// A comparison of program values, at the operands' C type.
     Native,
+    /// IEEE floating-point equality written as `ieee_eq`.
+    IeeeFloatEquality,
     /// A comparison of mathematical Integers; machine operands are observed.
     Integer,
     /// Equality of algebraic values.
@@ -1507,6 +1509,13 @@ pub(crate) fn print_comparison(
     right: SyntaxTerm,
     returns_integer: &dyn Fn(&str) -> bool,
 ) -> super::SyntaxProposition {
+    if kind == ComparisonKind::IeeeFloatEquality {
+        debug_assert_eq!(operator, ComparisonOperator::Equal);
+        return super::SyntaxProposition::PredicateCall {
+            name: "ieee_eq".into(),
+            arguments: vec![left, right],
+        };
+    }
     let left = if kind == ComparisonKind::Integer
         && !spells_integer(&left, returns_integer)
         && !spells_integer(&right, returns_integer)

@@ -13,7 +13,7 @@ import click::integer;
 theorem aligned_parent_black_tag(p: void*) {
     requires aligned(p, 8);
     ensures integer::uint64_wrapping_add(address(p), 1u64) == address(p) + 1 by {
-        unfold(integer::uint64_wrapping_add(address(p), 1u64));
+        reveal(integer::uint64_wrapping_add(address(p), 1u64));
         deduce(aligned(p, 8));
     }
 }

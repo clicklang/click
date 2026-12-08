@@ -1279,17 +1279,17 @@ fn unfolds_general_sorted_predicate() {
         ContractProofClaim::Ensure(0),
     )
     .expect("the retained predicate proof should expand");
-    assert!(expanded.contains("unfold(sorted("), "{expanded}");
+    assert!(expanded.contains("reveal(sorted("), "{expanded}");
     verify_c_sources(&expanded, &[("keep_sorted.c", c_source)])
         .expect("the expanded predicate proof should independently reverify");
 
-    let corrupted = expanded.replacen("unfold(sorted(", "unfold(missing(", 1);
+    let corrupted = expanded.replacen("reveal(sorted(", "reveal(missing(", 1);
     assert_ne!(
         corrupted, expanded,
-        "the expansion should expose its checked unfold"
+        "the expansion should expose its checked reveal"
     );
     verify_c_sources(&corrupted, &[("keep_sorted.c", c_source)])
-        .expect_err("a corrupted predicate unfold must be rejected");
+        .expect_err("a corrupted predicate reveal must be rejected");
 }
 
 #[test]

@@ -186,7 +186,7 @@ function add(left: Nat, right: Nat) -> Nat
 ```click
 theorem add_left_identity(n: Nat) {
     ensures nat::add(Nat::Zero, n) == n by {
-        unfold(nat::add(Nat::Zero, n));
+        reveal(nat::add(Nat::Zero, n));
         close();
     }
 }
@@ -199,7 +199,7 @@ theorem add_left_identity(n: Nat) {
 ```click
 theorem add_succ_left(n: Nat, m: Nat) {
     ensures nat::add(Nat::Succ(n), m) == Nat::Succ(nat::add(n, m)) by {
-        unfold(nat::add(Nat::Succ(n), m));
+        reveal(nat::add(Nat::Succ(n), m));
         close();
     }
 }
@@ -218,13 +218,14 @@ theorem to_integer_add(n: Nat, m: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, m));
+                reveal(nat::add(Nat::Zero, m));
                 apply(nat::to_integer_zero());
                 rewrite(to_integer(Nat::Zero), 0);
                 close();
             }
             Nat::Succ(previous) => {
-                unfold(nat::add(Nat::Succ(previous), m));
+                reveal(nat::add(Nat::Succ(previous), m));
+                rewrite(nat::add(Nat::Succ(previous), m), Nat::Succ(nat::add(previous, m)));
                 apply(nat::to_integer_succ(nat::add(previous, m)));
                 apply(ih(previous));
                 apply(nat::to_integer_succ(previous));
@@ -246,12 +247,13 @@ theorem add_right_identity(n: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, Nat::Zero));
+                reveal(nat::add(Nat::Zero, Nat::Zero));
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), Nat::Zero));
+                reveal(nat::add(Nat::Succ(previous), Nat::Zero));
+                rewrite(nat::add(Nat::Succ(previous), Nat::Zero), Nat::Succ(nat::add(previous, Nat::Zero)));
                 rewrite(nat::add(previous, Nat::Zero), previous);
                 close();
             }
@@ -270,14 +272,16 @@ theorem add_succ_right(n: Nat, m: Nat) {
         let ih = induct(n);
         match n {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, Nat::Succ(m)));
-                unfold(nat::add(Nat::Zero, m));
+                reveal(nat::add(Nat::Zero, Nat::Succ(m)));
+                reveal(nat::add(Nat::Zero, m));
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), Nat::Succ(m)));
-                unfold(nat::add(Nat::Succ(previous), m));
+                reveal(nat::add(Nat::Succ(previous), Nat::Succ(m)));
+                rewrite(nat::add(Nat::Succ(previous), Nat::Succ(m)), Nat::Succ(nat::add(previous, Nat::Succ(m))));
+                reveal(nat::add(Nat::Succ(previous), m));
+                rewrite(nat::add(Nat::Succ(previous), m), Nat::Succ(nat::add(previous, m)));
                 rewrite(nat::add(previous, Nat::Succ(m)), Nat::Succ(nat::add(previous, m)));
                 close();
             }
@@ -296,8 +300,8 @@ theorem add_associative(a: Nat, b: Nat, c: Nat) {
         let ih = induct(a);
         match a {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, b));
-                unfold(nat::add(Nat::Zero, nat::add(b, c)));
+                reveal(nat::add(Nat::Zero, b));
+                reveal(nat::add(Nat::Zero, nat::add(b, c)));
                 close();
             }
             Nat::Succ(previous) => {
@@ -326,14 +330,15 @@ theorem add_commutative(a: Nat, b: Nat) {
         let ih = induct(a);
         match a {
             Nat::Zero => {
-                unfold(nat::add(Nat::Zero, b));
+                reveal(nat::add(Nat::Zero, b));
                 apply(nat::add_right_identity(b));
                 rewrite(nat::add(b, Nat::Zero), b);
                 close();
             }
             Nat::Succ(previous) => {
                 apply(ih(previous));
-                unfold(nat::add(Nat::Succ(previous), b));
+                reveal(nat::add(Nat::Succ(previous), b));
+                rewrite(nat::add(Nat::Succ(previous), b), Nat::Succ(nat::add(previous, b)));
                 apply(nat::add_succ_right(b, previous));
                 rewrite(nat::add(b, Nat::Succ(previous)), Nat::Succ(nat::add(b, previous)));
                 rewrite(nat::add(previous, b), nat::add(b, previous));
@@ -409,7 +414,7 @@ including nested lists. Comparisons of unknown algebraic values stay symbolic.
 ```click
 theorem append_left_identity<T>(xs: List<T>) {
     ensures list::append(List<T>::Nil, xs) == xs by {
-        unfold(list::append(List<T>::Nil, xs));
+        reveal(list::append(List<T>::Nil, xs));
         close();
     }
 }
@@ -425,12 +430,14 @@ theorem append_right_identity<T>(xs: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, List<T>::Nil));
+                reveal(list::append(List<T>::Nil, List<T>::Nil));
                 close();
             }
             List::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(list::append(List<T>::Cons(head, tail), List<T>::Nil));
+                reveal(list::append(List<T>::Cons(head, tail), List<T>::Nil));
+                rewrite(list::append(List<T>::Cons(head, tail), List<T>::Nil),
+                    List<T>::Cons(head, list::append(tail, List<T>::Nil)));
                 rewrite(list::append(tail, List<T>::Nil), tail);
                 close();
             }
@@ -447,7 +454,7 @@ theorem append_right_identity<T>(xs: List<T>) {
 theorem append_cons<T>(head: T, tail: List<T>, ys: List<T>) {
     ensures list::append(List<T>::Cons(head, tail), ys)
         == List<T>::Cons(head, list::append(tail, ys)) by {
-        unfold(list::append(List<T>::Cons(head, tail), ys));
+        reveal(list::append(List<T>::Cons(head, tail), ys));
         close();
     }
 }
@@ -464,8 +471,8 @@ theorem append_associative<T>(xs: List<T>, ys: List<T>, zs: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::append(List<T>::Nil, list::append(ys, zs)));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::append(List<T>::Nil, list::append(ys, zs)));
                 close();
             }
             List::Cons(head, tail) => {
@@ -491,7 +498,7 @@ theorem append_associative<T>(xs: List<T>, ys: List<T>, zs: List<T>) {
 ```click
 theorem contains_nil<T>(value: T) {
     ensures list::contains(List<T>::Nil, value) == false by {
-        unfold(list::contains(List<T>::Nil, value));
+        reveal(list::contains(List<T>::Nil, value));
         close();
     }
 }
@@ -505,7 +512,7 @@ theorem contains_nil<T>(value: T) {
 theorem contains_cons<T>(head: T, tail: List<T>, value: T) {
     ensures list::contains(List<T>::Cons(head, tail), value)
         == if head == value { true } else { list::contains(tail, value) } by {
-        unfold(list::contains(List<T>::Cons(head, tail), value));
+        reveal(list::contains(List<T>::Cons(head, tail), value));
         close();
     }
 }
@@ -522,8 +529,8 @@ theorem contains_append<T>(xs: List<T>, ys: List<T>, value: T) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::contains(List<T>::Nil, value));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::contains(List<T>::Nil, value));
                 close();
             }
             List::Cons(head, tail) => {
@@ -591,7 +598,7 @@ theorem length_nil<T>(xs: List<T>) {
     requires xs == List<T>::Nil;
     ensures list::length(xs) == Nat::Zero by {
         rewrite(xs, List<T>::Nil);
-        unfold(list::length(List<T>::Nil));
+        reveal(list::length(List<T>::Nil));
         close();
     }
 }
@@ -604,7 +611,7 @@ theorem length_nil<T>(xs: List<T>) {
 ```click
 theorem length_cons<T>(head: T, tail: List<T>) {
     ensures list::length(List<T>::Cons(head, tail)) == Nat::Succ(list::length(tail)) by {
-        unfold(list::length(List<T>::Cons(head, tail)));
+        reveal(list::length(List<T>::Cons(head, tail)));
         close();
     }
 }
@@ -620,9 +627,9 @@ theorem length_append<T>(xs: List<T>, ys: List<T>) {
         let ih = induct(xs);
         match xs {
             List::Nil => {
-                unfold(list::append(List<T>::Nil, ys));
-                unfold(list::length(List<T>::Nil));
-                unfold(nat::add(Nat::Zero, list::length(ys)));
+                reveal(list::append(List<T>::Nil, ys));
+                reveal(list::length(List<T>::Nil));
+                reveal(nat::add(Nat::Zero, list::length(ys)));
                 close();
             }
             List::Cons(head, tail) => {
@@ -4714,7 +4721,7 @@ theorem comparison_negative_after_prefix(left: uint8[], right: uint8[], length: 
     requires bytes::equal_range(left, right, 0u64, first);
     requires left[first] < right[first];
     ensures cmp < 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         instantiate(forall (k: uint64) {
             k < length and bytes::equal_range(left, right, 0u64, k) implies
                 (left[k] < right[k] implies cmp < 0) and
@@ -4740,7 +4747,7 @@ theorem comparison_positive_after_prefix(left: uint8[], right: uint8[], length: 
     requires bytes::equal_range(left, right, 0u64, first);
     requires right[first] < left[first];
     ensures cmp > 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         instantiate(forall (k: uint64) {
             k < length and bytes::equal_range(left, right, 0u64, k) implies
                 (left[k] < right[k] implies cmp < 0) and
@@ -4764,7 +4771,7 @@ theorem comparison_zero_when_equal(left: uint8[], right: uint8[], length: uint64
     requires bytes::comparison(left, right, length, cmp);
     requires bytes::equal(left, 0u64, right, 0u64, length);
     ensures cmp == 0 by {
-        unfold(bytes::comparison(left, right, length, cmp));
+        reveal(bytes::comparison(left, right, length, cmp));
         close();
     }
 }
@@ -5356,7 +5363,7 @@ function signed_digit(v: int32, k: uint64) -> uint8 {
 ```click
 theorem pow10_0() {
     ensures stdio::pow10(0u64) == 1u64 by {
-        unfold(stdio::pow10(0u64));
+        reveal(stdio::pow10(0u64));
         close();
     }
 }
@@ -5373,7 +5380,7 @@ theorem pow10_0() {
 ```click
 theorem pow10_1() {
     ensures stdio::pow10(1u64) == 10u64 by {
-        unfold(stdio::pow10(1u64));
+        reveal(stdio::pow10(1u64));
         close();
     }
 }
@@ -5390,7 +5397,7 @@ theorem pow10_1() {
 ```click
 theorem pow10_2() {
     ensures stdio::pow10(2u64) == 100u64 by {
-        unfold(stdio::pow10(2u64));
+        reveal(stdio::pow10(2u64));
         close();
     }
 }
@@ -5407,7 +5414,7 @@ theorem pow10_2() {
 ```click
 theorem pow10_3() {
     ensures stdio::pow10(3u64) == 1000u64 by {
-        unfold(stdio::pow10(3u64));
+        reveal(stdio::pow10(3u64));
         close();
     }
 }
@@ -5424,7 +5431,7 @@ theorem pow10_3() {
 ```click
 theorem pow10_4() {
     ensures stdio::pow10(4u64) == 10000u64 by {
-        unfold(stdio::pow10(4u64));
+        reveal(stdio::pow10(4u64));
         close();
     }
 }
@@ -5441,7 +5448,7 @@ theorem pow10_4() {
 ```click
 theorem pow10_5() {
     ensures stdio::pow10(5u64) == 100000u64 by {
-        unfold(stdio::pow10(5u64));
+        reveal(stdio::pow10(5u64));
         close();
     }
 }
@@ -5458,7 +5465,7 @@ theorem pow10_5() {
 ```click
 theorem pow10_6() {
     ensures stdio::pow10(6u64) == 1000000u64 by {
-        unfold(stdio::pow10(6u64));
+        reveal(stdio::pow10(6u64));
         close();
     }
 }
@@ -5475,7 +5482,7 @@ theorem pow10_6() {
 ```click
 theorem pow10_7() {
     ensures stdio::pow10(7u64) == 10000000u64 by {
-        unfold(stdio::pow10(7u64));
+        reveal(stdio::pow10(7u64));
         close();
     }
 }
@@ -5492,7 +5499,7 @@ theorem pow10_7() {
 ```click
 theorem pow10_8() {
     ensures stdio::pow10(8u64) == 100000000u64 by {
-        unfold(stdio::pow10(8u64));
+        reveal(stdio::pow10(8u64));
         close();
     }
 }
@@ -5509,7 +5516,7 @@ theorem pow10_8() {
 ```click
 theorem pow10_9() {
     ensures stdio::pow10(9u64) == 1000000000u64 by {
-        unfold(stdio::pow10(9u64));
+        reveal(stdio::pow10(9u64));
         close();
     }
 }
@@ -5529,70 +5536,70 @@ theorem pow10_nonzero(e: uint64) {
     ensures stdio::pow10(e) != 0u64 by {
         if e == 19u64 {
             rewrite(e, 19u64);
-            unfold(stdio::pow10(19u64));
+            reveal(stdio::pow10(19u64));
             close();
         } else {
             have to_integer(e) <= 20 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 20)); }
             have e < 19u64 by { apply(integer::le_ne_lt(to_integer(e), 19)); }
             if e == 18u64 {
                 rewrite(e, 18u64);
-                unfold(stdio::pow10(18u64));
+                reveal(stdio::pow10(18u64));
                 close();
             } else {
                 have to_integer(e) <= 19 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 19)); }
                 have e < 18u64 by { apply(integer::le_ne_lt(to_integer(e), 18)); }
                 if e == 17u64 {
                     rewrite(e, 17u64);
-                    unfold(stdio::pow10(17u64));
+                    reveal(stdio::pow10(17u64));
                     close();
                 } else {
                     have to_integer(e) <= 18 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 18)); }
                     have e < 17u64 by { apply(integer::le_ne_lt(to_integer(e), 17)); }
                     if e == 16u64 {
                         rewrite(e, 16u64);
-                        unfold(stdio::pow10(16u64));
+                        reveal(stdio::pow10(16u64));
                         close();
                     } else {
                         have to_integer(e) <= 17 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 17)); }
                         have e < 16u64 by { apply(integer::le_ne_lt(to_integer(e), 16)); }
                         if e == 15u64 {
                             rewrite(e, 15u64);
-                            unfold(stdio::pow10(15u64));
+                            reveal(stdio::pow10(15u64));
                             close();
                         } else {
                             have to_integer(e) <= 16 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 16)); }
                             have e < 15u64 by { apply(integer::le_ne_lt(to_integer(e), 15)); }
                             if e == 14u64 {
                                 rewrite(e, 14u64);
-                                unfold(stdio::pow10(14u64));
+                                reveal(stdio::pow10(14u64));
                                 close();
                             } else {
                                 have to_integer(e) <= 15 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 15)); }
                                 have e < 14u64 by { apply(integer::le_ne_lt(to_integer(e), 14)); }
                                 if e == 13u64 {
                                     rewrite(e, 13u64);
-                                    unfold(stdio::pow10(13u64));
+                                    reveal(stdio::pow10(13u64));
                                     close();
                                 } else {
                                     have to_integer(e) <= 14 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 14)); }
                                     have e < 13u64 by { apply(integer::le_ne_lt(to_integer(e), 13)); }
                                     if e == 12u64 {
                                         rewrite(e, 12u64);
-                                        unfold(stdio::pow10(12u64));
+                                        reveal(stdio::pow10(12u64));
                                         close();
                                     } else {
                                         have to_integer(e) <= 13 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 13)); }
                                         have e < 12u64 by { apply(integer::le_ne_lt(to_integer(e), 12)); }
                                         if e == 11u64 {
                                             rewrite(e, 11u64);
-                                            unfold(stdio::pow10(11u64));
+                                            reveal(stdio::pow10(11u64));
                                             close();
                                         } else {
                                             have to_integer(e) <= 12 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 12)); }
                                             have e < 11u64 by { apply(integer::le_ne_lt(to_integer(e), 11)); }
                                             if e == 10u64 {
                                                 rewrite(e, 10u64);
-                                                unfold(stdio::pow10(10u64));
+                                                reveal(stdio::pow10(10u64));
                                                 close();
                                             } else {
                                                 have to_integer(e) <= 11 - 1 by { apply(integer::lt_le_predecessor(to_integer(e), 11)); }
@@ -5730,7 +5737,29 @@ theorem decimal_length_1(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 10u64); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 0u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100u64); }
@@ -5806,7 +5835,29 @@ theorem decimal_length_2(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 0u64 by { deduce(v < 100u64); }
@@ -5882,7 +5933,29 @@ theorem decimal_length_3(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -5958,7 +6031,29 @@ theorem decimal_length_4(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6034,7 +6129,29 @@ theorem decimal_length_5(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6110,7 +6227,29 @@ theorem decimal_length_6(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6186,7 +6325,29 @@ theorem decimal_length_7(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6262,7 +6423,29 @@ theorem decimal_length_8(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 100000000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6338,7 +6521,29 @@ theorem decimal_length_9(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 1000000000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6414,7 +6619,29 @@ theorem decimal_length_10(v: uint64) {
         have v < 100000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 100000000000000000u64)); }
         have v < 1000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 1000000000000000000u64)); }
         have v < 10000000000000000000u64 by { apply(integer::uint64_less_than_less_equal_transitive(v, 10000000000u64, 10000000000000000000u64)); }
-        unfold(stdio::decimal_length(v));
+        reveal(stdio::decimal_length(v));
+        rewrite(stdio::decimal_length(v), (
+            1u64
+             + (if v < 10u64 { 0u64 } else { 1u64 })
+             + (if v < 100u64 { 0u64 } else { 1u64 })
+             + (if v < 1000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 100000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 1000000000000000000u64 { 0u64 } else { 1u64 })
+             + (if v < 10000000000000000000u64 { 0u64 } else { 1u64 })
+        ) as uint64);
         have (if v < 10u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 10u64)); }
         rewrite((if v < 10u64 { 0u64 } else { 1u64 }), 1u64);
         have (if v < 100u64 { 0u64 } else { 1u64 }) == 1u64 by { deduce(not (v < 100u64)); }
@@ -6471,7 +6698,7 @@ theorem decimal_digit_power_nonzero(v: uint64, k: uint64) {
     requires k < stdio::decimal_length(v);
     ensures stdio::pow10(stdio::decimal_length(v) - 1u64 - k) != 0u64 by {
         have stdio::decimal_length(v) <= 20u64 by {
-            unfold(stdio::decimal_length(v));
+            reveal(stdio::decimal_length(v));
             close();
         }
         have (stdio::decimal_length(v) - 1u64 - k) as uint64 < 20u64 by { close(); }
@@ -6493,7 +6720,12 @@ theorem decimal_digit_of_length(v: uint64, n: uint64, k: uint64) {
     requires stdio::decimal_length(v) == n;
     requires k < n;
     ensures stdio::decimal_digit(v, k) == (48u64 + v / stdio::pow10(n - 1u64 - k) % 10u64) as uint8 by {
-        unfold(stdio::decimal_digit(v, k));
+        reveal(stdio::decimal_digit(v, k));
+        rewrite(stdio::decimal_digit(v, k),
+            if k < stdio::decimal_length(v) {
+                (48u64 + v / stdio::pow10(stdio::decimal_length(v) - 1u64 - k) % 10u64) as uint8
+            } else { 48u8 }
+        );
         rewrite(stdio::decimal_length(v), n);
         deduce(k < n);
     }
@@ -6559,7 +6791,12 @@ theorem decimal_digit_lower_bound(v: uint64, k: uint64) {
             rewrite(stdio::decimal_digit(v, k), (48u64 + v / stdio::pow10(stdio::decimal_length(v) - 1u64 - k) % 10u64) as uint8);
             apply(stdio::decimal_remainder_byte_lower_bound(v / stdio::pow10(stdio::decimal_length(v) - 1u64 - k)));
         } else {
-            unfold(stdio::decimal_digit(v, k));
+            reveal(stdio::decimal_digit(v, k));
+            rewrite(stdio::decimal_digit(v, k),
+                if k < stdio::decimal_length(v) {
+                    (48u64 + v / stdio::pow10(stdio::decimal_length(v) - 1u64 - k) % 10u64) as uint8
+                } else { 48u8 }
+            );
             deduce(not (k < stdio::decimal_length(v)));
         }
     }
@@ -6577,7 +6814,14 @@ theorem decimal_digit_lower_bound(v: uint64, k: uint64) {
 ```click
 theorem padded_digit_lower_bound(v: uint64, width: uint64, k: uint64) {
     ensures 48u8 <= stdio::padded_digit(v, width, 48u8, k) by {
-        unfold(stdio::padded_digit(v, width, 48u8, k));
+        reveal(stdio::padded_digit(v, width, 48u8, k));
+        rewrite(stdio::padded_digit(v, width, 48u8, k),
+            if to_integer(k) < to_integer(stdio::padded_length(v, width) - stdio::decimal_length(v)) {
+                48u8
+            } else {
+                stdio::decimal_digit(v, k - (stdio::padded_length(v, width) - stdio::decimal_length(v)))
+            }
+        );
         if to_integer(k) < to_integer(stdio::padded_length(v, width) - stdio::decimal_length(v)) {
             have (if to_integer(k) < to_integer(stdio::padded_length(v, width) - stdio::decimal_length(v)) { 48u8 } else { stdio::decimal_digit(v, k - (stdio::padded_length(v, width) - stdio::decimal_length(v))) }) == 48u8 by {
                 deduce(to_integer(k) < to_integer(stdio::padded_length(v, width) - stdio::decimal_length(v)));
@@ -7004,7 +7248,7 @@ theorem len_is_viewable(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures viewable(bytes[0..len + 1u64]) by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }
@@ -7024,7 +7268,7 @@ theorem len_has_prefix(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures string::prefix(bytes, len) by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }
@@ -7043,7 +7287,7 @@ theorem len_has_terminator(bytes: uint8[], len: uint64) {
     requires string::len(bytes, len);
 
     ensures bytes[len] == '\0' by {
-        unfold(string::len(bytes, len));
+        reveal(string::len(bytes, len));
         close();
     }
 }
@@ -11046,14 +11290,14 @@ theorem power_of_two_positive(k: int32) {
     ensures 1 <= integer::power_of_two(k) by {
         let ih = induct(k);
         if k <= 0 {
-            unfold(integer::power_of_two(k));
+            reveal(integer::power_of_two(k));
             close();
         } else {
             have 0 < k by { close(); }
             apply(integer::int32_positive_predecessor_is_nonnegative(k));
             apply(integer::int32_positive_predecessor_strictly_decreases(k));
             apply(ih(k - 1));
-            unfold(integer::power_of_two(k));
+            reveal(integer::power_of_two(k));
             close();
         }
     }
@@ -11107,10 +11351,10 @@ theorem uint64_and_low_mask_bit(k: int32, j: int32, x: uint64, m: uint64) {
         have not (k <= 0) by { close(); }
         have k - 1 == j by { close(); }
         have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
         have integer::uint64_shift_down(x / 2u64, k - 1) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
-        unfold(integer::uint64_shift_down(x, k));
+        reveal(integer::uint64_shift_down(x, k));
         have integer::uint64_shift_down(x, k) == integer::uint64_shift_down(x / 2u64, j) by { close(); }
         have to_integer(m) == (integer::power_of_two(j) - 1) * 2 + 1 by { close(); }
         apply(integer::nonnegative_remainder_from_reconstruction(to_integer(m), 2, integer::power_of_two(j) - 1, 1));
@@ -11174,8 +11418,8 @@ theorem uint64_and_low_mask_base(k: int32, x: uint64, m: uint64) {
     requires k <= 0;
     requires to_integer(m) == integer::power_of_two(k) - 1;
     ensures to_integer(x & m) + integer::power_of_two(k) * integer::uint64_shift_down(x, k) == to_integer(x) and to_integer(x & m) <= integer::power_of_two(k) - 1 by {
-        unfold(integer::power_of_two(k));
-        unfold(integer::uint64_shift_down(x, k));
+        reveal(integer::power_of_two(k));
+        reveal(integer::uint64_shift_down(x, k));
         have m == 0u64 by { close(); }
         apply(integer::uint64_and_zero(x));
         close();
@@ -11284,7 +11528,7 @@ theorem uint64_or_low_bits_bit(k: int32, j: int32, x: uint64, y: uint64, q: Inte
         have not (k <= 0) by { close(); }
         have k - 1 == j by { close(); }
         have integer::power_of_two(k - 1) == integer::power_of_two(j) by { close(); }
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 2 * integer::power_of_two(j) by { close(); }
         apply(integer::power_of_two_positive(j));
         have integer::power_of_two(k) * q == (2 * integer::power_of_two(j)) * q by {
@@ -11353,7 +11597,7 @@ theorem uint64_or_low_bits_base(k: int32, x: uint64, y: uint64) {
     requires k <= 0;
     requires to_integer(y) <= integer::power_of_two(k) - 1;
     ensures to_integer(x | y) == to_integer(x) + to_integer(y) by {
-        unfold(integer::power_of_two(k));
+        reveal(integer::power_of_two(k));
         have integer::power_of_two(k) == 1 by { close(); }
         have to_integer(y) <= 0 by { close(); }
         have to_integer(y) == 0 by { close(); }
@@ -12106,7 +12350,7 @@ axiom float32_bounded_reciprocal_upper(n: float, y: float, b: float, bound: floa
 
 ```click
 axiom float32_strictly_positive_minimum(z: float, y: float) {
-    requires z == float32_from_bits(0);
+    requires ieee_eq(z, float32_from_bits(0));
     requires z < y;
     ensures float32_from_bits(1) <= y;
 }
@@ -12140,7 +12384,7 @@ axiom float64_bounded_reciprocal_upper(n: double, y: double, b: double, bound: d
 
 ```click
 axiom float64_strictly_positive_minimum(z: double, y: double) {
-    requires z == float64_from_bits(0u64);
+    requires ieee_eq(z, float64_from_bits(0u64));
     requires z < y;
     ensures float64_from_bits(1u64) <= y;
 }

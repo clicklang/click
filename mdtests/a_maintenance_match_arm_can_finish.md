@@ -37,7 +37,7 @@ int32 count_down(int32 n, int32* p) {
                 Choice::KeepGoing(value) => {
                     have can_continue(c.model) by {
                         rewrite(c.model, Choice::KeepGoing(value));
-                        unfold(can_continue(Choice::KeepGoing(value)));
+                        reveal(can_continue(Choice::KeepGoing(value)));
                         close();
                     }
                 },

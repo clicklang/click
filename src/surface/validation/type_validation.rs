@@ -264,6 +264,14 @@ fn validate_proposition_expression_types_one(
                     Err(ClickError::new("little_endian expects no arguments"))
                 };
             }
+            if name == "ieee_eq" {
+                return validate_ieee_float_equality(
+                    arguments,
+                    variables,
+                    click_functions,
+                    context,
+                );
+            }
             if name == "same_allocation" {
                 let [left, right] = arguments.as_slice() else {
                     return Err(ClickError::new(format!(
@@ -2393,6 +2401,28 @@ fn spells_tuple(expression: &SyntaxTerm) -> bool {
     }
 }
 
+fn validate_ieee_float_equality(
+    arguments: &[SyntaxTerm],
+    variables: &BinderMap<InterfaceType>,
+    click_functions: &BinderMap<ClickFunctionType>,
+    context: &str,
+) -> Result<(), ClickError> {
+    let [left, right] = arguments else {
+        return Err(ClickError::new(
+            "ieee_eq expects two floating-point operands",
+        ));
+    };
+    let left = infer_contract_expression_type(left, variables, click_functions, context)?;
+    let right = infer_contract_expression_type(right, variables, click_functions, context)?;
+    if left == right && matches!(left, Some(InterfaceType::Float32 | InterfaceType::Float64)) {
+        Ok(())
+    } else {
+        Err(ClickError::new(format!(
+            "ieee_eq expects floating-point operands of the same width in {context}"
+        )))
+    }
+}
+
 fn validate_comparison_expression_types(
     left: &SyntaxTerm,
     operator: ComparisonOperator,
@@ -3340,7 +3370,8 @@ fn validate_pure_theorem_tactics(
             ProofTactic::Synthetic(inner) => {
                 validate_pure_theorem_tactics(theorem_name, std::slice::from_ref(inner))?;
             }
-            ProofTactic::UnfoldProposition(_)
+            ProofTactic::Reveal(_)
+            | ProofTactic::UnfoldProposition(_)
             | ProofTactic::UnfoldFunction(_)
             | ProofTactic::Induct { .. }
             | ProofTactic::ApplyInduction { .. }
@@ -3451,6 +3482,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::UserTactic(_) => "tactic",
         ProofTactic::SmartExecute => "implicit tail",
         ProofTactic::ExecuteUntil(_) => "step_until",
+        ProofTactic::Reveal(_) => "reveal",
         ProofTactic::UnfoldProposition(_)
         | ProofTactic::UnfoldFunction(_)
         | ProofTactic::UnfoldResource(_)
@@ -5499,10 +5531,15 @@ fn validate_predicate_calls_in_proposition_one(
                     Err(ClickError::new("little_endian expects no arguments"))
                 };
             }
-            if name == "same_allocation" {
+            if matches!(name.as_str(), "same_allocation" | "ieee_eq") {
                 if arguments.len() != 2 {
+                    let operands = if name == "same_allocation" {
+                        "two pointer arguments"
+                    } else {
+                        "two floating-point operands"
+                    };
                     return Err(ClickError::new(format!(
-                        "same_allocation expects two pointer arguments in {context}, got {}",
+                        "{name} expects {operands} in {context}, got {}",
                         arguments.len()
                     )));
                 }
@@ -5889,7 +5926,9 @@ fn validate_value_proposition_calls(
             validate_contract_expression_calls(end, click_functions, context)?;
             validate_value_proposition_calls(body, click_functions, context, allow_predicates)
         }
-        SyntaxProposition::PredicateCall { arguments, .. } if allow_predicates => {
+        SyntaxProposition::PredicateCall { name, arguments }
+            if allow_predicates || name == "ieee_eq" =>
+        {
             for argument in arguments {
                 validate_contract_expression_calls(argument, click_functions, context)?;
             }

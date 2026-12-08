@@ -23,7 +23,7 @@ theorem black_through_an_earlier_have(v: Walk, d: Integer, rest: Walk) {
     requires black(Walk::At(d, rest)) == 1;
     ensures black(v) == 1 by {
         have v == Walk::At(d, rest) by {
-            unfold(same(Walk::At(d, rest)));
+            reveal(same(Walk::At(d, rest)));
             rewrite(v, same(Walk::At(d, rest)));
             rewrite(same(Walk::At(d, rest)), Walk::At(d, rest));
             close();

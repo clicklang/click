@@ -12,7 +12,8 @@ theorem selected(a: Color, b: Color, c: Color, d: Color) {
     requires a == b;
     requires c != d;
     ensures nested(a, b, c, d) != 1 by {
-        unfold(nested(a, b, c, d));
+        reveal(nested(a, b, c, d));
+        rewrite(nested(a, b, c, d), if a == b { if c == d { 1 } else { 0 } } else { 0 });
         rewrite(a, b);
         have (if c == d { 1 } else { 0 }) == 0 by close();
         rewrite((if c == d { 1 } else { 0 }), 0);

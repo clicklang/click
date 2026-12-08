@@ -16,7 +16,7 @@ Then a contract can use:
 <!-- verified-example: mdtests/compare_swap2_sorted_predicate.md -->
 ```click
 ensures sorted: sorted_pair(p) by {
-    unfold(sorted_pair(p));
+    reveal(sorted_pair(p));
 }
 ```
 
@@ -28,13 +28,13 @@ proof says:
 
 <!-- verified-example: mdtests/compare_swap2_sorted_predicate.md -->
 ```click
-unfold(sorted_pair(p));
+reveal(sorted_pair(p));
 ```
 
 This opacity is useful. It lets predicates act as stable abstraction boundaries
 instead of being expanded everywhere.
 
-`unfold(sorted_pair(p))` selects that application at the current state. It
+`reveal(sorted_pair(p))` selects that application at the current state. It
 adds the definition equivalence, exposes the body when the application is
 available, and replaces matching occurrences in the current goal. Other
 applications and later goals stay opaque until explicitly opened.
@@ -56,7 +56,7 @@ int32 find_zero(int32 p[], int32 n) {
 }
 ```
 
-If a proof needs the body of `has_zero`, unfold it and then use the resulting
+If a proof needs the body of `has_zero`, reveal it and then use the resulting
 facts. An available existential body can be opened with `let ... = obtain(...)`.
 
 ## Bodies read only their parameters

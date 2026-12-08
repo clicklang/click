@@ -26,7 +26,7 @@ void fill(uint8* dst) {
     step();
     step();
     have bytes::all_equal(dst, 0u64, 4u64, 7u8) by {
-        unfold(bytes::all_equal(dst, 0u64, 4u64, 7u8));
+        reveal(bytes::all_equal(dst, 0u64, 4u64, 7u8));
         have (0u64..4u64).all(|k| { dst[k] == 7u8 }) by {
             intro() {
                 have separate(memory(dst[4u64]), memory(dst[k])) by {

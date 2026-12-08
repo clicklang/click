@@ -28,8 +28,8 @@ theorem zero_is_nonnegative(callback: void (*)(int32*)) {
     ensures ProducesNonnegative(callback) by {
         unfold(ProducesZero(callback));
         unfold(ProducesNonnegative(callback));
-        unfold(IsZero(cell));
-        unfold(IsNonnegative(cell));
+        reveal(IsZero(cell));
+        reveal(IsNonnegative(cell));
         close();
     }
 }

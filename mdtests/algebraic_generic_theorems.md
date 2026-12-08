@@ -31,12 +31,12 @@ theorem append_right_identity<T>(xs: TestList<T>) {
         let ih = induct(xs);
         match xs {
             TestList::Nil => {
-                unfold(append(TestList<T>::Nil, TestList<T>::Nil));
+                reveal(append(TestList<T>::Nil, TestList<T>::Nil));
                 close();
             }
             TestList::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(append(TestList<T>::Cons(head, tail), TestList<T>::Nil));
+                reveal(append(TestList<T>::Cons(head, tail), TestList<T>::Nil)); rewrite(append(TestList<T>::Cons(head, tail), TestList<T>::Nil()), TestList<T>::Cons(head, append(tail, TestList<T>::Nil())));
                 rewrite(append(tail, TestList<T>::Nil), tail);
                 close();
             }

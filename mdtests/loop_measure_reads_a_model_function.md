@@ -52,12 +52,14 @@ theorem chain_len_is_nonnegative(m: Chain) {
         let ih = induct(m);
         match m {
             Chain::Nil => {
-                unfold(chain_len(Chain::Nil));
+                reveal(chain_len(Chain::Nil));
+                rewrite(chain_len(Chain::Nil()), (0 : Integer));
                 close();
             }
             Chain::Link(rest) => {
                 apply(ih(rest));
-                unfold(chain_len(Chain::Link(rest)));
+                reveal(chain_len(Chain::Link(rest)));
+                rewrite(chain_len(Chain::Link(rest)), ((chain_len(rest) + 1) : Integer));
                 deduce(0 <= chain_len(rest));
             }
         }
@@ -94,7 +96,8 @@ void countdown(int32 n) {
                 Chain::Link(rest_model) => {
                     have chain_len(c.model) == chain_len(rest_model) + 1 by {
                         rewrite(c.model, Chain::Link(rest_model));
-                        unfold(chain_len(Chain::Link(rest_model)));
+                        reveal(chain_len(Chain::Link(rest_model)));
+                        rewrite(chain_len(Chain::Link(rest_model)), ((chain_len(rest_model) + 1) : Integer));
                         close();
                     }
                     match rest_model {
@@ -103,7 +106,8 @@ void countdown(int32 n) {
                             have chain_len(c.model) == chain_len(Chain::Nil) + 1 by {
                                 rewrite(c.model, Chain::Link(rest_model));
                                 rewrite(rest_model, Chain::Nil);
-                                unfold(chain_len(Chain::Link(Chain::Nil)));
+                                reveal(chain_len(Chain::Link(Chain::Nil)));
+                                rewrite(chain_len(Chain::Link(Chain::Nil())), ((chain_len(Chain::Nil()) + 1) : Integer));
                                 close();
                             }
                             have chain_len(Chain::Nil) < chain_len(c.model) by {
@@ -122,7 +126,8 @@ void countdown(int32 n) {
                             apply(chain_len_is_nonnegative(rest2_model));
                             have chain_len(rest_model) == chain_len(rest2_model) + 1 by {
                                 rewrite(rest_model, Chain::Link(rest2_model));
-                                unfold(chain_len(Chain::Link(rest2_model)));
+                                reveal(chain_len(Chain::Link(rest2_model)));
+                                rewrite(chain_len(Chain::Link(rest2_model)), ((chain_len(rest2_model) + 1) : Integer));
                                 close();
                             }
                             have chain_len(rest2_model) < chain_len(c.model) by {

@@ -353,15 +353,21 @@ fn apply_program_float_comparison(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
+    let negated = operator == ComparisonOperator::NotEqual;
+    let predicate = if negated {
+        ComparisonOperator::Equal
+    } else {
+        operator
+    };
     let condition = crate::kernel::FloatOperandView::from_value(&left)
         .filter(|left| left.format().program_type() == target_type)
         .zip(crate::kernel::FloatOperandView::from_value(&right))
-        .and_then(|(left, right)| left.program_comparison(operator, right))
+        .and_then(|(left, right)| left.program_comparison(predicate, right))
         .and_then(StoredConditionTerm::from_root);
     let Some(condition) = condition else {
         return vec![program_type_mismatch_expression_path(facts, obligations)];
     };
-    condition_as_program_int32_paths(condition, facts, obligations, assumptions)
+    condition_as_program_int32_paths_valued(condition, facts, obligations, assumptions, negated)
 }
 
 pub(in crate::kernel) fn evaluate_program_add_paths(

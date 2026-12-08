@@ -47,6 +47,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
+        if self.proof.named_range_fold_law(application).is_some()
+            && (!self.proof.is_at_function_exit() || self.proof.focused_outcome_data().is_some())
+        {
+            return self.apply_step(ProofStep::ApplyTheorem(application.clone()));
+        }
         if !matches!(self.proof.context.as_ref(), ProofContext::Execution(_))
             || !self.proof.is_at_function_exit()
             || self.proof.focused_outcome_data().is_some()

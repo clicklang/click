@@ -78,6 +78,7 @@ pub enum ProofStep {
     StepCall(CallBinderTransport),
     /// One application of a user-defined tactic's verified contract.
     UserTactic(CallBinderTransport),
+    Reveal(SyntaxProposition),
     UnfoldProposition(SyntaxProposition),
     UnfoldFunction(ClickFunctionApplication),
     UnfoldResource(ResourceClause),
@@ -806,6 +807,7 @@ impl ProofStep {
             ProofTactic::StepContract(name) => Self::StepContract(name.clone()),
             ProofTactic::StepCall(transport) => Self::StepCall(transport.clone()),
             ProofTactic::UserTactic(application) => Self::UserTactic(application.clone()),
+            ProofTactic::Reveal(target) => Self::Reveal(target.clone()),
             ProofTactic::UnfoldProposition(target) => Self::UnfoldProposition(target.clone()),
             ProofTactic::UnfoldFunction(application) => Self::UnfoldFunction(application.clone()),
             ProofTactic::UnfoldResource(resource) => Self::UnfoldResource(resource.clone()),
@@ -968,6 +970,7 @@ impl ProofStep {
             Self::StepContract(name) => ProofTactic::StepContract(name.clone()),
             Self::StepCall(transport) => ProofTactic::StepCall(transport.clone()),
             Self::UserTactic(application) => ProofTactic::UserTactic(application.clone()),
+            Self::Reveal(target) => ProofTactic::Reveal(target.clone()),
             Self::UnfoldProposition(target) => ProofTactic::UnfoldProposition(target.clone()),
             Self::UnfoldFunction(application) => ProofTactic::UnfoldFunction(application.clone()),
             Self::UnfoldResource(resource) => ProofTactic::UnfoldResource(resource.clone()),
@@ -1266,6 +1269,7 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         | ProofStep::StepContract(_)
         | ProofStep::StepCall(_) => TacticClass::Simple(SimpleTactic::StatementTransition),
         ProofStep::UserTactic(_) => TacticClass::Simple(SimpleTactic::UserTactic),
+        ProofStep::Reveal(_) => TacticClass::Simple(SimpleTactic::Reveal),
         ProofStep::UnfoldProposition(_) => TacticClass::Simple(SimpleTactic::UnfoldPredicate),
         ProofStep::UnfoldFunction(_) => TacticClass::Simple(SimpleTactic::UnfoldFunction),
         ProofStep::UnfoldResource(_) | ProofStep::UnfoldWitnesses { .. } => {

@@ -44,6 +44,7 @@ impl Signature {
 /// Which signature table a call's name is read from.
 #[derive(Clone, Copy)]
 pub(super) enum CallKind {
+    Definition,
     Function,
     Predicate,
     Theorem,
@@ -442,12 +443,16 @@ impl ConstructorTypes {
         if !self.active || !arguments.iter().any(|argument| self.pending(argument)) {
             return;
         }
-        let table = match kind {
-            CallKind::Function => &self.functions,
-            CallKind::Predicate => &self.predicates,
-            CallKind::Theorem => &self.theorems,
+        let signature = match kind {
+            CallKind::Definition => self
+                .predicates
+                .get(name)
+                .or_else(|| self.functions.get(name)),
+            CallKind::Function => self.functions.get(name),
+            CallKind::Predicate => self.predicates.get(name),
+            CallKind::Theorem => self.theorems.get(name),
         };
-        let Some(signature) = table.get(name) else {
+        let Some(signature) = signature else {
             return;
         };
         let substitution = if signature.type_parameters.is_empty() {

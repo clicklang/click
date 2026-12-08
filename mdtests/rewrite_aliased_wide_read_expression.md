@@ -39,7 +39,7 @@ uint64 lowbit(struct item* root, struct item* parent, struct item* node) {
     let { child: child } = unfold(state);
     let { child: leaf } = unfold(child);
     unfold(leaf);
-    unfold(color_bit(Color::Red));
+    reveal(color_bit(Color::Red));
     have (node->word & 1) == color_bit(Color::Red) by { close(); }
     have color_bit(Color::Red) == 0 by { close(); }
     have (node->word & 1) == 0 by {

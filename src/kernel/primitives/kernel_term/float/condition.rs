@@ -115,7 +115,9 @@ impl KernelTerm {
                         .map(crate::kernel::execution_value::storage_keys::algebraic_for_root),
                 ))
             }
-            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
+            KernelTermNode::FloatIdentity { .. }
+            | KernelTermNode::FloatCompare { .. }
+            | KernelTermNode::FloatClassify { .. } => {
                 let (format, predicate) = self
                     .read_float_condition(|root| Ok(root.scalar_storage_key()))
                     .ok()?;
@@ -130,6 +132,16 @@ impl KernelTerm {
         mut read: impl FnMut(&'a KernelTerm) -> Result<T, &'static str>,
     ) -> Result<(KernelFloatType, FloatCondition<T>), &'static str> {
         Ok(match self.node() {
+            KernelTermNode::FloatIdentity {
+                format,
+                arguments: [left, right],
+            } => (
+                *format,
+                FloatCondition::Identity {
+                    left: read(left)?,
+                    right: read(right)?,
+                },
+            ),
             KernelTermNode::FloatCompare {
                 format,
                 operator,
@@ -155,6 +167,33 @@ impl KernelTerm {
             ),
             _ => return Err("expected float predicate"),
         })
+    }
+
+    pub(crate) fn float_identity(
+        format: KernelFloatType,
+        arguments: [Self; 2],
+    ) -> Result<Self, &'static str> {
+        if arguments
+            .iter()
+            .any(|arg| arg.ty() != &KernelType::Program(format.program_type()))
+        {
+            return Err("float identity operand type");
+        }
+        Ok(Self::intern(
+            KernelType::Bool,
+            KernelTermNode::FloatIdentity { format, arguments },
+        ))
+    }
+
+    pub(in crate::kernel) fn mirrored_float_identity(&self) -> Option<Self> {
+        let KernelTermNode::FloatIdentity {
+            format,
+            arguments: [left, right],
+        } = self.node()
+        else {
+            return None;
+        };
+        Self::float_identity(*format, [right.clone(), left.clone()]).ok()
     }
 
     pub(crate) fn float_compare(
@@ -205,6 +244,10 @@ impl KernelTermImport {
         value: &FloatCondition,
     ) -> KernelTerm {
         match value {
+            FloatCondition::Identity { left, right } => KernelTerm::float_identity(
+                format,
+                [self.float(format, left), self.float(format, right)],
+            ),
             FloatCondition::Comparison {
                 operator,
                 left,
@@ -286,6 +329,18 @@ impl FloatOperandView<'_> {
             .expect("float classification operand")
     }
 
+    pub(in crate::kernel) fn exact_equality(self, right: Self, equal: bool) -> Option<Proposition> {
+        let root = KernelTerm::float_identity(
+            self.format(),
+            [self.retained_operand(), right.retained_operand()],
+        )
+        .ok()?;
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(root)?,
+            equal,
+        ))
+    }
+
     pub(crate) fn evaluated_comparison(
         self,
         operator: ComparisonOperator,
@@ -333,6 +388,9 @@ impl<'a> BooleanOperandView<'a> {
     /// Check a closed float predicate at its written precision. Symbolic
     /// leaves keep their ordinary comparison and classification rules.
     pub(crate) fn closed_float_predicate_value(self) -> Option<bool> {
+        if let Some([left, right]) = self.float_identity_operands() {
+            return left.identity_value(right, FloatOperandView::closed_arithmetic_bits);
+        }
         if let Some((format, operator, [left, right])) = self.float_comparison() {
             return Some(format.compare_bits(
                 left.closed_arithmetic_bits()?,
@@ -351,6 +409,13 @@ impl<'a> BooleanOperandView<'a> {
                 .ok()
                 .map(|(_, predicate)| predicate),
         }
+    }
+
+    pub(crate) fn float_identity_operands(self) -> Option<[FloatOperandView<'a>; 2]> {
+        let FloatCondition::Identity { left, right } = self.float_predicate()? else {
+            return None;
+        };
+        Some([left, right])
     }
 
     pub(crate) fn float_comparison(
@@ -388,7 +453,9 @@ impl<'a> BooleanOperandView<'a> {
 impl<'a> FloatCondition<FloatOperandView<'a>> {
     pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
         let (first, second) = match self {
-            Self::Comparison { left, right, .. } => (left, Some(right)),
+            Self::Identity { left, right } | Self::Comparison { left, right, .. } => {
+                (left, Some(right))
+            }
             Self::Classification { value, .. } => (value, None),
         };
         std::iter::once(first).chain(second)
@@ -400,6 +467,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
         mut map: impl FnMut(FloatOperandView<'a>) -> Option<KernelTerm>,
     ) -> Option<KernelTerm> {
         match self {
+            Self::Identity { left, right } => {
+                KernelTerm::float_identity(left.format(), [map(left)?, map(right)?]).ok()
+            }
             Self::Comparison {
                 operator,
                 left,
@@ -433,6 +503,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
             .float_predicate()
             .expect("float predicate");
         let result = match predicate {
+            FloatCondition::Identity { left, right } => {
+                left.identity_value(right, FloatOperandView::constant_bits)
+            }
             FloatCondition::Comparison {
                 operator,
                 left,
@@ -493,6 +566,14 @@ impl<'a> FloatOperandView<'a> {
 impl FloatOperandView<'_> {
     /// Native syntax identity, not IEEE numeric equality (NaNs and signed zero
     /// are therefore never folded here). Normalize only observation metadata.
+    fn identity_value(self, other: Self, bits: impl Fn(Self) -> Option<u64>) -> Option<bool> {
+        if self.syntax_equal(other) {
+            Some(true)
+        } else {
+            Some(bits(self)? == bits(other)?)
+        }
+    }
+
     pub(crate) fn syntax_equal(self, other: Self) -> bool {
         if self.format() != other.format() {
             return false;

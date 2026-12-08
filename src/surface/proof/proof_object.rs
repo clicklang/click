@@ -3251,6 +3251,16 @@ impl<'a> Proof<'a> {
 
     /// The written forms of facts a pure proof introduced; see
     /// `ProofLocals::surface_facts`.
+    pub(in crate::surface::proof) fn revealed_equation(
+        &self,
+        fact: &Proposition,
+    ) -> Option<&SyntaxProposition> {
+        self.state()
+            .locals()
+            .checked_lowerings
+            .recorded_surface(fact)
+    }
+
     pub(super) fn local_surface_facts(&self) -> &SurfacePropositionMap {
         &self.state().locals().surface_facts
     }
@@ -4403,6 +4413,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::Witness(_) => "witness",
         ProofStep::LetSatisfy(_) => "obtain",
         ProofStep::Choose(_) => "choose",
+        ProofStep::Reveal(_) => "reveal",
         ProofStep::UnfoldProposition(_)
         | ProofStep::UnfoldFunction(_)
         | ProofStep::UnfoldResource(_)
