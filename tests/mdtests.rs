@@ -1875,7 +1875,9 @@ fn sidecar_fixtures_propagate_verification_errors() {
 /// binding outside its arm is refused with that argument. Under `at` a
 /// point's local is typed from its state in the lowering context too. A
 /// contract's `&f` is the function's address, and a native `let` of a
-/// literal binds its name at the literal's type.
+/// literal binds its name at the literal's type. A range whose base only
+/// the lowering state types, saved through a loaded pointer or a pointer
+/// with no element type here, steps by the width its base gives there.
 #[test]
 fn fixed_clauses_elaborate_without_untyped_parts() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -1927,6 +1929,8 @@ fn fixed_clauses_elaborate_without_untyped_parts() {
         "solve_evaluates_a_recursive_function_over_known_constructors.md",
         "loop_measure_reads_a_nat_model_function.md",
         "population_consumption_at_close.md",
+        "resource_match_quantified_fact_rejects_changed_load.md",
+        "nested_loop_cursor_view_authority.md",
     ] {
         let path = manifest_dir.join("mdtests").join(name);
         let (outcome, untyped) = instrumentation::collect_untyped_clauses(|| run_mdtest(&path));

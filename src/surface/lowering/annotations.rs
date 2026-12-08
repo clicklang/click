@@ -9793,7 +9793,7 @@ impl AnnotationLowerer<'_> {
 
     /// A lowered range's element width. A range whose base points to no
     /// cell type is a type error in the clause, not a lowering failure.
-    fn typed_segment_element_width(
+    pub(super) fn typed_segment_element_width(
         &mut self,
         segment: &ContractSegment,
         environment: &SpecElaborationContext,

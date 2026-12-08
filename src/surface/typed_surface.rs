@@ -627,13 +627,13 @@ pub(crate) enum SurfaceResource {
         base: SurfaceTerm,
         start: SurfaceTerm,
         end: Option<SurfaceTerm>,
-        element_width: u32,
+        element_width: RangeElementWidth,
     },
     /// A contract segment as the front end resolved it, at the element
-    /// width its declared base gives it.
+    /// width its base gives it.
     Memory {
         segment: Box<super::ContractSegment>,
-        element_width: u32,
+        element_width: RangeElementWidth,
     },
     /// A declared resource applied to native arguments.
     Declared {
@@ -676,6 +676,19 @@ pub(crate) enum SurfaceArgument {
 }
 
 /// The array an element is read from: a C name, read here or at a state.
+/// The element width a memory range steps by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RangeElementWidth {
+    /// The width the base's declared type gives, in bytes.
+    Declared(u32),
+    /// The width the base's value gives where it is read: a base whose
+    /// pointee only the state the clause is lowered in records, such as a
+    /// pointer loaded from memory. Lowering reads it from the base in the
+    /// state it lowers the clause in, and refuses the range where the base
+    /// has no element width there.
+    OfBase,
+}
+
 /// The values a range fold's index ranges over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RangeFoldIndex {
@@ -810,10 +823,10 @@ pub(crate) enum SurfaceProposition<'s> {
         body: Box<SurfaceProposition<'static>>,
     },
     /// `loadable(segment)`: the segment as the front end resolved it, at the
-    /// element width its declared base gives it.
+    /// element width its base gives it.
     Loadable {
         segment: Box<super::ContractSegment>,
-        element_width: u32,
+        element_width: RangeElementWidth,
     },
     /// A clause elaboration refuses, with the reason it gives: lowering
     /// reports it instead of lowering the clause.

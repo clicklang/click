@@ -4,6 +4,7 @@
 //! (`design/typed-surface.md`); lowering then reads the kind and lowers each
 //! operand the way the kind says, without inspecting the operands again.
 use super::*;
+use crate::surface::typed_surface::RangeElementWidth;
 
 impl AnnotationLowerer<'_> {
     /// Elaborate `left operator right` in the lowering context it is lowered
@@ -222,14 +223,13 @@ impl Elaborator<'_> {
                     SyntaxProposition::Loadable { segment },
                 )) => {
                     let segment = self.typed_segment(segment, typing);
-                    if let Some(element_width) = self.segment_element_width(&segment, typing) {
-                        *node = SurfaceProposition::Loadable {
+                    *node = match self.range_element_width(&segment, typing) {
+                        Ok(element_width) => SurfaceProposition::Loadable {
                             segment: Box::new(segment),
                             element_width,
-                        };
-                    } else if let Some(message) = self.untyped_segment_refusal(&segment) {
-                        *node = SurfaceProposition::Refused { message };
-                    }
+                        },
+                        Err(message) => SurfaceProposition::Refused { message },
+                    };
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Separate { left, right },
@@ -751,25 +751,20 @@ impl AnnotationLowerer<'_> {
                     // refuses it before its width is compared.
                     let base = self
                         .lower_contract_segment_base_to_spec(&segment.base, &segment_environment)?;
-                    #[cfg(debug_assertions)]
-                    if let Ok(width) =
-                        self.contract_segment_element_width(segment, &segment_environment)
-                    {
-                        debug_assert_eq!(
-                            width, *element_width,
-                            "segment `{segment:?}` elaborates to a width lowering does not read"
-                        );
-                    }
+                    let start = self
+                        .lower_program_expression_to_spec(&segment.start, &segment_environment)?;
+                    let end =
+                        self.lower_program_expression_to_spec(&segment.end, &segment_environment)?;
                     lowered.push(SpecProposition::MemoryLoadable {
                         point: segment_environment.current_point.clone(),
                         base,
-                        start: self.lower_program_expression_to_spec(
-                            &segment.start,
+                        start,
+                        end,
+                        element_width: self.segment_width(
+                            segment,
+                            *element_width,
                             &segment_environment,
                         )?,
-                        end: self
-                            .lower_program_expression_to_spec(&segment.end, &segment_environment)?,
-                        element_width: *element_width,
                     })
                 }
                 // As the Syntax lowering reads a termination atom.
@@ -2341,18 +2336,11 @@ impl AnnotationLowerer<'_> {
                 element_width,
             } => {
                 let environment = self.spec_segment_environment(segment, environment)?;
-                #[cfg(debug_assertions)]
-                if let Ok(width) = self.contract_segment_element_width(segment, &environment) {
-                    debug_assert_eq!(
-                        width, *element_width,
-                        "segment `{segment:?}` elaborates to a width lowering does not read"
-                    );
-                }
                 Ok(SpecResource::Memory {
                     base: self.lower_contract_segment_base_to_spec(&segment.base, &environment)?,
                     start: self.lower_program_expression_to_spec(&segment.start, &environment)?,
                     end: self.lower_program_expression_to_spec(&segment.end, &environment)?,
-                    element_width: *element_width,
+                    element_width: self.segment_width(segment, *element_width, &environment)?,
                 })
             }
             R::SavedMemory {
@@ -2362,6 +2350,23 @@ impl AnnotationLowerer<'_> {
                 element_width,
             } => {
                 let base = self.lower_surface_native(base, environment)?;
+                // As the Syntax lowering reads a saved range's width: from
+                // the pointer type a loaded base records.
+                let element_width = match element_width {
+                    RangeElementWidth::Declared(width) => *width,
+                    RangeElementWidth::OfBase => match &base {
+                        SpecExpression::MemoryLoad { value_type, .. }
+                        | SpecExpression::AggregateFieldValue { value_type, .. } => {
+                            match value_type {
+                                ProgramType::UInt8Pointer => Some(1),
+                                ProgramType::UInt32Pointer => Some(4),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                    .ok_or("saved memory base must be a pointer with a known element width")?,
+                };
                 let start = self.lower_surface_native(start, environment)?;
                 let end = match end {
                     Some(end) => Some(self.lower_surface_native(end, environment)?),
@@ -2371,7 +2376,7 @@ impl AnnotationLowerer<'_> {
                     base,
                     start,
                     end,
-                    *element_width,
+                    element_width,
                 ))
             }
             R::Declared {
@@ -2396,6 +2401,30 @@ impl AnnotationLowerer<'_> {
                 schema: schema.clone(),
                 population_arity: *population_arity,
             }),
+        }
+    }
+
+    /// The width a segment's range steps by where it is read: the one
+    /// elaboration read from its declared base, or the one its base gives
+    /// in this state, refused as a type error where it points to no cell.
+    fn segment_width(
+        &mut self,
+        segment: &crate::surface::ContractSegment,
+        width: RangeElementWidth,
+        environment: &SpecElaborationContext,
+    ) -> Result<u32, String> {
+        match width {
+            RangeElementWidth::Declared(width) => {
+                #[cfg(debug_assertions)]
+                if let Ok(lowered) = self.contract_segment_element_width(segment, environment) {
+                    debug_assert_eq!(
+                        lowered, width,
+                        "segment `{segment:?}` elaborates to a width lowering does not read"
+                    );
+                }
+                Ok(width)
+            }
+            RangeElementWidth::OfBase => self.typed_segment_element_width(segment, environment),
         }
     }
 
@@ -5200,11 +5229,13 @@ impl Elaborator<'_> {
                 // A copied parameter's unsigned pointer field gives its width
                 // through its recorded field type, as lowering reads it.
                 element_width: match self.contract_pointer_element_width(base, typing).ok()? {
-                    Some(width) => width,
-                    None => match self.copied_parameter_read_type(base)? {
-                        ProgramType::UInt8Pointer => 1,
-                        ProgramType::UInt32Pointer => 4,
-                        _ => return None,
+                    Some(width) => RangeElementWidth::Declared(width),
+                    None => match self.copied_parameter_read_type(base) {
+                        Some(ProgramType::UInt8Pointer) => RangeElementWidth::Declared(1),
+                        Some(ProgramType::UInt32Pointer) => RangeElementWidth::Declared(4),
+                        // Lowering reads the width from the lowered base, a
+                        // load that records its pointer type.
+                        _ => RangeElementWidth::OfBase,
                     },
                 },
                 base: self.native_operand(base, typing)?,
@@ -5217,7 +5248,7 @@ impl Elaborator<'_> {
             ResourceSubject::Memory(segment) => {
                 let segment = self.typed_segment(segment, typing);
                 R::Memory {
-                    element_width: self.segment_element_width(&segment, typing)?,
+                    element_width: self.range_element_width(&segment, typing).ok()?,
                     segment: Box::new(segment),
                 }
             }
@@ -5304,6 +5335,23 @@ impl Elaborator<'_> {
     /// four-byte carrier, a field's width, a parameter's declared pointee
     /// width, or the base's declared pointer element. `None` where no
     /// declaration gives one.
+    /// The width a segment's range steps by: the one its declared base
+    /// gives, the type error of a base that points to no cell, or the one
+    /// the base's lowered value gives.
+    fn range_element_width(
+        &self,
+        segment: &crate::surface::ContractSegment,
+        typing: &TypingEnvironment<'_>,
+    ) -> Result<RangeElementWidth, String> {
+        if let Some(width) = self.segment_element_width(segment, typing) {
+            return Ok(RangeElementWidth::Declared(width));
+        }
+        match self.untyped_segment_refusal(segment) {
+            Some(message) => Err(message),
+            None => Ok(RangeElementWidth::OfBase),
+        }
+    }
+
     fn segment_element_width(
         &self,
         segment: &crate::surface::ContractSegment,
