@@ -137,6 +137,7 @@ pub(crate) use memory_loads::is_load_variable;
 pub(crate) use memory_loads::is_load_variable_defining_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::is_store_fact;
+pub(crate) use memory_loads::is_verified_load_variable_defining_fact;
 pub(crate) use memory_loads::latest_pointer_read_observation;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;
@@ -172,6 +173,7 @@ pub(crate) use memory_loads::registered_load_bytes_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
+pub(in crate::kernel) use memory_loads::registered_load_read_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
 pub(in crate::kernel) use memory_loads::select_graph_scalar_reads;

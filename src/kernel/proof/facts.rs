@@ -2975,10 +2975,7 @@ fn index_guarded_implication_fact(
                 .machine_conversion_leaf()
                 .or_else(|| root.machine_read_leaf())
                 .and_then(bitvector_equality_atom_key)
-                .or_else(|| {
-                    term.variable()
-                        .and_then(|v| bitvector_equality_atom_key(&OldMachineTerm::var(*v)))
-                })
+                .or_else(|| term.variable().map(bitvector_variable_atom_key))
                 .or_else(|| {
                     term.literal()
                         .as_ref()
@@ -3159,6 +3156,15 @@ fn bitvector_read_atom_key(
     }
 }
 
+fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey {
+    if let Some(read) = crate::kernel::eval::registered_load_read_for_variable(variable) {
+        let (point, address, kind) = read.written_read_parts();
+        bitvector_read_atom_key(point, address, kind)
+    } else {
+        BitvectorEqualityAtomKey::Variable(*variable)
+    }
+}
+
 fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
     match term {
         // A `uint32` constant is its word's `Constant` (rule K1).
@@ -3166,12 +3172,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             Some(BitvectorEqualityAtomKey::Constant(constant_u32(*value)))
         }
         OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            if let Some(read) = crate::kernel::registered_load_term_for_variable(variable) {
-                bitvector_equality_atom_key(&read)
-            } else {
-                Some(BitvectorEqualityAtomKey::Variable(*variable))
-            }
+            Some(bitvector_variable_atom_key(variable.variable()))
         }
         OldMachineTerm::ClickFunctionApplication { name, arguments } => {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();

@@ -5128,7 +5128,7 @@ impl PureFactContext {
             binding @ GeneratedLoadBinding::Exact {
                 variable,
                 pointer: address,
-                load: OldMachineTerm::MemoryLoad(memory, _, kind),
+                load,
                 typed_pointer_value: Some(value),
                 ..
             },
@@ -5136,7 +5136,8 @@ impl PureFactContext {
         else {
             return self;
         };
-        if Some(*kind) != LoadKind::of_type(ProgramType::Int32Pointer)
+        let (memory, _, kind) = load.written_read_parts();
+        if Some(kind) != LoadKind::of_type(ProgramType::Int32Pointer)
             || crate::kernel::registered_load_bytes_for_variable(variable)
                 != Some(C_POINTER_BYTE_WIDTH)
             || !generated_load_binding_matches_proposition(binding, fact.proposition())
@@ -12357,7 +12358,7 @@ impl ExecutionPureFact {
             binding @ GeneratedLoadBinding::Exact {
                 variable,
                 pointer: address,
-                load: OldMachineTerm::MemoryLoad(memory, _, _),
+                load,
                 typed_pointer_value: Some(value),
                 observed_pointer_read,
                 ..
@@ -12369,6 +12370,7 @@ impl ExecutionPureFact {
         if generated_load_binding_matches_proposition(binding, self.proposition())
             && crate::kernel::eval::typed_pointer_read_variable(value) == Some(*variable)
         {
+            let (memory, _, _) = load.written_read_parts();
             context.register_checked_pointer_read_at(value, memory, address);
             if let Some((observed_point, observed_address)) = observed_pointer_read {
                 context.equality_graph.add_checked_read_equality(
@@ -12702,43 +12704,52 @@ fn generated_load_binding_matches_proposition(
     else {
         return true;
     };
-    let Some(
-        [
-            OldMachineTerm::RetainedVariable(proposition_variable),
-            right,
-        ],
-    ) = proposition.written_machine_equality()
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return false;
+    };
+    let Some((BitvectorComparisonOp::Compare(_, CompareRelation::Equal), [left, right])) =
+        condition
+            .root()
+            .and_then(KernelTerm::machine_predicate_roots)
     else {
         return false;
     };
-    if proposition_variable.variable() != variable {
+    if MachineOperandView::Shared(left).variable() != Some(variable) {
         return false;
     }
-    match right {
-        OldMachineTerm::MemoryLoad(memory, proposition_pointer, _) => {
-            retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
-                && proposition_pointer.as_ref() == pointer
-                && load == right
-        }
-        OldMachineTerm::RetainedVariable(read) => {
-            let read = read.variable();
-            // The source-level read uses its registered handle. Compare its
-            // descriptor by indexed lookup, retaining exact epoch and width;
-            // no equality facts can authorize this producer metadata.
-            let Some(OldMachineTerm::MemoryLoad(memory, address, kind)) =
-                crate::kernel::registered_load_term_for_variable(read)
-            else {
-                return false;
-            };
-            retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
-                && address.as_ref() == pointer
-                && matches!(load, OldMachineTerm::MemoryLoad(expected_point, _, expected)
-                    if *expected == kind
-                        && ((expected_point.read_version_id().is_none() && memory.read_version_id().is_none())
-                            || expected_point.point() == memory.point()))
-        }
-        _ => false,
+    let operand = MachineOperandView::Shared(right);
+    if let Some(identity) = operand.held_read_identity()
+        && let Some((memory, address, _)) = operand.written_read_parts()
+    {
+        return retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
+            && address == pointer
+            && load.borrowed_identity() == identity;
     }
+    if let Some(name) = operand.variable() {
+        // A registered name refers to its defining descriptor. Match the
+        // epoch and selection as well as the address and kind.
+        let Some(read) = crate::kernel::eval::registered_load_read_for_variable(name) else {
+            return false;
+        };
+        let (memory, address, kind) = read.written_read_parts();
+        let (expected_point, _, expected_kind) = load.written_read_parts();
+        return retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
+            && address == pointer
+            && expected_kind == kind
+            && ((expected_point.read_version_id().is_none()
+                && memory.read_version_id().is_none())
+                || expected_point == memory);
+    }
+    // An older equation may contain a raw descriptor without a load
+    // identity. Preserve its existing exact compatibility check.
+    let Some([_, OldMachineTerm::MemoryLoad(memory, address, kind)]) =
+        proposition.written_machine_equality()
+    else {
+        return false;
+    };
+    retained_state == &MemoryStateIdentity::of(memory.seen_memory().memory())
+        && address.as_ref() == pointer
+        && load.borrowed_identity() == (address.load(), *kind)
 }
 
 impl SymbolicExecution {

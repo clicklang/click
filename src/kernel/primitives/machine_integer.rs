@@ -16,7 +16,7 @@ use num_traits::ToPrimitive;
 /// selected point and the load created for that address together during replay.
 // Equality follows the load identity and kind. The selected point and spelling
 // stay on the read for consumers that inspect the producing occurrence.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(crate) struct WrittenMachineRead {
     point: super::ReadPoint,
     cell: super::LoadCell,
