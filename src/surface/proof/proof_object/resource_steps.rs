@@ -1880,9 +1880,45 @@ impl<'a> Proof<'a> {
 
         let mut locals = self.state().locals().clone();
         if action == DefinitionAction::Reveal {
+            let surface_substitutions = definition
+                .parameters()
+                .iter()
+                .zip(application.arguments.iter().zip(&checked_arguments))
+                .map(|(parameter, (written_argument, checked_argument))| {
+                    (
+                        parameter.binding_name(),
+                        crate::surface::lowering::pure_function_parameter_argument_of_type(
+                            parameter,
+                            written_argument,
+                            argument_type(checked_argument).as_ref(),
+                        ),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            let surface_body =
+                substitute_contract_expression(definition_body, &surface_substitutions).map_err(
+                    |message| {
+                        self.step_error(format!(
+                            "could not instantiate function `{}` for `{tactic}`: {message}",
+                            application.name
+                        ))
+                    },
+                )?;
+            let surface_body = select_known_unfold_body(&surface_body)
+                .map_err(|message| self.step_error(message))?;
+            let surface_body =
+                crate::surface::lowering::pure_function_result_value(&definition, surface_body);
+            let surface_equality = SyntaxProposition::Comparison {
+                left: at_point(SyntaxTerm::Call {
+                    name: application.name.clone(),
+                    arguments: application.arguments.clone(),
+                }),
+                operator: ComparisonOperator::Equal,
+                right: at_point(surface_body),
+            };
             locals
                 .checked_lowerings
-                .record_lowering(&checked_equality, &equality)?;
+                .record_lowering(&surface_equality, &equality)?;
         }
         let mut facts = self.facts().clone();
         let added_facts = (!facts.contains_top_level(&equality))

@@ -312,8 +312,11 @@ impl PureFactStore {
     ) -> Result<CheckedEqualityRewrite, String> {
         let admitted = equality_is_vacuous(equality)
             || self.materialization_available(equality)
-            || reverse_equality(equality)
-                .is_some_and(|reverse| self.materialization_available(&reverse));
+            || self.integer_alpha_fact_available(equality)
+            || reverse_equality(equality).is_some_and(|reverse| {
+                self.materialization_available(&reverse)
+                    || self.integer_alpha_fact_available(&reverse)
+            });
         if !admitted {
             return Err(
                 "`rewrite` requires its equality to be an exact available fact".to_string(),
