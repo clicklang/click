@@ -9978,7 +9978,7 @@ impl AllocationSize {
         Self::from_stored(value.into_written_integer().ok()?)
     }
 
-    fn from_stored(bytes: StoredMachineTerm) -> Option<Self> {
+    pub(crate) fn from_stored(bytes: StoredMachineTerm) -> Option<Self> {
         let kind = match bytes.format() {
             MachineIntegerType::Int32 => AllocationSizeKind::Int32,
             MachineIntegerType::UInt64 => AllocationSizeKind::UInt64,
