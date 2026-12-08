@@ -6539,12 +6539,12 @@ fn raise_kernel_term_dispatch(
                     MachineIntegerType::UInt16 => Some(InterfaceType::UInt16),
                     _ => None,
                 } {
-                let name = SurfaceBinder::from("word");
+                let name = "word";
                 SyntaxTerm::Let {
-                    name: name.clone(),
+                    name: name.into(),
                     click_type: Some(ClickType::Program(ty)),
                     value: Box::new(expression),
-                    body: Box::new(SyntaxTerm::Binding(name)),
+                    body: Box::new(SyntaxTerm::Binding(name.into())),
                 }
             } else {
                 expression
