@@ -4660,7 +4660,7 @@ mod range_width_state_tests {
         let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(12));
         let selected = WrittenMachineRead::named(point, Box::new(address), LoadKind::Int32);
         let (name, registered) = crate::kernel::eval::name_written_load(&selected);
-        let name = KernelTerm::retained_native_machine_operand(format, &OldMachineTerm::var(name));
+        let name = KernelTerm::variable(KernelType::Program(format.program_type()), name);
         let one = KernelTerm::int32_literal(1);
         let index = KernelTerm::machine_binary_shared(
             format,
