@@ -143,11 +143,7 @@ fn check_range_initialization(
     check_whole_span: bool,
 ) -> bool {
     let start = range.start_pointer();
-    let bytes = if range.wide_bounds().is_some() {
-        None
-    } else {
-        range.byte_footprint().1.as_const()
-    };
+    let bytes = range.constant_byte_count();
     let tracked_width = if check_whole_span {
         bytes.unwrap_or(u32::MAX)
     } else {

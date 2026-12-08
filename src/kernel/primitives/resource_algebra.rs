@@ -12824,8 +12824,7 @@ fn memory_range_covers_struct_array_field(
     else {
         return false;
     };
-    let (start, _) = required.byte_footprint();
-    assumptions.field_access_in_wide_struct_array(&start, bytes, available)
+    assumptions.field_access_in_wide_struct_array(&required.start_pointer(), bytes, available)
 }
 
 /// Whether `available` holds every byte of `required`, by the indexed and

@@ -3442,11 +3442,19 @@ impl MemoryRange {
     /// use this bounded, derived view without introducing a second resource
     /// representation. The returned pointer is the first byte of the range;
     /// the second value is its byte length.
+    #[cfg(test)]
     pub(crate) fn byte_footprint(&self) -> (Address, OldMachineTerm) {
         (
             self.start_pointer(),
             memory_range_byte_count(self.start().clone(), self.end().clone(), self.element_width),
         )
+    }
+
+    /// Read the count only for a signed 32-bit byte footprint.
+    pub(crate) fn constant_byte_count(&self) -> Option<u32> {
+        (self.kind == RangeIndexKind::Int32)
+            .then(|| self.loadable_byte_count().as_const())
+            .flatten()
     }
 
     /// Express this signed element range in physical byte coordinates.
@@ -5568,6 +5576,7 @@ mod retained_loadable_count_tests {
                 x.clone(),
                 add(x.clone(), constant(1)),
                 add(x.clone(), constant(7)),
+                add(constant(1), constant(7)),
             ];
             for width in [1, 2, 4, 8] {
                 for start in &inputs {
@@ -5622,6 +5631,13 @@ mod retained_loadable_count_tests {
                                     || range.end_bound.root().is_some()
                                     || MachineOperandView::from(&expected).written_leaf().is_some();
                                 assert_eq!(actual.root().is_some(), typed);
+                                let expected_constant =
+                                    if wide { None } else { expected.as_const() };
+                                assert_eq!(
+                                    range.constant_byte_count(),
+                                    expected_constant,
+                                    "wide={wide}, width={width}, start={start:?}, end={end:?}"
+                                );
                             }
                         }
                     }

@@ -3521,10 +3521,12 @@ pub(crate) fn plan_stable_view_transfer_with_protocol_effect(
             (Resource::Memory(required), Resource::Memory(caller)) => {
                 match (required.wide_bounds(), caller.wide_bounds()) {
                     (None, None) => {
-                        let (_, required_bytes) = required.byte_footprint();
-                        let (_, caller_bytes) = caller.byte_footprint();
-                        assumptions
-                            .bitvector_terms_equal_for_transport(&required_bytes, &caller_bytes)
+                        let required_bytes = required.loadable_byte_count();
+                        let caller_bytes = caller.loadable_byte_count();
+                        assumptions.bitvector_terms_equal_for_transport_views(
+                            required_bytes.operand_view(),
+                            caller_bytes.operand_view(),
+                        )
                     }
                     // Two wide ranges have one span when their widths and
                     // 64-bit bounds agree.
