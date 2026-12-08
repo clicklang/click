@@ -521,18 +521,8 @@ pub(crate) fn byte_resource(resource: &Resource) -> Option<Resource> {
     match resource {
         // A whole symbolic object is already in bytes.
         Resource::Memory(range) if range.symbolic_object().is_some() => Some(resource.clone()),
-        Resource::Memory(range) => {
-            if range.wide_bounds().is_some() {
-                return None;
-            }
-            let (base, bytes) = range.byte_footprint();
-            Some(Resource::Memory(MemoryRange::new_with_element_width(
-                base,
-                0u32.into(),
-                bytes,
-                1,
-            )))
-        }
+        Resource::Memory(range) => (range.kind() == crate::kernel::RangeIndexKind::Int32)
+            .then(|| Resource::Memory(range.byte_normalized())),
         _ => Some(resource.clone()),
     }
 }

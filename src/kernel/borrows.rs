@@ -829,16 +829,14 @@ pub(crate) fn protected_range_proven_overlapping(
     if separated {
         return false;
     }
-    let byte_range = |range: &MemoryRange| {
-        let (base, bytes) = range.byte_footprint();
-        MemoryRange::new_with_element_width(base, OldMachineTerm::constant(0), bytes, 1)
-    };
     queries.iter().any(|query| {
         protected_ranges.iter().any(|protected| {
             // A wide range has no 32-bit byte footprint. Its overlap is
             // decided on its own 64-bit bounds, and an explicit separation
             // vetoes it last, as in the byte comparison.
-            if query.wide_bounds().is_some() || protected.wide_bounds().is_some() {
+            if query.kind() == crate::kernel::RangeIndexKind::UInt64
+                || protected.kind() == crate::kernel::RangeIndexKind::UInt64
+            {
                 return super::primitives::wide_memory_ranges_proven_overlapping(
                     query,
                     protected,
@@ -848,7 +846,7 @@ pub(crate) fn protected_range_proven_overlapping(
                         query, protected,
                     );
             }
-            let (query, protected) = (byte_range(query), byte_range(protected));
+            let (query, protected) = (query.byte_normalized(), protected.byte_normalized());
             memory_ranges_proven_overlapping(&query, &protected, assumptions)
                 || memory_ranges_proven_overlapping(&protected, &query, assumptions)
         })

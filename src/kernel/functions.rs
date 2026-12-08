@@ -8760,12 +8760,10 @@ fn storage_write_within_owned_footprint(
     owned.iter().any(|range| {
         // A wide range has no 32-bit byte footprint; it is read in its own
         // element coordinates only.
-        if range.wide_bounds().is_some() {
+        if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
             return storage_write_within_owned_elements(pointer, write_bytes, range, assumptions);
         }
-        let (base, bytes) = range.byte_footprint();
-        let owned_bytes =
-            MemoryRange::new_with_element_width(base, OldMachineTerm::constant(0), bytes, 1);
+        let owned_bytes = range.byte_normalized();
         super::assumptions::memory_range_shallowly_contained_with_facts(
             &write,
             &owned_bytes,

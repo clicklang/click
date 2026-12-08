@@ -3497,11 +3497,7 @@ pub(in crate::surface) fn memory_range_loadable_atom_prop(
     point: crate::kernel::program_point::PathLink,
     range: &MemoryRange,
 ) -> Proposition {
-    if range.wide_bounds().is_some() {
-        return range.loadable_fact(memory, point);
-    }
-    let (base, bytes) = range.byte_footprint();
-    Proposition::memory_loadable(memory, point, base, bytes.into(), false)
+    range.loadable_fact(memory, point)
 }
 
 pub(in crate::surface) fn memory_range_loadable_guards(range: &MemoryRange) -> Vec<Proposition> {

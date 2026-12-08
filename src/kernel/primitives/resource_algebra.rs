@@ -12220,15 +12220,11 @@ fn pointer_offsets_equal_with_load_bridging(
 /// A range as its physical byte footprint: width 1, based at its first byte.
 ///
 /// This is the shared spelling-independent form of a memory footprint (D6).
-/// [`MemoryRange::byte_footprint`] already derives the pointer and the byte
-/// length, and `protected_range_proven_overlapping` in the borrow oracle asks
-/// its question in exactly these terms; this helper keeps the memory family's
-/// relations on that one normalization rather than inventing a second.
+/// [`MemoryRange::byte_normalized`] derives the same byte coordinates used by
+/// the borrow oracle. Preserve the input carrier on the normalized range.
 // Coverage, splitting and overlap all dispatch wide ranges before normalization.
 fn byte_normalized_memory_range(range: &MemoryRange) -> MemoryRange {
-    let (base, bytes) = range.byte_footprint();
-    MemoryRange::new_with_element_width(base, OldMachineTerm::constant(0), bytes, 1)
-        .with_carrier_of(range)
+    range.byte_normalized().with_carrier_of(range)
 }
 
 /// Re-spells a range in another element width, naming the same bytes.

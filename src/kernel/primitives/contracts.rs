@@ -3449,6 +3449,18 @@ impl MemoryRange {
         )
     }
 
+    /// Express this signed element range in physical byte coordinates.
+    pub(crate) fn byte_normalized(&self) -> Self {
+        self.assert_int32();
+        Self::from_bound_operands(
+            self.start_pointer(),
+            StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).expect("byte range zero"),
+            self.loadable_byte_count(),
+            1,
+            RangeIndexKind::Int32,
+        )
+    }
+
     pub fn element_width(&self) -> u32 {
         self.element_width
     }
@@ -5616,6 +5628,39 @@ mod retained_loadable_count_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn byte_normalization_keeps_the_symbolic_count_retained() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(10993700);
+        let base = Address::symbolic(Variable(10993701));
+        let end = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [
+                KernelTerm::variable(KernelType::Program(format.program_type()), variable),
+                KernelTerm::int32_literal(7),
+            ],
+        );
+        let range = MemoryRange::from_bound_operands(
+            base.clone(),
+            StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).unwrap(),
+            StoredMachineTerm::from_root(end).unwrap(),
+            4,
+            RangeIndexKind::Int32,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let normalized = range.byte_normalized();
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(normalized.base(), &base);
+        assert_eq!(normalized.element_width(), 1);
+        assert_eq!(normalized.constant_start(), Some(0));
+        let (_, bytes) = normalized.retained_bounds();
+        assert!(bytes.root().is_some());
+        let (_, expected) = range.byte_footprint();
+        assert_eq!(bytes.old_form(), &expected);
     }
 
     mod scaling_tests {
