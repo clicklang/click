@@ -1529,7 +1529,10 @@ mod tests {
         let kind = PointerIntegerKind::Word {
             changed_bits: 4,
             unchecked: vec![WordTagCheck {
-                term: OldMachineTerm::var(Variable(997_570)),
+                operand: KernelTerm::variable(
+                    KernelType::Program(ProgramType::UInt64),
+                    Variable(997_570),
+                ),
                 mask: 3,
                 kind: WordTagCheckKind::CarryFree,
             }],

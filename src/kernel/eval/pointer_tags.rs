@@ -88,6 +88,16 @@ enum Undecided<'a> {
 #[derive(Clone)]
 pub(in crate::kernel) struct Refuted(pub(in crate::kernel) String);
 
+/// Read a tag as uint64 using the C promotion rules. An existing uint64 keeps
+/// its exact producer, even when the input is the numeric part of a pointer.
+pub(super) fn tag_word(value: &ProgramValue) -> Option<KernelTerm> {
+    if let ProgramValue::UInt64(word) = value.numeric_value() {
+        return Some(word.operand_root().clone());
+    }
+    super::promote_program_path_value(value.clone(), MachineIntegerType::UInt64)
+        .map(|word| KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word))
+}
+
 /// A tag sum with a zero side is the other side, so a tag read from a fact
 /// such as `word == address(next) + color` is exactly `color`.
 fn tag_constant(value: u64) -> crate::kernel::SharedMachineIntegerTerm {
@@ -887,23 +897,20 @@ pub(in crate::kernel) fn discharge_word_tag_check(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Result<(), String> {
-    let condition = StoredConditionTerm::uint64_equal(
-        OldMachineTerm::uint64_bitwise_and(
-            check.term.clone(),
-            OldMachineTerm::uint64_constant(check.mask),
-        ),
-        OldMachineTerm::uint64_constant(0),
+    let operand = MachineOperandView::Shared(&check.operand);
+    let mask = OldMachineTerm::uint64_constant(check.mask);
+    let masked = tag_binary(
+        MachineBinaryOp::BitwiseAnd,
+        operand,
+        MachineOperandView::Old(&mask),
     );
+    let condition = StoredConditionTerm::pointer_word_is_zero(masked.operand_view());
     if condition.producer_view().constant() == Some(true) {
         return Ok(());
     }
     if check.kind == WordTagCheckKind::VariableTag
-        && tag_bound_citing(
-            MachineOperandView::Old(&check.term),
-            assumptions,
-            &mut UsedFacts::new(),
-        )
-        .is_some_and(|bound| bound & check.mask == 0)
+        && tag_bound_citing(operand, assumptions, &mut UsedFacts::new())
+            .is_some_and(|bound| bound & check.mask == 0)
     {
         return Ok(());
     }
@@ -1595,6 +1602,54 @@ mod exact_word_address_tests {
 mod retained_tag_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport};
+
+    #[test]
+    fn word_tag_check_retains_the_selected_read_until_discharge() {
+        use crate::kernel::{RetainedUInt64, WrittenMachineRead};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let address = Address::symbolic(Variable(986_010));
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let read = WrittenMachineRead::named(point, Box::new(address.clone()), kind);
+        let tag = ProgramValue::UInt64(RetainedUInt64::from_read(read.clone()).unwrap());
+        let exports = KernelTermExport::machine_export_count();
+        let operand = tag_word(&tag).unwrap();
+        let held = operand.held_written_machine_read().unwrap();
+        assert_eq!(operand.ty(), &KernelType::Program(ProgramType::UInt64));
+        assert_eq!(held.borrowed_identity(), read.borrowed_identity());
+        assert_eq!(held.written_read_parts(), read.written_read_parts());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let receiver = ProgramValue::uint64_literal(32).complete_word(address);
+        let paths = crate::kernel::eval::operators::apply_program_bitwise_binary(
+            receiver,
+            tag,
+            ExecutionFacts::new(),
+            Vec::new(),
+            &PureFactContext::new(),
+            BitwiseOperation::Or,
+        );
+        let [path] = paths.as_slice() else {
+            panic!("expected one tag operation");
+        };
+        let ExpressionOutcome::Value(ProgramValue::PointerInteger(pointer)) = &path.outcome else {
+            panic!("expected a retained pointer word");
+        };
+        let PointerIntegerKind::Word { unchecked, .. } = &pointer.kind else {
+            panic!("expected an opaque pointer word");
+        };
+        let [check] = unchecked.as_slice() else {
+            panic!("expected one tag check");
+        };
+        assert_eq!(check.operand, operand);
+        assert_eq!(check.kind, WordTagCheckKind::VariableTag);
+        assert_eq!(check.mask, !0);
+        let mut obligations = Vec::new();
+        discharge_word_tag_check(check, &PureFactContext::new(), &mut obligations).unwrap();
+        assert_eq!(obligations.len(), 1);
+    }
 
     #[test]
     fn mixed_tag_retains_native_payload_shared_suffix_and_exact_evidence() {

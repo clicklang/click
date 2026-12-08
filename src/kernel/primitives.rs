@@ -3490,11 +3490,45 @@ pub(in crate::kernel) enum PointerIntegerKind {
 /// A condition `(term & mask) == 0` that a cast of a tagged word must
 /// discharge. A variable tag's mask narrows as later masks clear its bits; a
 /// carry check on an addition's operand does not.
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug)]
 pub(in crate::kernel) struct WordTagCheck {
-    pub(in crate::kernel) term: OldMachineTerm,
+    pub(in crate::kernel) operand: KernelTerm,
     pub(in crate::kernel) mask: u64,
     pub(in crate::kernel) kind: WordTagCheckKind,
+}
+
+impl WordTagCheck {
+    // The condition owns its selected producer, but comparison uses the
+    // exact written operand instead of the arena's allocation identity.
+    fn key(&self) -> (crate::kernel::ScalarStorageKey, u64, WordTagCheckKind) {
+        (self.operand.scalar_storage_key(), self.mask, self.kind)
+    }
+}
+
+impl PartialEq for WordTagCheck {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for WordTagCheck {}
+
+impl PartialOrd for WordTagCheck {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for WordTagCheck {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl std::hash::Hash for WordTagCheck {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
