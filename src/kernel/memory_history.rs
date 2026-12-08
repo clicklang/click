@@ -7599,6 +7599,7 @@ pub(in crate::kernel) use shared_index_transport::{
     map_index_with_borrowed_leaves as map_shared_pointer_index_with_borrowed_leaves,
     map_index_with_selected_roots as map_shared_pointer_index_with_selected_roots,
     map_index_with_selected_roots_and_cache as map_shared_machine_substitution_with_cache,
+    map_index_with_written_reads as map_shared_pointer_index_with_written_reads,
     normalize_exact_index as normalize_exact_machine_operand,
     transported_scaled_index as rebuild_scaled_pointer_index,
 };

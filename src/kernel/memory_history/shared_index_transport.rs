@@ -141,12 +141,25 @@ pub(in crate::kernel) fn map_index(
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_selected_roots(
+    map_index_with_written_reads(value, map_leaf, rebuild, |_| None)
+}
+
+/// Keep the normal guard and operator rewrite while giving the caller the
+/// selected read root before the native leaf callback would open its word.
+pub(in crate::kernel) fn map_index_with_written_reads(
+    value: &SharedMachineIntegerTerm,
+    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
+    map_read: impl Fn(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<SharedMachineIntegerTerm> {
+    map_index_with_guard(
         value,
-        map_leaf,
+        &map_leaf,
         rebuild,
         |root| !matches!(root.node(), KernelTermNode::Fold(_)),
-        |_| Ok(None),
+        |root| Ok(map_read(root)),
+        |condition| map_written_guard(condition, &map_leaf),
+        &mut HashMap::new(),
     )
 }
 
@@ -206,20 +219,25 @@ pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
             | KernelTermNode::MemoryLoad { .. } => map_root(node),
             _ => Ok(None),
         },
-        |condition| {
-            let guard = OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: crate::kernel::StoredConditionTerm::from_root(condition.clone())?,
-            };
-            let mapped = map_leaf(&guard)?;
-            Some(if mapped == guard {
-                condition.clone()
-            } else {
-                crate::kernel::KernelTermImport::default().truth_of_bool_word(&mapped)
-            })
-        },
+        |condition| map_written_guard(condition, &map_leaf),
         results,
     )
+}
+
+fn map_written_guard(
+    condition: &KernelTerm,
+    map_leaf: &impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+) -> Option<KernelTerm> {
+    let guard = OldMachineTerm::BoolCast {
+        to: MachineIntegerType::UInt8,
+        value: crate::kernel::StoredConditionTerm::from_root(condition.clone())?,
+    };
+    let mapped = map_leaf(&guard)?;
+    Some(if mapped == guard {
+        condition.clone()
+    } else {
+        crate::kernel::KernelTermImport::default().truth_of_bool_word(&mapped)
+    })
 }
 
 fn map_index_with_guard(
