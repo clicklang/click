@@ -115,7 +115,17 @@ fn audits_checked_frontiers(fixture: &str) {
         let line = proof[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
         let column = offset - proof[..offset].rfind('\n').map_or(0, |p| p + 1) + 1;
         let cursor = format!("{}:{line}:{column}", p.root.join("borrow.click").display());
-        assert_cli(&p, &["audit", "--start-at", &cursor, "--max-sites", "1"]);
+        assert_cli(
+            &p,
+            &[
+                "audit",
+                "expansion",
+                "--start-at",
+                &cursor,
+                "--max-sites",
+                "1",
+            ],
+        );
         assert_eq!(
             fs::read_to_string(p.root.join("borrow.click")).unwrap(),
             proof,

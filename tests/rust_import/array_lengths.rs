@@ -46,8 +46,8 @@ fn charon_array_lengths_preserve_unchanged_sources_and_reject_false_claims() {
 fn charon_array_lengths_proof_tools_recheck_metadata_and_array_certificates() {
     for bounds in [false, true] {
         let p = project(bounds);
-        for command in ["profile", "audit"] {
-            assert_cli(&p, &[command]);
+        for command in ["profile", "audit expansion"] {
+            assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
         }
         for claim in if bounds {
             &[

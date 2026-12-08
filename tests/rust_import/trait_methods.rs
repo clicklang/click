@@ -193,8 +193,8 @@ fn charon_trait_method_implementations_refine_their_interface() {
 #[ignore = "nightly: 15s in the parallel gate"]
 fn charon_trait_methods_tools_recheck_expanded_certificates() {
     let p = trait_methods_project();
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn trait_methods::total<T: trait_methods::Shape>(shape: &T, scale: i32) -> i32 {\n    requires 0 <= scale and scale <= 1000;\n    ‸ensures scale < result and result <= 3001;",

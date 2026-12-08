@@ -148,8 +148,8 @@ fn charon_loop_headers_tools_recheck_expanded_certificates() {
         ),
     ] {
         let p = project(name, true);
-        for command in ["profile", "audit"] {
-            assert_cli(&p, &[command]);
+        for command in ["profile", "audit expansion"] {
+            assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
         }
         for claim in claims {
             assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
@@ -258,8 +258,8 @@ fn charon_assignment_frontiers_select_source_locals_and_recheck_tools() {
                 .is_err()
         );
     }
-    for command in ["profile", "audit"] {
-        assert_cli(&p, &[command]);
+    for command in ["profile", "audit expansion"] {
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     for claim in [
         "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
