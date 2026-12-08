@@ -1495,7 +1495,7 @@ impl<'a> Proof<'a> {
     /// `unfold(f(args))`, or with `selector` `unfold(at(selector, f(args)))`:
     /// the defining equation of the application at that program point,
     /// `at(selector, f(args)) == at(selector, body)`.
-    pub(in crate::surface::proof) fn apply_function_definition_at(
+    pub(super) fn apply_function_definition_at(
         &self,
         application: &ClickFunctionApplication,
         selector: Option<&ProgramPointSelector>,

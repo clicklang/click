@@ -63,6 +63,23 @@ impl KernelTerm {
             None if view(&yes).constant() == Some(true) && view(&no).constant() == Some(false) => {
                 guard
             }
+            // The complements of IEEE equality and inequality preserve
+            // their NaN behavior. Order comparisons must keep the negation.
+            None if view(&yes).constant() == Some(false)
+                && view(&no).constant() == Some(true)
+                && let KernelTermNode::FloatCompare {
+                    format,
+                    operator: operator @ (ComparisonOperator::Equal | ComparisonOperator::NotEqual),
+                    arguments,
+                } = guard.node() =>
+            {
+                let opposite = match operator {
+                    ComparisonOperator::Equal => ComparisonOperator::NotEqual,
+                    _ => ComparisonOperator::Equal,
+                };
+                Self::float_compare(*format, opposite, arguments.clone())
+                    .expect("existing floating-point operands")
+            }
             None => Self::boolean_if_raw([guard, yes, no]),
         }
     }
