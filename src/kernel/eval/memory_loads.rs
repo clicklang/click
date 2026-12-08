@@ -6793,16 +6793,6 @@ fn canonical_address(address: &Address) -> Address {
     address.with_offset(canonical_offset_term(&address.offset))
 }
 
-fn held_predicate_read(root: &KernelTerm) -> Option<&WrittenMachineRead> {
-    if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
-        Some(read)
-    } else {
-        root.written_machine_slot()?
-            .written_machine_read()
-            .map(|(_, read)| read)
-    }
-}
-
 /// Resolve a predicate operand that already owns its selected read, using
 /// its held load and recorded point.
 fn canonical_predicate_read(
@@ -6812,7 +6802,7 @@ fn canonical_predicate_read(
     let MachineOperandView::Shared(root) = operand else {
         return None;
     };
-    let read = held_predicate_read(root)?;
+    let read = root.held_written_machine_read()?;
     let format = read.borrowed_identity().1.written_integer_format()?;
     if format.format().width() != operator.format().format().width()
         || !read.is_registered_at_format(format)
@@ -6828,7 +6818,7 @@ pub(crate) fn canonical_machine_condition(
     use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm};
     let (operator, roots) = view.root().machine_predicate_roots()?;
     let operands = roots.map(|root| {
-        if held_predicate_read(root).is_some() {
+        if root.held_written_machine_read().is_some() {
             MachineOperandView::Shared(root)
         } else {
             root.predicate_operand_view(operator)
@@ -7414,7 +7404,7 @@ fn written_machine_leaf_may_read(root: &KernelTerm) -> Option<bool> {
         KernelTermNode::IntegerAddress { address, .. } => address
             .borrow_written_address()
             .map(|address| offset_mentions_a_memory_load(&address.offset)),
-        _ => held_predicate_read(root).map(|_| true),
+        _ => root.held_written_machine_read().map(|_| true),
     }
 }
 

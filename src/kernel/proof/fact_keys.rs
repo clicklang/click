@@ -1467,7 +1467,18 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         let mut child =
             |view| node::<ALLOW_LOADS>(view, bindings, next_binder, memo, intern, nodes);
-        let value = if let Some((condition, [left, right])) = view.conditional_view() {
+        let value = if let V::Shared(root) = view
+            && matches!(root.node(), N::WrittenMachine(_))
+            && let Some(read) = root.held_written_machine_read()
+        {
+            alpha_work_checkpoint(bindings, 1)?;
+            let (point, address, kind) = read.written_read_parts();
+            let outer_next_binder = *next_binder;
+            let leaf =
+                alpha_machine_read_key::<ALLOW_LOADS>(point, address, kind, bindings, next_binder)?;
+            *next_binder = outer_next_binder;
+            AlphaMachineNode::Leaf(leaf)
+        } else if let Some((condition, [left, right])) = view.conditional_view() {
             let arms = [child(left)?, child(right)?];
             let outer_next_binder = *next_binder;
             let condition =
@@ -1540,6 +1551,17 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                             bindings,
                             next_binder,
                         )?
+                    }
+                    V::Shared(root)
+                        if let N::IntegerAddress { address, .. } = root.node()
+                            && let Some(written) = address.borrow_written_address() =>
+                    {
+                        alpha_work_checkpoint(bindings, 1)?;
+                        AlphaBitvectorKey::Address(Box::new(alpha_pointer_key_with_bindings::<
+                            ALLOW_LOADS,
+                        >(
+                            written, bindings, next_binder
+                        )?))
                     }
                     V::Shared(root)
                         if let N::IntegerToMachine {
@@ -4878,13 +4900,47 @@ mod memory_state_alpha_tests {
         let exact = ProgramPoint::starting_at(&memory).for_exact_read();
         let pointer = Address::new(block.into(), AddressOffset::variable(Variable(1_029_528)));
         for point in [detached, exact] {
-            let word = OldMachineTerm::read_named(point, pointer.clone(), LoadKind::Bits64);
+            let read = crate::kernel::WrittenMachineRead::named(
+                point,
+                Box::new(pointer.clone()),
+                LoadKind::Bits64,
+            );
+            let word = read.clone().into_word();
             let retained = KernelTermImport::default().machine(MachineIntegerType::Int64, &word);
             assert!(!retained.has_cached_machine_leaf());
             compare::<false>(&word, &retained, false, false);
             compare::<true>(&word, &retained, false, true);
             compare::<false>(&word, &retained, true, true);
+
+            let held = KernelTerm::from_owned_machine_read(MachineIntegerType::Int64, read);
+            let Some(crate::kernel::WrittenWordSlot::Read(_, compatibility)) =
+                held.node().written_word_slot()
+            else {
+                panic!("held read");
+            };
+            compare::<false>(&word, &held, false, false);
+            compare::<true>(&word, &held, false, true);
+            compare::<false>(&word, &held, true, true);
+            assert_eq!(
+                memory_operands::operand(MachineOperandView::Shared(&held)),
+                memory_operands::operand(MachineOperandView::Old(&word)),
+            );
+            assert!(compatibility.get().is_none());
         }
+
+        let word = OldMachineTerm::IntegerAddress(
+            Box::new(pointer.clone()),
+            crate::kernel::primitives::AddressObjectClass::NONE,
+        );
+        let retained =
+            KernelTerm::rewritten_integer_address(MachineIntegerType::Int64, &pointer, None);
+        compare::<false>(&word, &retained, false, true);
+        compare::<false>(&word, &retained, true, true);
+        assert_eq!(
+            memory_operands::operand(MachineOperandView::Shared(&retained)),
+            memory_operands::operand(MachineOperandView::Old(&word)),
+        );
+        assert!(!retained.has_cached_machine_leaf());
     }
 
     fn int32_index() -> IntegerRangeFoldIndex {

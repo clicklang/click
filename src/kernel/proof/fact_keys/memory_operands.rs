@@ -221,9 +221,14 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
         }
         crate::instrumentation::record_deterministic_work(1);
         let view = V::Shared(&root);
+        let held_read = if matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
+            root.held_written_machine_read()
+        } else {
+            None
+        };
         // Retained inputs are keyed by written() below. Their children belong
         // to the native expression and have no shared IDs to schedule here.
-        let children = if root.retained_machine_input().is_some() {
+        let children = if held_read.is_some() || root.retained_machine_input().is_some() {
             Vec::new()
         } else if let Some((_, _, children)) = view.binary() {
             children.into_iter().collect::<Vec<_>>()
@@ -254,7 +259,17 @@ pub(super) fn operand(view: crate::kernel::MachineOperandView<'_>) -> MemoryEras
             };
             get(child).expect("keyed child")
         };
-        let key = if let KernelTermNode::MemoryLoad { address, kind, .. } = root.node() {
+        let key = if let Some(read) = held_read {
+            let (_, address, kind) = read.written_read_parts();
+            intern(Node::Load(
+                Box::new(memory_erased_address_key(address)),
+                kind,
+            ))
+        } else if let KernelTermNode::IntegerAddress { address, .. } = root.node()
+            && let Some(written) = address.borrow_written_address()
+        {
+            intern(Node::Address(Box::new(memory_erased_address_key(written))))
+        } else if let KernelTermNode::MemoryLoad { address, kind, .. } = root.node() {
             // This is a candidate key. It forgets the read state and keeps
             // the exact address policy and load kind used by native keys.
             intern(Node::Load(

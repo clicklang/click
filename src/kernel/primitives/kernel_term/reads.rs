@@ -176,6 +176,17 @@ impl KernelTerm {
         }
     }
 
+    /// Borrow a producer's registered read without creating a compatibility word.
+    pub(in crate::kernel) fn held_written_machine_read(&self) -> Option<&WrittenMachineRead> {
+        if let Some(WrittenWordSlot::Read(read, _)) = self.node().written_word_slot() {
+            Some(read)
+        } else {
+            self.written_machine_slot()?
+                .written_machine_read()
+                .map(|(_, read)| read)
+        }
+    }
+
     /// The selected read descriptor without populating its compatibility leaf.
     /// Compared reads can carry the producer's original spelling.
     pub(crate) fn written_read_descriptor(&self) -> Option<(&ProgramPoint, Address, LoadKind)> {
