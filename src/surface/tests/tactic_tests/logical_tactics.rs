@@ -3892,18 +3892,44 @@ fn local_predicate_unfold_is_one_layer_and_keeps_other_applications_opaque() {
 }
 
 #[test]
-fn local_predicate_unfold_accepts_an_explicit_quantified_target() {
+fn reveal_in_a_universal_proof_uses_an_introduced_argument() {
     let source = r#"
         predicate positive(x: int32) { x > 0 }
         theorem selected() {
-            requires forall (x: int32) { x > 0 };
+            requires forall (k: int32) { k > 0 };
             ensures forall (x: int32) { positive(x) } by {
-                reveal(forall (x: int32) { positive(x) });
-                close();
+                intro() {
+                    instantiate(forall (k: int32) { k > 0 }, x);
+                    reveal(positive(x));
+                    close();
+                }
             }
         }
     "#;
-    verify_c_sources(source, &[]).expect("the selected quantified goal should open locally");
+    without_implicit_solve(|| verify_click_theorems(source))
+        .expect("reveal accepts the predicate applied to the introduced value");
+}
+
+#[test]
+fn reveal_rejects_quantified_targets() {
+    for target in [
+        "forall (x: int32) { x == 1 implies positive(x) }",
+        "exists (x: int32) { positive(x) }",
+        "(0..4).all(|x| { positive(x) })",
+        "(0..4).any(|x| { positive(x) })",
+    ] {
+        let source = format!(
+            "predicate positive(x: int32) {{ x > 0 }}
+             theorem selected() {{ ensures true by {{ reveal({target}); close(); }} }}"
+        );
+        let error = parse(&source).expect_err("reveal must reject a quantified target");
+        assert!(
+            error
+                .message()
+                .contains("reveal requires one defined function or predicate application"),
+            "{target}: {error}"
+        );
+    }
 }
 
 #[test]

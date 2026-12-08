@@ -2727,8 +2727,10 @@ predicate reveal publishes the defining equivalence and also exposes the
 body if the selected application is already known. The goal, program point,
 and owned resources stay the same. A saved program point selects the state
 in which the arguments and body are read. Calls inside the revealed body stay
-opaque. A written quantified predicate proposition selects its application
-under the quantifier. Use `rewrite` for an explicit equality substitution in the goal.
+opaque. In a universal goal, use `intro()` to bring the bound value into
+scope before revealing an application. To use a universal premise at a
+particular value, start with `instantiate`. Use `rewrite` for an explicit
+equality substitution in the goal.
 
 For a named Integer range fold, use
 `apply(integer_range_fold_empty(f(args)))` for the initial-value law or
