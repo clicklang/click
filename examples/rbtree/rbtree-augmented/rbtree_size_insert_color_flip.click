@@ -279,7 +279,6 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             let focus = fold(sized_at(x), { model: SizedTree::Node(x, 0, Color::Red, 4, SizedTree::Node(y, x, Color::Black, 2, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)), metadata: g_size, left: p_tree, right: u_tree });
                             let state = fold(sized_flip_at(old(node),root), { phase: SizedFlipPhase::After(x, y, z), model: SizedTree::Node(x, 0, Color::Red, 4, SizedTree::Node(y, x, Color::Black, 2, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)), context: SizedContext::Top, focus: focus, path: top });
                             reveal(sized_context_depth(SizedContext::Top));
-                            rewrite(sized_context_depth(SizedContext::Top), (0 : Integer));
                             have 0 <= sized_context_depth(state.context) by close();
                             have sized_context_depth(state.context) < sized_context_depth(at(iteration,state.context)) by {
                                 rewrite(state.context, SizedContext::Top);

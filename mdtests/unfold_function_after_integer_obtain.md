@@ -1,4 +1,4 @@
-# Unfold accepts an obtained Integer argument
+# Reveal accepts an obtained Integer argument
 
 ```click
 spec enum Walk { At(Integer, Walk), Done }
