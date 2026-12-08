@@ -9717,6 +9717,10 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments at an external-argument base by the variable of
+    /// their `int32` element coordinate: the term a C pointer difference
+    /// subtracts.
+    pointer_coordinates: BTreeMap<Variable, usize>,
     /// Pointer arguments by block and sorted symbolic offset summands, in
     /// parameter order: the arguments a pointer can be a constant distance
     /// from.
@@ -9738,6 +9742,7 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut pointer_coordinates = BTreeMap::new();
         let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
         let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
         for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
@@ -9782,6 +9787,14 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if pointer.address().base == AddressBase::ExternalArgument
+                        && let crate::kernel::OffsetView::Int32Scaled {
+                            index: coordinate, ..
+                        } = crate::kernel::OffsetTree::view(&pointer.address().offset)
+                        && let Some(variable) = coordinate.operand_view().variable()
+                    {
+                        pointer_coordinates.entry(*variable).or_insert(index);
+                    }
                     if let Some(summands) = pointer.address().symbolic_offset_summands() {
                         pointer_roots
                             .entry((pointer.address().base.clone(), summands))
@@ -9814,6 +9827,7 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            pointer_coordinates,
             pointer_roots,
             slice_data_sources,
             machine_sources,
@@ -9937,6 +9951,13 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         let index = *self.pointer_sources.get(pointer)?;
         Some((self.parameters.get(index)?, self.arguments.get(index)?))
+    }
+
+    /// The pointer argument whose `int32` element coordinate is `variable`.
+    pub(crate) fn pointer_with_coordinate(&self, variable: Variable) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *self.pointer_coordinates.get(&variable)?;
+        Some(self.arguments.get(index)?.pointer_literal()?.address())
     }
 }
 

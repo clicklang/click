@@ -10077,6 +10077,21 @@ fn synthesize_surface_bitvector_unaudited(
                 false,
             ))
         }
+        OldMachineTerm::RetainedBinary {
+            op: MachineBinaryOp::Subtract,
+            format: MachineIntegerType::Int64,
+            left,
+            right,
+        } if let Some(difference) = parameter_pointer_difference(
+            left,
+            right,
+            parameter_binding,
+            state,
+            bound_variables,
+        ) =>
+        {
+            Some(difference)
+        }
         cast_term!(UInt32From64, value) => Some(SyntaxTerm::CUnary {
             operand: Box::new(synthesize_surface_bitvector(
                 value,
@@ -11194,6 +11209,36 @@ fn synthesis_element_index(
 /// address: the parameter itself, or `s.as_ptr()` when the argument is a
 /// slice `s`, whose name is the slice and not its data pointer
 /// (`design/rust-slice-values.md`, step 3b).
+/// `e - p` for two pointer parameters of one element width. A parameter's
+/// address keeps its coordinate as an `int32` element index with no name of
+/// its own, and C pointer subtraction subtracts the two sign-extended
+/// coordinates: the term this spelling lowers back to.
+fn parameter_pointer_difference(
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let naming = parameter_binding.naming?;
+    let operand = |term: &OldMachineTerm| {
+        let cast_term!(Int64From32, coordinate) = term else {
+            return None;
+        };
+        let pointer = naming.pointer_with_coordinate(*coordinate.written_variable()?)?;
+        let OffsetView::Int32Scaled { byte_width, .. } = pointer.offset.view() else {
+            return None;
+        };
+        let name = synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;
+        Some((name, byte_width))
+    };
+    let (left, left_width) = operand(left)?;
+    let (right, right_width) = operand(right)?;
+    (left_width == right_width).then(|| {
+        SyntaxTerm::ProgramExpression(crate::kernel::program_expression::subtract(left, right))
+    })
+}
+
 fn parameter_pointer_name(
     parameter: &crate::languages::interface::ImportedParameter,
     argument: &ProgramExpression,
