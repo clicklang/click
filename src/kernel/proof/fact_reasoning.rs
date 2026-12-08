@@ -4672,7 +4672,7 @@ mod range_width_state_tests {
             4,
         );
 
-        let exports = KernelTerm::machine_export_count();
+        let exports = KernelTermExport::machine_export_count();
         let expanded = expand_offset_load_variables_shallow(&offset);
         let OffsetView::Int32Scaled {
             index,
@@ -4694,7 +4694,7 @@ mod range_width_state_tests {
         assert_eq!(read.identity(), registered.identity());
         assert_eq!(read.written_read_parts(), registered.written_read_parts());
         assert!(!left.has_cached_machine_leaf());
-        assert_eq!(KernelTerm::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     // One byte misses offset two, while one four-byte word overlaps it.
