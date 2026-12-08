@@ -3504,6 +3504,83 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
     );
 }
 
+/// The raise-lower audit lines of `mdtest` for loadability facts whose
+/// written form contains `needle`.
+fn loadability_audit_lines(mdtest: &str, needle: &str) -> Vec<String> {
+    let (source, programs) = super::expansion_tests::mdtest_sources(mdtest);
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        let _ = verify_c_sources(&source, &programs);
+    });
+    let selected = lines
+        .into_iter()
+        .filter(|line| line.contains("MemoryLoadable") && line.contains(needle))
+        .collect::<Vec<_>>();
+    assert!(!selected.is_empty(), "{mdtest} audits a `{needle}` fact");
+    selected
+}
+
+/// A 64-bit range over a named pointer that starts past its first element
+/// raises as the range the source wrote: `p[k + 3u64..k + 4u64]` lowers its
+/// count to `(k + 4u64) - (k + 3u64)` and its base to `p` displaced by
+/// `k + 3u64`, and that shape spells back as `p[a..b]`.
+#[test]
+#[ignore = "nightly: 1.5s in the gate"]
+fn a_wide_range_with_a_displaced_start_raises_as_its_named_range() {
+    for line in loadability_audit_lines(
+        "mdtests/transport_narrows_a_view_to_a_window_that_starts_at_a_sum.md",
+        "k + 4u64",
+    ) {
+        assert!(
+            line.starts_with("same\t"),
+            "the wide range round-trips: {line}"
+        );
+        assert!(
+            line.contains("viewable(p[(k + 3u64)..(k + 4u64)])"),
+            "raised over the named pointer: {line}"
+        );
+    }
+}
+
+/// A 64-bit range whose count is not an end minus its start, such as the
+/// written `(p + start)[0u64..requested]`, raises over its base pointer's
+/// own spelling from zero.
+#[test]
+#[ignore = "nightly: 1.1s in the gate"]
+fn a_wide_range_over_a_displaced_pointer_raises_from_zero() {
+    for line in loadability_audit_lines("mdtests/native_view_window.md", "requested") {
+        assert!(
+            line.starts_with("same\t"),
+            "the wide window round-trips: {line}"
+        );
+        assert!(
+            line.contains("(p + start)") && line.contains("[0u64..requested])"),
+            "raised over the displaced pointer: {line}"
+        );
+    }
+}
+
+/// The 32-bit control: `p[a..b]` over an `int32` pointer keeps its own
+/// named-range spelling, untouched by the wide arms.
+#[test]
+#[ignore = "nightly: 0.8s in the gate"]
+fn a_narrow_named_range_still_raises_as_written() {
+    for line in loadability_audit_lines("mdtests/viewable_restrict_transport_expansion.md", "p[a..")
+    {
+        assert!(
+            line.starts_with("same\t"),
+            "the narrow range round-trips: {line}"
+        );
+        assert!(
+            line.contains("viewable(p[a..b])"),
+            "raised as written: {line}"
+        );
+    }
+}
+
 /// An existential's body carries the span guard its range owes, and the
 /// raised body writes it as its first conjunct. Lowering that text again
 /// owes the span once more under the written guard; an obligation that is

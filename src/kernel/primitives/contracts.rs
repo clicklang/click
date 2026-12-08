@@ -3269,58 +3269,12 @@ impl MemoryRange {
     }
 
     fn pointer_at_bound(&self, bound: &StoredMachineTerm) -> Address {
-        let word = bound.operand_view();
-        let root = match word {
-            MachineOperandView::Shared(root) => root,
-            MachineOperandView::Old(input) => {
-                return match self.kind {
-                    RangeIndexKind::Int32 => self
-                        .base
-                        .offset_by_elements(input.clone(), self.element_width),
-                    RangeIndexKind::UInt64 => self.base.offset_by_typed_elements(
-                        input.clone(),
-                        self.element_width,
-                        true,
-                        true,
-                    ),
-                };
-            }
-        };
-        let width = i64::from(self.element_width);
-        let displacement = match self.kind {
-            RangeIndexKind::Int32 => {
-                if let Some(value) = word.written_word32().or_else(|| word.word32_constant()) {
-                    AddressOffset::constant(i64::from(value as i32) * width)
-                } else {
-                    AddressOffset::int32_scaled(
-                        super::SharedAddressOffset::exact_index(
-                            &root.with_machine_observation_type(MachineIntegerType::Int32),
-                        ),
-                        width,
-                    )
-                }
-            }
-            RangeIndexKind::UInt64 => {
-                if let Some(bytes) = word
-                    .uint64_constant()
-                    .and_then(|value| i64::try_from(value).ok())
-                    .and_then(|value| value.checked_mul(width))
-                {
-                    AddressOffset::constant(bytes)
-                } else {
-                    // The address carrier is int64. Its unsigned flag keeps the complete index.
-                    AddressOffset::int64_scaled(
-                        super::SharedAddressOffset::exact_index(
-                            &root.with_machine_observation_type(MachineIntegerType::Int64),
-                        ),
-                        width,
-                        true,
-                    )
-                }
-            }
-        };
-        self.base
-            .with_offset(AddressOffset::add(self.base.offset.clone(), displacement))
+        range_element_address(
+            &self.base,
+            bound.operand_view(),
+            self.element_width,
+            self.kind,
+        )
     }
 
     /// The bounds as signed 32-bit indices, or nothing for a wide range: for
@@ -4308,6 +4262,62 @@ impl ExecutionValue {
         };
         Some(KernelTerm::machine_cast_shared(encoding, source, T::UInt64, input).into())
     }
+}
+
+/// The address of element `word` of `base`, built as a range of `kind`
+/// builds its bound pointers: the base's offset plus the index scaled by
+/// the element width, a constant when the index is one.
+pub(crate) fn range_element_address(
+    base: &Address,
+    word: MachineOperandView<'_>,
+    element_width: u32,
+    kind: RangeIndexKind,
+) -> Address {
+    let root = match word {
+        MachineOperandView::Shared(root) => root,
+        MachineOperandView::Old(input) => {
+            return match kind {
+                RangeIndexKind::Int32 => base.offset_by_elements(input.clone(), element_width),
+                RangeIndexKind::UInt64 => {
+                    base.offset_by_typed_elements(input.clone(), element_width, true, true)
+                }
+            };
+        }
+    };
+    let width = i64::from(element_width);
+    let displacement = match kind {
+        RangeIndexKind::Int32 => {
+            if let Some(value) = word.written_word32().or_else(|| word.word32_constant()) {
+                AddressOffset::constant(i64::from(value as i32) * width)
+            } else {
+                AddressOffset::int32_scaled(
+                    super::SharedAddressOffset::exact_index(
+                        &root.with_machine_observation_type(MachineIntegerType::Int32),
+                    ),
+                    width,
+                )
+            }
+        }
+        RangeIndexKind::UInt64 => {
+            if let Some(bytes) = word
+                .uint64_constant()
+                .and_then(|value| i64::try_from(value).ok())
+                .and_then(|value| value.checked_mul(width))
+            {
+                AddressOffset::constant(bytes)
+            } else {
+                // The address carrier is int64. Its unsigned flag keeps the complete index.
+                AddressOffset::int64_scaled(
+                    super::SharedAddressOffset::exact_index(
+                        &root.with_machine_observation_type(MachineIntegerType::Int64),
+                    ),
+                    width,
+                    true,
+                )
+            }
+        }
+    };
+    base.with_offset(AddressOffset::add(base.offset.clone(), displacement))
 }
 
 /// The byte count of a wide liveness fact over `elements` elements of
