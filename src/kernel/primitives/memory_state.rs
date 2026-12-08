@@ -7634,14 +7634,6 @@ impl SymbolicMemory {
         self.cells.pointer_integer_at(pointer)
     }
 
-    /// Borrow an explicit cell without deriving a value for an array run slot.
-    pub(in crate::kernel) fn indexed_scalar_value(
-        &self,
-        pointer: &Address,
-    ) -> Option<&ProgramValue> {
-        self.cells.explicitly_stored_value(pointer)
-    }
-
     /// Borrow an exact cell value, including the payload of a constant run.
     #[cfg(test)]
     pub(in crate::kernel) fn indexed_stored_value(

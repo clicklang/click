@@ -6585,7 +6585,7 @@ pub(super) fn checked_interface_wide_read_equality(
         return false;
     };
     let graph = &facts.assumptions().equality_graph;
-    let aliased_value = |read: MachineOperandView<'_>| {
+    let matches_aliased_value = |read: MachineOperandView<'_>, expected| {
         let (point, address, kind) = read.written_read_parts()?;
         if Some(kind) != LoadKind::of_type(format.program_type()) {
             return None;
@@ -6593,17 +6593,19 @@ pub(super) fn checked_interface_wide_read_equality(
         crate::instrumentation::record_deterministic_work(1);
         let alias = graph.unique_exact_pointer_alias(address)?;
         let seen_memory = point.seen_memory();
-        let cell = seen_memory.memory().indexed_scalar_value(alias)?;
-        kind.read_cell(cell)
-            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+        let cell = seen_memory.memory().cells.concrete().get(alias)?;
+        if LoadKind::of_type(cell.program_type()) == Some(kind)
+            && let Some(word) = kind.read_retained_integer_cell(cell.value())
+        {
+            return Some(graph.are_uint64_equal(MachineOperandView::Shared(&word), expected));
+        }
+        let decoded = kind.read_cell(cell.native())?;
+        let word = crate::kernel::spec::program_value_bitvector_term(&decoded)?;
+        Some(graph.are_uint64_equal(MachineOperandView::Old(&word), expected))
     };
     [(left, right), (right, left)]
         .into_iter()
-        .any(|(read, expected)| {
-            aliased_value(read).is_some_and(|value| {
-                graph.are_uint64_equal(MachineOperandView::Old(&value), expected)
-            })
-        })
+        .any(|(read, expected)| matches_aliased_value(read, expected).unwrap_or(false))
 }
 
 fn split_checked_evidence_statement(
