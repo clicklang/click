@@ -1,155 +1,29 @@
 use super::*;
 
-pub(in crate::surface) fn unfold_predicates_in_proposition(
+pub(in crate::surface) fn reveal_predicate_application(
     spec_definitions: SpecDefinitions<'_>,
-    selected_definitions: &[String],
+    source_name: &str,
     proposition: &Proposition,
     assumptions: &PureFactContext,
 ) -> Result<Proposition, String> {
-    let mut active = BTreeSet::new();
-    unfold_predicates_in_proposition_with_active(
-        spec_definitions,
-        selected_definitions,
-        proposition,
-        assumptions,
-        &mut active,
-    )
-}
-
-pub(in crate::surface) fn unfold_predicates_in_proposition_with_active(
-    spec_definitions: SpecDefinitions<'_>,
-    selected_definitions: &[String],
-    proposition: &Proposition,
-    assumptions: &PureFactContext,
-    active: &mut BTreeSet<String>,
-) -> Result<Proposition, String> {
-    match proposition {
-        Proposition::Predicate { name, arguments }
-            if selected_definitions
-                .iter()
-                .any(|predicate| predicate_instance_name_matches(name, predicate)) =>
-        {
-            if !active.insert(name.clone()) {
-                return Err(format!("recursive unfold of predicate `{name}`"));
-            }
-            let source_name = selected_definitions
-                .iter()
-                .find(|candidate| predicate_instance_name_matches(name, candidate))
-                .expect("the predicate guard selected a source name");
-            let definition = spec_definitions
-                .predicates
-                .get(source_name)
-                .ok_or_else(|| {
-                    format!(
-                        "unknown predicate `{source_name}`{}",
-                        crate::surface::validation::library_import_hint(source_name)
-                    )
-                })?;
-            let definition = instantiate_lowered_predicate_definition(definition, arguments)?;
-            let unfolded = instantiate_predicate_definition(
-                &definition,
-                arguments,
-                assumptions,
-                spec_definitions,
-            )?;
-            active.remove(name);
-            Ok(unfolded)
-        }
-        Proposition::And(left, right) => Ok(Proposition::And(
-            Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                left,
-                assumptions,
-                active,
-            )?),
-            Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                right,
-                assumptions,
-                active,
-            )?),
-        )),
-        Proposition::Or(left, right) => Ok(Proposition::Or(
-            Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                left,
-                assumptions,
-                active,
-            )?),
-            Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                right,
-                assumptions,
-                active,
-            )?),
-        )),
-        Proposition::Not(body) => Ok(Proposition::Not(Box::new(
-            unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                body,
-                assumptions,
-                active,
-            )?,
-        ))),
-        Proposition::Implies(left, right) => {
-            let left = unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                left,
-                assumptions,
-                active,
-            )?;
-            let right_assumptions = assumptions.clone().assume_proposition(left.clone());
-            let right = unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                right,
-                &right_assumptions,
-                active,
-            )?;
-            Ok(Proposition::Implies(Box::new(left), Box::new(right)))
-        }
-        Proposition::ForAll {
-            var,
-            sort,
-            body,
-            name,
-        } => Ok(Proposition::ForAll {
-            var: *var,
-            sort: sort.clone(),
-            name: name.clone(),
-            body: Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                body,
-                assumptions,
-                active,
-            )?),
-        }),
-        Proposition::Exists {
-            name,
-            var,
-            sort,
-            body,
-        } => Ok(Proposition::Exists {
-            name: name.clone(),
-            var: *var,
-            sort: sort.clone(),
-            body: Box::new(unfold_predicates_in_proposition_with_active(
-                spec_definitions,
-                selected_definitions,
-                body,
-                assumptions,
-                active,
-            )?),
-        }),
-        _ => Ok(proposition.clone()),
+    let Proposition::Predicate { name, arguments } = proposition else {
+        // Lowering can already reduce the selected application to its body.
+        return Ok(proposition.clone());
+    };
+    if !predicate_instance_name_matches(name, source_name) {
+        return Ok(proposition.clone());
     }
+    let definition = spec_definitions
+        .predicates
+        .get(source_name)
+        .ok_or_else(|| {
+            format!(
+                "unknown predicate `{source_name}`{}",
+                crate::surface::validation::library_import_hint(source_name)
+            )
+        })?;
+    let definition = instantiate_lowered_predicate_definition(definition, arguments)?;
+    instantiate_predicate_definition(&definition, arguments, assumptions, spec_definitions)
 }
 
 fn predicate_instance_name_matches(instance: &str, source: &str) -> bool {
