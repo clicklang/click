@@ -1028,10 +1028,9 @@ states its result with `click::rust::option::unwrap_or(o, d)`. A
 sidecar can selectively import the helper with
 `import click::rust::option::{unwrap_or};`. The `Result` method uses
 `click::rust::result::unwrap_or` ([Result values](#result-values)). `unwrap` and `expect` are described under
-[Panics](#panics). The library
-function is opaque until `unfold` gives its definition, so a claim that needs
-the value, `result <= a`, unfolds it, and a proof of one arm states the value
-there: `have u32::min(a, b) == a by { reveal(u32::min(a, b)); close(); }`.
+[Panics](#panics). Use `reveal` to add the library function's defining
+equality. To prove its value on the branch where `a` is smaller, write
+`have u32::min(a, b) == a by { reveal(u32::min(a, b)); close(); }`.
 Each contract is an assumption, listed in [trust](../concepts/trust.md); each
 library function is checked at the edge of its type in
 `mdtests/stdlib_every_symbol.md`.

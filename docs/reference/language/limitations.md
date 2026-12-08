@@ -262,8 +262,8 @@ non-overlap.
 ## Requirements cannot freely read memory
 
 Direct memory reads in `requires` propositions are limited. Use a named
-predicate for memory-reading preconditions, and unfold it in proof scripts when
-the body is needed.
+predicate for memory-reading preconditions and `reveal` it in proofs that
+need the body.
 
 Plain `string::cstr(p)` introduces an exact spec length, but it does not by itself
 produce a structural `viewable` fact. `string::readable(p)` is the corresponding
@@ -321,7 +321,7 @@ lowering concept for parameters written as `int32 p[]`, `int32* p`,
 `(lo..hi).any(...)` lowers to a bounded existential. Proof scripts prove an
 existential goal with `witness(expression);`. To open an already established
 existential fact, write `let k = obtain(exists (x: int32) { ... });`. Use a tuple of output
-names for multiple witnesses. A predicate requirement can be unfolded first.
+names for multiple witnesses. Use `reveal` first if the existential is inside a predicate.
 
 `close()` and the implicit closer do not synthesize witnesses. `obtain` requires the exact
 existential to be available; use `have` to establish it if necessary. Concrete
@@ -339,7 +339,7 @@ general induction engine for arbitrary folds.
 Loop invariants now elaborate through spec lowering, so unfolded pure Click
 functions can contain `if`, `let`, and `.fold` values over reads of explicit current and
 entry memory. This supports direct invariants such as
-`permutation::permutation(p, old(p), lo, hi)` when the proof unfolds the relevant predicate.
+`permutation::permutation(p, old(p), lo, hi)` when the proof reveals the relevant predicate.
 
 ## Loop invariants need explicit facts
 

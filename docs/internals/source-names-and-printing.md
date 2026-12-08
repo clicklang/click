@@ -34,7 +34,7 @@ dependency it contributes to a retained session.
 
 Only a Click reference reads these bindings. The parser resolves a selectively
 imported name where it reads a call (`parse_call_arguments`, through
-`expect_reference_name`) or an `unfold` target. A C function, a C++ member, a
+`expect_reference_name`) or a `reveal` target. A C function, a C++ member, a
 resource binder or an enum constructor of the same name keeps its own
 meaning. A library path is joined into the declaration it names before
 parsing, so the parser's lookahead sees one name, and `SymbolTable` keeps the

@@ -82,10 +82,9 @@ proof that cites a later theorem of its own module is refused with that
 reason. Sidecars apply library theorems as declarations and are not limited
 this way.
 
-Pure function calls remain symbolic until explicitly unfolded. Predicates
-remain opaque until a proof explicitly unfolds them or applies a theorem that
-exposes the needed consequence. Theorems can be applied when their stated
-requirements are available.
+`reveal` adds the defining equality for a pure function call or the body of
+a predicate. A proof can also apply a theorem stating the needed consequence
+when its requirements are available.
 
 ## `click::nat`
 
