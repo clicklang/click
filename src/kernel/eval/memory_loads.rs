@@ -1000,24 +1000,16 @@ fn exact_logical_read_value(
     Some(cell.scalar_operand(format, kind).into())
 }
 
-fn float_read_term(
-    point: ProgramPoint,
-    pointer: &Address,
-    format: KernelFloatType,
-) -> OldMachineTerm {
-    crate::kernel::KernelMemoryRead::at(point.for_exact_read(), pointer)
-        .written_scalar(format.load_kind())
-}
-
-fn point_named_float_load(
+fn point_named_float_read(
     source: &ProgramPoint,
     pointer: &Address,
     value_type: ProgramType,
-) -> Option<OldMachineTerm> {
+) -> Option<WrittenMachineRead> {
     let format = KernelFloatType::from_program_type(value_type)?;
-    source
-        .has_certified_read_view()
-        .then(|| float_read_term(source.clone(), pointer, format))
+    source.has_certified_read_view().then(|| {
+        KernelMemoryRead::at(source.clone().for_exact_read(), pointer)
+            .written_read(format.load_kind())
+    })
 }
 
 /// Give a new symbolic float read the point where the read was taken.
@@ -1028,8 +1020,8 @@ fn point_named_symbolic_float_read(
     value_type: ProgramType,
 ) -> Option<ProgramValue> {
     let origin = origin?;
-    let read = point_named_float_load(origin, pointer, value_type)?;
-    ProgramValue::from_bitvector_term(value_type, read)
+    let read = point_named_float_read(origin, pointer, value_type)?;
+    ProgramValue::from_bitvector_term(value_type, read.into_word())
 }
 
 fn point_named_symbolic_read(
@@ -3147,14 +3139,7 @@ pub(in crate::kernel) fn abstract_value_source(
                 (point.clone(), address.clone(), kind)
             } else {
                 let variable = word.variable()?;
-                let read = registered_written_load_for_variable(variable)
-                    .map(|(read, _)| read)
-                    .or_else(|| {
-                        crate::kernel::WrittenMachineRead::from_word(
-                            registered_load_term_for_variable(variable)?,
-                        )
-                        .ok()
-                    })?;
+                let read = registered_load_read_for_variable(variable)?;
                 let (point, address, kind) = read.written_read_parts();
                 (point.clone(), address.clone(), kind)
             };
@@ -6142,11 +6127,9 @@ pub(crate) fn loaded_pointer_predates_block(variable: &Variable, block: &Address
 }
 
 /// Retain the selected read's observation independently of any scalar name.
-pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
-    let OldMachineTerm::MemoryLoad(memory, address, kind) = read else {
-        return;
-    };
-    if let Some(observation) = read_observations::existing_at(memory, address, *kind) {
+pub(crate) fn record_pointer_load_source(load: &Load, read: &WrittenMachineRead) {
+    let (point, address, kind) = read.written_read_parts();
+    if let Some(observation) = read_observations::existing_at(point, address, kind) {
         POINTER_LOAD_SOURCES.with(|sources| {
             let mut sources = sources.borrow_mut();
             if !sources.contains_key(load) {
@@ -6501,24 +6484,40 @@ pub(crate) fn canonical_form_of_load_at_width(
     kind: LoadKind,
     bytes: u32,
 ) -> OldMachineTerm {
+    canonical_written_read_at_width(site, &pointer, kind, bytes).into_word()
+}
+
+fn canonical_written_read_at_width(
+    site: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+    bytes: u32,
+) -> WrittenMachineRead {
     let point = site
-        .point_for_read(&pointer, kind)
+        .point_for_read(pointer, kind)
         .unwrap_or_else(|| site.clone().for_exact_read());
-    record_read_access_width(&point, &pointer, kind, bytes);
-    OldMachineTerm::read_named(point, pointer, kind)
+    record_read_access_width(&point, pointer, kind, bytes);
+    WrittenMachineRead::named(point, Box::new(pointer.clone()), kind)
 }
 
 /// Name a resource cell by its indexed store or entry point when available.
+pub(in crate::kernel) fn canonical_cell_read(
+    source: &ProgramPoint,
+    pointer: &Address,
+    ty: ProgramType,
+) -> WrittenMachineRead {
+    point_named_written_cell_read(source, pointer, ty).unwrap_or_else(|| {
+        let kind = LoadKind::of_type(ty).expect("scalar cell read kind");
+        canonical_written_read_at_width(source, pointer, kind, kind.byte_width())
+    })
+}
+
 pub(crate) fn canonical_cell_load(
     source: &ProgramPoint,
     pointer: &Address,
     ty: ProgramType,
 ) -> OldMachineTerm {
-    if let Some(read) = point_named_cell_load(source, pointer, ty) {
-        return read;
-    }
-    let kind = LoadKind::of_type(ty).expect("scalar cell read kind");
-    canonical_form_of_load_at(source, pointer.clone(), kind)
+    canonical_cell_read(source, pointer, ty).into_word()
 }
 
 /// Construct a cell read when its recorded point can supply a name.
@@ -6527,8 +6526,18 @@ pub(in crate::kernel) fn point_named_cell_load(
     pointer: &Address,
     ty: ProgramType,
 ) -> Option<OldMachineTerm> {
-    let read = expected_point_named_cell_read(source, pointer, ty)?;
-    record_indexed_cell_read(source, &read);
+    point_named_written_cell_read(source, pointer, ty).map(WrittenMachineRead::into_word)
+}
+
+fn point_named_written_cell_read(
+    source: &ProgramPoint,
+    pointer: &Address,
+    ty: ProgramType,
+) -> Option<WrittenMachineRead> {
+    let read = expected_point_named_written_cell_read(source, pointer, ty)?;
+    let (version, pointer, kind) = read.written_read_parts();
+    read_observations::record_at(version, pointer, kind, source, kind.byte_width());
+    record_read_access_width(version, pointer, kind, kind.byte_width());
     Some(read)
 }
 
@@ -6566,30 +6575,23 @@ pub(crate) fn point_named_pointer_cell_read(
     Some(Pointer::from_point_read(version, value_type, pointer))
 }
 
-fn indexed_resource_scalar_read(
+fn expected_point_named_written_cell_read(
     source: &ProgramPoint,
     pointer: &Address,
     ty: ProgramType,
-) -> Option<OldMachineTerm> {
-    MachineIntegerType::from_program_type(ty)?;
+) -> Option<WrittenMachineRead> {
+    if let Some(read) = point_named_float_read(source, pointer, ty) {
+        return Some(read);
+    }
     let kind = LoadKind::of_type(ty)?;
-    let point = source.indexed_integer_version(pointer, kind)?;
-    Some(crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind))
-}
-
-pub(in crate::kernel) fn expected_point_named_cell_read(
-    source: &ProgramPoint,
-    pointer: &Address,
-    ty: ProgramType,
-) -> Option<OldMachineTerm> {
-    point_named_float_load(source, pointer, ty)
-        .or_else(|| indexed_resource_scalar_read(source, pointer, ty))
-        .or_else(|| {
-            let kind = LoadKind::of_type(ty)?;
-            let point = source.entry_cell_version(pointer, ty)?;
-            record_read_access_width(&point, pointer, kind, ty.byte_width());
-            Some(crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind))
-        })
+    if MachineIntegerType::from_program_type(ty).is_some()
+        && let Some(point) = source.indexed_integer_version(pointer, kind)
+    {
+        return Some(KernelMemoryRead::at(point, pointer).written_read(kind));
+    }
+    let point = source.entry_cell_version(pointer, ty)?;
+    record_read_access_width(&point, pointer, kind, ty.byte_width());
+    Some(KernelMemoryRead::at(point, pointer).written_read(kind))
 }
 
 pub(in crate::kernel) fn observe_entry_integer_cell(
@@ -6603,15 +6605,6 @@ pub(in crate::kernel) fn observe_entry_integer_cell(
     read_observations::record_at(version, cell, kind, source, kind.byte_width());
     record_read_access_width(version, cell, kind, kind.byte_width());
     crate::kernel::RetainedInt32::from_read(read)
-}
-
-fn record_indexed_cell_read(source: &ProgramPoint, read: &OldMachineTerm) {
-    let Some((version, pointer, kind)) = crate::kernel::MachineOperandView::Old(read).read_point()
-    else {
-        unreachable!("indexed resource read")
-    };
-    read_observations::record_at(version, pointer, kind, source, kind.byte_width());
-    record_read_access_width(version, pointer, kind, kind.byte_width());
 }
 
 /// The test-only audit of the creation-time invariant (see
