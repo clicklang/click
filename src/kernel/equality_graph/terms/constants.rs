@@ -12,6 +12,11 @@ pub(super) struct ScalarWitnesses {
     inverse_bytes: crate::persistent::PersistentMap<u64, crate::persistent::PersistentSet<u64>>,
 }
 
+pub(in crate::kernel::equality_graph) enum ScalarLeaf {
+    Constant(u32),
+    Variable(Variable),
+}
+
 impl TermClasses {
     pub(super) fn register_scalar_variable(&mut self, id: u64, variable: Variable) {
         self.scalar_witnesses.variables.insert(id, variable);
@@ -20,16 +25,16 @@ impl TermClasses {
     pub(in crate::kernel::equality_graph) fn scalar_leaf_of_class(
         &self,
         id: u64,
-    ) -> Option<OldMachineTerm> {
+    ) -> Option<ScalarLeaf> {
         match self.scalar_constant_of_class(id) {
-            SignedConstantResolution::Known(value) => Some(OldMachineTerm::constant(value as u32)),
+            SignedConstantResolution::Known(value) => Some(ScalarLeaf::Constant(value as u32)),
             SignedConstantResolution::Ambiguous => None,
             SignedConstantResolution::Unknown => self
                 .scalar_witnesses
                 .variables
                 .get(&self.root(id))
                 .copied()
-                .map(OldMachineTerm::var),
+                .map(ScalarLeaf::Variable),
         }
     }
 

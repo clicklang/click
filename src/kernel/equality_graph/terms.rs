@@ -1083,10 +1083,9 @@ impl TermClasses {
             .get(&base.base)
             .expect("registered base block");
         let address = self.intern_node(Node::Address(block, normalized));
-        if let Some(bytes) = self
-            .scalar_leaf_of_class(index_class)
-            .and_then(|value| value.as_const())
-            .map(|value| i64::from(value as i32) * i64::from(width))
+        if let crate::kernel::assumptions::SignedConstantResolution::Known(value) =
+            self.scalar_constant_of_class(index_class)
+            && let bytes = i64::from(value as i32) * i64::from(width)
             && bytes != 0
         {
             let shifted = self.intern_node(Node::AddressShift(base_address, bytes));
