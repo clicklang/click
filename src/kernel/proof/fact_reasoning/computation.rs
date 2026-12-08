@@ -1426,10 +1426,25 @@ fn retained_affine_atom_key(operand: MachineOperandView<'_>) -> Option<ScalarSto
 pub(super) fn canonical_affine_atom_key(
     operand: MachineOperandView<'_>,
 ) -> Option<ScalarStorageKey> {
-    if let MachineOperandView::Shared(root) = operand
-        && root.plain_word_depth().is_some()
-    {
-        return Some(root.scalar_storage_key());
+    if let MachineOperandView::Shared(root) = operand {
+        if root.plain_word_depth().is_some() {
+            return Some(root.scalar_storage_key());
+        }
+        if let Some(read) = root.held_written_machine_read()
+            && read.is_registered()
+            && let Some(canonical) = crate::kernel::eval::canonical_selected_read_value(read)
+        {
+            use crate::kernel::execution_value::storage_keys::ScalarAtom;
+            use crate::kernel::memory_history::CanonicalReadValue;
+            return Some(match canonical {
+                CanonicalReadValue::RetainedRead(_, read) => {
+                    let (load, kind) = read.identity();
+                    ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
+                }
+                CanonicalReadValue::RetainedOperand(operand) => operand.storage_key().clone(),
+                CanonicalReadValue::Written(word) => ScalarStorageKey::native(&word),
+            });
+        }
     }
     let written = operand.written_predicate_operand();
     Some(ScalarStorageKey::native(

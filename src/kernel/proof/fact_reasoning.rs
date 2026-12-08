@@ -210,8 +210,11 @@ fn retained_affine_proofs_keep_shared_work_and_read_selection() {
     let left = sum(read(&first), KernelTerm::machine_word(format, 2));
     let right = sum(KernelTerm::machine_word(format, 2), read(&restored));
     let other = sum(KernelTerm::machine_word(format, 2), read(&changed));
-    assert!(!computes_leaf(&equal(&left, &right)));
-    assert!(normalizes_context_free(&equal(&left, &right)));
+    let goal = equal(&left, &right);
+    let exports = KernelTermExport::machine_export_count();
+    assert!(normalizes_context_free(&goal));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!computes_leaf(&goal));
     assert!(!normalizes_context_free(&equal(&left, &other)));
 }
 
