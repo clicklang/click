@@ -2174,7 +2174,7 @@ fn execute_program_heap_allocate_to_paths(
         // 64-bit size calloc does not split into its operands is refused.
         let (bytes, size_refusal) = if zeroed
             && element_count_expression.is_none()
-            && size.kind == AllocationSizeKind::UInt64
+            && size.amount.kind() == AllocationSizeKind::UInt64
         {
             (
                 size.into_allocation_size(),
@@ -2361,15 +2361,11 @@ fn heap_range_element_count(size: &AllocationSize, requested_width: u32) -> (Old
 
 #[derive(Clone, Debug)]
 struct RequestedAllocationSize {
-    term: OldMachineTerm,
+    amount: AllocationSize,
     unsigned: bool,
     /// The size's type admits values above `INT32_MAX` (`uint32`), so the
     /// facts must bound it to the signed 32-bit allocation size.
     needs_size_bound: bool,
-    /// The format of the block size this size makes, by its C type
-    /// (`design/heap-allocation-sizes.md`, D1): `UInt64` for a symbolic 64-bit size,
-    /// `Int32` for every other.
-    kind: AllocationSizeKind,
     /// The size is a `size_t` in C, so `size * w` for a `size_t` or `int`
     /// constant `w` is C's wrapping `size_t` product. A `long` times an
     /// `int` constant may instead overflow, which is undefined.
@@ -2380,10 +2376,9 @@ impl RequestedAllocationSize {
     /// A 32-bit size of the given signedness.
     fn int32(term: OldMachineTerm, unsigned: bool, needs_size_bound: bool) -> Self {
         Self {
-            term,
+            amount: AllocationSize::int32(term),
             unsigned,
             needs_size_bound,
-            kind: AllocationSizeKind::Int32,
             wraps: false,
         }
     }
@@ -2391,11 +2386,15 @@ impl RequestedAllocationSize {
     /// A symbolic 64-bit size as C's `size_t` argument: a `long` is read as
     /// its conversion, so a negative one is above `PTRDIFF_MAX`.
     fn uint64(term: OldMachineTerm, wraps: bool) -> Self {
+        Self::wide(AllocationSize::new(term, AllocationSizeKind::UInt64), wraps)
+    }
+
+    fn wide(size: AllocationSize, wraps: bool) -> Self {
+        debug_assert_eq!(size.kind(), AllocationSizeKind::UInt64);
         Self {
-            term,
+            amount: size,
             unsigned: true,
             needs_size_bound: false,
-            kind: AllocationSizeKind::UInt64,
             wraps,
         }
     }
@@ -2405,72 +2404,96 @@ impl RequestedAllocationSize {
     /// count (`design/heap-allocation-sizes.md`, stage 2), a real block of that many
     /// bytes. `None` for a `long` count, whose product may be undefined.
     fn wrapped_product(&self, element_width: u32, assumptions: &PureFactContext) -> Option<Self> {
-        (self.kind == AllocationSizeKind::UInt64 && self.wraps).then(|| {
-            let product = OldMachineTerm::uint64_multiply(
-                self.term.clone(),
-                OldMachineTerm::uint64_constant(u64::from(element_width)),
-            );
-            uint64_size_value(product, true, assumptions)
+        (self.amount.kind() == AllocationSizeKind::UInt64 && self.wraps).then(|| {
+            let product = self.scaled(element_width);
+            match exact_unsigned_size_value(product.amount.byte_operand(), assumptions) {
+                Some(value) => fixed_allocation_size(value, true),
+                None => product,
+            }
         })
     }
 
     /// The bytes of `self` elements of `element_width` bytes, in the size's
-    /// format. Formed only once [`allocation_size_validity_refusal`] has
-    /// decided the count fits, so the product does not wrap.
+    /// format. The caller checks that the count fits when the allocation
+    /// requires an exact product.
     fn scaled(&self, element_width: u32) -> Self {
-        let term = match self.kind {
-            AllocationSizeKind::Int32 => {
-                OldMachineTerm::multiply(self.term.clone(), OldMachineTerm::constant(element_width))
+        let size = self.amount.map_stored_bytes(|stored| {
+            if self.amount.kind() == AllocationSizeKind::Int32 {
+                return stored.map_native(|word| {
+                    OldMachineTerm::multiply(word.clone(), OldMachineTerm::constant(element_width))
+                });
             }
-            AllocationSizeKind::UInt64 => OldMachineTerm::uint64_multiply(
-                self.term.clone(),
-                OldMachineTerm::uint64_constant(u64::from(element_width)),
-            ),
-        };
+            if element_width == 1 {
+                return stored.clone();
+            }
+            let width = u64::from(element_width);
+            let operand = stored.operand_view();
+            if let Some(bits) = (width == 0)
+                .then_some(0)
+                .or_else(|| operand.written_unsigned64_constant())
+            {
+                let root = KernelTerm::machine_word(
+                    MachineIntegerType::UInt64,
+                    bits.wrapping_mul(width).into(),
+                );
+                return StoredMachineTerm::from_root(root).expect("UInt64 product literal");
+            }
+            let bytes = if let Some((_, read)) = stored.exact_written_read() {
+                KernelTerm::from_owned_machine_read(MachineIntegerType::UInt64, read.clone())
+            } else {
+                KernelTerm::written_machine_operand_view(MachineIntegerType::UInt64, operand)
+            };
+            let width = KernelTerm::machine_word(MachineIntegerType::UInt64, width.into());
+            let root = KernelTerm::machine_binary_shared(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Multiply,
+                [bytes, width],
+            );
+            StoredMachineTerm::from_root(root).expect("UInt64 allocation product")
+        });
         Self {
-            term,
+            amount: size,
             unsigned: self.unsigned,
             needs_size_bound: false,
-            kind: self.kind,
             wraps: self.wraps,
         }
     }
 
     fn into_allocation_size(self) -> AllocationSize {
-        AllocationSize::new(self.term, self.kind)
+        self.amount
     }
 
     /// The size as a constant byte count, in either format.
     fn constant_bytes(&self) -> Option<u64> {
-        match self.kind {
-            AllocationSizeKind::Int32 => self.term.as_const().map(u64::from),
-            AllocationSizeKind::UInt64 => self.term.uint64_as_const(),
+        match self.amount.kind() {
+            AllocationSizeKind::Int32 => self.amount.bytes().as_const().map(u64::from),
+            AllocationSizeKind::UInt64 => self.amount.byte_operand().written_unsigned64_constant(),
         }
     }
 
     /// `bytes <= self`, compared in the size's format and signedness.
     fn at_least(&self, bytes: u32) -> StoredConditionTerm {
-        match (self.kind, self.unsigned) {
+        match (self.amount.kind(), self.unsigned) {
             (AllocationSizeKind::UInt64, _) => {
-                uint64_size_at_least((&self.term).into(), u64::from(bytes))
+                uint64_size_at_least(self.amount.byte_operand(), u64::from(bytes))
             }
             (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_equal(
                 OldMachineTerm::constant(bytes),
-                self.term.clone(),
+                self.amount.bytes().clone(),
             ),
             (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_equal(
                 OldMachineTerm::constant(bytes),
-                self.term.clone(),
+                self.amount.bytes().clone(),
             ),
         }
     }
 
     /// `self < bytes`, compared in the size's format and signedness.
     fn less_than(&self, bytes: u32) -> StoredConditionTerm {
-        match (self.kind, self.unsigned) {
+        match (self.amount.kind(), self.unsigned) {
             (AllocationSizeKind::UInt64, _) => {
                 let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(
-                    (&self.term).into(),
+                    self.amount.byte_operand(),
                     u64::from(bytes),
                 );
                 let bound = KernelTerm::machine_word(MachineIntegerType::UInt64, bound.into());
@@ -2481,11 +2504,11 @@ impl RequestedAllocationSize {
                 )
             }
             (AllocationSizeKind::Int32, true) => StoredConditionTerm::unsigned_less_than(
-                self.term.clone(),
+                self.amount.bytes().clone(),
                 OldMachineTerm::constant(bytes),
             ),
             (AllocationSizeKind::Int32, false) => StoredConditionTerm::signed_less_than(
-                self.term.clone(),
+                self.amount.bytes().clone(),
                 OldMachineTerm::constant(bytes),
             ),
         }
@@ -2565,6 +2588,13 @@ fn requested_allocation_input(
                 if let Some(size) = exact_unsigned_size_value(operand, assumptions) {
                     return Ok(fixed_allocation_size(size, true));
                 }
+                if !value.is_pointer_integer()
+                    && let MachineOperandView::Shared(root) = operand
+                    && let Some(term) = crate::kernel::RetainedUInt64::from_exact_root(root)
+                    && let Some(size) = AllocationSize::from_stored(term.into_stored())
+                {
+                    return Ok(RequestedAllocationSize::wide(size, true));
+                }
             }
             MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
                 return Err(RuntimeError::TypeMismatch);
@@ -2639,14 +2669,14 @@ fn allocation_size_value(
                 ),
             },
         ),
-        ref value @ ProgramValue::UInt64(ref term) => Some(
+        ProgramValue::UInt64(term) => Some(
             match exact_unsigned_size_value(
                 MachineOperandView::Shared(term.operand_root()),
                 assumptions,
             ) {
                 Some(bits) => fixed_allocation_size(bits, true),
-                None => RequestedAllocationSize::uint64(
-                    crate::kernel::spec::program_value_bitvector_term(value)?,
+                None => RequestedAllocationSize::wide(
+                    AllocationSize::from_stored(term.into_stored())?,
                     true,
                 ),
             },
@@ -2658,19 +2688,6 @@ fn allocation_size_value(
         | ProgramValue::Parameter(_)
         | ProgramValue::Float32(_)
         | ProgramValue::Float64(_) => None,
-    }
-}
-
-/// A `uint64` size: a 32-bit constant size where the facts fix it to a
-/// value that fits `uint32` (D2), else a `uint64` size.
-fn uint64_size_value(
-    term: OldMachineTerm,
-    wraps: bool,
-    assumptions: &PureFactContext,
-) -> RequestedAllocationSize {
-    match exact_unsigned_size_value((&term).into(), assumptions) {
-        Some(value) => fixed_allocation_size(value, wraps),
-        None => RequestedAllocationSize::uint64(term, wraps),
     }
 }
 
@@ -2789,22 +2806,25 @@ fn uint64_allocation_size_is_exact(
     let holds = |condition: StoredConditionTerm| {
         assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
     };
-    let at_most = |term: &OldMachineTerm, width: u64| {
-        holds(StoredConditionTerm::uint64_less_equal(
-            term.clone(),
-            OldMachineTerm::uint64_constant(i64::MAX as u64 / width),
-        ))
-    };
-    let positive = |term: &OldMachineTerm| {
-        holds(StoredConditionTerm::uint64_greater_than(
-            term.clone(),
-            OldMachineTerm::uint64_constant(0),
-        ))
-    };
+    let term = size.amount.byte_operand();
     if element_count {
-        return positive(&size.term) && at_most(&size.term, u64::from(element_width.max(1)));
+        let width = u64::from(element_width.max(1));
+        let zero = KernelTerm::machine_word(MachineIntegerType::UInt64, 0);
+        let bound = KernelTerm::machine_word(
+            MachineIntegerType::UInt64,
+            u128::from(i64::MAX as u64 / width),
+        );
+        return holds(StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::GreaterThan,
+            term,
+            MachineOperandView::Shared(&zero),
+        )) && holds(StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessEqual,
+            term,
+            MachineOperandView::Shared(&bound),
+        ));
     }
-    uint64_allocation_size_bytes_are_exact(MachineOperandView::Old(&size.term), assumptions)
+    uint64_allocation_size_bytes_are_exact(term, assumptions)
 }
 
 /// Whether `bytes`, a `uint64` byte count, is a 64-bit allocation size: positive
@@ -2875,12 +2895,12 @@ fn allocation_size_validity_refusal(
     element_count: bool,
     assumptions: &PureFactContext,
 ) -> Option<RuntimeError> {
-    if size.kind == AllocationSizeKind::UInt64 {
+    if size.amount.kind() == AllocationSizeKind::UInt64 {
         return (!uint64_allocation_size_is_exact(size, element_width, element_count, assumptions))
             .then_some(RuntimeError::HeapAllocationSize);
     }
     word_allocation_size_validity_refusal(
-        (&size.term).into(),
+        size.amount.byte_operand(),
         size.unsigned,
         size.needs_size_bound,
         element_width,

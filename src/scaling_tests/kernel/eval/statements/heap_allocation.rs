@@ -241,10 +241,46 @@ fn heap_size_can_borrow_a_match_fixed_by_an_exact_wide_fact() {
     let exports = KernelTermExport::machine_export_count();
     let outputs = KernelMatch::scalar_output_count();
     let size = requested_allocation_input(ExecutionValue::Shared(size), &assumptions).unwrap();
-    assert_eq!(size.kind, AllocationSizeKind::Int32);
+    assert_eq!(size.amount.kind(), AllocationSizeKind::Int32);
     assert_eq!(size.constant_bytes(), Some(12));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
+}
+
+#[test]
+fn symbolic_wide_allocation_keeps_its_registered_read_when_scaled() {
+    use crate::kernel::WrittenMachineRead;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let address = Address::symbolic(Variable(996_019));
+    let format = MachineIntegerType::UInt64;
+    let kind = LoadKind::of_type(format.program_type()).unwrap();
+    let read = WrittenMachineRead::named(point, Box::new(address), kind);
+    let term = KernelTerm::from_owned_machine_read(format, read.clone());
+    let exports = KernelTermExport::machine_export_count();
+
+    let request =
+        requested_allocation_input(ExecutionValue::Shared(term), &PureFactContext::new()).unwrap();
+    assert_eq!(request.constant_bytes(), None);
+    let scaled = request.scaled(4).into_allocation_size();
+    let Some((MachineIntegerType::UInt64, MachineBinaryOp::Multiply, [count, width])) =
+        scaled.byte_operand().binary()
+    else {
+        panic!("expected the selected count multiplied by the element width");
+    };
+    assert_eq!(count.written_read_parts(), Some(read.written_read_parts()));
+    let MachineOperandView::Shared(root) = count else {
+        panic!("expected a retained count");
+    };
+    assert_eq!(
+        root.held_written_machine_read()
+            .unwrap()
+            .borrowed_identity(),
+        read.borrowed_identity()
+    );
+    assert_eq!(width.uint64_constant(), Some(4));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]
