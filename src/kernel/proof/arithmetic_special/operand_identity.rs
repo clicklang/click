@@ -4,6 +4,90 @@
 use super::*;
 use crate::kernel::{MachineCastSpelling as Encoding, MachineOperandView as View};
 
+/// Pointer offsets compare the selected written read, while the ordinary
+/// scalar certificate matcher can also compare through a registered read name.
+pub(super) enum PointerLeaf<'a> {
+    Literal(MachineIntegerType, u128),
+    Variable(&'a crate::kernel::Variable),
+    Read(
+        &'a crate::kernel::ProgramPoint,
+        &'a Address,
+        crate::kernel::LoadKind,
+    ),
+    Address(&'a Address),
+}
+
+pub(super) fn pointer_leaf(view: View<'_>) -> Option<PointerLeaf<'_>> {
+    use crate::kernel::KernelTermNode;
+    match view {
+        View::Shared(root) => match root.node() {
+            KernelTermNode::MachineLiteral(_) => {
+                let (format, bits) = view.written_literal_bits()?;
+                Some(PointerLeaf::Literal(format, bits))
+            }
+            KernelTermNode::Variable(variable) if root.is_machine_variable() => {
+                Some(PointerLeaf::Variable(variable))
+            }
+            KernelTermNode::MemoryLoad { .. } => {
+                let (point, address, kind) = view.borrowed_written_read_parts()?;
+                Some(PointerLeaf::Read(point, address, kind))
+            }
+            KernelTermNode::IntegerAddress { .. } => {
+                view.written_integer_address().map(PointerLeaf::Address)
+            }
+            _ => None,
+        },
+        View::Old(word) => match word {
+            OldMachineTerm::RetainedLiteral(_) => {
+                let (format, bits) = view.written_literal_bits()?;
+                Some(PointerLeaf::Literal(format, bits))
+            }
+            OldMachineTerm::RetainedVariable(variable) => {
+                Some(PointerLeaf::Variable(variable.variable()))
+            }
+            OldMachineTerm::MemoryLoad(point, address, kind) => {
+                Some(PointerLeaf::Read(point.point(), address.address(), *kind))
+            }
+            OldMachineTerm::IntegerAddress(address, _) => Some(PointerLeaf::Address(address)),
+            _ => None,
+        },
+    }
+}
+
+impl PointerLeaf<'_> {
+    pub(super) fn payload(&self) -> Option<usize> {
+        match self {
+            Self::Literal(..) | Self::Variable(_) => Some(1),
+            Self::Read(_, address, _) | Self::Address(address) => {
+                1usize.checked_add(pointer_payload(address)?)
+            }
+        }
+    }
+
+    pub(super) fn equal(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Literal(a, x), Self::Literal(b, y)) => literal_equal((*a, *x), (*b, *y)),
+            (Self::Variable(a), Self::Variable(b)) => a == b,
+            (Self::Read(p, a, k), Self::Read(q, b, l)) => p == q && k == l && address_equal(a, b),
+            (Self::Address(a), Self::Address(b)) => address_equal(a, b),
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn literal_equal(
+    (left, a): (MachineIntegerType, u128),
+    (right, b): (MachineIntegerType, u128),
+) -> bool {
+    use MachineIntegerType as T;
+    match (left, right) {
+        (T::Int32 | T::UInt32, T::Int32 | T::UInt32) => constant_u32(a) == constant_u32(b),
+        (T::Int64, T::Int64) => constant_i64(a) == constant_i64(b),
+        (T::UInt64, T::UInt64) => constant_u64(a) == constant_u64(b),
+        _ => left == right && a == b,
+    }
+}
+
 fn unwrap_leaf(view: View<'_>) -> View<'_> {
     match view {
         View::Shared(root) => root
@@ -107,6 +191,14 @@ pub(super) fn equal(left: View<'_>, right: View<'_>) -> bool {
         let (left, right) = (unwrap_leaf(left), unwrap_leaf(right));
         if let (View::Old(left), View::Old(right)) = (left, right) {
             if !legacy_bitvector_equal(left, right) {
+                return false;
+            }
+            continue;
+        }
+        if let (Some(PointerLeaf::Literal(a, x)), Some(PointerLeaf::Literal(b, y))) =
+            (pointer_leaf(left), pointer_leaf(right))
+        {
+            if !literal_equal((a, x), (b, y)) {
                 return false;
             }
             continue;

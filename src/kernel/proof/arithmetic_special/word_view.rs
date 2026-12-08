@@ -72,12 +72,11 @@ fn hash_leaf(view: View<'_>) -> Option<u64> {
     let mut hash = DefaultHasher::new();
     match view {
         View::Shared(root) => match root.node() {
-            KernelTermNode::MemoryLoad { address, .. } => {
-                if address.borrow_written_address().is_none() {
+            KernelTermNode::MemoryLoad { .. } => {
+                let Some((point, address, kind)) = view.borrowed_written_read_parts() else {
                     // Inline observation blocks need their written identity.
                     return hash_leaf(View::Old(root.machine_read_leaf()?));
-                }
-                let (point, address, kind) = view.written_read_parts()?;
+                };
                 HashKind::Read.hash(&mut hash);
                 point.seen_memory().arena_id().hash(&mut hash);
                 kind.hash(&mut hash);
