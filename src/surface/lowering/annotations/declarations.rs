@@ -62,11 +62,16 @@ impl<'a> StatementDeclarations<'a> {
     /// The declared object type of the local `name` names at every point of
     /// statement region `region`.
     pub(super) fn local_type(&self, region: usize, name: &str) -> Option<ProgramType> {
-        self.layout
-            .get_or_init(|| SourceExecutionLayout::for_function(self.function).ok())
-            .as_ref()?
+        self.layout()?
             .region_declaration(region, name)?
             .program_type()
+    }
+
+    /// The function's source layout, built the first time it is asked for.
+    pub(super) fn layout(&self) -> Option<&SourceExecutionLayout> {
+        self.layout
+            .get_or_init(|| SourceExecutionLayout::for_function(self.function).ok())
+            .as_ref()
     }
 }
 
