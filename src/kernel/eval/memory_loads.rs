@@ -6302,6 +6302,7 @@ pub(in crate::kernel) fn canonical_selected_read_value(
                 CanonicalReadValue::Written(word) => {
                     CanonicalReadValue::Written(select_scalar_reads(&word)).retain_read()
                 }
+                CanonicalReadValue::RetainedOperand(_) => structural,
             };
             let slot = result.selected_memo_slot();
             (result, slot)
@@ -6879,6 +6880,9 @@ pub(crate) fn canonical_machine_condition(
                 };
                 CanonicalOperand::Shared(root)
             }
+            Some(CanonicalReadValue::RetainedOperand(value)) => CanonicalOperand::Shared(
+                KernelTerm::written_machine_operand_view(format, value.operand_view()),
+            ),
             Some(CanonicalReadValue::Written(word)) => CanonicalOperand::Written(word),
             None => CanonicalOperand::Written(canonical_term(&operand.written_predicate_operand())),
         }
