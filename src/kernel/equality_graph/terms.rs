@@ -1083,10 +1083,9 @@ impl TermClasses {
             .get(&base.base)
             .expect("registered base block");
         let address = self.intern_node(Node::Address(block, normalized));
-        if let Some(bytes) = self
-            .scalar_leaf_of_class(index_class)
-            .and_then(|value| value.as_const())
-            .map(|value| i64::from(value as i32) * i64::from(width))
+        if let crate::kernel::assumptions::SignedConstantResolution::Known(value) =
+            self.scalar_constant_of_class(index_class)
+            && let bytes = i64::from(value as i32) * i64::from(width)
             && bytes != 0
         {
             let shifted = self.intern_node(Node::AddressShift(base_address, bytes));
@@ -2724,19 +2723,21 @@ impl TermClasses {
         ty: crate::kernel::MachineIntegerType,
         term: &crate::kernel::OldMachineTerm,
     ) -> Option<u64> {
-        use crate::kernel::{MachineIntegerType as M, OldMachineTerm as T};
+        use crate::kernel::MachineIntegerType as M;
         let width = ty.format().bits();
         if width < 32 {
             let bits = term.narrow_constant_bits(ty)?;
             let canonical = if width == 8 { M::UInt8 } else { M::UInt16 };
-            return Some(self.intern_node(Node::MachineNarrow(MachineAtom::new(
-                canonical,
-                T::narrow_constant(canonical, bits),
-            ))));
+            return Some(
+                self.intern_node(Node::MachineNarrow(MachineAtom::literal(canonical, bits))),
+            );
         }
         if width == 32 {
             let value = term.as_const()?;
-            return Some(self.intern_node(Node::Int32(MachineAtom::int32(T::constant(value)))));
+            return Some(self.intern_node(Node::Int32(MachineAtom::literal(
+                MachineIntegerType::Int32,
+                value.into(),
+            ))));
         }
         None
     }
@@ -2855,8 +2856,9 @@ impl TermClasses {
             )
         {
             let value = left.wrapping_add(*right) as u32;
-            let constant = self.intern_node(Node::Int32(MachineAtom::int32(
-                crate::kernel::OldMachineTerm::constant(value),
+            let constant = self.intern_node(Node::Int32(MachineAtom::literal(
+                MachineIntegerType::Int32,
+                value.into(),
             )));
             pending.push((id, constant));
         }
@@ -2895,8 +2897,9 @@ impl TermClasses {
             if let Some(other) = identity {
                 pending.push((id, other));
             } else if let Some(value) = constant {
-                let other = self.intern_node(Node::Int32(MachineAtom::int32(
-                    crate::kernel::OldMachineTerm::constant(value),
+                let other = self.intern_node(Node::Int32(MachineAtom::literal(
+                    MachineIntegerType::Int32,
+                    value.into(),
                 )));
                 pending.push((id, other));
             }
@@ -2907,29 +2910,30 @@ impl TermClasses {
                 self.int32_constants.get(&right).copied(),
             )
         {
-            use crate::kernel::BitvectorBinaryOp as O;
+            use crate::kernel::{BitvectorBinaryOp as O, MachineBinaryOp as M};
             let op = match op {
-                Int32Binary::UnsignedDivide => O::Machine(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::Divide,
-                ),
-                Int32Binary::UnsignedRemainder => O::Machine(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::Remainder,
-                ),
-                Int32Binary::BitwiseXor => O::Machine(
-                    crate::kernel::MachineIntegerType::Int32,
-                    crate::kernel::MachineBinaryOp::BitwiseXor,
-                ),
+                Int32Binary::UnsignedDivide => O::Machine(MachineIntegerType::UInt32, M::Divide),
+                Int32Binary::UnsignedRemainder => {
+                    O::Machine(MachineIntegerType::UInt32, M::Remainder)
+                }
+                Int32Binary::BitwiseXor => O::Machine(MachineIntegerType::Int32, M::BitwiseXor),
                 Int32Binary::Other(op) => op,
             };
-            let term = op.build(
-                crate::kernel::OldMachineTerm::constant(a as u32),
-                crate::kernel::OldMachineTerm::constant(b as u32),
-            );
-            if let Some(value) = term.as_const() {
-                let literal = self.intern_node(Node::Int32(MachineAtom::int32(
-                    crate::kernel::OldMachineTerm::constant(value),
+            let result = match op {
+                O::Machine(format, operator) if format.format().bits() == 32 => {
+                    operator.evaluate_word32(format, a as u32, b as u32)
+                }
+                _ => op
+                    .build(
+                        crate::kernel::OldMachineTerm::constant(a as u32),
+                        crate::kernel::OldMachineTerm::constant(b as u32),
+                    )
+                    .as_const(),
+            };
+            if let Some(value) = result {
+                let literal = self.intern_node(Node::Int32(MachineAtom::literal(
+                    MachineIntegerType::Int32,
+                    value.into(),
                 )));
                 pending.push((id, literal));
             }
@@ -2960,19 +2964,18 @@ impl TermClasses {
             && let Some(value) = self.int32_constants.get(&value).copied()
         {
             use crate::kernel::OldMachineTerm as T;
-            let value = T::constant(value as u32);
-            let term = match op {
-                Int32Unary::Not => T::written_unary(
-                    MachineIntegerType::Int32,
-                    crate::kernel::MachineUnaryOp::BitwiseNot,
-                    value,
-                ),
+            let result = match op {
+                Int32Unary::Not => Some(!(value as u32)),
                 Int32Unary::Cast(source, destination) => {
-                    T::machine_integer_cast(source, destination, value)
+                    T::machine_integer_cast(source, destination, T::constant(value as u32))
+                        .as_const()
                 }
             };
-            if let Some(value) = term.as_const() {
-                let literal = self.intern_node(Node::Int32(MachineAtom::int32(T::constant(value))));
+            if let Some(value) = result {
+                let literal = self.intern_node(Node::Int32(MachineAtom::literal(
+                    MachineIntegerType::Int32,
+                    value.into(),
+                )));
                 pending.push((id, literal));
             }
         }
@@ -2993,8 +2996,9 @@ impl TermClasses {
                 UInt64Binary::Xor => Some(a ^ b),
             };
             if let Some(value) = value {
-                let literal = self.intern_node(Node::UInt64(MachineAtom::uint64(
-                    crate::kernel::OldMachineTerm::uint64_constant(value),
+                let literal = self.intern_node(Node::UInt64(MachineAtom::literal(
+                    MachineIntegerType::UInt64,
+                    value.into(),
                 )));
                 pending.push((id, literal));
             }
@@ -3009,8 +3013,9 @@ impl TermClasses {
             && let Some(value) = self.int32_constants.get(&operand).copied()
             && let Some(bits) = machine_relations::widened_word32_constant(op, value)
         {
-            let literal = self.intern_node(Node::UInt64(MachineAtom::uint64(
-                crate::kernel::OldMachineTerm::uint64_constant(bits),
+            let literal = self.intern_node(Node::UInt64(MachineAtom::literal(
+                MachineIntegerType::UInt64,
+                bits.into(),
             )));
             pending.push((id, literal));
         }

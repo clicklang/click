@@ -7634,14 +7634,6 @@ impl SymbolicMemory {
         self.cells.pointer_integer_at(pointer)
     }
 
-    /// Borrow an explicit cell without deriving a value for an array run slot.
-    pub(in crate::kernel) fn indexed_scalar_value(
-        &self,
-        pointer: &Address,
-    ) -> Option<&ProgramValue> {
-        self.cells.explicitly_stored_value(pointer)
-    }
-
     /// Borrow an exact cell value, including the payload of a constant run.
     #[cfg(test)]
     pub(in crate::kernel) fn indexed_stored_value(
@@ -7790,11 +7782,22 @@ impl SymbolicMemory {
     fn union_views_at<'a>(
         &'a self,
         pointer: &'a Address,
-    ) -> impl Iterator<Item = (&'a (Address, ProgramType), &'a ProgramValue)> + 'a {
+    ) -> impl Iterator<Item = (&'a (Address, ProgramType), &'a StoredMemoryValue)> + 'a {
         self.union_cells
             .range::<_, (Address, ProgramType)>((pointer.clone(), ProgramType::Void)..)
             .take_while(move |((cell_pointer, _), _)| cell_pointer == pointer)
-            .map(|(key, value)| (key, value.native()))
+    }
+
+    fn union_pointer_views_at<'a>(
+        &'a self,
+        pointer: &'a Address,
+    ) -> impl Iterator<Item = &'a StoredMemoryValue> + 'a {
+        self.union_views_at(pointer)
+            .map(|(_, stored)| stored)
+            .filter(|stored| {
+                let ty = stored.program_type();
+                ty.is_pointer() || ty.is_slice_pointer()
+            })
     }
 
     /// Drops every typed union view at exactly `pointer`.
@@ -7990,9 +7993,14 @@ impl SymbolicMemory {
     /// The pointer a typed union view records at exactly `pointer`, when one
     /// does: one key range, as [`Self::union_views_at`] reads it.
     pub(in crate::kernel) fn known_union_pointer(&self, pointer: &Address) -> Option<ProgramValue> {
-        self.union_views_at(pointer)
-            .find(|(_, value)| matches!(value, ProgramValue::Pointer(_)))
-            .map(|(_, value)| value.clone())
+        self.union_pointer_views_at(pointer)
+            .map(StoredMemoryValue::native)
+            .find(|value| matches!(value, ProgramValue::Pointer(_)))
+            .cloned()
+    }
+
+    pub(in crate::kernel) fn has_union_pointer(&self, pointer: &Address) -> bool {
+        self.union_pointer_views_at(pointer).next().is_some()
     }
 
     #[cfg(test)]

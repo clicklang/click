@@ -9237,9 +9237,8 @@ impl<'a> TermRewrite<'a> {
                 && let Some(value) = memory
                     .seen_memory()
                     .memory()
-                    .known_value(&rewritten)
-                    .and_then(|value| kind.read_cell(&value))
-                    .and_then(|value| RewrittenScalarRead::from_value(&value, operand))
+                    .known_retained_value(&rewritten)
+                    .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, operand))
             {
                 self.changed = true;
                 return Some(value);
@@ -9278,9 +9277,8 @@ impl<'a> TermRewrite<'a> {
         if self.resolve_registered_loads
             && let Some(value) = memory
                 .memory()
-                .known_value(&rewritten)
-                .and_then(|value| kind.read_cell(&value))
-                .and_then(|value| RewrittenScalarRead::from_value(&value, operand))
+                .known_retained_value(&rewritten)
+                .and_then(|stored| RewrittenScalarRead::from_stored_cell(stored, kind, operand))
         {
             self.changed = true;
             return Some(value);

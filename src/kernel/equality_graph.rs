@@ -186,6 +186,11 @@ impl MachineAtom {
     fn new(ty: crate::kernel::MachineIntegerType, value: OldMachineTerm) -> Self {
         Self(crate::kernel::SharedMachineIntegerTerm::intern(ty, value))
     }
+    fn literal(ty: crate::kernel::MachineIntegerType, bits: u128) -> Self {
+        let root = crate::kernel::KernelTerm::machine_word(ty, bits);
+        Self(crate::kernel::SharedMachineIntegerTerm::from_shared(ty, root).expect("literal root"))
+    }
+
     pub(in crate::kernel) fn from_operand(
         ty: crate::kernel::MachineIntegerType,
         value: crate::kernel::MachineOperandView<'_>,
@@ -3400,7 +3405,8 @@ impl EqualityGraph {
         term: &crate::kernel::KernelTerm,
         direct_constant: impl Fn(&crate::kernel::KernelTerm) -> Option<u32>,
     ) -> crate::kernel::KernelTerm {
-        use crate::kernel::{KernelTermImport, KernelTermNode};
+        use crate::kernel::{KernelTerm, KernelTermNode, KernelType};
+        use terms::constants::ScalarLeaf;
         let mut state = self.state.lock().expect("equality graph");
         let node = state.terms.shared_int32_class(term);
         state.close(Vec::new());
@@ -3416,17 +3422,28 @@ impl EqualityGraph {
             }
             let node = state.terms.shared_int32_class(term);
             state.close(Vec::new());
-            let value = state.terms.scalar_leaf_of_class(node)?;
-            // Child substitution uses the written equality policy of the
-            // native simplifier, not an arbitrary transitive class constant.
-            if child
-                && let Some(bits) = value.as_const()
-                && crate::kernel::MachineOperandView::Shared(term).word32_constant() != Some(bits)
-                && direct_constant(term) != Some(bits)
-            {
-                return None;
+            match state.terms.scalar_leaf_of_class(node)? {
+                ScalarLeaf::Constant(bits) => {
+                    // A class constant can replace a child only under the
+                    // written equality policy of the checking simplifier.
+                    if child
+                        && MachineOperandView::Shared(term).word32_constant() != Some(bits)
+                        && direct_constant(term) != Some(bits)
+                    {
+                        return None;
+                    }
+                    Some(KernelTerm::int32_literal(bits).with_machine_observation_type(ty))
+                }
+                ScalarLeaf::Variable(variable)
+                    if crate::kernel::registered_load_kind_for_variable(&variable).is_some() =>
+                {
+                    crate::kernel::eval::registered_scalar_read_term(&variable, ty)
+                }
+                ScalarLeaf::Variable(variable) => Some(KernelTerm::variable(
+                    KernelType::Program(ty.program_type()),
+                    variable,
+                )),
             }
-            KernelTermImport::default().machine_arithmetic(ty, &value)
         };
         if state.terms.scalar_leaf_of_class(node).is_some() {
             return leaf(&mut state, term, false).unwrap_or_else(|| term.clone());
