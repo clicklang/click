@@ -917,12 +917,20 @@ pub(crate) fn integer_condition_alpha_key(
         return None;
     };
     // StoredConditionTerm imports every Integer comparison into a shared root.
-    let KernelTermNode::IntegerCompare {
-        operator,
-        arguments,
-    } = condition.root()?.node()
-    else {
-        return None;
+    let (operator, arguments) = match condition.root()?.node() {
+        KernelTermNode::IntegerCompare {
+            operator,
+            arguments,
+        } => (operator, arguments),
+        KernelTermNode::BoolCompare { arguments, .. }
+            if arguments
+                .iter()
+                .any(|operand| matches!(operand.node(), KernelTermNode::Fold(_))) =>
+        {
+            return state_alpha_proposition_key(proposition)
+                .map(|(key, work_units)| IntegerConditionAlphaKey { key, work_units });
+        }
+        _ => return None,
     };
     let range_fold = arguments
         .iter()

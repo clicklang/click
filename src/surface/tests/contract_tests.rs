@@ -1850,7 +1850,6 @@ fn grouped_mutable_composite_calls_continue_on_proof_after_preparatory_scope() {
                     branch { true => { step(); } false => { } }
                     step_until(function.exit);
                 }
-                close();
             }
 
             int32 prepare_then_set_seven(int32* cell, int32 choose) {

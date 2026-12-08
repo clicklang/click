@@ -237,12 +237,31 @@ fn clone_field_stores_with_observed_source_resource_verify() {
             ensures result == source->pos;
         } by {
             observe(cursor(source));
-            step();
-            step();
+            have contains(memory(*target), memory(target->pos)) by close();
+            have contains(memory(*target), memory(target->len)) by close();
             have contains(memory(*target), memory(target->data)) by close();
             have contains(memory(*source), memory(source->pos)) by close();
             apply(click::separation::separate_restrict(
+                memory(*target), memory(*source), memory(target->pos), memory(source->pos)));
+            apply(click::separation::separate_restrict(
+                memory(*target), memory(*source), memory(target->len), memory(source->pos)));
+            apply(click::separation::separate_restrict(
                 memory(*target), memory(*source), memory(target->data), memory(source->pos)));
+            step();
+            have separate(statement(0).footprint, memory(source->pos)) by {
+                deduce(separate(memory(target->pos), memory(source->pos)));
+            }
+            have source->pos == old(source->pos) by {
+                preserve(memory(source->pos), statement(0));
+            }
+            mark before_len;
+            step();
+            have separate(statement(1).footprint, memory(source->pos)) by {
+                deduce(separate(memory(target->len), memory(source->pos)));
+            }
+            have source->pos == at(before_len, source->pos) by {
+                preserve(memory(source->pos), statement(1));
+            }
             mark before_data;
             step();
             have separate(statement(2).footprint, memory(source->pos)) by {

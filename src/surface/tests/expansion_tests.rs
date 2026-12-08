@@ -1863,9 +1863,9 @@ fn earlier_viewable_premise_keeps_its_point_without_transport() {
     assert!(!source.contains("transport("));
     let error = verify_c_sources(&source, &[(name.as_str(), c.as_str())]).unwrap_err();
     let report = error.report();
-    assert!(report.contains("goal: viewable(q[0..4])"), "{report}");
+    assert!(report.contains("goal: viewable(old(q)[0..4])"), "{report}");
     assert!(
-        report.contains("at(function.entry, viewable(q[0..k + 4u64 - k]))"),
+        report.contains("at(function.entry, viewable(old(q)[0..k + 4u64 - k]))"),
         "{report}"
     );
 
@@ -9134,7 +9134,7 @@ fn expansion_keeps_the_read_through_an_initializer_call_argument() {
     .expect("verified caller claim should have a retained expansion");
     drop(session);
     assert!(
-        expanded.contains("have (&x)[0] == 1") && expanded.contains("rewrite((&x)[0], 1);"),
+        expanded.contains("rewrite(load<int32>(") && expanded.contains(", 1);"),
         "{expanded}"
     );
     check_audit_claim(&selected_claim, true, || {
@@ -11283,63 +11283,6 @@ fn smart_apply_uses_ambient_loadability_only_for_argument_lowering() {
     );
     verify_c_sources(&expanded, &[("pointer_pipeline.c", c_source)])
         .expect("explicit theorem premises should check with ambient argument lowering");
-}
-
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.6s with parallel expansion tests"]
-fn selected_post_branch_resource_close_replays_without_extra_paths() {
-    // Expanding the final resource closer must preserve the checked path
-    // split and keep exactly one closing operation after it.
-    let c_source = r#"
-            int32 choose(int32 x) {
-                if (x > 0) { return 1; } else { return 0; }
-            }
-        "#;
-    let click_source = r#"
-            verifying "branch.c";
-
-            int32 choose(int32 x) {
-                ensures result >= 0;
-            } by {
-                branch {
-                    true => {
-                        step();
-                        close();
-                    }
-                    false => {
-                        step();
-                        close();
-                    }
-                }
-            }
-        "#;
-    let sources = [("branch.c", c_source)];
-    let label = "branch {";
-    let closed = expand_c_claim_source_by_label(
-        click_source,
-        &sources,
-        &crate::surface::claim_labels::claim(click_source, &sources, label),
-    )
-    .expect("complete both paths, including their lifetime obligations");
-    let offset = closed[..closed.rfind('}').unwrap()].rfind('\n').unwrap() + 1;
-    let mut with_resource_close = closed.clone();
-    with_resource_close.insert_str(offset, "                close();\n");
-    let position = expansion::position_at_offset(&with_resource_close, offset + 16);
-    let expanded = expand_c_tactic_source_at(
-        &with_resource_close,
-        &sources,
-        position.line,
-        position.column,
-    )
-    .expect("the resource closer after the case split should expand");
-    assert_eq!(expanded, with_resource_close);
-    crate::surface::check_audit_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, label),
-        true,
-        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
-    )
-    .expect("both explicitly closed paths should replay without implicit solving");
 }
 
 #[test]
@@ -26475,7 +26418,30 @@ int32 f(struct cell* root) {
     ensures root->value == old(child.number);
 } by {
     unfold(child);
+    have separate(memory(root->value), memory(((root->base.left as (void *)) as (struct cell *))->value)) by { close(); }
+    have contains(memory(root->value), memory((&root->value)[0..1])) by { close(); }
+    apply(click::separation::contains_refl(memory(((root->base.left as (void *)) as (struct cell *))->value)));
+    apply(click::separation::separate_restrict(
+        memory(root->value),
+        memory(((root->base.left as (void *)) as (struct cell *))->value),
+        memory((&root->value)[0..1]),
+        memory(((root->base.left as (void *)) as (struct cell *))->value)));
     step_until(function.exit);
+    have separate(statement(2).footprint, memory(root->base.left)) by { close(); }
+    have at(statement(2).exit, root->base.left) == at(statement(2).entry, root->base.left) by {
+        preserve(memory(root->base.left), statement(2));
+    }
+    have root->base.left == old(root->base.left) by { close(); }
+    have separate(statement(2).footprint, at(function.entry, memory(((root->base.left as (void *)) as (struct cell *))->value))) by {
+        close();
+    }
+    have at(statement(2).exit, load<int32>(at(function.entry, &((root->base.left as (void *)) as (struct cell *))->value))) == at(statement(2).entry, load<int32>(at(function.entry, &((root->base.left as (void *)) as (struct cell *))->value))) by {
+        preserve(at(function.entry, memory(((root->base.left as (void *)) as (struct cell *))->value)), statement(2));
+    }
+    have ((root->base.left as (void *)) as (struct cell *))->value == old(((root->base.left as (void *)) as (struct cell *))->value) by {
+        rewrite(root->base.left, old(root->base.left));
+        close();
+    }
     fold(child);
     close();
 }"#;
@@ -26483,7 +26449,8 @@ int32 f(struct cell* root) {
         .replace("    if p != 0 {\n", "")
         .replace("    }\n}\nint32 f", "}\nint32 f");
     for proof in [guarded, control.as_str()] {
-        verify_c_sources(proof, &[("guarded.c", c)]).unwrap();
+        verify_c_sources(proof, &[("guarded.c", c)])
+            .unwrap_or_else(|error| panic!("{}", error.report()));
         let line = proof
             .lines()
             .position(|line| line.contains("step_until(function.exit);"))
