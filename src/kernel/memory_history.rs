@@ -6767,7 +6767,11 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                                     .ok()
                                     .map(|word| word.into_owned())
                             })
-                            .or_else(|| assumptions.resolve_memory_load_term(&load));
+                            .or_else(|| {
+                                assumptions
+                                    .resolve_memory_load_operand(MachineOperandView::Old(&load))?
+                                    .into_compatibility_word()
+                            });
                         let Some(resolved) = resolved else {
                             active_loads.remove(&load);
                             results.push(load);
