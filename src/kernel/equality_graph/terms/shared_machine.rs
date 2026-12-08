@@ -361,10 +361,11 @@ impl TermClasses {
                             && crate::kernel::MachineOperandView::Shared(operand)
                                 .read_source()
                                 .is_some_and(|operand| {
-                                    matches!(
-                                        crate::kernel::eval::viewed_as_memory_load(&operand),
-                                        Some(T::MemoryLoad(_, _, crate::kernel::LoadKind::UInt8))
-                                    )
+                                    crate::kernel::eval::viewed_as_written_read(&operand)
+                                        .is_some_and(|read| {
+                                            read.borrowed_identity().1
+                                                == crate::kernel::LoadKind::UInt8
+                                        })
                                 });
                         if narrow {
                             self.narrow_cast_node(*source, *destination, value, inverse)

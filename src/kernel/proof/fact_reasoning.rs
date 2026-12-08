@@ -3340,7 +3340,7 @@ mod tests {
 /// implementation serves both.
 trait ScalarReadBridgeSide: Clone + PartialEq + Sized {
     /// The structural read this side represents, when it represents one.
-    fn scalar_read(&self) -> Option<OldMachineTerm>;
+    fn scalar_read(&self) -> Option<WrittenMachineRead>;
     /// The two sides of an equality of this shape.
     fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)>;
     /// An equality of this shape over the two sides.
@@ -3348,7 +3348,7 @@ trait ScalarReadBridgeSide: Clone + PartialEq + Sized {
 }
 
 impl ScalarReadBridgeSide for AddressOffset {
-    fn scalar_read(&self) -> Option<OldMachineTerm> {
+    fn scalar_read(&self) -> Option<WrittenMachineRead> {
         let OffsetView::Int32Scaled { index: value, .. } = self.view() else {
             return None;
         };
@@ -3374,8 +3374,8 @@ impl ScalarReadBridgeSide for AddressOffset {
 impl ScalarReadBridgeSide for OldMachineTerm {
     /// A side represents a load either with its load variable or with the
     /// load term itself; both forms denote one atom, so both answer here.
-    fn scalar_read(&self) -> Option<OldMachineTerm> {
-        crate::kernel::eval::viewed_as_memory_load(self)
+    fn scalar_read(&self) -> Option<WrittenMachineRead> {
+        crate::kernel::eval::viewed_as_written_read(self)
     }
 
     fn equality_sides(proposition: &Proposition) -> Option<(Self, Self)> {
@@ -3462,33 +3462,28 @@ struct OriginsUnchanged<'a> {
 /// numeric identity ignores which written point supplied it.
 struct OriginEndpointKey {
     operand: ScalarAtom,
-    point: Option<ProgramPoint>,
+    point: ProgramPoint,
 }
 impl OriginEndpointKey {
-    fn new(word: &OldMachineTerm) -> Option<Self> {
-        let operand = ScalarAtom::read_operand(word)?;
-        let point = match word {
-            OldMachineTerm::MemoryLoad(point, _, _) => Some(point.point().clone()),
-            _ => None,
-        };
-        Some(Self { operand, point })
+    fn new(read: &WrittenMachineRead) -> Self {
+        let (load, kind) = read.identity();
+        Self {
+            operand: ScalarAtom::Read(load, kind),
+            point: read.written_read_parts().0.clone(),
+        }
     }
 }
 impl PartialEq for OriginEndpointKey {
     fn eq(&self, other: &Self) -> bool {
         self.operand == other.operand
-            && self.point.as_ref().map(ProgramPoint::written_read_key)
-                == other.point.as_ref().map(ProgramPoint::written_read_key)
+            && self.point.written_read_key() == other.point.written_read_key()
     }
 }
 impl Eq for OriginEndpointKey {}
 impl std::hash::Hash for OriginEndpointKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&self.operand, state);
-        std::hash::Hash::hash(
-            &self.point.as_ref().map(ProgramPoint::written_read_key),
-            state,
-        );
+        self.operand.hash(state);
+        self.point.written_read_key().hash(state);
     }
 }
 
@@ -3507,21 +3502,15 @@ fn framing_memo_distinguishes_written_origins_with_the_same_numeric_read() {
             } else {
                 point.clone().for_indexed_cell_read()
             };
-            OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32)
+            WrittenMachineRead::named(point, Box::new(address.clone()), LoadKind::Int32)
         };
         let [first, second] = [first_exact, !first_exact].map(read);
         assert_eq!(first, second);
         let mut results = std::collections::HashMap::new();
-        results.insert(OriginEndpointKey::new(&first).unwrap(), true);
-        results.insert(OriginEndpointKey::new(&second).unwrap(), false);
-        assert_eq!(
-            results.get(&OriginEndpointKey::new(&first).unwrap()),
-            Some(&true)
-        );
-        assert_eq!(
-            results.get(&OriginEndpointKey::new(&second).unwrap()),
-            Some(&false)
-        );
+        results.insert(OriginEndpointKey::new(&first), true);
+        results.insert(OriginEndpointKey::new(&second), false);
+        assert_eq!(results.get(&OriginEndpointKey::new(&first)), Some(&true));
+        assert_eq!(results.get(&OriginEndpointKey::new(&second)), Some(&false));
     }
 }
 
@@ -3533,13 +3522,8 @@ impl<'a> OriginsUnchanged<'a> {
         }
     }
 
-    fn decide(&mut self, left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-        let (Some(left_key), Some(right_key)) =
-            (OriginEndpointKey::new(left), OriginEndpointKey::new(right))
-        else {
-            return false;
-        };
-        let key = (left_key, right_key);
+    fn decide(&mut self, left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
+        let key = (OriginEndpointKey::new(left), OriginEndpointKey::new(right));
         if let Some(decided) = self.decided.get(&key) {
             return *decided;
         }
@@ -3548,11 +3532,9 @@ impl<'a> OriginsUnchanged<'a> {
         decided
     }
 
-    fn compute(&self, left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-        let origin = |term: &OldMachineTerm| {
-            let read = crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Old(term),
-            )?;
+    fn compute(&self, left: &WrittenMachineRead, right: &WrittenMachineRead) -> bool {
+        let origin = |read: &WrittenMachineRead| {
+            let read = crate::kernel::eval::written_read_observation(read);
             let origin = read.origin?;
             let point = origin
                 .point_for_read(&read.pointer, read.kind)
@@ -3573,7 +3555,7 @@ impl<'a> OriginsUnchanged<'a> {
         // hand the selected native reads to the explicit memory witness.
         left_kind == right_kind
             && ((left_pointer.atom() != right_pointer.atom()
-                && crate::kernel::memory_history::checked_origin_load_equality(
+                && crate::kernel::memory_history::checked_origin_read_equality(
                     left,
                     right,
                     self.assumptions,

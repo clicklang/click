@@ -2610,18 +2610,13 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
     assumptions: &PureFactContext,
 ) -> bool {
     let (Some(left_load), Some(right_load)) = (
-        crate::kernel::eval::viewed_as_memory_load(left),
-        crate::kernel::eval::viewed_as_memory_load(right),
+        crate::kernel::eval::viewed_as_written_read(left),
+        crate::kernel::eval::viewed_as_written_read(right),
     ) else {
         return false;
     };
-    let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (&left_load, &right_load)
-    else {
-        return false;
-    };
+    let (left_memory, left_pointer, left_kind) = left_load.written_read_parts();
+    let (right_memory, right_pointer, right_kind) = right_load.written_read_parts();
     left_kind == right_kind
         && (pointers_proven_equal_for_memory_resolution(left_pointer, right_pointer, assumptions)
             || left_pointer.base == right_pointer.base
@@ -2631,7 +2626,7 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
             &left_memory.seen_memory(),
             &right_memory.seen_memory(),
             left_pointer,
-            read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
+            read_pair_access_width(left_memory, right_memory, left_pointer, left_kind),
             assumptions,
         )
 }
@@ -2669,25 +2664,21 @@ pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
     right: &OldMachineTerm,
 ) -> bool {
     let load = |term: &OldMachineTerm| match term {
-        OldMachineTerm::MemoryLoad(_, _, _) => Some(term.clone()),
+        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
         OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
+            crate::kernel::eval::registered_load_origin_read_for_variable(variable.variable())
         }
         _ => None,
     };
-    let (
-        Some(OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind)),
-        Some(OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind)),
-    ) = (load(left), load(right))
-    else {
+    let (Some(left), Some(right)) = (load(left), load(right)) else {
         return false;
     };
-    // Two reads of one address that differ in kind are two values whatever
-    // the history says, so no structural route may call them equal.
-    left_pointer.address() != right_pointer.address()
+    let (left_memory, left_pointer, left_kind) = left.written_read_parts();
+    let (right_memory, right_pointer, right_kind) = right.written_read_parts();
+    // Different read kinds remain distinct even at the same address.
+    left_pointer != right_pointer
         || left_kind != right_kind
-        || loads_lack_recorded_equality(&left_memory, &right_memory, &left_pointer, left_kind)
+        || loads_lack_recorded_equality(left_memory, right_memory, left_pointer, left_kind)
 }
 
 /// How many bytes two reads of one kind at one address access: the wider of

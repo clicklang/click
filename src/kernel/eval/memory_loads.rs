@@ -1233,20 +1233,14 @@ fn entry_observation_of_other_storage(
 /// descriptor supplies its version; a legacy pointer carrier may still name it.
 fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
     crate::kernel::spec::program_value_bitvector_term(stored)
-        .and_then(|term| viewed_as_memory_load(&term))
-        .is_some_and(
-            |term| matches!(term, OldMachineTerm::MemoryLoad(_, address, _) if *address == *pointer),
-        )
+        .and_then(|term| viewed_as_written_read(&term))
+        .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
 fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -> bool {
     use crate::kernel::execution_value::storage_keys::AddressKey;
-    let native_read = |word| {
-        matches!(
-            viewed_as_memory_load(word),
-            Some(OldMachineTerm::MemoryLoad(_, cell, _)) if *cell == *pointer
-        )
-    };
+    let own_address = |read: WrittenMachineRead| read.written_read_parts().1 == pointer;
+    let native_read = |word| viewed_as_written_read(word).is_some_and(own_address);
     let Some(root) = value.shared() else {
         return holds_its_own_read(value.native_payload().expect("native cell"), pointer);
     };
@@ -1258,7 +1252,7 @@ fn retained_cell_holds_its_own_read(value: &ExecutionValue, pointer: &Address) -
             AddressKey::native(pointer) == AddressKey::shared(read.parts().1)
         }
         KernelTermNode::Variable(variable) if value.program_type() != ProgramType::Bool => {
-            native_read(&OldMachineTerm::var(*variable))
+            registered_load_read_for_variable(variable).is_some_and(own_address)
         }
         KernelTermNode::ImportedScalar(input) => native_read(input.value()),
         _ => root.retained_machine_input().is_some_and(native_read),
@@ -4604,13 +4598,13 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     term: &OldMachineTerm,
     inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
 ) -> Option<T> {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = viewed_as_memory_load(term)? else {
-        return None;
-    };
+    let read = viewed_as_written_read(term)?;
+    let (point, pointer, kind) = read.written_read_parts();
+    let (read_load, _) = read.borrowed_identity();
     // A slice's count is the count of the slice memory shows stored in the
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
-        let stored = stored_slice_at(memory.point(), pointer.address())?;
+        let stored = stored_slice_at(point, pointer)?;
         let slice = stored.shared_pointer()?;
         let operand = slice.selected_element_count_operand()?;
         let operand = if matches!(
@@ -4637,46 +4631,31 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
         };
         // A structural read from the same cell cannot resolve to itself.
         if matches!(term, OldMachineTerm::MemoryLoad(..))
-            && let Some((point, address, selected_kind)) = operand.written_read_point()
+            && let Some((selected_point, address, selected_kind)) = operand.written_read_point()
             && selected_kind == kind
-            && point.read_key() == memory.read_key()
-            && &address == pointer.address()
+            && selected_point.read_key() == point.read_key()
+            && &address == pointer
         {
             return None;
         }
         return inspect(operand);
     }
+    let memory = point.seen_memory();
     let Some(stored) = memory
-        .seen_memory()
-        .known_retained_value(&pointer)
-        .or_else(|| {
-            memory
-                .seen_memory()
-                .known_retained_value(&stored_pointer_address(&pointer)?)
-        })
+        .known_retained_value(pointer)
+        .or_else(|| memory.known_retained_value(&stored_pointer_address(pointer)?))
         // A union member is kept as a typed view of its region, not as a
         // cell: the view of exactly this read's type is its stored value.
-        .or_else(|| {
-            memory
-                .seen_memory()
-                .known_retained_union_value(&pointer, kind.scalar_read_type()?)
-        })
+        .or_else(|| memory.known_retained_union_value(pointer, kind.scalar_read_type()?))
     else {
         // A read across a call the caller kept the cell across returns what
         // the same read made before that call returns.
-        let source = call_kept_scalar_read_source(
-            memory.point(),
-            pointer.address(),
-            kind,
-            kind.byte_width(),
-        )?;
+        let source = call_kept_scalar_read_source(point, pointer, kind, kind.byte_width())?;
         return with_read_over_write_operand(&source, inspect);
     };
     let is_same_read = |read: &crate::kernel::WrittenMachineRead| {
-        let (load, read_kind) = read.identity();
-        matches!(term, OldMachineTerm::MemoryLoad(..))
-            && &load == pointer.load()
-            && read_kind == kind
+        let (load, read_kind) = read.borrowed_identity();
+        matches!(term, OldMachineTerm::MemoryLoad(..)) && load == read_load && read_kind == kind
     };
     // Read the registered word with its stored signed or unsigned carrier.
     // Inspecting a cold descriptor must not intern a load.
@@ -6154,13 +6133,6 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
     Some(pointer_load_origin(load)?.allocated_heap_identities())
 }
 
-/// Views a term as a memory load for equality reasoning: load terms pass
-/// through, and registered load variables resolve to the loads they
-/// represent. Other terms are not loads.
-pub(crate) fn viewed_as_memory_load(term: &OldMachineTerm) -> Option<OldMachineTerm> {
-    viewed_as_written_read(term).map(WrittenMachineRead::into_word)
-}
-
 /// Select a written load for a consumer that owns read descriptors.
 pub(in crate::kernel) fn viewed_as_written_read(
     term: &OldMachineTerm,
@@ -7139,7 +7111,7 @@ pub(crate) fn terms_have_same_canonical_form(
     }
     // A registered name and its exact descriptor are one occurrence even
     // when canonicalizing the descriptor would resolve a stored value.
-    if let (Some(left), Some(right)) = (viewed_as_memory_load(left), viewed_as_memory_load(right))
+    if let (Some(left), Some(right)) = (viewed_as_written_read(left), viewed_as_written_read(right))
         && left == right
     {
         return true;

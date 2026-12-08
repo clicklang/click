@@ -3554,12 +3554,15 @@ impl PureFactContext {
             // universal over array cells
             // instantiates against a cell read under the creation-time
             // invariant exactly as against a load term.
-            let pattern_load = crate::kernel::eval::viewed_as_memory_load(pattern);
-            let target_load = crate::kernel::eval::viewed_as_memory_load(target);
-            if let (Some(pattern_load), Some(target_load)) = (&pattern_load, &target_load)
-                && (pattern_load != pattern || target_load != target)
-            {
-                collect_term_candidates(pattern_load, target_load, bound, candidates);
+            if let (Some(pattern_read), Some(target_read)) = (
+                crate::kernel::eval::viewed_as_written_read(pattern),
+                crate::kernel::eval::viewed_as_written_read(target),
+            ) {
+                let (_, left_pointer, left_kind) = pattern_read.written_read_parts();
+                let (_, right_pointer, right_kind) = target_read.written_read_parts();
+                if left_kind == right_kind {
+                    collect_pointer_candidates(left_pointer, right_pointer, bound, candidates);
+                }
                 return;
             }
             if std::mem::discriminant(pattern) != std::mem::discriminant(target)
@@ -3586,12 +3589,6 @@ impl PureFactContext {
                         bound,
                         candidates,
                     );
-                }
-                (
-                    OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-                    OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-                ) if left_kind == right_kind => {
-                    collect_pointer_candidates(left_pointer, right_pointer, bound, candidates)
                 }
                 // A conversion is one structural node: the same conversion on
                 // both sides matches through its operand, so a promoted
