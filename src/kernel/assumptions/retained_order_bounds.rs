@@ -136,7 +136,12 @@ impl OrderBoundIndex {
             {
                 return StoredMachineTerm::from_root(root.clone()).expect("order operand");
             }
-            StoredMachineTerm::new(view.format, operand.boxed_value().clone())
+            match operand.operand_view() {
+                V::Shared(root) => {
+                    StoredMachineTerm::from_root(root.clone()).expect("order operand")
+                }
+                V::Old(word) => StoredMachineTerm::new(view.format, word.clone()),
+            }
         });
         let strict = view.relation == Relation::Less;
         let written_signed = matches!(source, Proposition::ConditionIs(condition, true)
