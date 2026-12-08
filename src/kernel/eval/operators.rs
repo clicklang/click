@@ -3852,6 +3852,43 @@ fn formation_comparison(
     )
 }
 
+/// Divide an admitted byte size by a positive stride, or use its exact
+/// written element count when the size spells a checked product.
+fn wide_allocation_element_limit(
+    size: &AllocationSize,
+    stride: i64,
+    format: MachineIntegerType,
+) -> KernelTerm {
+    use MachineIntegerType as T;
+    debug_assert!(stride > 0);
+    if stride == 1 {
+        return size.wide_byte_operand(format);
+    }
+    if size.kind() == AllocationSizeKind::UInt64
+        && let Ok(width) = u32::try_from(stride)
+        && let Some(count) = size.element_count(width)
+    {
+        let count = if format == T::Int64 {
+            OldMachineTerm::int64_from_uint64_bits(count)
+        } else {
+            count
+        };
+        return KernelTerm::owned_written_machine_operand(format, count);
+    }
+    let bytes = size.wide_byte_operand(format);
+    let value = MachineOperandView::Shared(&bytes);
+    let literal = match format {
+        T::Int64 => value.int64_constant().map(|n| (n / stride) as u64),
+        T::UInt64 => value.uint64_constant().map(|n| n / stride as u64),
+        _ => unreachable!("wide bound format"),
+    };
+    if let Some(bits) = literal {
+        return KernelTerm::machine_word(format, u128::from(bits));
+    }
+    let divisor = KernelTerm::machine_word(format, stride as u128);
+    KernelTerm::machine_binary_shared(format, MachineBinaryOp::Divide, [bytes, divisor])
+}
+
 fn address_base_bounds(
     state: &ExecutionState,
     pointer: &Address,
@@ -3915,30 +3952,12 @@ fn address_base_bounds(
         // index several GiB past the block as a small in-bounds number.
         // A 64-bit size states its element count where its byte count
         // spells one (it was admitted exact, so `n * w` holds `n`).
-        let wide_count = (allocation_size.kind() == AllocationSizeKind::UInt64)
-            .then(|| allocation_size.element_count(u32::try_from(scale).ok()?))
-            .flatten();
-        let limit = if let Some(count) = wide_count {
-            if unsigned {
-                count
-            } else {
-                OldMachineTerm::int64_from_uint64_bits(count)
-            }
-        } else if unsigned {
-            let bytes = allocation_size.uint64_bytes();
-            if scale == 1 {
-                bytes
-            } else {
-                OldMachineTerm::uint64_divide(bytes, OldMachineTerm::uint64_constant(scale as u64))
-            }
+        let format = if unsigned {
+            MachineIntegerType::UInt64
         } else {
-            let bytes = allocation_size.int64_bytes();
-            if scale == 1 {
-                bytes
-            } else {
-                OldMachineTerm::int64_divide(bytes, OldMachineTerm::int64_constant(scale))
-            }
+            MachineIntegerType::Int64
         };
+        let limit = wide_allocation_element_limit(&allocation_size, scale, format);
         let mut guards = Vec::new();
         if !unsigned {
             guards.push(PointerFormationGuard {
@@ -3953,14 +3972,10 @@ fn address_base_bounds(
         }
         guards.push(PointerFormationGuard {
             condition: formation_comparison(
-                if unsigned {
-                    MachineIntegerType::UInt64
-                } else {
-                    MachineIntegerType::Int64
-                },
+                format,
                 CompareRelation::LessEqual,
                 value.operand_view(),
-                MachineOperandView::Old(&limit),
+                MachineOperandView::Shared(&limit),
             ),
             value: true,
         });
@@ -3990,7 +4005,9 @@ fn address_base_bounds(
                     MachineIntegerType::Int64,
                     CompareRelation::LessEqual,
                     offset.operand_view(),
-                    MachineOperandView::Old(&allocation_size.int64_bytes()),
+                    MachineOperandView::Shared(
+                        &allocation_size.wide_byte_operand(MachineIntegerType::Int64),
+                    ),
                 ),
                 value: true,
             },
@@ -4116,14 +4133,8 @@ fn wide_block_bounds_of_32_bit_offset(
     } = offset.view()
         && scale > 0
     {
-        let limit = match size.element_count(u32::try_from(scale).ok()?) {
-            Some(count) => OldMachineTerm::int64_from_uint64_bits(count),
-            None if scale == 1 => size.int64_bytes(),
-            None => OldMachineTerm::int64_divide(
-                size.int64_bytes(),
-                OldMachineTerm::int64_constant(scale),
-            ),
-        };
+        u32::try_from(scale).ok()?;
+        let limit = wide_allocation_element_limit(size, scale, MachineIntegerType::Int64);
         return Some(vec![
             PointerFormationGuard {
                 condition: formation_comparison(
@@ -4143,7 +4154,7 @@ fn wide_block_bounds_of_32_bit_offset(
                         .retain(MachineIntegerType::Int32)
                         .checking_cast_operand(MachineIntegerType::Int64)
                         .operand_view(),
-                    MachineOperandView::Old(&limit),
+                    MachineOperandView::Shared(&limit),
                 ),
                 value: true,
             },
@@ -4166,7 +4177,7 @@ fn wide_block_bounds_of_32_bit_offset(
                 MachineIntegerType::Int64,
                 CompareRelation::LessEqual,
                 offset.operand_view(),
-                MachineOperandView::Old(&size.int64_bytes()),
+                MachineOperandView::Shared(&size.wide_byte_operand(MachineIntegerType::Int64)),
             ),
             value: true,
         },
@@ -7166,6 +7177,47 @@ pub(in crate::kernel) fn subobject_paths(
 #[cfg(test)]
 mod wide_range_reader_tests {
     use super::*;
+
+    #[test]
+    fn wide_allocation_formation_bounds_keep_the_size_producer_and_width() {
+        use crate::kernel::{KernelTermExport, WrittenMachineRead};
+        use MachineIntegerType as T;
+        use MachineOperandView as V;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let address = Address::symbolic(Variable(985_110));
+        let read = WrittenMachineRead::named(point, Box::new(address), kind);
+        let size = AllocationSize::from_value(ExecutionValue::Native(ProgramValue::UInt64(
+            RetainedUInt64::from_read(read.clone()).unwrap(),
+        )))
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let unsigned = wide_allocation_element_limit(&size, 1, T::UInt64);
+        let signed = wide_allocation_element_limit(&size, 1, T::Int64);
+        let selected = unsigned.held_written_machine_read().unwrap();
+        assert_eq!(selected.borrowed_identity(), read.borrowed_identity());
+        assert_eq!(selected.written_read_parts(), read.written_read_parts());
+        assert!(V::Shared(&signed).same_predicate_operand(V::Shared(&unsigned)));
+        assert_eq!(signed.ty(), &KernelType::Program(ProgramType::Int64));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let wide = AllocationSize::new(
+            OldMachineTerm::uint64_constant(1_u64 << 35),
+            AllocationSizeKind::UInt64,
+        );
+        let limit = wide_allocation_element_limit(&wide, 8, T::Int64);
+        assert_eq!(V::Shared(&limit).int64_constant(), Some(1_i64 << 32));
+
+        let narrow = AllocationSize::int32(OldMachineTerm::var(Variable(985_111)));
+        let signed = narrow.wide_byte_operand(T::Int64);
+        assert!(matches!(
+            V::Shared(&signed).cast(),
+            Some((MachineCastSpelling::Int64FromUInt32, T::UInt32, T::Int64, _))
+        ));
+    }
     // Object provenance uses native nonemptiness, never the range's low word.
     #[test]
     fn wide_nonempty_owned_range_supplies_object_provenance() {
