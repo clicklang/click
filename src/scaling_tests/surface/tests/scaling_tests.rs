@@ -13077,6 +13077,77 @@ fn a_mark_names_the_proof_step_mints_it_holds_in_work_of_the_mints_since() {
     );
 }
 
+/// A fold logs its instance's mint with no field origins in constant work,
+/// however many mints the path made before, and the author's mark after it
+/// names that mint as it names a tactic's.
+#[test]
+fn a_fold_mint_is_logged_and_named_at_a_mark_in_constant_work() {
+    use crate::kernel::model_fields::{MintId, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, InstanceId, InstanceIntroduction, IntegerTerm, Resource, ResourceContext,
+        ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance, Variable,
+    };
+    let folded_by = ModelMint::Produced {
+        callee: "fold".into(),
+        by_proof_step: true,
+    };
+    let mark = ProgramPointSelector::Mark("before".into());
+    let mut logging = Vec::new();
+    for history in [16u64, 64, 256, 1024] {
+        let mut recorded_states = RecordedStates::new();
+        let mut state = ExecutionState::new();
+        for index in 0..history {
+            state.record_mint(Some(MintId::for_test(800_000 + index)), []);
+        }
+        recorded_states.insert(
+            ProgramPointRef {
+                region: CodeRegionRef::Region(0),
+                kind: ProgramPointKind::Exit,
+            },
+            state.clone(),
+        );
+        let identity = InstanceId::from_variable(Variable(810_000));
+        let mint = MintId::for_test(820_000);
+        let point = state.program_point().id();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state.record_instance_mint(mint, identity);
+        });
+        logging.push(work);
+        let folded = ResourceInstance::new(
+            identity,
+            "box".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::constant_i64(0))].into(),
+        )
+        .unwrap()
+        .introduced(InstanceIntroduction::at(point, &folded_by, Some(mint)));
+        let marked = state.with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(folded))),
+        );
+        recorded_states.insert(mark.clone(), marked);
+        let introduced = crate::kernel::IntroducedAt {
+            point: point.expect("a fresh state names its point"),
+            minted_by: folded_by.clone(),
+            mint_id: Some(mint),
+            binding: None,
+        };
+        assert_eq!(
+            recorded_states
+                .mint_point(identity, &introduced)
+                .map(|(selector, _)| selector),
+            Some(mark.clone()),
+            "{history}"
+        );
+    }
+    assert_eq!(
+        logging,
+        [1, 1, 1, 1],
+        "logging a fold's mint grew with history"
+    );
+}
+
 /// A byte view of a call result or an allocation is typed from that one
 /// region's retained state, so naming the last of `count` regions does not
 /// grow with the regions before it.

@@ -943,6 +943,22 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A folded instance is introduced by the fold's own mint, so the
+    /// author's mark after the fold names it once a step consumes it.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: about 0.5s in a debug build"]
+    fn a_folded_instance_round_trips_at_the_mark_after_it() {
+        let lines = round_trips(
+            "a_folded_instance_is_named_at_the_mark_after_it.md",
+            include_str!("../../../mdtests/a_folded_instance_is_named_at_the_mark_after_it.md"),
+        );
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn boolean_field_round_trips_its_entry_and_exit_reads() {
         let lines = round_trips(
