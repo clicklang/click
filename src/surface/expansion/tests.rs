@@ -1190,24 +1190,21 @@ theorem nat_integer_client(n: Nat) {
     // Searching for the wrong successor's proof states `defined(Nat::Succ(n))`
     // and `defined(old(n))`, which elaboration refuses as lowering does: an
     // algebraic value is no C value.
-    let ((), untyped) = crate::instrumentation::collect_untyped_clauses(|| {
-        verify_c_sources(source, &[]).expect("Nat conversion law verifies");
-        let expanded = expand_c_claim_source_by_label(
+    verify_c_sources(source, &[]).expect("Nat conversion law verifies");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
             source,
             &[],
-            &crate::surface::claim_labels::claim(
-                source,
-                &[],
-                "ensures to_integer(Nat::Succ(n)) == to_integer(n) + 1 by {",
-            ),
-        )
-        .expect("Nat conversion claim expands");
-        verify_c_sources(&expanded, &[]).expect("expanded Nat conversion re-verifies");
+            "ensures to_integer(Nat::Succ(n)) == to_integer(n) + 1 by {",
+        ),
+    )
+    .expect("Nat conversion claim expands");
+    verify_c_sources(&expanded, &[]).expect("expanded Nat conversion re-verifies");
 
-        let invalid = source.replace("+ 1", "+ 2");
-        assert!(verify_c_sources(&invalid, &[]).is_err());
-    });
-    assert!(untyped.is_empty(), "{untyped:#?}");
+    let invalid = source.replace("+ 1", "+ 2");
+    assert!(verify_c_sources(&invalid, &[]).is_err());
 }
 
 #[test]

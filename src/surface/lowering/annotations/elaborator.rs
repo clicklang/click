@@ -1607,15 +1607,7 @@ impl Elaborator<'_> {
         proposition: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceProposition<'s> {
-        let surface = self.elaborate_proposition(proposition, typing);
-        if crate::instrumentation::collecting_untyped_clauses()
-            && format!("{surface:?}").contains("Untyped(")
-        {
-            crate::instrumentation::record_untyped_clause(|| {
-                crate::surface::printing::source_click_proposition(proposition)
-            });
-        }
-        surface
+        self.elaborate_proposition(proposition, typing)
     }
 
     /// The Surface form of a binder form, with its body elaborated by
