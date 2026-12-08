@@ -410,11 +410,6 @@ fn a_quantifier_body_elaborates_with_its_binder_declared() {
     };
     assert_eq!(kind, ComparisonKind::Integer);
     assert_eq!(right, integer_name("i"));
-    // The connective-only elaboration leaves the quantifier for lowering.
-    assert_eq!(
-        declared.elaborate(&quantifier),
-        SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(&quantifier))
-    );
 }
 
 #[test]
@@ -984,8 +979,8 @@ fn a_bool_value_claimed_as_a_proposition_is_its_comparison_with_true() {
 
 #[test]
 fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
-    // The declarations may type what the lowering context leaves Untyped,
-    // but where both type a construct they must agree.
+    // The declarations may type what the lowering context could not, but
+    // where both type a construct they must agree.
     let x = SurfaceTerm::Name {
         name: "x".into(),
         ty: LeafType::Program(ProgramType::Int32),
@@ -998,11 +993,14 @@ fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
     };
     let typed = comparison(x.clone(), ComparisonKind::Native);
     let untyped_operand = comparison(
-        SurfaceTerm::Untyped(c_variable("x")),
+        SurfaceTerm::Refused {
+            message: crate::surface::typed_surface::unelaborated_message("C name"),
+        },
         ComparisonKind::Native,
     );
-    let syntax = SyntaxProposition::Value(c_variable("x"));
-    let untyped = SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(&syntax));
+    let untyped = SurfaceProposition::Refused {
+        message: crate::surface::typed_surface::unelaborated_message("proposition value"),
+    };
     assert!(typed.refines(&untyped_operand));
     assert!(typed.refines(&untyped));
     assert!(typed.refines(&typed));
@@ -1209,7 +1207,7 @@ fn a_body_local_under_at_a_statement_is_typed_from_the_declaration_in_scope_ther
             panic!("{body:?}");
         };
         assert_eq!(kind, ComparisonKind::Native, "{left:?}");
-        assert!(!format!("{left:?}").contains("Untyped"), "{left:?}");
+        assert!(!matches!(left, SurfaceTerm::Refused { .. }), "{left:?}");
         assert_eq!(right, program_literal("3", ProgramType::Int32));
     }
 }
