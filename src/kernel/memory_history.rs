@@ -499,7 +499,10 @@ fn word64_for_canonicalization<const SIGNED: bool>(
 
 /// Rebuild the retained integer arithmetic fragment after following its exact
 /// registered reads. Other constructors still use the compatibility walker.
-fn canonicalize_retained_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
+pub(in crate::kernel) fn canonicalize_retained_arithmetic(
+    root: &KernelTerm,
+    mut resolve_read: impl FnMut(&WrittenMachineRead, MachineIntegerType) -> Option<CanonicalReadValue>,
+) -> Option<KernelTerm> {
     enum Step<'a> {
         Visit(&'a KernelTerm),
         Ready(&'a KernelTerm),
@@ -534,7 +537,11 @@ fn canonicalize_retained_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
                     _ => term.held_written_machine_read(),
                 };
                 if let Some(read) = read {
-                    if !read.is_registered() {
+                    let (point, _, kind) = read.written_read_parts();
+                    if !read.is_registered()
+                        || point.read_version_id().is_none()
+                        || kind.written_integer_format().is_none()
+                    {
                         return None;
                     }
                     order.push((term, Some(read)));
@@ -565,7 +572,7 @@ fn canonicalize_retained_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
         let carrier = MachineIntegerType::from_program_type(*ty)?;
         let rebuilt = if let Some(read) = read {
             let key = canonical_written_read_key(read);
-            match canonicalize_atomic_written_read(read, &key, carrier) {
+            match resolve_read(read, carrier)? {
                 CanonicalReadValue::RetainedRead(_, selected)
                     if canonical_written_read_key(&selected) == key =>
                 {
@@ -620,6 +627,17 @@ fn canonicalize_retained_arithmetic(root: &KernelTerm) -> Option<KernelTerm> {
     results.remove(&root.id())
 }
 
+fn structural_arithmetic_read(
+    read: &WrittenMachineRead,
+    carrier: MachineIntegerType,
+) -> Option<CanonicalReadValue> {
+    Some(canonicalize_atomic_written_read(
+        read,
+        &canonical_written_read_key(read),
+        carrier,
+    ))
+}
+
 fn canonicalize_retained_word64<const SIGNED: bool>(
     word: &RetainedWord64<SIGNED>,
     preserve_root_read: bool,
@@ -627,7 +645,8 @@ fn canonicalize_retained_word64<const SIGNED: bool>(
     if (preserve_root_read && word.written_read().is_some()) || word.written_leaf().is_some() {
         return word.clone();
     }
-    if let Some(canonical) = canonicalize_retained_arithmetic(word.operand_root())
+    if let Some(canonical) =
+        canonicalize_retained_arithmetic(word.operand_root(), structural_arithmetic_read)
         && let Some(retained) = RetainedWord64::from_exact_root(&canonical)
     {
         return retained;
@@ -648,7 +667,8 @@ fn canonicalize_retained_integer<const SIGNED: bool, const BITS: u8>(
     if (preserve_root_read && view.read_kind().is_some()) || view.written_leaf().is_some() {
         return word.clone();
     }
-    if let Some(canonical) = canonicalize_retained_arithmetic(word.operand_root())
+    if let Some(canonical) =
+        canonicalize_retained_arithmetic(word.operand_root(), structural_arithmetic_read)
         && let Some(retained) = RetainedWrittenInteger::from_exact_root(&canonical)
     {
         return retained;
@@ -5096,7 +5116,8 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
         MachineBinaryOp::Add,
         [left.clone(), right.clone()].map(|read| KernelTerm::from_owned_machine_read(format, read)),
     );
-    let output = canonicalize_retained_arithmetic(&sum).expect("retained arithmetic");
+    let output = canonicalize_retained_arithmetic(&sum, structural_arithmetic_read)
+        .expect("retained arithmetic");
     let KernelTermNode::MachineBinary { arguments, .. } = output.node() else {
         panic!("the addition must stay written");
     };
@@ -5109,6 +5130,15 @@ fn retained_arithmetic_canonicalizes_one_read_and_preserves_the_other() {
     assert_eq!(
         KernelTermExport::condition_machine_operand(&output).unwrap(),
         legacy
+    );
+    let selected = canonicalize_retained_arithmetic(&sum, |read, _| {
+        crate::kernel::eval::canonical_selected_read_value(read)
+    })
+    .expect("selected arithmetic");
+    let written = KernelTermExport::condition_machine_operand(&sum).unwrap();
+    assert_eq!(
+        KernelTermExport::condition_machine_operand(&selected).unwrap(),
+        crate::kernel::canonical_term(&written)
     );
 }
 
