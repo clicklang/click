@@ -1855,6 +1855,19 @@ fn validate_algebraic_proposition_one(
                             interface_type: expected,
                             ..
                         },
+                        Some(ClickType::Integer),
+                    ) => {
+                        return Err(ClickError::new(format!(
+                            "predicate `{name}` argument {index} expects {}, got Integer in {context}",
+                            describe_interface_type(*expected),
+                        )));
+                    }
+                    (
+                        ClickType::Program(expected)
+                        | ClickType::CObjectPointer {
+                            interface_type: expected,
+                            ..
+                        },
                         Some(ClickType::Program(actual)),
                     ) if !click_argument_types_compatible(actual, *expected) => {
                         return Err(ClickError::new(format!(
@@ -3052,6 +3065,19 @@ fn validate_algebraic_expression_node(
                             ),
                             describe_interface_type(*expected),
                             describe_interface_type(*expected)
+                        )));
+                    }
+                    (
+                        ClickType::Program(expected)
+                        | ClickType::CObjectPointer {
+                            interface_type: expected,
+                            ..
+                        },
+                        Some(ClickType::Integer),
+                    ) => {
+                        return Err(ClickError::new(format!(
+                            "function `{name}` argument {index} expects {}, got Integer in {context}",
+                            describe_interface_type(*expected),
                         )));
                     }
                     (
