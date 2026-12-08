@@ -14428,11 +14428,14 @@ impl ResourceFact {
         element_width: u32,
         assumptions: &PureFactContext,
     ) -> bool {
-        let Some(element_count) = bytes.element_count(element_width) else {
+        let Some(element_count) = bytes.stored_element_count(element_width) else {
             return false;
         };
-        let allocation_memory =
-            Resource::Memory(bytes.range(base.clone(), element_count, element_width));
+        let allocation_memory = Resource::Memory(bytes.range_with_stored_count(
+            base.clone(),
+            element_count,
+            element_width,
+        ));
         // Exact fact lookup, then the retained atomic separation checker.
         // The general prover added nothing here but its logical fallbacks
         // (context inconsistency, singleton substitution), which are proof
