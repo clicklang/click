@@ -4316,9 +4316,18 @@ fn same_float_operand(left: FloatOperandView<'_>, right: FloatOperandView<'_>) -
     {
         return true;
     }
-    if let (Some(left), Some(right)) = (left.old_form(), right.old_form())
-        && bitvector_equal(left, right)
-    {
+    let equal = match (float_certificate_leaf(left), float_certificate_leaf(right)) {
+        (Some(left), Some(right)) => {
+            left.payload().is_some_and(charge_payload)
+                && right.payload().is_some_and(charge_payload)
+                && left.equal(&right)
+        }
+        _ => left
+            .old_form()
+            .zip(right.old_form())
+            .is_some_and(|(left, right)| bitvector_equal(left, right)),
+    };
+    if equal {
         return true;
     }
     // The fact buckets can supply a native spelling of a compound operand.
@@ -5009,31 +5018,38 @@ fn float_reflexive(finite: &Proposition, result: &Proposition) -> bool {
         && float_operand_equal_after_payload_check(left, finite)
 }
 
-enum FloatCertificateAtom {
-    Literal(MachineIntegerType, u128),
-    Variable(crate::kernel::Variable),
-}
-
-fn float_certificate_atom(value: FloatOperandView<'_>) -> Option<FloatCertificateAtom> {
+fn float_certificate_leaf(
+    value: FloatOperandView<'_>,
+) -> Option<operand_identity::PointerLeaf<'_>> {
     use crate::kernel::KernelTermNode;
+    use operand_identity::PointerLeaf;
     match value {
         FloatOperandView::Shared(term) => match term.node() {
             KernelTermNode::FloatLiteral { carrier, bits } => {
-                Some(FloatCertificateAtom::Literal(*carrier, *bits))
+                Some(PointerLeaf::Literal(*carrier, *bits))
             }
-            KernelTermNode::Variable(variable) => Some(FloatCertificateAtom::Variable(*variable)),
+            KernelTermNode::Variable(variable) => Some(PointerLeaf::Variable(variable)),
+            KernelTermNode::FloatRead(read) => {
+                let (point, address) = read.parts();
+                // A read without a named point still needs the compatibility
+                // path which selects its version before comparing it.
+                point.read_version_id()?;
+                let address = address.borrow_written_address()?;
+                Some(PointerLeaf::Read(
+                    point,
+                    address,
+                    value.format().load_kind(),
+                ))
+            }
             _ => None,
         },
-        FloatOperandView::Native(_, word) => match word {
-            OldMachineTerm::RetainedLiteral(_) => {
-                let (carrier, bits) = value.literal()?;
-                Some(FloatCertificateAtom::Literal(carrier, bits))
-            }
-            OldMachineTerm::RetainedVariable(variable) => {
-                Some(FloatCertificateAtom::Variable(*variable.variable()))
-            }
-            _ => None,
-        },
+        FloatOperandView::Native(
+            _,
+            word @ (OldMachineTerm::RetainedLiteral(_)
+            | OldMachineTerm::RetainedVariable(_)
+            | OldMachineTerm::MemoryLoad(..)),
+        ) => operand_identity::pointer_leaf(View::Old(word)),
+        FloatOperandView::Native(..) => None,
     }
 }
 
@@ -5050,8 +5066,8 @@ fn charged_float_payload(operand: FloatOperandView<'_>) -> Option<usize> {
             1
         } else if value.is_call() {
             return None;
-        } else if float_certificate_atom(value).is_some() {
-            1
+        } else if let Some(leaf) = float_certificate_leaf(value) {
+            leaf.payload()?
         } else {
             bitvector_payload(value.written_operand()?)?
         };
@@ -5067,7 +5083,6 @@ fn float_operand_equal_after_payload_check(
     left: FloatOperandView<'_>,
     right: FloatOperandView<'_>,
 ) -> bool {
-    use FloatCertificateAtom::{Literal, Variable};
     let mut pending = vec![(left, right)];
     while let Some((left, right)) = pending.pop() {
         if let (Some((a, [al, ar])), Some((b, [bl, br]))) = (left.binary(), right.binary()) {
@@ -5076,14 +5091,9 @@ fn float_operand_equal_after_payload_check(
             }
             pending.extend([(al, bl), (ar, br)]);
         } else if let (Some(a), Some(b)) =
-            (float_certificate_atom(left), float_certificate_atom(right))
+            (float_certificate_leaf(left), float_certificate_leaf(right))
         {
-            let equal = match (a, b) {
-                (Literal(a, x), Literal(b, y)) => operand_identity::literal_equal((a, x), (b, y)),
-                (Variable(a), Variable(b)) => a == b,
-                _ => false,
-            };
-            if !equal {
+            if !a.equal(&b) {
                 return false;
             }
         } else {
@@ -5190,6 +5200,74 @@ mod tests {
             &le(cancellation, number(i32::MAX)),
             &[le(number(0), x.clone()), le(x, number(i32::MAX))],
         ));
+    }
+
+    #[test]
+    fn float_certificates_borrow_selected_reads_and_keep_native_parity() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, LoadKind, ProgramPoint, StoredConditionTerm,
+            SymbolicMemory, Variable, VerificationSession, intern_memory,
+        };
+
+        let _session = VerificationSession::enter();
+        let memory = intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::starting_at(memory.memory());
+        let cell = Address::symbolic(Variable(895024));
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let kind = format.load_kind();
+            let neighbour = cell.with_offset(AddressOffset::constant(8));
+            let exact = point.clone().for_exact_read();
+            let indexed = point.clone().for_indexed_cell_read();
+            let make = |point, address: &Address| {
+                KernelTerm::float_read(format, point, address.shared().clone())
+            };
+            let selected = make(exact.clone(), &cell);
+            let alternate = make(indexed.clone(), &cell);
+            let adjacent = make(exact.clone(), &neighbour);
+            let native = OldMachineTerm::read_named(exact.clone(), Box::new(cell.clone()), kind);
+            let other_kind =
+                OldMachineTerm::read_named(exact, Box::new(cell.clone()), LoadKind::Int32);
+            let alternative = OldMachineTerm::read_named(indexed, Box::new(cell.clone()), kind);
+            let before = KernelTermExport::float_export_count();
+            let same = FloatOperandView::Shared(&selected);
+            let old = FloatOperandView::Native(format, &native);
+            assert!(same_float_operand(same, old));
+            assert!(same_float_operand(old, same));
+            assert!(!same_float_operand(
+                FloatOperandView::Shared(&adjacent),
+                old
+            ));
+            assert!(!same_float_operand(
+                same,
+                FloatOperandView::Native(format, &other_kind)
+            ));
+            assert_eq!(
+                float_operand_equal_after_payload_check(same, FloatOperandView::Shared(&alternate)),
+                bitvector_equal(&native, &alternative),
+            );
+
+            let finite = finite_float_requirement(format, selected.clone()).unwrap();
+            let equal = |right: &KernelTerm| {
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(
+                        KernelTerm::float_compare(
+                            format,
+                            ComparisonOperator::Equal,
+                            [selected.clone(), right.clone()],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap(),
+                    true,
+                )
+            };
+            assert!(float_reflexive(&finite, &equal(&selected)));
+            assert!(!float_reflexive(&finite, &equal(&adjacent)));
+            for read in [&selected, &alternate, &adjacent] {
+                assert!(!read.has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::float_export_count(), before);
+        }
     }
 
     #[test]
