@@ -231,37 +231,38 @@ pub(crate) fn resources_directly_match(
                         "resource memory match: width",
                         || left.element_width() == right.element_width(),
                     )
-                    && match (left.wide_bounds(), right.wide_bounds()) {
+                    && match (left.kind(), right.kind()) {
                         // 64-bit bounds, such as a whole object of abstract
                         // size, `[0, sizeof(T))`, match as written.
-                        (Some(left_bounds), Some(right_bounds)) => left_bounds == right_bounds,
-                        (None, None) => {
-                            left.int32_bounds().is_some()
-                                && right.int32_bounds().is_some()
-                                && crate::instrumentation::measure_operation(
-                                    "kernel",
-                                    "resource context equality",
-                                    "resource memory match: start",
-                                    || {
-                                        bitvectors_match_for_resource_check(
-                                            left.start(),
-                                            right.start(),
-                                            assumptions,
-                                        )
-                                    },
-                                )
-                                && crate::instrumentation::measure_operation(
-                                    "kernel",
-                                    "resource context equality",
-                                    "resource memory match: end",
-                                    || {
-                                        bitvectors_match_for_resource_check(
-                                            left.end(),
-                                            right.end(),
-                                            assumptions,
-                                        )
-                                    },
-                                )
+                        (RangeIndexKind::UInt64, RangeIndexKind::UInt64) => {
+                            left.wide_bounds() == right.wide_bounds()
+                        }
+                        (RangeIndexKind::Int32, RangeIndexKind::Int32) => {
+                            let (left_start, left_end) = left.retained_bounds();
+                            let (right_start, right_end) = right.retained_bounds();
+                            crate::instrumentation::measure_operation(
+                                "kernel",
+                                "resource context equality",
+                                "resource memory match: start",
+                                || {
+                                    bitvectors_match_for_resource_check(
+                                        left_start,
+                                        right_start,
+                                        assumptions,
+                                    )
+                                },
+                            ) && crate::instrumentation::measure_operation(
+                                "kernel",
+                                "resource context equality",
+                                "resource memory match: end",
+                                || {
+                                    bitvectors_match_for_resource_check(
+                                        left_end,
+                                        right_end,
+                                        assumptions,
+                                    )
+                                },
+                            )
                         }
                         _ => false,
                     }
@@ -330,16 +331,15 @@ pub(crate) fn resources_directly_match(
 }
 
 fn bitvectors_match_for_resource_check(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    left: &StoredMachineTerm,
+    right: &StoredMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
-    if left == right {
-        return true;
-    }
+    let left = left.operand_view();
+    let right = right.operand_view();
     // SymbolicMemory-range endpoints are int32 values. Their equality does not
     // identify byte offsets or grant access to either range.
-    assumptions.int32_values_known_equal(left, right)
+    left.same_predicate_operand(right) || assumptions.int32_values_known_equal_views(left, right)
 }
 
 pub(in crate::kernel) fn pointer_offsets_match_from_memory_derivations(

@@ -153,7 +153,7 @@ pub(in crate::kernel) fn map_index(
 pub(in crate::kernel) fn map_index_with_borrowed_leaves(
     value: &SharedMachineIntegerTerm,
     map_legacy: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
-    map_leaf: impl Fn(&KernelTerm) -> KernelTerm,
+    map_leaf: impl Fn(&KernelTerm) -> Result<KernelTerm, ()>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
     descend: impl Fn(&KernelTerm) -> bool,
 ) -> Option<SharedMachineIntegerTerm> {
@@ -162,7 +162,7 @@ pub(in crate::kernel) fn map_index_with_borrowed_leaves(
         map_legacy,
         rebuild,
         &descend,
-        |node| Ok((!descend(node)).then(|| map_leaf(node))),
+        |node| (!descend(node)).then(|| map_leaf(node)).transpose(),
         |_| None,
         &mut HashMap::new(),
     )
