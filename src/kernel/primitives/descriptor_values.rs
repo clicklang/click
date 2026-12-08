@@ -2794,18 +2794,25 @@ impl StoredConditionTerm {
         ))
     }
 
+    pub(in crate::kernel) fn written_comparison_read_operand(
+        format: MachineIntegerType,
+        read: &WrittenMachineRead,
+    ) -> KernelTerm {
+        let (_, address, _) = read.written_read_parts();
+        if address.base.block_payload().is_none()
+            && let Some(root) = read.producer(format)
+        {
+            return root;
+        }
+        KernelTerm::from_owned_machine_read(format, read.clone())
+    }
+
     pub(in crate::kernel) fn written_read_equality(
         format: MachineIntegerType,
         read: &WrittenMachineRead,
         other: MachineOperandView<'_>,
     ) -> Self {
-        let (_, address, _) = read.written_read_parts();
-        let operand = if address.base.block_payload().is_none() {
-            read.producer(format)
-        } else {
-            None
-        }
-        .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, read.clone()));
+        let operand = Self::written_comparison_read_operand(format, read);
         Self::written_machine_comparison(
             format,
             CompareRelation::Equal,
