@@ -101,6 +101,14 @@ impl WrittenMachineRead {
         )
     }
 
+    /// Retain the selected load with its own integer format and written address.
+    pub(in crate::kernel) fn integer_operand(&self) -> Option<super::KernelTerm> {
+        Some(super::KernelTerm::from_owned_machine_read(
+            self.kind.written_integer_format()?,
+            self.clone(),
+        ))
+    }
+
     pub(crate) fn into_word(self) -> OldMachineTerm {
         OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
     }

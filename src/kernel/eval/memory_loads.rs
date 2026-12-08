@@ -5818,6 +5818,12 @@ pub(crate) fn scalar_read_observation(
     read_observations::for_operand(operand)
 }
 
+pub(in crate::kernel) fn named_scalar_read_observation(
+    variable: &Variable,
+) -> Option<ScalarReadObservation> {
+    read_observations::for_variable(variable)
+}
+
 pub(in crate::kernel) fn written_read_observation(
     read: &crate::kernel::WrittenMachineRead,
 ) -> ScalarReadObservation {
@@ -6188,13 +6194,32 @@ pub(crate) fn loaded_pointer_read_heap_identities(load: &Load) -> Option<Vec<u64
 pub(in crate::kernel) fn viewed_as_written_read(
     term: &OldMachineTerm,
 ) -> Option<WrittenMachineRead> {
-    match term {
-        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(term.clone()).ok(),
-        OldMachineTerm::RetainedVariable(variable) => {
-            registered_load_read_for_variable(variable.variable())
-        }
-        _ => None,
+    written_read_operand(MachineOperandView::Old(term))
+}
+
+/// Keep a held descriptor intact when a comparison receives a shared read.
+pub(in crate::kernel) fn written_read_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<WrittenMachineRead> {
+    if let Some(variable) = operand.variable() {
+        return registered_load_read_for_variable(variable);
     }
+    if let MachineOperandView::Shared(root) = operand {
+        if let Some(slot) = root.written_machine_slot()
+            && let Some((_, read)) = slot.written_machine_read()
+        {
+            return Some(read.clone());
+        }
+        if let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot() {
+            return Some(read.clone());
+        }
+    }
+    operand.read_kind()?;
+    let word = operand.read_source()?;
+    if !matches!(word.as_ref(), OldMachineTerm::MemoryLoad(..)) {
+        return None;
+    }
+    WrittenMachineRead::from_word(word.into_owned()).ok()
 }
 
 /// Conservative read presence for transport planning: structural reads and

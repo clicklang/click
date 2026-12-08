@@ -1,5 +1,5 @@
 use super::*;
-use crate::kernel::{KernelTermExport, VerificationSession};
+use crate::kernel::{KernelTermExport, MachineOperandView, VerificationSession};
 #[test]
 fn shared_pointer_equality_visits_offset_pairs_and_load_pairs_once() {
     let _session = VerificationSession::enter();
@@ -39,7 +39,7 @@ fn shared_pointer_equality_visits_offset_pairs_and_load_pairs_once() {
             let a = make(before);
             let b = make(after);
             let calls = std::cell::Cell::new(0);
-            let loads = |_: &OldMachineTerm, _: &OldMachineTerm| {
+            let loads = |_: MachineOperandView<'_>, _: MachineOperandView<'_>| {
                 calls.set(calls.get() + 1);
                 true
             };

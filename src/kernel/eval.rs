@@ -156,7 +156,6 @@ pub(crate) use memory_loads::loaded_pointer_stored_address;
 pub(in crate::kernel) use memory_loads::mint_load_variable_at;
 #[cfg(test)]
 pub(crate) use memory_loads::mixed_read_names;
-pub(in crate::kernel) use memory_loads::name_written_load;
 pub(in crate::kernel) use memory_loads::observed_scalar_read_width;
 pub(crate) use memory_loads::offsets_have_same_canonical_form;
 #[cfg(test)]
@@ -181,6 +180,7 @@ pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
 pub(crate) use memory_loads::terms_have_same_canonical_form;
 pub(in crate::kernel) use memory_loads::viewed_as_written_read;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
+pub(in crate::kernel) use memory_loads::written_read_operand;
 pub(crate) use memory_loads::{LOAD_VARIABLE_RANGE, proposition_mentions_load_variable};
 pub(crate) use memory_loads::{
     LoadRegistryState, begin_load_origin_epoch, capture_load_variable_registry,
@@ -223,6 +223,7 @@ pub(crate) use memory_loads::{
     record_pointer_load_source, typed_pointer_read_variable,
 };
 pub(in crate::kernel) use memory_loads::{memory_shown_cell_value, with_memory_shown_cell};
+pub(in crate::kernel) use memory_loads::{name_written_load, named_scalar_read_observation};
 pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_load};
 pub(crate) use memory_loads::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,

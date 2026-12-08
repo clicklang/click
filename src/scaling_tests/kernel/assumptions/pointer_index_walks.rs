@@ -24,7 +24,9 @@ fn pointer_index_dependency_comparison_and_hashing_visit_each_dag_node_once() {
             )
             .unwrap();
             assert!(loads.is_empty());
-            assert!(offsets_equal_with_load_atoms(&index, &index, &|a, b| a == b));
+            assert!(
+                offsets_equal_with_load_atoms(&index, &index, &|a, b| a.same_predicate_operand(b))
+            );
             memory_blind_pointer_fingerprint(&pointer);
         });
         assert_eq!(KernelTermExport::machine_export_count(), before);

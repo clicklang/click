@@ -749,26 +749,28 @@ pub(crate) struct CheckedLoadEquality {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum CheckedLoadOperand {
     Read(WrittenMachineRead),
-    Variable(RetainedMachineVariable),
+    Variable(Variable),
 }
 
 impl CheckedLoadOperand {
+    #[cfg(test)]
     fn from_word(word: &OldMachineTerm) -> Option<Self> {
-        Some(match word {
-            OldMachineTerm::MemoryLoad(..) => {
-                Self::Read(WrittenMachineRead::from_word(word.clone()).ok()?)
-            }
-            OldMachineTerm::RetainedVariable(variable) => Self::Variable(variable.clone()),
-            _ => return None,
-        })
+        Self::from_view(crate::kernel::MachineOperandView::Old(word))
+    }
+
+    fn from_view(operand: crate::kernel::MachineOperandView<'_>) -> Option<Self> {
+        if let Some(variable) = operand.variable() {
+            return Some(Self::Variable(*variable));
+        }
+        crate::kernel::eval::written_read_operand(operand).map(Self::Read)
     }
 
     fn observation(&self) -> Option<crate::kernel::eval::ScalarReadObservation> {
         match self {
             Self::Read(read) => Some(crate::kernel::eval::written_read_observation(read)),
-            Self::Variable(variable) => crate::kernel::eval::scalar_read_observation(
-                crate::kernel::MachineOperandView::Shared(variable.root()),
-            ),
+            Self::Variable(variable) => {
+                crate::kernel::eval::named_scalar_read_observation(variable)
+            }
         }
     }
 
@@ -778,7 +780,7 @@ impl CheckedLoadOperand {
                 let (load, kind) = read.identity();
                 ScalarAtom::Read(load, kind)
             }
-            Self::Variable(variable) => ScalarAtom::Variable(*variable.variable()),
+            Self::Variable(variable) => ScalarAtom::Variable(*variable),
         }
     }
 }
@@ -1432,14 +1434,23 @@ pub(crate) fn checked_recorded_atomic_load_equality(
 /// Select a finite equality witness for two loads at the states where the
 /// execution first observed them. This is the evidence-producing replacement
 /// for the former recursive origin fallback in `memory_loads_proven_equal`.
+#[cfg(test)]
 pub(crate) fn checked_origin_load_equality(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> bool {
+    checked_origin_load_equality_views(left.into(), right.into(), assumptions)
+}
+
+pub(in crate::kernel) fn checked_origin_load_equality_views(
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
     let (Some(left), Some(right)) = (
-        CheckedLoadOperand::from_word(left),
-        CheckedLoadOperand::from_word(right),
+        CheckedLoadOperand::from_view(left),
+        CheckedLoadOperand::from_view(right),
     ) else {
         return false;
     };
@@ -1632,6 +1643,12 @@ fn with_atomic_read_parts<T>(
     inspect: impl FnOnce((&ProgramPoint, &Address, LoadKind)) -> T,
 ) -> Option<T> {
     use crate::kernel::{KernelTermNode, MachineOperandView};
+    if operand.held_read_identity().is_some()
+        && let Some(parts) = operand.written_read_parts()
+        && parts.0.read_version_id().is_some()
+    {
+        return Some(inspect(parts));
+    }
     match operand {
         MachineOperandView::Old(_) => return operand.read_point().map(inspect),
         MachineOperandView::Shared(root)
@@ -3197,6 +3214,10 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
     let expected_read =
         OldMachineTerm::read_named(initial, Box::new(cell.clone()), LoadKind::Int32);
     let expected_changed = OldMachineTerm::read_named(overwritten, Box::new(cell), LoadKind::Int32);
+    let held = WrittenMachineRead::from_word(expected_read.clone())
+        .expect("selected read")
+        .integer_operand()
+        .expect("integer read");
     let exports = KernelTermExport::machine_export_count();
     let source = MachineOperandView::Shared(&read);
     let compatible = MachineOperandView::Old(&expected_read);
@@ -3224,6 +3245,13 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         source,
         MachineOperandView::Shared(&symbolic)
     ));
+
+    assert!(explicit_atomic_equality_from_memory_derivations_views(
+        MachineOperandView::Shared(&held),
+        MachineOperandView::Shared(&kept),
+        &PureFactContext::new(),
+    ));
+    assert!(!held.has_cached_machine_leaf());
 
     // Produce and replay an equality certificate from the same cold
     // operands, then refuse to replay it with a changed version or polarity.

@@ -57,7 +57,8 @@ impl PureFactContext {
             return same_value(&a, &c) && same_value(&b, &d);
         }
         conditions_equal_with_load_atoms(left, right, &|left, right| {
-            left == right || self.memory_loads_proven_equal(left, right)
+            left.same_predicate_operand(right)
+                || self.memory_load_operands_proven_equal(left, right)
         })
     }
 
@@ -66,7 +67,9 @@ impl PureFactContext {
         a: &AddressOffset,
         b: &AddressOffset,
     ) -> bool {
-        offsets_equal_with_load_atoms(a, b, &|a, b| a == b || self.memory_loads_proven_equal(a, b))
+        offsets_equal_with_load_atoms(a, b, &|a, b| {
+            a.same_predicate_operand(b) || self.memory_load_operands_proven_equal(a, b)
+        })
     }
 
     pub(in crate::kernel) fn stored_conditions_equal_modulo_proven_states(
@@ -83,7 +86,7 @@ impl PureFactContext {
         boolean_operands_equal_with_load_atoms(
             left.producer_view(),
             right.producer_view(),
-            &|a, b| a == b || self.memory_loads_proven_equal(a, b),
+            &|a, b| a.same_predicate_operand(b) || self.memory_load_operands_proven_equal(a, b),
         )
     }
 
@@ -142,36 +145,32 @@ impl PureFactContext {
 
     fn load_atoms_equal_modulo_origin_unchanged(
         &self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
     ) -> bool {
-        // An explicitly held equality is frame evidence for either read
-        // representation. Query the existing graph authority before origin
-        // checks; no new memory search is introduced here.
-        let word_read = |term| {
-            crate::kernel::eval::viewed_as_written_read(term)
+        // An explicitly held equality supplies authority for either reading.
+        let word_read = |operand| {
+            crate::kernel::eval::written_read_operand(operand)
                 .is_some_and(|read| read.borrowed_identity().1.is_word32())
         };
-        if word_read(left) && word_read(right) && self.int32_values_known_equal(left, right) {
+        if word_read(left) && word_read(right) && self.int32_values_known_equal_views(left, right) {
             return true;
         }
-        // The recorded-DAG check precedes the broad check, whose cached
-        // negative answer must not shadow the selected edge authority.
-        left == right
-            || match (left, right) {
-                (
-                    OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-                    OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-                ) => {
-                    left_pointer.address() == right_pointer.address()
-                        && left_kind == right_kind
-                        && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                            left, right, self,
-                        )
-                }
-                _ => false,
-            }
-            || self.memory_loads_proven_equal(left, right)
+        if left.same_predicate_operand(right) {
+            return true;
+        }
+        // Check recorded edges before the broader search can apply its cache.
+        if let (Some((_, left_pointer, left_kind)), Some((_, right_pointer, right_kind))) =
+            (left.written_read_parts(), right.written_read_parts())
+            && left_pointer == right_pointer
+            && left_kind == right_kind
+            && crate::kernel::memory_history::explicit_atomic_equality_from_memory_derivations_views(
+                left, right, self,
+            )
+        {
+            return true;
+        }
+        self.memory_load_operands_proven_equal(left, right)
     }
 
     pub(crate) fn proves_condition_exact(
@@ -219,7 +218,10 @@ impl PureFactContext {
                         && boolean_operands_equal_with_load_atoms(
                             fact.producer_view(),
                             condition.producer_view(),
-                            &|a, b| a == b || self.memory_loads_proven_equal(a, b),
+                            &|a, b| {
+                                a.same_predicate_operand(b)
+                                    || self.memory_load_operands_proven_equal(a, b)
+                            },
                         )
                 })
             })
@@ -230,50 +232,58 @@ impl PureFactContext {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> bool {
-        let checked_load_equality = |left: &OldMachineTerm, right: &OldMachineTerm| {
-            let atomic = || {
-                let (Some(left), Some(right)) = (
-                    crate::kernel::eval::viewed_as_written_read(left),
-                    crate::kernel::eval::viewed_as_written_read(right),
-                ) else {
-                    return false;
+        self.memory_load_operands_proven_equal(left.into(), right.into())
+    }
+
+    pub(in crate::kernel) fn memory_load_operands_proven_equal(
+        &self,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        let checked_load_equality =
+            |left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
+                let atomic = || {
+                    let (Some(left), Some(right)) = (
+                        crate::kernel::eval::written_read_operand(left),
+                        crate::kernel::eval::written_read_operand(right),
+                    ) else {
+                        return false;
+                    };
+                    crate::kernel::memory_history::checked_recorded_atomic_load_equality(
+                        left, right,
+                    )
                 };
-                crate::kernel::memory_history::checked_recorded_atomic_load_equality(left, right)
+                crate::kernel::memory_history::checked_origin_load_equality_views(left, right, self)
+                    || atomic()
             };
-            crate::kernel::memory_history::checked_origin_load_equality(left, right, self)
-                || atomic()
-        };
         if checked_load_equality(left, right) {
             return true;
         }
-        // This resolver also handles 8-bit, 16-bit, and 64-bit loads. Only a
-        // four-byte integer read may use the int32 graph for its value.
-        let is_four_byte_load = |load: &OldMachineTerm| match load {
-            OldMachineTerm::RetainedVariable(variable) => {
-                let variable = variable.variable();
-                crate::kernel::registered_load_kind_for_variable(variable)
-                    .is_some_and(LoadKind::is_word32)
-            }
-            OldMachineTerm::MemoryLoad(_, _, kind) => kind.is_word32(),
-            _ => false,
+        // Four-byte integer reads may use the int32 graph. Other read kinds
+        // require checked load evidence or an exact resolved value.
+        let is_four_byte_load = |load: MachineOperandView<'_>| {
+            let kind = match load.variable() {
+                Some(variable) => crate::kernel::registered_load_kind_for_variable(variable),
+                None => load.read_kind(),
+            };
+            kind.is_some_and(LoadKind::is_word32)
         };
-        let resolved_matches = |load: &OldMachineTerm,
+        let resolved_matches = |load: MachineOperandView<'_>,
                                 resolved: &ResolvedMemoryLoad,
-                                other: &OldMachineTerm| {
+                                other: MachineOperandView<'_>| {
             let operand = resolved.operand();
-            let other = MachineOperandView::Old(other);
             operand.same_predicate_operand(other)
                 || (is_four_byte_load(load) && self.int32_values_known_equal_views(operand, other))
         };
-        if let Some(resolved_left) = self.resolve_memory_load_operand(left.into()) {
+        if let Some(resolved_left) = self.resolve_memory_load_operand(left) {
             if resolved_matches(left, &resolved_left, right) {
                 return true;
             }
-            // Two checked resolutions may reveal equal stored values even
-            // when neither value equals the other load's opaque name.
+            // Two checked resolutions can expose an equality between their
+            // values without equating either value to the other named read.
             if is_four_byte_load(left)
                 && is_four_byte_load(right)
-                && let Some(resolved_right) = self.resolve_memory_load_operand(right.into())
+                && let Some(resolved_right) = self.resolve_memory_load_operand(right)
                 && self.int32_values_known_equal_views(
                     resolved_left.operand(),
                     resolved_right.operand(),
@@ -281,11 +291,11 @@ impl PureFactContext {
             {
                 return true;
             }
-            return matches!(resolved_left, ResolvedMemoryLoad::Native(word) if checked_load_equality(&word, right));
+            return matches!(resolved_left, ResolvedMemoryLoad::Native(word) if checked_load_equality(MachineOperandView::Old(&word), right));
         }
-        if let Some(resolved_right) = self.resolve_memory_load_operand(right.into()) {
+        if let Some(resolved_right) = self.resolve_memory_load_operand(right) {
             return resolved_matches(right, &resolved_right, left)
-                || matches!(resolved_right, ResolvedMemoryLoad::Native(word) if checked_load_equality(left, &word));
+                || matches!(resolved_right, ResolvedMemoryLoad::Native(word) if checked_load_equality(left, MachineOperandView::Old(&word)));
         }
         false
     }
@@ -308,12 +318,9 @@ impl PureFactContext {
         // distinct from every stored cell) even though the variable was
         // created without them. The result is canonical so a resolution
         // to an earlier state's load compares by canonical form.
-        let named = match operand {
-            MachineOperandView::Old(term) if term.written_variable().is_some() => {
-                crate::kernel::eval::viewed_as_written_read(term)
-            }
-            _ => None,
-        };
+        let named = operand
+            .variable()
+            .and_then(crate::kernel::eval::registered_load_read_for_variable);
         let (point, pointer, kind) = match &named {
             Some(read) => read.written_read_parts(),
             None => operand.written_read_parts()?,
@@ -363,7 +370,9 @@ impl PureFactContext {
         };
         let value = if let Some(read) = named {
             let canonical = crate::kernel::eval::canonical_term(&value);
-            if canonical == read.into_word() {
+            if MachineOperandView::Old(&canonical).held_read_identity()
+                == Some(read.borrowed_identity())
+            {
                 return None;
             }
             canonical
@@ -640,6 +649,15 @@ mod tests {
         }
         assert!(!shared.has_cached_machine_leaf());
         assert!(facts.memory_loads_proven_equal(&read, &OldMachineTerm::constant(u32::MAX)));
+        let held = WrittenMachineRead::from_word(read.clone())
+            .expect("selected read")
+            .integer_operand()
+            .expect("integer read");
+        assert!(facts.memory_load_operands_proven_equal(
+            MachineOperandView::Shared(&held),
+            MachineOperandView::Old(&OldMachineTerm::constant(u32::MAX)),
+        ));
+        assert!(!held.has_cached_machine_leaf());
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
@@ -736,7 +754,7 @@ mod tests {
             ("raw/named", &left_raw, &right_name),
         ] {
             assert!(
-                !empty.load_atoms_equal_modulo_origin_unchanged(left, right),
+                !empty.load_atoms_equal_modulo_origin_unchanged(left.into(), right.into()),
                 "unjustified equality for {label}",
             );
             assert!(
@@ -744,7 +762,7 @@ mod tests {
                 "held graph authority missing for {label}",
             );
             assert!(
-                held.load_atoms_equal_modulo_origin_unchanged(left, right),
+                held.load_atoms_equal_modulo_origin_unchanged(left.into(), right.into()),
                 "held graph authority not consumed for {label}",
             );
         }

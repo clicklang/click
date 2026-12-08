@@ -316,7 +316,9 @@ mod tests {
             let ar = KernelTermImport::default().stored_condition(&a);
             let br = KernelTermImport::default().stored_condition(&b);
             for allowed in [false, true] {
-                let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;
+                let loads =
+                    |_: crate::kernel::MachineOperandView<'_>,
+                     _: crate::kernel::MachineOperandView<'_>| allowed;
                 let expected =
                     crate::kernel::assumptions::conditions_equal_with_load_atoms(&a, &b, &loads);
                 assert_eq!(
