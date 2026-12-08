@@ -1198,6 +1198,19 @@ impl SelectedFacts<'_> {
             remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
             return (result, premises_id);
         }
+        // For this exact word family, load evidence was either considered
+        // above or ruled out by a plain operand. Equality paths are next in
+        // precedence, so a selected path needs no native comparison pair.
+        let borrowed_equality = word32_equality_path_operands(proposition);
+        if let Some([left, right]) = borrowed_equality
+            && let Some(path) = self.exact_bitvector_equality_path_evidence_views(left, right)
+        {
+            let result = Some(AtomicPropositionDerivationEvidence::BitvectorEqualityPath(
+                path,
+            ));
+            remember_atomic_derivation(premises_id, extended_rules, proposition, &result);
+            return (result, premises_id);
+        }
         let written_machine = match proposition {
             Proposition::ConditionIs(field, true) => field.written_comparison_operands(),
             _ => None,
@@ -1291,7 +1304,7 @@ impl SelectedFacts<'_> {
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
                 [left, right],
-            )) => self
+            )) if borrowed_equality.is_none() => self
                 .exact_bitvector_equality_path_evidence(left, right)
                 .map(AtomicPropositionDerivationEvidence::BitvectorEqualityPath),
             _ => None,
@@ -1887,6 +1900,12 @@ impl SelectedFacts<'_> {
             return evidence.checks(left, right);
         }
         if let AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) = evidence {
+            if !matches!(proposition, Proposition::ConditionIs(_, true)) {
+                return false;
+            }
+            if let Some([left, right]) = word32_equality_path_operands(proposition) {
+                return self.checks_exact_bitvector_equality_path_views(path, left, right);
+            }
             let Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 CompareRelation::Equal,
@@ -5095,10 +5114,58 @@ mod constant_prefix_certificate_tests {
     }
 }
 
+fn word32_equality_path_operands(proposition: &Proposition) -> Option<[MachineOperandView<'_>; 2]> {
+    use crate::kernel::{KernelTermNode, KernelType};
+    let operands = crate::kernel::load_address_equality_operands(proposition)?;
+    let safe_endpoint = |operand: MachineOperandView<'_>| {
+        if let MachineOperandView::Shared(root) = operand
+            && !matches!(
+                root.ty(),
+                KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
+            )
+        {
+            return false;
+        }
+        if let Some((_, _, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
+            return kind.is_word32();
+        }
+        let plain_written_atom = match operand {
+            MachineOperandView::Shared(root) => matches!(
+                root.node(),
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+            ),
+            MachineOperandView::Old(word) => matches!(
+                word,
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
+            ),
+        };
+        plain_written_atom
+            && (operand
+                .variable()
+                .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
+                || operand.written_literal().is_some_and(|literal| {
+                    matches!(
+                        literal.written_bits().0,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                    )
+                }))
+    };
+    operands.into_iter().all(safe_endpoint).then_some(operands)
+}
+
+fn retained_atomic_memo_root(proposition: &Proposition) -> Option<&crate::kernel::KernelTerm> {
+    if let Proposition::ConditionIs(field, true) = proposition
+        && word32_equality_path_operands(proposition).is_some()
+    {
+        return field.root();
+    }
+    crate::kernel::api::borrowed_memory_dag_goal_root(proposition)
+}
+
 #[derive(Default)]
 pub(super) struct AtomicDerivationMemoEntries {
     written: std::collections::HashMap<Proposition, Option<AtomicPropositionDerivationEvidence>>,
-    read_equalities: std::collections::HashMap<
+    retained_equalities: std::collections::HashMap<
         crate::kernel::KernelTerm,
         Option<AtomicPropositionDerivationEvidence>,
     >,
@@ -5109,8 +5176,8 @@ impl AtomicDerivationMemoEntries {
         &self,
         proposition: &Proposition,
     ) -> Option<&Option<AtomicPropositionDerivationEvidence>> {
-        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
-            self.read_equalities.get(root)
+        if let Some(root) = retained_atomic_memo_root(proposition) {
+            self.retained_equalities.get(root)
         } else {
             self.written.get(proposition)
         }
@@ -5121,12 +5188,12 @@ impl AtomicDerivationMemoEntries {
         proposition: &Proposition,
         result: Option<AtomicPropositionDerivationEvidence>,
     ) {
-        if self.written.len() + self.read_equalities.len() >= DECIDE_MEMO_LIMIT {
+        if self.written.len() + self.retained_equalities.len() >= DECIDE_MEMO_LIMIT {
             self.written.clear();
-            self.read_equalities.clear();
+            self.retained_equalities.clear();
         }
-        if let Some(root) = crate::kernel::api::borrowed_memory_dag_goal_root(proposition) {
-            self.read_equalities.insert(root.clone(), result);
+        if let Some(root) = retained_atomic_memo_root(proposition) {
+            self.retained_equalities.insert(root.clone(), result);
         } else {
             self.written.insert(proposition.clone(), result);
         }
@@ -5163,6 +5230,64 @@ fn atomic_derivation_memo_key(premises_id: u64, extended_rules: bool) -> (u64, b
         crate::kernel::api::extended_dag_bridging_active(),
         crate::kernel::api::explicit_dag_check_active(),
     )
+}
+
+#[test]
+fn borrowed_word32_equality_paths_keep_their_selected_edges() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+    let plain = variable(895029);
+    let middle = variable(895030);
+    let right = variable(895031);
+    let unrelated = variable(895032);
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let address = Address::symbolic(Variable(895033));
+    let read = KernelMemoryRead::at(point, &address).scalar_operand(format, LoadKind::Int32);
+    let equality = |left: &KernelTerm, right: &KernelTerm, truth| {
+        Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                CompareRelation::Equal,
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ),
+            truth,
+        )
+    };
+    for left in [&plain, &read] {
+        let first = equality(left, &middle, true);
+        let second = equality(&middle, &right, true);
+        let selected = SelectedFacts::from_propositions(&[first.clone(), second]);
+        let without_second = SelectedFacts::from_propositions(&[first]);
+        let goal = equality(left, &right, true);
+        let before = KernelTermExport::machine_export_count();
+        let (Some(evidence @ AtomicPropositionDerivationEvidence::BitvectorEqualityPath(_)), id) =
+            selected.proves_atomic_for_derivation_with_id(&goal, false)
+        else {
+            panic!("expected selected word equality edges");
+        };
+        assert!(selected.checks_atomic_derivation(&goal, false, id, &evidence));
+        assert!(!without_second.checks_atomic_derivation(&goal, false, id, &evidence));
+        assert!(!selected.checks_atomic_derivation(
+            &equality(left, &unrelated, true),
+            false,
+            id,
+            &evidence,
+        ));
+        assert!(!selected.checks_atomic_derivation(
+            &equality(left, &right, false),
+            false,
+            id,
+            &evidence,
+        ));
+        let Proposition::ConditionIs(field, true) = goal else {
+            unreachable!()
+        };
+        assert!(field.root().unwrap().cached_predicate_operands().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
 }
 
 /// Whether an atomic derivation of `proposition` is memoized for these
