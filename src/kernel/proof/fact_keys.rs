@@ -438,7 +438,7 @@ fn memory_erased_memory_range_key(range: &MemoryRange) -> Box<MemoryErasedMemory
         end: memory_erased_bitvector_key(range.bound_terms().1),
         // One untyped term can bound a range of either kind, and the two
         // are different ranges.
-        wide: range.wide_bounds().is_some(),
+        wide: range.has_wide_bounds(),
     })
 }
 

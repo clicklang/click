@@ -2593,7 +2593,7 @@ impl PureFactContext {
         {
             return true;
         }
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return false;
         }
         let contains = |pointer: &Address| {
@@ -2661,7 +2661,7 @@ impl PureFactContext {
         if range.has_holes() {
             return false;
         }
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return self.pointer_access_in_wide_range(pointer, bytes, range);
         }
         let width = range.element_width();
@@ -2707,7 +2707,7 @@ impl PureFactContext {
         }
         let contains = |pointer: &Address, range: &MemoryRange| {
             // A wide range has its one membership rule.
-            if range.wide_bounds().is_some() {
+            if range.has_wide_bounds() {
                 return self.pointer_access_in_wide_range(pointer, range.element_width(), range);
             }
             self.pointer_in_range_by_shallow_fact_graph_with_width(
@@ -2828,7 +2828,7 @@ impl PureFactContext {
             return true;
         }
         // The shallow check above is a wide range's whole membership rule.
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return false;
         }
         let Some(pointer) = self.pointer_in_block(pointer, &range.base().base) else {
@@ -3021,7 +3021,7 @@ impl PureFactContext {
                             left,
                             right,
                             |pointer, range| {
-                                if range.wide_bounds().is_some() {
+                                if range.has_wide_bounds() {
                                     self.pointer_access_in_wide_range(
                                         pointer,
                                         range.element_width(),
@@ -3157,7 +3157,7 @@ impl PureFactContext {
         };
         // Each certificate shape has one shallow side, which a narrow query
         // range meets only in its own block.
-        if if left.wide_bounds().is_none() && right.wide_bounds().is_none() {
+        if if !left.has_wide_bounds() && !right.has_wide_bounds() {
             self.memory_separations_near(
                 [&left.base().base, &right.base().base],
                 [left.base(), right.base()],
@@ -3658,7 +3658,7 @@ impl PureFactContext {
         {
             return false;
         }
-        if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+        if left.has_wide_bounds() || right.has_wide_bounds() {
             if left.element_width() != right.element_width() {
                 return true;
             }
@@ -4206,7 +4206,7 @@ impl PureFactContext {
 
         if let (Resource::Memory(left), Resource::Memory(right)) = (left, right) {
             let composition_covers = |target: &MemoryRange, other: &MemoryRange| {
-                if target.wide_bounds().is_some() {
+                if target.has_wide_bounds() {
                     return false;
                 }
                 let covers = |resources: &ResourceContext| {
@@ -4214,7 +4214,7 @@ impl PureFactContext {
                         let intervals = ranges
                             .into_iter()
                             .filter_map(|range| {
-                                if range.wide_bounds().is_some() {
+                                if range.has_wide_bounds() {
                                     return None;
                                 }
                                 self.fact_range_interval_on_target(
@@ -4371,7 +4371,7 @@ impl PureFactContext {
         if self.memory_ranges_proven_equal(parent, child) {
             return true;
         }
-        if parent.wide_bounds().is_some() || child.wide_bounds().is_some() {
+        if parent.has_wide_bounds() || child.has_wide_bounds() {
             return crate::kernel::primitives::wide_memory_range_covers(parent, child, self);
         }
         // Constant byte intervals can cross element-width boundaries. Compare
@@ -4438,7 +4438,7 @@ impl PureFactContext {
     }
 
     fn memory_ranges_proven_equal(&self, left: &MemoryRange, right: &MemoryRange) -> bool {
-        if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+        if left.has_wide_bounds() || right.has_wide_bounds() {
             return crate::kernel::primitives::wide_memory_range_covers(left, right, self)
                 && crate::kernel::primitives::wide_memory_range_covers(right, left, self);
         }
@@ -4519,7 +4519,7 @@ impl PureFactContext {
         target: &MemoryRange,
         other: &MemoryRange,
     ) -> bool {
-        if target.wide_bounds().is_some() {
+        if target.has_wide_bounds() {
             return false;
         }
         let mut intervals = Vec::new();
@@ -4560,7 +4560,7 @@ impl PureFactContext {
 
             if self.proves_resource_contains(right, &Resource::Memory(other.clone()))
                 && let Resource::Memory(left) = &**left
-                && left.wide_bounds().is_none()
+                && !left.has_wide_bounds()
                 && let Some(interval) = self.fact_range_interval_on_target(
                     target,
                     left.base(),
@@ -4573,7 +4573,7 @@ impl PureFactContext {
 
             if self.proves_resource_contains(left, &Resource::Memory(other.clone()))
                 && let Resource::Memory(right) = &**right
-                && right.wide_bounds().is_none()
+                && !right.has_wide_bounds()
                 && let Some(interval) = self.fact_range_interval_on_target(
                     target,
                     right.base(),
@@ -4860,7 +4860,7 @@ impl PureFactContext {
         byte_width: u32,
         range: &MemoryRange,
     ) -> bool {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return self.pointer_access_in_wide_range(pointer, byte_width, range);
         }
         self.pointer_access_in_range(
@@ -5520,7 +5520,7 @@ impl PureFactContext {
             if range.base.blocks_proven_distinct(pointer) {
                 return true;
             }
-            if range.wide_bounds().is_some() {
+            if range.has_wide_bounds() {
                 return self.pointer_access_outside_wide_range(pointer, byte_width, range);
             }
             if pointer_in_memory_range_shallow_with_facts(pointer, range, self) {
@@ -5539,7 +5539,7 @@ impl PureFactContext {
                         pointer,
                         self,
                         |pointer, available| {
-                            (available.wide_bounds().is_none()
+                            (!available.has_wide_bounds()
                                 && self.pointer_in_range_by_shallow_fact_graph_with_width(
                                     pointer,
                                     available.base(),
@@ -5718,7 +5718,7 @@ impl PureFactContext {
 
     fn pointer_directly_in_memory_range(&self, pointer: &Address, range: &MemoryRange) -> bool {
         // A wide range has its one membership rule.
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return self.pointer_access_in_wide_range(pointer, range.element_width(), range);
         }
         let Some(delta) = self.direct_pointer_exact_element_delta_from_base_with_width(
@@ -5770,7 +5770,7 @@ impl PureFactContext {
         if range.base.blocks_proven_distinct(pointer) {
             return true;
         }
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return self.pointer_access_outside_wide_range(
                 pointer,
                 access_byte_width_for_separation(pointer),
@@ -5797,7 +5797,7 @@ impl PureFactContext {
                 pointer,
                 self,
                 |pointer, available| {
-                    (available.wide_bounds().is_none()
+                    (!available.has_wide_bounds()
                         && self.pointer_in_range_by_shallow_fact_graph_with_width(
                             pointer,
                             available.base(),
@@ -5965,7 +5965,7 @@ impl PureFactContext {
         start: &OldMachineTerm,
         end: &OldMachineTerm,
     ) -> bool {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             let available = MemoryRange::new_with_element_width(
                 base.clone(),
                 start.clone(),

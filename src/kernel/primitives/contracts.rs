@@ -3417,9 +3417,14 @@ impl MemoryRange {
         self
     }
 
+    /// Read the index width without requesting either endpoint.
+    pub(crate) fn has_wide_bounds(&self) -> bool {
+        self.kind() == RangeIndexKind::UInt64
+    }
+
     /// The bounds of a wide range, which no signed 32-bit reader may take.
     pub(crate) fn wide_bounds(&self) -> Option<(&OldMachineTerm, &OldMachineTerm)> {
-        (self.kind == RangeIndexKind::UInt64)
+        self.has_wide_bounds()
             .then(|| (self.start_bound.old_form(), self.end_bound.old_form()))
     }
 
@@ -5677,6 +5682,29 @@ mod retained_loadable_count_tests {
         assert!(bytes.root().is_some());
         let (_, expected) = range.byte_footprint();
         assert_eq!(bytes.old_form(), &expected);
+    }
+
+    #[test]
+    fn wide_range_kind_does_not_materialize_its_bounds() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let bound =
+            |value| StoredMachineTerm::from_root(KernelTerm::machine_word(format, value)).unwrap();
+        let range = MemoryRange::from_bound_operands(
+            Address::symbolic(Variable(10993702)),
+            bound(1),
+            bound(7),
+            1,
+            RangeIndexKind::UInt64,
+        );
+        let (start, end) = range.retained_bounds();
+        assert!(!start.has_written_output() && !end.has_written_output());
+        assert!(range.has_wide_bounds());
+        assert!(!start.has_written_output() && !end.has_written_output());
+        let (written_start, written_end) = range.wide_bounds().unwrap();
+        assert_eq!(written_start, &OldMachineTerm::uint64_constant(1));
+        assert_eq!(written_end, &OldMachineTerm::uint64_constant(7));
+        assert!(start.has_written_output() && end.has_written_output());
     }
 
     mod scaling_tests {

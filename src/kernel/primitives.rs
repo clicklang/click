@@ -11258,7 +11258,7 @@ fn static_call_range(range: &MemoryRange) -> Option<(std::ops::Range<u32>, usize
     };
     let width = range.element_width();
     if !range.base().base.is_static_storage_block()
-        || range.wide_bounds().is_some()
+        || range.has_wide_bounds()
         || !width.is_power_of_two()
         || i64::from(width) > MAX_SCALAR_ACCESS_BYTES
         || i32::try_from(base).ok()? < 0

@@ -718,7 +718,7 @@ impl PointerInRangeEvidence {
         }
         // A wide range has the one membership rule the shallow check just
         // applied; the signed 32-bit index evidence below does not read it.
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return None;
         }
         if let Some((index, mut guards)) = unsigned_index_in_range(pointer, range) {

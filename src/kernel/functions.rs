@@ -1544,7 +1544,7 @@ fn candidate_memory_ranges_proven_separate(
     assumptions: &PureFactContext,
 ) -> bool {
     // This arithmetic rule uses signed 32-bit indices; wide ranges are undecided.
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return false;
     }
     if left.element_width() != right.element_width() {
@@ -1723,7 +1723,7 @@ fn candidate_memory_ranges_relation_by_bounds(
         };
     }
     // Wide intervals cannot be normalized to a signed 32-bit byte count.
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return CandidateMemoryRangeRelation::SeparationUnproved;
     }
     // Starting addresses use sign-extended element offsets. The lengths
@@ -8801,7 +8801,7 @@ fn storage_write_within_owned_elements(
     // such an index too: the bounds are the same numbers in either reading,
     // and they keep the index's byte offset exact.
     if write_bytes == width {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return assumptions.pointer_access_in_wide_range(pointer, width, range);
         }
         if let (Some(start), Some(end)) =
@@ -8829,7 +8829,7 @@ fn storage_write_within_owned_elements(
             }
         }
     }
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return false;
     }
     let Some(delta) = pointer.exact_element_delta_from_base(range.base(), width, Some(assumptions))

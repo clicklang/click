@@ -4406,7 +4406,7 @@ impl ResourceContext {
                 .exact_owned_fragment_cover(required, assumptions)
                 .is_some()
                 || required.memory_own_range().is_some_and(|range| {
-                    (range.has_symbolic_bounds() || range.wide_bounds().is_some())
+                    (range.has_symbolic_bounds() || range.has_wide_bounds())
                         && self
                             .walk_symbolic_owned_partition(required, assumptions, |_, _| Some(()))
                             .is_some()
@@ -4616,7 +4616,7 @@ impl ResourceContext {
             // A query must establish the requested carrier on every piece.
             // Narrow byte transfers instead retain their suppliers' carriers;
             // native transfers already require matching typed provenances.
-            if (establish_requested_carrier || range.wide_bounds().is_some())
+            if (establish_requested_carrier || range.has_wide_bounds())
                 && range.typed_carrier
                 && !assumptions.access_provenance_matches_range(
                     range.access_provenance(),
@@ -8659,8 +8659,8 @@ impl ResourceContext {
             // supplied footprint; it never discovers another owner or alias.
             let piece = match piece.memory_own_range() {
                 Some(selected)
-                    if range.wide_bounds().is_none()
-                        && selected.wide_bounds().is_none()
+                    if !range.has_wide_bounds()
+                        && !selected.has_wide_bounds()
                         && selected.base() != range.base()
                         && constant_range_span(selected).is_some() =>
                 {
@@ -10003,7 +10003,7 @@ impl ResourceNormalizationIndex {
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
             | Resource::Publication(_) => {}
-            Resource::Memory(range) if range.wide_bounds().is_some() => {
+            Resource::Memory(range) if range.has_wide_bounds() => {
                 if let Some((base, start, end)) = native_wide_normalization_key(range) {
                     keys.push(ResourceNormalizationKey::MemoryNativeStart(
                         base.clone(),
@@ -10160,7 +10160,7 @@ impl ResourceNormalizationIndex {
                         end,
                     ));
                 }
-                if range.wide_bounds().is_none() {
+                if !range.has_wide_bounds() {
                     keys.push(ResourceNormalizationKey::MemoryEnd(
                         memory_base_root(range.base()),
                         fact.is_own(),
@@ -10191,7 +10191,7 @@ impl ResourceNormalizationIndex {
             | Resource::MutexLive(_)
             | Resource::MutexUse(_)
             | Resource::Publication(_) => {}
-            Resource::Memory(range) if range.wide_bounds().is_some() => {
+            Resource::Memory(range) if range.has_wide_bounds() => {
                 if let Some((base, start, end)) = native_wide_normalization_key(range) {
                     keys.push(ResourceNormalizationKey::MemoryNativeEnd(
                         base.clone(),
@@ -12007,7 +12007,7 @@ fn memory_resource_fact_permits_read(
     assumptions: &PureFactContext,
 ) -> bool {
     resource_fact_read_core_range(resource).is_some_and(|range| {
-        if range.wide_bounds().is_some() {
+        if range.has_wide_bounds() {
             return assumptions.pointer_access_in_wide_range(pointer, byte_width, &range);
         }
         assumptions.pointer_access_in_range(
@@ -12032,7 +12032,7 @@ fn memory_resource_fact_permits_write(
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_),
             _,
         ) => false,
-        ResourceFact::Own(Resource::Memory(range), quantity) if range.wide_bounds().is_some() => {
+        ResourceFact::Own(Resource::Memory(range), quantity) if range.has_wide_bounds() => {
             resource_quantity_is_positive(quantity.old_form(), assumptions)
                 && assumptions.pointer_access_in_wide_range(pointer, byte_width, range)
         }
@@ -12433,7 +12433,7 @@ pub(in crate::kernel) fn pointer_formation_in_range(
     // Re-spell only checked nonnegative endpoints. This does not
     // truncate a native index or a native range into 32 bits.
     let wide = shared_wide_range_bounds(range, assumptions);
-    let narrow = if range.wide_bounds().is_none() {
+    let narrow = if !range.has_wide_bounds() {
         Some(range.clone())
     } else {
         range.wide_bounds().and_then(|(start, end)| {
@@ -12814,7 +12814,7 @@ fn memory_range_covers_struct_array_field(
     required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    if required.wide_bounds().is_some() || available.wide_bounds().is_none() {
+    if required.has_wide_bounds() || !available.has_wide_bounds() {
         return false;
     }
     let Some(bytes) = constant_range_span(required)
@@ -12852,7 +12852,7 @@ fn memory_range_covers_by_routes(
         // system instead of refusing. Neither rewrite adds or drops a byte,
         // so both are sound; the re-spelling is tried first because it keeps
         // the bases and endpoints the equal-width paths reason about.
-        if required.wide_bounds().is_none()
+        if !required.has_wide_bounds()
             && memory_range_in_element_width(required, available.element_width()).is_some_and(
                 |required| memory_range_covers_by_routes(available, &required, assumptions),
             )
@@ -12864,7 +12864,7 @@ fn memory_range_covers_by_routes(
         // products that relate them are decided not to wrap; the requirement
         // is rewritten first, keeping the owner's coordinates, then the
         // owner. At most two attempts, each one re-spelling.
-        if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
+        if available.has_wide_bounds() || required.has_wide_bounds() {
             if wide_memory_range_in_element_width(required, available.element_width(), assumptions)
                 .is_some_and(|required| {
                     memory_range_covers_by_routes(available, &required, assumptions)
@@ -13076,7 +13076,7 @@ fn wide_memory_range_covers_window(
     let last_view = MachineOperandView::Old(&last);
     // Native translated windows require a non-wrapping byte span. Keep
     // the existing constant-int32 window path unchanged.
-    if required.wide_bounds().is_some()
+    if required.has_wide_bounds()
         && !holds(
             end_view,
             MachineOperandView::Old(&OldMachineTerm::uint64_constant(
@@ -13226,7 +13226,7 @@ fn memory_range_covered_by_some_route(
     required: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> bool {
-    if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
+    if available.has_wide_bounds() || required.has_wide_bounds() {
         return wide_memory_range_covers(available, required, assumptions);
     }
     if memory_range_covers_with_exact_index(available, required, assumptions) {
@@ -13445,8 +13445,8 @@ fn memory_ranges_structurally_disjoint(left: &MemoryRange, right: &MemoryRange) 
     }
     // A wide range has no constant bounds to compare structurally.
     if left.element_width() != right.element_width()
-        || left.wide_bounds().is_some()
-        || right.wide_bounds().is_some()
+        || left.has_wide_bounds()
+        || right.has_wide_bounds()
     {
         return false;
     }
@@ -13746,7 +13746,7 @@ pub(in crate::kernel) fn split_memory_range(
     if available.has_holes() || required.has_holes() {
         return (available == required).then(Vec::new);
     }
-    if available.wide_bounds().is_some() || required.wide_bounds().is_some() {
+    if available.has_wide_bounds() || required.has_wide_bounds() {
         if available.element_width() != required.element_width() {
             // As coverage does: rewrite the requirement into the owner's
             // width, keeping the residues in the owner's coordinates, else
@@ -13994,7 +13994,7 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
 ) -> bool {
     #[cfg(test)]
     let _fast = crate::kernel::search::FastOperationScope::enter("contract entry view overlap");
-    let wide = owned.wide_bounds().is_some() || viewed.wide_bounds().is_some();
+    let wide = owned.has_wide_bounds() || viewed.has_wide_bounds();
     let overlap = |left: &MemoryRange, right: &MemoryRange| {
         super::super::borrows::protected_ranges_constant_overlap(left, right).unwrap_or_else(|| {
             // Wide range comparison can consult memory-resolution separation
@@ -14118,7 +14118,7 @@ fn memory_ranges_proven_overlapping_without_aliases(
                         left, right,
                     ));
     }
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         return wide_memory_ranges_proven_overlapping(left, right, assumptions)
             && (!use_separation
                 || !assumptions
@@ -14718,7 +14718,7 @@ fn merge_abutting_memory_ranges(
     right: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
-    if left.wide_bounds().is_some() || right.wide_bounds().is_some() {
+    if left.has_wide_bounds() || right.has_wide_bounds() {
         if left.element_width() != right.element_width() {
             return None;
         }

@@ -78,7 +78,7 @@ pub(super) fn call_input_initialization<'a>(
             "{clause} holds its range as initialized, but the caller has not initialized every byte of it; a callee that writes the range before reading it holds it as `uninitialized(...)`"
         );
         if can_name_symbolic_range
-            && range.wide_bounds().is_some()
+            && range.has_wide_bounds()
             && let Some(index) = input.section_index
             && let Some(segment) = segment
             && crate::kernel::eval::program_expression_pointee_type(state, &segment.base)

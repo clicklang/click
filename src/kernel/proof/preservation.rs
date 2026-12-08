@@ -153,7 +153,7 @@ fn read_type(result: &Proposition) -> Option<ReadType> {
 /// and checked scaling instead. Symbolic spans need an explicit reduction
 /// to a complete cell before this primitive can use them.
 fn observation_footprint(range: &MemoryRange) -> Option<(Address, u32)> {
-    if range.wide_bounds().is_some() {
+    if range.has_wide_bounds() {
         return None;
     }
     let start = range.signed_constant_start()?;
