@@ -439,9 +439,9 @@ pub(crate) fn read_operands(point: ProgramPoint, address: Box<Address>) -> (Read
 }
 
 /// Decode an existing pointer load as a word for a scalar load-atom comparison.
-pub(crate) fn legacy_pointer_word_read(load: &Load) -> crate::kernel::OldMachineTerm {
+pub(crate) fn pointer_word_read(load: &Load) -> crate::kernel::WrittenMachineRead {
     crate::kernel::KernelMemoryRead::at(load.point().clone(), load.cell())
-        .written_scalar(crate::kernel::LoadKind::Bits64)
+        .written_read(crate::kernel::LoadKind::Bits64)
 }
 
 /// The interned loads, as one value a reusable session captures and

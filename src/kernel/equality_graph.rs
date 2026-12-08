@@ -594,7 +594,8 @@ pub(crate) fn logical_pointer_read_cell(
         &load.defining_address,
     ))
 }
-/// The written scalar when a caller needs a native proof or Surface operand.
+/// The native spelling for comparison in pointer-read regression tests.
+#[cfg(test)]
 pub(crate) fn logical_pointer_read_term(value: &Address) -> Option<OldMachineTerm> {
     Some(logical_pointer_read_cell(value)?.written_scalar(LoadKind::Int32))
 }

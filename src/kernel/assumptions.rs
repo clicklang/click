@@ -208,7 +208,7 @@ impl Eq for BoolEquationOperand {}
 /// names are offered before their raw origin states, allowing an explicit
 /// named-load equality to supply authority without discarding those identities.
 pub(in crate::kernel) type LoadAtomsMatch<'a> =
-    &'a dyn Fn(&OldMachineTerm, &OldMachineTerm) -> bool;
+    &'a dyn Fn(MachineOperandView<'_>, MachineOperandView<'_>) -> bool;
 
 pub(in crate::kernel) fn pointers_equal_with_load_atoms(
     left: &Address,
@@ -226,22 +226,23 @@ fn address_bases_equal_with_load_atoms(
 ) -> bool {
     left == right
         || match (left, right) {
-            // The rule compares integer reads; a pointer load reaches it
-            // through the one legacy bridge (`legacy_pointer_word_read`).
-            (AddressBase::Load(a), AddressBase::Load(b)) => loads_match(
-                &crate::kernel::legacy_pointer_word_read(a),
-                &crate::kernel::legacy_pointer_word_read(b),
-            ),
+            (AddressBase::Load(a), AddressBase::Load(b)) => {
+                let a = crate::kernel::pointer_word_read(a);
+                let b = crate::kernel::pointer_word_read(b);
+                with_load_atom_operand(&a, |a| with_load_atom_operand(&b, |b| loads_match(a, b)))
+            }
             (AddressBase::Symbolic(_), AddressBase::Symbolic(_)) => {
                 let base =
                     |block: &AddressBase| Address::new(block.clone(), AddressOffset::constant(0));
                 let (Some(first), Some(second)) = (
-                    super::equality_graph::logical_pointer_read_term(&base(left)),
-                    super::equality_graph::logical_pointer_read_term(&base(right)),
+                    super::equality_graph::logical_pointer_read_cell(&base(left)),
+                    super::equality_graph::logical_pointer_read_cell(&base(right)),
                 ) else {
                     return false;
                 };
-                terms_equal_with_load_atoms(&first, &second, loads_match)
+                let a = first.written_read(LoadKind::Int32);
+                let b = second.written_read(LoadKind::Int32);
+                with_load_atom_operand(&a, |a| with_load_atom_operand(&b, |b| loads_match(a, b)))
             }
             _ => false,
         }
@@ -289,43 +290,10 @@ fn terms_equal_with_load_atoms(
     if let (Some(left), Some(right)) = (left.address_pointer(), right.address_pointer()) {
         return pointers_equal_with_load_atoms(left, right, loads_match);
     }
+    if let Some(equal) = compare_load_atoms(left.into(), right.into(), loads_match) {
+        return equal;
+    }
     match (left, right) {
-        (OldMachineTerm::MemoryLoad(_, _, _), OldMachineTerm::MemoryLoad(_, _, _)) => {
-            loads_match(left, right)
-        }
-        (OldMachineTerm::RetainedVariable(variable), load @ OldMachineTerm::MemoryLoad(..)) => {
-            let variable = variable.variable();
-            crate::kernel::registered_load_origin_term_for_variable(variable)
-                .is_some_and(|origin| loads_match(&origin, load))
-        }
-        (load @ OldMachineTerm::MemoryLoad(..), OldMachineTerm::RetainedVariable(variable)) => {
-            let variable = variable.variable();
-            crate::kernel::registered_load_origin_term_for_variable(variable)
-                .is_some_and(|origin| loads_match(load, &origin))
-        }
-        // A registered load variable is a load atom too: the same cell named
-        // at two states has two variables when the edge between them is
-        // crossed only in context. Compare through the first-seen origin
-        // states, which are DAG-connected; the canonical placeholder form
-        // is unsuited to frame checks.
-        (OldMachineTerm::RetainedVariable(a), OldMachineTerm::RetainedVariable(b))
-            if a.variable() != b.variable()
-                && crate::kernel::is_load_variable(a.variable())
-                && crate::kernel::is_load_variable(b.variable()) =>
-        {
-            let a = a.variable();
-            let b = b.variable();
-            if loads_match(left, right) {
-                return true;
-            }
-            match (
-                crate::kernel::registered_load_origin_term_for_variable(a),
-                crate::kernel::registered_load_origin_term_for_variable(b),
-            ) {
-                (Some(left), Some(right)) => loads_match(&left, &right),
-                _ => false,
-            }
-        }
         (
             OldMachineTerm::If {
                 condition: left_condition,
@@ -364,23 +332,65 @@ fn terms_equal_with_load_atoms(
     }
 }
 
-/// Adapt only a selected leaf for the existing load-atom authority. Never
-/// export a surrounding shared expression or open a read's state.
-fn operand_load_leaf(operand: crate::kernel::MachineOperandView<'_>) -> Option<OldMachineTerm> {
-    use crate::kernel::MachineOperandView as V;
-    if let Some(variable) = operand.variable() {
-        return Some(OldMachineTerm::var(*variable));
+/// Pass a registered origin to a machine operand consumer without dropping
+/// the selected point or the read's held load identity.
+fn with_load_atom_operand<T>(
+    read: &WrittenMachineRead,
+    use_operand: impl FnOnce(MachineOperandView<'_>) -> T,
+) -> T {
+    if let Some(root) = read.integer_operand() {
+        use_operand(MachineOperandView::Shared(&root))
+    } else {
+        use_operand(MachineOperandView::Old(&read.clone().into_word()))
     }
-    match operand {
-        V::Shared(term) => term.machine_read_leaf().cloned().or_else(|| {
-            let read @ OldMachineTerm::MemoryLoad(..) = term.retained_machine_input()? else {
-                return None;
-            };
-            Some(read.clone())
-        }),
-        V::Old(term @ OldMachineTerm::MemoryLoad(..)) => Some(term.clone()),
+}
+
+fn compare_load_atoms(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    loads_match: LoadAtomsMatch<'_>,
+) -> Option<bool> {
+    use crate::kernel::eval::registered_load_origin_read_for_variable as origin;
+    match (left.variable(), right.variable()) {
+        (None, None) if left.read_kind().is_some() && right.read_kind().is_some() => {
+            Some(loads_match(left, right))
+        }
+        (Some(variable), None) if right.read_kind().is_some() => Some(
+            origin(variable)
+                .is_some_and(|read| with_load_atom_operand(&read, |left| loads_match(left, right))),
+        ),
+        (None, Some(variable)) if left.read_kind().is_some() => {
+            Some(origin(variable).is_some_and(|read| {
+                with_load_atom_operand(&read, |right| loads_match(left, right))
+            }))
+        }
+        (Some(a), Some(b)) if a != b && is_load_variable(a) && is_load_variable(b) => {
+            // A named equality can authorize the comparison before consulting
+            // the origin states. The canonical placeholders cannot frame it.
+            Some(
+                loads_match(left, right)
+                    || origin(a).zip(origin(b)).is_some_and(|(a, b)| {
+                        with_load_atom_operand(&a, |a| {
+                            with_load_atom_operand(&b, |b| loads_match(a, b))
+                        })
+                    }),
+            )
+        }
         _ => None,
     }
+}
+
+fn operand_load_leaf(operand: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
+    (operand.variable().is_some() || operand.read_kind().is_some()).then_some(operand)
+}
+
+fn equal_selected_load_leaves(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+    loads_match: LoadAtomsMatch<'_>,
+) -> bool {
+    compare_load_atoms(left, right, loads_match)
+        .unwrap_or_else(|| left.same_predicate_operand(right))
 }
 
 /// Compare retained arithmetic without exporting it. Shared/shared syntax
@@ -399,7 +409,7 @@ fn operands_equal_with_load_atoms(
     // Comparing two selected atoms needs no DAG correspondence summary.
     // Resolve registered load authority in this query, just as native atoms do.
     if let (Some(a), Some(b)) = (operand_load_leaf(left), operand_load_leaf(right)) {
-        return terms_equal_with_load_atoms(&a, &b, loads_match);
+        return equal_selected_load_leaves(a, b, loads_match);
     }
     if let (V::Shared(left), V::Shared(right)) = (left, right) {
         return crate::kernel::shared_condition_operand_leaf_pairs(format, left, right)
@@ -412,9 +422,9 @@ fn operands_equal_with_load_atoms(
                             loads_match,
                         );
                     }
-                    terms_equal_with_load_atoms(
-                        &operand_load_leaf(V::Shared(a)).expect("selected leaf"),
-                        &operand_load_leaf(V::Shared(b)).expect("selected leaf"),
+                    equal_selected_load_leaves(
+                        operand_load_leaf(V::Shared(a)).expect("selected leaf"),
+                        operand_load_leaf(V::Shared(b)).expect("selected leaf"),
                         loads_match,
                     )
                 })
@@ -430,7 +440,7 @@ fn operands_equal_with_load_atoms(
             continue;
         }
         if let (Some(a), Some(b)) = (operand_load_leaf(left), operand_load_leaf(right)) {
-            if !terms_equal_with_load_atoms(&a, &b, loads_match) {
+            if !equal_selected_load_leaves(a, b, loads_match) {
                 return false;
             }
             continue;
@@ -668,16 +678,16 @@ fn algebraic_terms_equal_with_load_atoms(
                 pointer: right_pointer,
             },
         ) => loads_match(
-            &AlgebraicTermNode::memory_load_carrier(
+            MachineOperandView::Old(&AlgebraicTermNode::memory_load_carrier(
                 left_memory,
                 left_pointer,
                 &left.algebraic_type,
-            ),
-            &AlgebraicTermNode::memory_load_carrier(
+            )),
+            MachineOperandView::Old(&AlgebraicTermNode::memory_load_carrier(
                 right_memory,
                 right_pointer,
                 &right.algebraic_type,
-            ),
+            )),
         ),
         (
             AlgebraicTermNode::Constructor {
@@ -708,15 +718,16 @@ fn algebraic_terms_equal_with_load_atoms(
 /// states reached that pointer. It exists only as a cheap prefilter that
 /// discards hopeless candidates before a proving comparison runs, and every
 /// caller must decide the surviving pairs with a real check.
-fn load_atoms_equal_ignoring_memories(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-    match (left, right) {
-        (
-            OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-        ) => {
-            left_kind == right_kind && pointers_equal_ignoring_memories(left_pointer, right_pointer)
-        }
-        _ => left == right,
+fn load_atoms_equal_ignoring_memories(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> bool {
+    if let (Some((_, left_pointer, left_kind)), Some((_, right_pointer, right_kind))) =
+        (left.written_read_parts(), right.written_read_parts())
+    {
+        left_kind == right_kind && pointers_equal_ignoring_memories(left_pointer, right_pointer)
+    } else {
+        left.same_predicate_operand(right)
     }
 }
 
@@ -15759,7 +15770,7 @@ mod shared_load_atom_comparison_tests {
         let unsigned = comparison(MachineIntegerType::UInt32);
         let a = KernelTermImport::default().stored_condition(&signed);
         let b = KernelTermImport::default().stored_condition(&unsigned);
-        let no_authority = |_: &OldMachineTerm, _: &OldMachineTerm| false;
+        let no_authority = |_: MachineOperandView<'_>, _: MachineOperandView<'_>| false;
         assert!(boolean_operands_equal_with_load_atoms(
             signed.producer_view(),
             unsigned.producer_view(),
@@ -15861,17 +15872,16 @@ mod shared_load_atom_comparison_tests {
                 let wrong = condition(product(b, MachineBinaryOp::Add));
                 let exports = KernelTermExport::machine_export_count();
                 let calls = std::cell::Cell::new(0);
-                let accept = |l: &OldMachineTerm, r: &OldMachineTerm| {
-                    if let (Some(left), Some(right)) = (l.written_variable(), r.written_variable())
-                    {
+                let accept = |l: MachineOperandView<'_>, r: MachineOperandView<'_>| {
+                    if let (Some(left), Some(right)) = (l.variable(), r.variable()) {
                         assert_eq!((*left, *right), (a, b));
                         // This authority recognizes origin states only. The
                         // optional named-load check must still consult it.
                         return false;
                     }
                     calls.set(calls.get() + 1);
-                    assert_eq!(l, &left_load);
-                    assert_eq!(r, &right_load);
+                    assert!(l.same_predicate_operand((&left_load).into()));
+                    assert!(r.same_predicate_operand((&right_load).into()));
                     true
                 };
                 assert!(boolean_operands_equal_with_load_atoms(
@@ -16622,7 +16632,9 @@ mod pointer_index_walk_tests {
                     memory_blind_pointer_fingerprint(&pointer(legacy.clone()))
                 );
                 fingerprints.push(hash);
-                let loads_match = |a: &OldMachineTerm, b: &OldMachineTerm| a == b;
+                let loads_match = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
+                    a.same_predicate_operand(b)
+                };
                 assert!(offsets_equal_with_load_atoms(
                     &shared,
                     &shared,

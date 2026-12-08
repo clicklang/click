@@ -232,7 +232,7 @@ pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
-pub(crate) use load::{legacy_pointer_word_read, read_operands};
+pub(crate) use load::{pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
 mod statement_clone;

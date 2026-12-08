@@ -407,7 +407,9 @@ impl PureFactContext {
         // the syntax correspondence table. Permuted sums still use classes
         // below, without restoring the native all-pairs search.
         if operands_equal_with_load_atoms(format, left, right, &|left, right| {
-            self.bitvector_addend_terms_proven_equal(left, right)
+            left.same_predicate_operand(right)
+                || self.int32_values_known_equal_views(left, right)
+                || self.memory_load_operands_proven_equal(left, right)
         }) {
             return true;
         }
