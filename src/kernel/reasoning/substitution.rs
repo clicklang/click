@@ -2991,11 +2991,19 @@ pub fn resolve_load_variables_from_registry(proposition: &Proposition) -> Propos
         if !crate::kernel::eval::is_load_variable(&variable) {
             continue;
         }
-        let Some(load) = crate::kernel::eval::registered_load_origin_term_for_variable(&variable)
+        let Some(load) = crate::kernel::eval::registered_load_origin_read_for_variable(&variable)
         else {
             continue;
         };
-        resolved = substitute_bitvector_variable_in_proposition(&resolved, variable, &load);
+        resolved = if let Some(root) = load.integer_operand() {
+            substitute_bitvector_variable_in_proposition(
+                &resolved,
+                variable,
+                MachineOperandView::Shared(&root),
+            )
+        } else {
+            substitute_bitvector_variable_in_proposition(&resolved, variable, &load.into_word())
+        };
     }
     resolved
 }

@@ -1632,6 +1632,12 @@ fn with_atomic_read_parts<T>(
     inspect: impl FnOnce((&ProgramPoint, &Address, LoadKind)) -> T,
 ) -> Option<T> {
     use crate::kernel::{KernelTermNode, MachineOperandView};
+    if operand.held_read_identity().is_some()
+        && let Some(parts) = operand.written_read_parts()
+        && parts.0.read_version_id().is_some()
+    {
+        return Some(inspect(parts));
+    }
     match operand {
         MachineOperandView::Old(_) => return operand.read_point().map(inspect),
         MachineOperandView::Shared(root)
@@ -3197,6 +3203,10 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
     let expected_read =
         OldMachineTerm::read_named(initial, Box::new(cell.clone()), LoadKind::Int32);
     let expected_changed = OldMachineTerm::read_named(overwritten, Box::new(cell), LoadKind::Int32);
+    let held = WrittenMachineRead::from_word(expected_read.clone())
+        .expect("selected read")
+        .integer_operand()
+        .expect("integer read");
     let exports = KernelTermExport::machine_export_count();
     let source = MachineOperandView::Shared(&read);
     let compatible = MachineOperandView::Old(&expected_read);
@@ -3224,6 +3234,13 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         source,
         MachineOperandView::Shared(&symbolic)
     ));
+
+    assert!(explicit_atomic_equality_from_memory_derivations_views(
+        MachineOperandView::Shared(&held),
+        MachineOperandView::Shared(&kept),
+        &PureFactContext::new(),
+    ));
+    assert!(!held.has_cached_machine_leaf());
 
     // Produce and replay an equality certificate from the same cold
     // operands, then refuse to replay it with a changed version or polarity.
