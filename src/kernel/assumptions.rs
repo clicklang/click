@@ -2405,25 +2405,20 @@ fn loads_equal_by_bounded_state_match(
         return false;
     };
     let (Some(left_load), Some(right_load)) = (
-        crate::kernel::eval::viewed_as_memory_load(&left),
-        crate::kernel::eval::viewed_as_memory_load(&right),
+        crate::kernel::eval::viewed_as_written_read(&left),
+        crate::kernel::eval::viewed_as_written_read(&right),
     ) else {
         return false;
     };
-    let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (&left_load, &right_load)
-    else {
-        return false;
-    };
-    left_pointer.address() == right_pointer.address()
+    let (left_memory, left_pointer, left_kind) = left_load.written_read_parts();
+    let (right_memory, right_pointer, right_kind) = right_load.written_read_parts();
+    left_pointer == right_pointer
         && left_kind == right_kind
         && !crate::kernel::reasoning::loads_lack_recorded_equality(
             left_memory,
             right_memory,
             left_pointer,
-            *left_kind,
+            left_kind,
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
             &left_memory.seen_memory(),
@@ -2433,7 +2428,7 @@ fn loads_equal_by_bounded_state_match(
                 left_memory,
                 right_memory,
                 left_pointer,
-                *left_kind,
+                left_kind,
             ),
             &PureFactContext::new(),
         )

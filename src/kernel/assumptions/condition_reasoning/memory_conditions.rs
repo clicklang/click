@@ -149,8 +149,8 @@ impl PureFactContext {
         // representation. Query the existing graph authority before origin
         // checks; no new memory search is introduced here.
         let word_read = |term| {
-            matches!(crate::kernel::eval::viewed_as_memory_load(term),
-                Some(OldMachineTerm::MemoryLoad(_, _, kind)) if kind.is_word32())
+            crate::kernel::eval::viewed_as_written_read(term)
+                .is_some_and(|read| read.borrowed_identity().1.is_word32())
         };
         if word_read(left) && word_read(right) && self.int32_values_known_equal(left, right) {
             return true;

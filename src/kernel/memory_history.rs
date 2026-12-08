@@ -1446,6 +1446,18 @@ pub(crate) fn checked_origin_load_equality(
     checked_origin_load_operands_equal(&left, &right, assumptions)
 }
 
+pub(in crate::kernel) fn checked_origin_read_equality(
+    left: &WrittenMachineRead,
+    right: &WrittenMachineRead,
+    assumptions: &PureFactContext,
+) -> bool {
+    checked_origin_load_operands_equal(
+        &CheckedLoadOperand::Read(left.clone()),
+        &CheckedLoadOperand::Read(right.clone()),
+        assumptions,
+    )
+}
+
 fn checked_origin_load_operands_equal(
     left: &CheckedLoadOperand,
     right: &CheckedLoadOperand,
