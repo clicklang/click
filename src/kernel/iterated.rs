@@ -413,6 +413,9 @@ pub(crate) fn apply_iterated_step(
                     "folding the whole clause requires a template with no open slots".to_string(),
                 );
             }
+            if state.resources().has_owned_iterated_clause(template) {
+                return Err("the selected iterated ownership clause is already held".to_string());
+            }
             // The guard is read against cells this context owns, exactly as
             // a declaration's guard reads cells its own body owns; otherwise
             // someone else could change which elements the fact claims.
