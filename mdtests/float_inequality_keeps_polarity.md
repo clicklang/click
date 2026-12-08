@@ -1,8 +1,8 @@
 # Float inequality keeps its polarity in propositions and Boolean values
 
 ```click
-function different32(x: float, y: float) -> Bool { if x != y { true } else { false } }
-function different64(x: double, y: double) -> Bool { if x != y { true } else { false } }
+function different32(x: float, y: float) -> Bool { if not ieee_eq(x, y) { true } else { false } }
+function different64(x: double, y: double) -> Bool { if not ieee_eq(x, y) { true } else { false } }
 
 theorem float_inequality() {
     ensures float32_from_bits(0x3f800000) != float32_from_bits(0x40000000) by { close(); }

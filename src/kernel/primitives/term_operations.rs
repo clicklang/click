@@ -5634,6 +5634,9 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             if operand.overflow().is_some() {
                 return false;
             }
+            if operand.float_identity_operands().is_some() {
+                return operand.closed_float_predicate_value() == Some(*value);
+            }
             if let Some((format, op, [left, right])) = operand.float_comparison() {
                 return left
                     .literal_bits()
@@ -5766,6 +5769,9 @@ impl StoredConditionTerm {
             return Some(reversed);
         }
         let root = self.root()?;
+        if let Some(mirror) = root.mirrored_float_identity() {
+            return Self::from_root(mirror);
+        }
         let KernelTermNode::BoolCompare {
             format:
                 format @ (MachineIntegerType::Int32

@@ -298,12 +298,35 @@ impl SpecValue {
         self.comparison_in(op, right, false)
     }
 
+    pub(super) fn ieee_float_equality(&self, right: &Self) -> Option<Proposition> {
+        let (left, right) = (self.float()?, right.float()?);
+        let root = KernelTerm::float_compare(
+            left.format(),
+            ComparisonOperator::Equal,
+            [left.retained_operand(), right.retained_operand()],
+        )
+        .ok()?;
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(root)?,
+            true,
+        ))
+    }
+
     pub(super) fn comparison_in(
         &self,
         op: ComparisonOperator,
         right: &Self,
         conditional_guard: bool,
     ) -> ExecutionResult<Option<Proposition>> {
+        if matches!(op, ComparisonOperator::Equal | ComparisonOperator::NotEqual) {
+            match (self.float(), right.float()) {
+                (Some(left), Some(right)) => {
+                    return Ok(left.exact_equality(right, op == ComparisonOperator::Equal));
+                }
+                (Some(_), None) | (None, Some(_)) => return Ok(None),
+                (None, None) => {}
+            }
+        }
         let relation = match op {
             ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
             ComparisonOperator::LessThan => CompareRelation::LessThan,

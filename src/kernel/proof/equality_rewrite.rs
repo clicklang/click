@@ -370,6 +370,15 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
         if let Some(pair) = condition.pointer_equality() {
             return Some(Proposition::condition_is(pair.mirrored(), true));
         }
+        if let Some(reversed) = condition
+            .root()
+            .and_then(KernelTerm::mirrored_float_identity)
+        {
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(reversed)?,
+                true,
+            ));
+        }
         let view = condition.producer_view();
         if let Some((format, CompareRelation::Equal, [a, b])) = view.comparison() {
             if format.format().bits() > 32 && format != MachineIntegerType::Int64 {
@@ -947,6 +956,9 @@ fn equality_is_vacuous(equality: &Proposition) -> bool {
     }
     if let Proposition::ConditionIs(condition, true) = equality {
         let view = condition.operand_view();
+        if let Some([left, right]) = view.float_identity_operands() {
+            return left.syntax_equal(right);
+        }
         if let Some([left, right]) = view.pointer_addresses() {
             return left.syntax_equal(&right);
         }
@@ -1554,6 +1566,22 @@ fn rewrite_atomic_proposition_by_exact_equality(
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     if let Proposition::ConditionIs(condition, true) = equality {
         let view = condition.operand_view();
+        if let Some([left, right]) = view.float_identity_operands() {
+            let mut rewrite = super::term_rewrite::TermRewrite::for_float_exact(left, right);
+            let rewritten = rewrite.proposition(goal);
+            if rewrite.refusal().is_some() {
+                return Err(AtomicRewriteRefusal::Refused(
+                    "floating-point rewrite exceeded its supported scope".into(),
+                ));
+            }
+            return if rewrite.changed {
+                Ok(rewritten)
+            } else {
+                Err(AtomicRewriteRefusal::Absent(
+                    "the floating-point equality's left side does not occur".into(),
+                ))
+            };
+        }
         if let Some([left, right]) = view.pointer_addresses() {
             let (left, right) = (left.written()?, right.written()?);
             return if left.base == right.base {
@@ -2541,7 +2569,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
         ) || format.format().bits() < 32
     }) else {
-        return Err("`rewrite` expects a mathematical Integer, native 32-bit/64-bit, pointer, or algebraic equality".into());
+        return Err("`rewrite` expects a mathematical Integer, native 32-bit/64-bit, floating-point, pointer, or algebraic equality".into());
     };
     let written =
         std::cell::LazyCell::new(|| operands.map(MachineOperandView::written_predicate_operand));

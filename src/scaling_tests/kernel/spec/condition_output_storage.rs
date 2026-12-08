@@ -214,14 +214,10 @@ fn float_comparisons_and_ternary_guards_read_shared_dags_in_linear_work() {
                     };
                     assert!(truth);
                     let retained = condition.root().unwrap();
-                    if constant {
-                        assert!(matches!(retained.node(), KernelTermNode::BoolLiteral(true)));
-                    } else {
-                        let KernelTermNode::FloatCompare { arguments, .. } = retained.node() else {
-                            panic!("shared comparison");
-                        };
-                        assert_eq!(arguments, &[root.clone(), root.clone()]);
-                    }
+                    let KernelTermNode::FloatIdentity { arguments, .. } = retained.node() else {
+                        panic!("shared floating-point identity");
+                    };
+                    assert_eq!(arguments, &[root.clone(), root.clone()]);
                 });
                 let (claim, guard_work) =
                     crate::instrumentation::measure_deterministic_work(|| {
@@ -252,5 +248,51 @@ fn float_comparisons_and_ternary_guards_read_shared_dags_in_linear_work() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn float_identity_rewrite_visits_shared_arithmetic_once() {
+    use crate::kernel::proof::term_rewrite::TermRewrite;
+
+    for size in [4, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = KernelFloatType::Float32;
+        let variable =
+            |id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id));
+        let from = variable(10993764);
+        let to = variable(10993765);
+        let square_dag = |mut root: KernelTerm| {
+            for _ in 0..size {
+                root = KernelTerm::float_binary(
+                    format,
+                    FloatBinaryOperator::Multiply,
+                    [root.clone(), root],
+                )
+                .unwrap();
+            }
+            root
+        };
+        let goal = KernelTerm::float_classify(
+            format,
+            FloatClassification::Finite,
+            square_dag(from.clone()),
+        )
+        .unwrap();
+        let expected =
+            KernelTerm::float_classify(format, FloatClassification::Finite, square_dag(to.clone()))
+                .unwrap();
+        let proposition =
+            |root| Proposition::condition_is(StoredConditionTerm::from_root(root).unwrap(), true);
+        let goal = proposition(goal);
+        let mut rewrite = TermRewrite::for_float_exact(
+            FloatOperandView::Shared(&from),
+            FloatOperandView::Shared(&to),
+        );
+        let (rewritten, work) =
+            crate::instrumentation::measure_deterministic_work(|| rewrite.proposition(&goal));
+        assert!(rewrite.refusal().is_none());
+        assert_eq!(rewritten, proposition(expected));
+        assert!(work <= 128 * size + 256, "size={size} work={work}");
     }
 }

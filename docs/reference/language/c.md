@@ -703,7 +703,9 @@ and compiler-specific extended precision are unsupported.
 The model distinguishes finite values, signed zero, infinities, and NaNs;
 copies will preserve the value representation, while generated NaNs will use a
 documented canonical representation. As in C/IEEE arithmetic, `+0 == -0`, an
-ordered comparison with a NaN is false, and `!=` with a NaN is true. IEEE
+ordered comparison with a NaN is false, and `!=` with a NaN is true.
+Click propositions use `ieee_eq(a, b)` for C equality and `a == b` for exact
+representation equality between same-width floats. IEEE
 overflow and floating division by zero produce their specified infinity or NaN
 results rather than integer-style undefined behavior. A floating-to-integer
 conversion is a separate operation and is undefined for NaN, infinity, or a

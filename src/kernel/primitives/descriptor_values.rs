@@ -3368,7 +3368,8 @@ impl StoredConditionTerm {
             KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(
                 root.condition_storage_key().call_identity().id,
             )),
-            KernelTermNode::FloatCompare { .. }
+            KernelTermNode::FloatIdentity { .. }
+            | KernelTermNode::FloatCompare { .. }
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::AlgebraicEqual { .. } => read(
                 root.value_predicate_key()

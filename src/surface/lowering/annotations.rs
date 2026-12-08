@@ -6634,6 +6634,23 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecProposition, String> {
         match proposition {
             SyntaxProposition::PredicateCall { name, arguments } => {
+                if name == "ieee_eq" {
+                    let [left, right] = arguments.as_slice() else {
+                        return Err("ieee_eq expects two floating-point operands".into());
+                    };
+                    return Ok(SpecProposition::Predicate {
+                        name: name.clone(),
+                        arguments: vec![
+                            SpecPredicateArgument::Value(
+                                self.lower_contract_expression_to_spec(left, environment)?,
+                            ),
+                            SpecPredicateArgument::Value(
+                                self.lower_contract_expression_to_spec(right, environment)?,
+                            ),
+                        ],
+                        resource_state_dependent: false,
+                    });
+                }
                 if let Some(definition) = self
                     .spec_definitions
                     .functions

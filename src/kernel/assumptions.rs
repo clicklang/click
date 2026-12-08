@@ -2916,6 +2916,11 @@ fn memory_blind_condition_fingerprint(view: BooleanOperandView<'_>) -> u64 {
             } else if let Some(predicate) = leaf.float_predicate() {
                 6u8.hash(&mut hasher);
                 match predicate {
+                    FloatCondition::Identity { left, right } => {
+                        left.format().hash(&mut hasher);
+                        left.written_operand().hash(&mut hasher);
+                        right.written_operand().hash(&mut hasher);
+                    }
                     FloatCondition::Comparison {
                         operator,
                         left,

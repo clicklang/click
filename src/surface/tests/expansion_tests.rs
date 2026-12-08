@@ -861,9 +861,9 @@ fn nested_bool_function_reveal_expands_and_replays() {
     assert!(expanded.contains("rewrite("), "{expanded}");
     without_implicit_solve_for_claim(
         &crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &[], &claim),
-        || verify_click_theorems(&expanded),
+        || verify_click_theorems(&expanded).map_err(|error| error.report()),
     )
-    .unwrap_or_else(|error| panic!("{}", error.report()));
+    .unwrap_or_else(|error| panic!("{error}"));
 }
 
 #[test]

@@ -575,6 +575,15 @@ impl PureFactContext {
             return self.decide_algebraic_equality(a, b);
         }
         let predicate = view.float_predicate()?;
+        if let FloatCondition::Identity { .. } = predicate {
+            return view.closed_float_predicate_value().or_else(|| {
+                self.exact_stored_condition_value(field).or_else(|| {
+                    let mirror =
+                        StoredConditionTerm::from_root(field.root()?.mirrored_float_identity()?)?;
+                    self.exact_stored_condition_value(&mirror)
+                })
+            });
+        }
         if let FloatCondition::Comparison {
             operator,
             left,
@@ -1561,7 +1570,7 @@ impl PureFactContext {
         }
         // Float predicates have exact fact keys. Neither the machine observation
         // index nor the equality graph supplies additional float comparisons.
-        if view.float_comparison().is_some() || view.float_classification().is_some() {
+        if view.float_predicate().is_some() {
             return self.exact_stored_condition_value(equivalent);
         }
         if let Some(sides) = view.written_algebraic_equality() {

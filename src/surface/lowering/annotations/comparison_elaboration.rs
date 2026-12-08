@@ -4615,6 +4615,10 @@ impl Elaborator<'_> {
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<SurfaceProposition<'static>> {
+        if name == "ieee_eq" {
+            // The built-in uses the floating comparison lowering path.
+            return None;
+        }
         if let Some(definition) = self
             .definitions
             .functions

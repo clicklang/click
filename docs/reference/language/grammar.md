@@ -70,6 +70,15 @@ payloads. It uses the same negation as C float expressions; integer unary
 minus retains its existing arithmetic and definedness conditions
 (`mdtests/float_unary_negation_preserves_signed_zero.md`).
 
+Click's `==` and `!=` compare the exact representations of two floats of the
+same width. Positive and negative zero differ under `==`, and two NaNs with
+identical bits are equal. An exact equality can be cited by `rewrite`.
+
+Use `ieee_eq(a, b)` for the comparison performed by C's floating-point `==`,
+and `not ieee_eq(a, b)` for C's `!=`. IEEE equality equates signed zeros and
+is false if either operand is NaN. Give both operands the same width, using
+an explicit cast if needed. Ordered comparisons keep IEEE semantics.
+
 <!-- verified-example: mdtests/float_bit_literals_preserve_ieee_values.md -->
 ```click
 theorem float_bits() {

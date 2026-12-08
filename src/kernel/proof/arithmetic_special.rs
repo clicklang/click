@@ -4601,13 +4601,13 @@ pub(super) fn float_self_operation_bounds(
         let zero = crate::kernel::KernelTermImport::default().float(bound.format, &zero);
         let condition = crate::kernel::KernelTerm::float_compare(
             bound.format,
-            ComparisonOperator::NotEqual,
+            ComparisonOperator::Equal,
             [operand, zero],
         )
         .ok()?;
         Some(Proposition::condition_is(
             crate::kernel::StoredConditionTerm::from_root(condition)?,
-            true,
+            false,
         ))
     } else {
         None

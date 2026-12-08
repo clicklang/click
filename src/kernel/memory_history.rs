@@ -6007,11 +6007,13 @@ pub(in crate::kernel) fn transport_framed_common_condition(
         | Node::BoolIf { .. }
         | Node::BoolEqual { .. }
         | Node::Call { .. } => None,
-        Node::FloatCompare { .. } | Node::FloatClassify { .. } => transport_float_predicate(
-            BooleanOperandView::Shared(condition).float_predicate()?,
-            after,
-            assumptions,
-        ),
+        Node::FloatIdentity { .. } | Node::FloatCompare { .. } | Node::FloatClassify { .. } => {
+            transport_float_predicate(
+                BooleanOperandView::Shared(condition).float_predicate()?,
+                after,
+                assumptions,
+            )
+        }
         Node::PointerEqual(pair) => {
             let [a, b] = pair.arguments();
             let mapped = crate::kernel::KernelTerm::pointer_equal_raw([

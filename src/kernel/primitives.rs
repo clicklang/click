@@ -4213,11 +4213,19 @@ pub enum FloatCondition<T = Box<OldMachineTerm>> {
         classification: FloatClassification,
         value: T,
     },
+    Identity {
+        left: T,
+        right: T,
+    },
 }
 
 impl<T> FloatCondition<T> {
     fn map_operands<'a, U>(&'a self, mut map: impl FnMut(&'a T) -> U) -> FloatCondition<U> {
         match self {
+            Self::Identity { left, right } => FloatCondition::Identity {
+                left: map(left),
+                right: map(right),
+            },
             Self::Comparison {
                 operator,
                 left,

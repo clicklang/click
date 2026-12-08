@@ -283,6 +283,10 @@ pub enum KernelTermNode {
     NativeDescriptor(KernelNativeDescriptor),
     /// Semantic identity of a selected exact call or descriptor input.
     ObservedArgument(KernelObservedArgument),
+    FloatIdentity {
+        format: KernelFloatType,
+        arguments: [KernelTerm; 2],
+    },
 }
 
 /// The written application owns its argument descriptors. Distinct producers
@@ -907,6 +911,7 @@ impl NodeKey {
                 .any(KernelTerm::has_opaque_observation_boundary),
             KernelTermNode::MachineBinary { arguments, .. }
             | KernelTermNode::FloatBinary { arguments, .. }
+            | KernelTermNode::FloatIdentity { arguments, .. }
             | KernelTermNode::FloatCompare { arguments, .. }
             | KernelTermNode::BoolOverflow { arguments, .. }
             | KernelTermNode::BoolCompare { arguments, .. }
@@ -1873,6 +1878,7 @@ impl KernelTerm {
             | KernelTermNode::Call { arguments, .. } => arguments,
             KernelTermNode::MachineBinary { arguments, .. }
             | KernelTermNode::FloatBinary { arguments, .. }
+            | KernelTermNode::FloatIdentity { arguments, .. }
             | KernelTermNode::FloatCompare { arguments, .. }
             | KernelTermNode::BoolOverflow { arguments, .. }
             | KernelTermNode::BoolCompare { arguments, .. }

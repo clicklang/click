@@ -242,6 +242,9 @@ pub(crate) fn closed_condition_value(condition: BooleanOperandView<'_>) -> Optio
     if let Some([left, right]) = condition.equality() {
         return Some(left.constant()? == right.constant()?);
     }
+    if let Some([left, right]) = condition.float_identity_operands() {
+        return Some(left.literal_bits()? == right.literal_bits()?);
+    }
     if let Some((format, operator, [left, right])) = condition.float_comparison() {
         return Some(format.compare_bits(left.literal_bits()?, right.literal_bits()?, operator));
     }

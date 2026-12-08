@@ -281,6 +281,19 @@ impl<'a> BooleanOperandView<'a> {
                 (None, None) => {}
                 _ => return false,
             }
+            match (
+                left.float_identity_operands(),
+                right.float_identity_operands(),
+            ) {
+                (Some(a), Some(b)) => {
+                    if !a.into_iter().zip(b).all(|(a, b)| a.syntax_equal(b)) {
+                        return false;
+                    }
+                    continue;
+                }
+                (None, None) => {}
+                _ => return false,
+            }
             match (left.float_comparison(), right.float_comparison()) {
                 (Some((af, ao, a)), Some((bf, bo, b))) => {
                     if af != bf || ao != bo || !a.into_iter().zip(b).all(|(a, b)| a.syntax_equal(b))
@@ -424,7 +437,7 @@ impl<'a> BooleanOperandView<'a> {
 
     pub(crate) fn is_value_predicate(self) -> bool {
         matches!(self, Self::Shared(root) if matches!(root.node(),
-            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
+            KernelTermNode::FloatIdentity { .. } | KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
     }
 
     pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
@@ -830,7 +843,7 @@ impl KernelTerm {
         )
     }
 
-    pub(super) fn map_children_cached<T: Clone, E>(
+    pub(in crate::kernel) fn map_children_cached<T: Clone, E>(
         &self,
         mut cached: impl FnMut(&Self) -> Option<T>,
         children_of: impl Fn(&Self) -> Option<&[Self]>,

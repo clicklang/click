@@ -162,7 +162,8 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 KernelTermNode::Fold(fold) => fold.arguments.to_vec(),
                 KernelTermNode::MachineBinary { arguments, .. }
                 | KernelTermNode::FloatBinary { arguments, .. }
-                | KernelTermNode::FloatCompare { arguments, .. }
+                | KernelTermNode::FloatIdentity { arguments, .. }
+            | KernelTermNode::FloatCompare { arguments, .. }
                 | KernelTermNode::BoolOverflow { arguments, .. }
                 | KernelTermNode::BoolCompare { arguments, .. }
                 | KernelTermNode::IntegerCompare { arguments, .. }
@@ -320,6 +321,8 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 KernelTermNode::AddressOffsetEqual { arguments } => {
                     KernelTerm::address_offset_equal_raw(arguments.each_ref().map(normalize_offset))
                 }
+                KernelTermNode::FloatIdentity { format, arguments } =>
+                    KernelTerm::float_identity(*format, arguments.each_ref().map(&get)).expect("same float format"),
                 KernelTermNode::FloatCompare { format, operator, arguments } => KernelTerm::intern(
                     KernelType::Bool,
                     KernelTermNode::FloatCompare { format: *format, operator: *operator, arguments: arguments.each_ref().map(&get) },
