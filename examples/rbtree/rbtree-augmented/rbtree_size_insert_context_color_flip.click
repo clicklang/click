@@ -493,7 +493,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(state.context, at(iteration,state.outer));
                                 rewrite(at(iteration,state.context), SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
                                 reveal(sized_context_depth(SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))));
+                                rewrite(sized_context_depth(SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))), sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))) + 1);
                                 reveal(sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
+                                rewrite(sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))), sized_context_depth(at(iteration,state.outer)) + 1);
                                 deduce();
                             }
                             reveal(sized_context_flip_focus(SizedContextFlipPhase::After(x, y, z),old(node)));
