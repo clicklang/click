@@ -44,5 +44,12 @@ void arm(int32* cell) {
 ```
 
 ```expect
-fail: function `clear_cell` does not satisfy named contract `SetsZero` automatically
+fail: function `clear_cell` does not satisfy named contract `SetsZero` automatically;
+prove it explicitly:
+theorem clear_cell_is_sets_zero() {
+    ensures SetsZero(&clear_cell) by {
+        reveal(SetsZero(&clear_cell));
+        close();
+    }
+}
 ```

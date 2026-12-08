@@ -37,7 +37,8 @@ fn inventory() -> Vec<Entry> {
 /// recorded outcome. The `rewrite` argument migration (2026-11-15)
 /// respells equality arguments as two expression arguments and updates only
 /// the frozen digests. Retired `transport` calls use selected-premise
-/// `deduce` with the same premise and goal. Original digests and
+/// `deduce` with the same premise and goal. Pure definition facts use
+/// `reveal` after the resource-only `unfold` migration. Original digests and
 /// expected outcomes stay fixed.
 #[test]
 #[cfg(not(feature = "fast-gate"))]

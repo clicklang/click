@@ -47,6 +47,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  apply(zlib_pack_order(1 + to_integer(buf[0] as int32)));
  have to_integer(adler | (sum2 << 16)) == adler_spec_checksum(buf, 1, 1, 0) by {
   reveal(adler_spec_checksum(buf, 1, 1, 0));
+  rewrite(adler_spec_checksum(buf, 1, 1, 0), (((65536 * adler_spec_b(buf, 1, 1, 0)) + adler_spec_a(buf, 1, 1)) : Integer));
   rewrite(adler_spec_a(buf, 1, 1), truncating_remainder(1 + to_integer(buf[0] as int32), 65521));
   rewrite(adler_spec_b(buf, 1, 1, 0), truncating_remainder(1 + to_integer(buf[0] as int32), 65521));
   rewrite(truncating_remainder(1 + to_integer(buf[0] as int32), 65521), 1 + to_integer(buf[0] as int32));

@@ -8152,7 +8152,7 @@ pub(crate) fn contract_refinement_context_with_values(
 }
 
 /// Returns the shared arbitrary argument values introduced by a refinement
-/// theorem's `unfold(Contract)` step.
+/// theorem's `reveal(Contract(callback))` step.
 pub fn program_function_contract_refinement_arguments(
     context: &FunctionContractRefinementContext,
 ) -> &[ProgramValue] {

@@ -27,6 +27,7 @@ theorem adler_small_partition(n: Integer) {
   apply(integer::truncation_identity(n, 4));
   apply(adler_small_quotient_bounds(n, 4));
   reveal(adler_vector_prefix(n));
+  rewrite(adler_vector_prefix(n), ((to_integer(n) - truncating_remainder(n, 4)) : Integer));
   all {
       0 <= ((to_integer(n) - truncating_remainder(n, 4)) : Integer) => {
           deduce(n == truncating_quotient(n, 4) * 4 + truncating_remainder(n, 4), 0 <= truncating_quotient(n, 4));

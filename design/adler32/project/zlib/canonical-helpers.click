@@ -24,7 +24,9 @@ theorem zlib_general_raw_seeded_batch_concat(bytes: uint8[], prefix: int32, leng
   apply(adler_residue_add_left(to_integer(a0), adler_byte_sum(bytes + prefix, length)));
   have adler_spec_a(bytes + prefix, length, to_integer(a0)) == adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)) by {
    reveal(adler_spec_a(bytes + prefix, length, to_integer(a0)));
+   rewrite(adler_spec_a(bytes + prefix, length, to_integer(a0)), (truncating_remainder((to_integer(to_integer(a0)) + adler_byte_sum((bytes + prefix), length)), 65521) : Integer));
    reveal(adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)));
+   rewrite(adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)), (truncating_remainder((to_integer(to_integer((a0 % 65521u64))) + adler_byte_sum((bytes + prefix), length)), 65521) : Integer));
    rewrite(to_integer(a0 % 65521u64), truncating_remainder(to_integer(a0), 65521)); close();
   }
   have to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, initial_a)) by {
@@ -48,7 +50,9 @@ theorem zlib_general_raw_seeded_batch_concat(bytes: uint8[], prefix: int32, leng
   apply(adler_residue_seed_update(to_integer(a0), to_integer(b0), to_integer(length), adler_weighted_sum(bytes + prefix, length, length)));
   have adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)) == adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)) by {
    reveal(adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)));
+   rewrite(adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)), (truncating_remainder((to_integer(to_integer(b0)) + (to_integer(length) * to_integer(to_integer(a0))) + adler_weighted_sum((bytes + prefix), length, length)), 65521) : Integer));
    reveal(adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)));
+   rewrite(adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)), (truncating_remainder((to_integer(to_integer((b0 % 65521u64))) + (to_integer(length) * to_integer(to_integer((a0 % 65521u64)))) + adler_weighted_sum((bytes + prefix), length, length)), 65521) : Integer));
    rewrite(to_integer(a0 % 65521u64), truncating_remainder(to_integer(a0), 65521));
    rewrite(to_integer(b0 % 65521u64), truncating_remainder(to_integer(b0), 65521)); close();
   }
@@ -75,6 +79,7 @@ theorem zlib_general_components_pack(bytes: uint8[], length: int32, a: uint64, b
   have to_integer(b % 65521u64) <= 65535 by deduce(to_integer(b % 65521u64) <= 65520);
   apply(integer::uint64_pack_uint16_to_integer(a % 65521u64, b % 65521u64));
   reveal(adler_spec_checksum(bytes, length, initial_a, initial_b));
+  rewrite(adler_spec_checksum(bytes, length, initial_a, initial_b), (((65536 * adler_spec_b(bytes, length, initial_a, initial_b)) + adler_spec_a(bytes, length, initial_a)) : Integer));
   deduce(
    to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == to_integer(a % 65521u64) + 65536 * to_integer(b % 65521u64),
    to_integer(a % 65521u64) == adler_spec_a(bytes, length, initial_a),
@@ -148,7 +153,9 @@ theorem zlib_general_raw_seeded_batch_concat_u64(bytes: uint8[], prefix: uint64,
   apply(adler_residue_add_left(to_integer(a0), adler_byte_sum(bytes + prefix, length)));
   have adler_spec_a(bytes + prefix, length, to_integer(a0)) == adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)) by {
    reveal(adler_spec_a(bytes + prefix, length, to_integer(a0)));
+   rewrite(adler_spec_a(bytes + prefix, length, to_integer(a0)), (truncating_remainder((to_integer(to_integer(a0)) + adler_byte_sum((bytes + prefix), length)), 65521) : Integer));
    reveal(adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)));
+   rewrite(adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64)), (truncating_remainder((to_integer(to_integer((a0 % 65521u64))) + adler_byte_sum((bytes + prefix), length)), 65521) : Integer));
    rewrite(to_integer(a0 % 65521u64), truncating_remainder(to_integer(a0), 65521)); close();
   }
   apply(adler_spec_a_bridge(bytes + prefix, length, count, to_integer(a0 % 65521u64)));
@@ -174,7 +181,9 @@ theorem zlib_general_raw_seeded_batch_concat_u64(bytes: uint8[], prefix: uint64,
   apply(adler_residue_seed_update(to_integer(a0), to_integer(b0), to_integer(length), adler_weighted_sum(bytes + prefix, length, length)));
   have adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)) == adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)) by {
    reveal(adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)));
+   rewrite(adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)), (truncating_remainder((to_integer(to_integer(b0)) + (to_integer(length) * to_integer(to_integer(a0))) + adler_weighted_sum((bytes + prefix), length, length)), 65521) : Integer));
    reveal(adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)));
+   rewrite(adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)), (truncating_remainder((to_integer(to_integer((b0 % 65521u64))) + (to_integer(length) * to_integer(to_integer((a0 % 65521u64)))) + adler_weighted_sum((bytes + prefix), length, length)), 65521) : Integer));
    rewrite(to_integer(a0 % 65521u64), truncating_remainder(to_integer(a0), 65521));
    rewrite(to_integer(b0 % 65521u64), truncating_remainder(to_integer(b0), 65521)); close();
   }
@@ -203,6 +212,7 @@ theorem zlib_general_components_pack_u64(bytes: uint8[], length: uint64, a: uint
   have to_integer(b % 65521u64) <= 65535 by deduce(to_integer(b % 65521u64) <= 65520);
   apply(integer::uint64_pack_uint16_to_integer(a % 65521u64, b % 65521u64));
   reveal(adler_spec_checksum_u64(bytes, length, initial_a, initial_b));
+  rewrite(adler_spec_checksum_u64(bytes, length, initial_a, initial_b), (((65536 * adler_spec_b_u64(bytes, length, initial_a, initial_b)) + adler_spec_a_u64(bytes, length, initial_a)) : Integer));
   deduce(
    to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == to_integer(a % 65521u64) + 65536 * to_integer(b % 65521u64),
    to_integer(a % 65521u64) == adler_spec_a_u64(bytes, length, initial_a),
@@ -273,17 +283,19 @@ theorem zlib_one_seeded_components(bytes: uint8[], initial_a: Integer, initial_b
   have (initial_a + zlib_byte_integer(bytes[0])) + initial_b == initial_b + initial_a + zlib_byte_integer(bytes[0]) by deduce();
   have truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521) + initial_b == initial_b + to_integer(a) by { rewrite(truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521), to_integer(a)); deduce(); }
   have adler_spec_a(bytes, 1, initial_a) == to_integer(a) by {
-   reveal(adler_spec_a(bytes, 1, initial_a)); rewrite(adler_byte_sum(bytes, 1), zlib_byte_integer(bytes[0])); rewrite(to_integer(a), truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521)); close();
+   reveal(adler_spec_a(bytes, 1, initial_a));
+   rewrite(adler_spec_a(bytes, 1, initial_a), (truncating_remainder((to_integer(initial_a) + adler_byte_sum(bytes, 1)), 65521) : Integer)); rewrite(adler_byte_sum(bytes, 1), zlib_byte_integer(bytes[0])); rewrite(to_integer(a), truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521)); close();
   }
   have adler_spec_b(bytes, 1, initial_a, initial_b) == to_integer(b) by {
-   reveal(adler_spec_b(bytes, 1, initial_a, initial_b)); rewrite(adler_weighted_sum(bytes, 1, 1), zlib_byte_integer(bytes[0]));
+   reveal(adler_spec_b(bytes, 1, initial_a, initial_b));
+   rewrite(adler_spec_b(bytes, 1, initial_a, initial_b), (truncating_remainder((to_integer(initial_b) + (to_integer(1) * to_integer(initial_a)) + adler_weighted_sum(bytes, 1, 1)), 65521) : Integer)); rewrite(adler_weighted_sum(bytes, 1, 1), zlib_byte_integer(bytes[0]));
    rewrite(initial_b + to_integer(1) * initial_a + zlib_byte_integer(bytes[0]), (initial_a + zlib_byte_integer(bytes[0])) + initial_b);
    rewrite(truncating_remainder((initial_a + zlib_byte_integer(bytes[0])) + initial_b, 65521), truncating_remainder(truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521) + initial_b, 65521));
    rewrite(truncating_remainder(initial_a + zlib_byte_integer(bytes[0]), 65521) + initial_b, initial_b + to_integer(a)); rewrite(to_integer(b), truncating_remainder(initial_b + to_integer(a), 65521)); close();
   }
   have a <= 65535u64 by deduce(a <= 65520u64);
   have b <= 65535u64 by deduce(b <= 65520u64);
-  apply(integer::uint64_pack_uint16_to_integer(a, b)); reveal(adler_spec_checksum(bytes, 1, initial_a, initial_b));
+  apply(integer::uint64_pack_uint16_to_integer(a, b)); reveal(adler_spec_checksum(bytes, 1, initial_a, initial_b)); rewrite(adler_spec_checksum(bytes, 1, initial_a, initial_b), (((65536 * adler_spec_b(bytes, 1, initial_a, initial_b)) + adler_spec_a(bytes, 1, initial_a)) : Integer));
   deduce(to_integer(a | (b << 16)) == to_integer(a) + 65536 * to_integer(b), adler_spec_a(bytes, 1, initial_a) == to_integer(a), adler_spec_b(bytes, 1, initial_a, initial_b) == to_integer(b));
  }
 }
@@ -302,13 +314,15 @@ theorem zlib_canonical_pack(a: uint64, b: uint64) {
   have a <= 65535u64 by deduce(a <= 65520u64);
   have b <= 65535u64 by deduce(b <= 65520u64);
   apply(integer::uint64_unpack_uint16_low(a, b)); apply(integer::uint64_unpack_uint16_high(a, b));
-  reveal(zlib_seed_a(a | (b << 16))); reveal(zlib_seed_b(a | (b << 16))); close();
+  reveal(zlib_seed_a(a | (b << 16)));
+  rewrite(zlib_seed_a(a | (b << 16)), ((((a | (b << 16)) as uint64) & 65535u64) as uint64)); reveal(zlib_seed_b(a | (b << 16))); rewrite(zlib_seed_b(a | (b << 16)), (((((a | (b << 16)) as uint64) >> 16) & 65535u64) as uint64)); close();
  }
  ensures zlib_seed_a(a | (b << 16)) <= 65520u64 and zlib_seed_b(a | (b << 16)) <= 65520u64 and (a | (b << 16)) <= 4294967295u64 by {
   have a <= 65535u64 by deduce(a <= 65520u64);
   have b <= 65535u64 by deduce(b <= 65520u64);
   apply(integer::uint64_unpack_uint16_low(a, b)); apply(integer::uint64_unpack_uint16_high(a, b));
-  reveal(zlib_seed_a(a | (b << 16))); reveal(zlib_seed_b(a | (b << 16)));
+  reveal(zlib_seed_a(a | (b << 16)));
+  rewrite(zlib_seed_a(a | (b << 16)), ((((a | (b << 16)) as uint64) & 65535u64) as uint64)); reveal(zlib_seed_b(a | (b << 16))); rewrite(zlib_seed_b(a | (b << 16)), (((((a | (b << 16)) as uint64) >> 16) & 65535u64) as uint64));
   apply(integer::uint64_pack_uint16_to_integer(a, b));
   have to_integer(a | (b << 16)) <= to_integer(4294967295u64) by deduce(to_integer(a | (b << 16)) == to_integer(a) + 65536 * to_integer(b), to_integer(a) <= 65520, to_integer(b) <= 65520);
   close();

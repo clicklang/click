@@ -81,18 +81,21 @@ tactic refold_erase_spine(focus: struct rb_node*, anchor: struct rb_node*) {
             unfold(c);
             let whole = fold(erase_left_at(anchor), { model: t.model, tree: t });
             have plug(Context::Top, old(t.model)) == old(t.model) by {
-                reveal(plug(Context::Top, old(t.model))); close();
+                reveal(plug(Context::Top, old(t.model)));
+                rewrite(plug(Context::Top, old(t.model)), old(t.model)); close();
             }
             have whole.model == plug(erase_context(old(c.model)), old(t.model)) by {
                 rewrite(old(c.model), EraseSpine::Top);
                 reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
                 rewrite(plug(Context::Top, old(t.model)), old(t.model)); close();
             }
         },
         EraseSpine::Left(identity, grandparent, color, sibling_model, up_model) => {
             have erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model))
                 == Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)) by {
-                reveal(erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model))); close();
+                reveal(erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)), Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model))); close();
             }
             have rb_parent_consistent(plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), t.model), anchor) == 1 by {
                 rewrite(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
@@ -112,6 +115,7 @@ tactic refold_erase_spine(focus: struct rb_node*, anchor: struct rb_node*) {
             have erase_spine_depth(old(c.model)) == erase_spine_depth(up_model) + 1 by {
                 rewrite(old(c.model), EraseSpine::Left(identity, grandparent, color, sibling_model, up_model));
                 reveal(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)), ((erase_spine_depth(up_model) + 1) : Integer));
                 close();
             }
             have erase_spine_depth(u.model) < erase_spine_depth(old(c.model)) by {
@@ -120,6 +124,7 @@ tactic refold_erase_spine(focus: struct rb_node*, anchor: struct rb_node*) {
             }
             have plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), old(t.model)) == plug(erase_context(up_model), RbTree::Node(identity, grandparent, color, old(t.model), sibling_model)) by {
                 reveal(plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), old(t.model)));
+                rewrite(plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), old(t.model)), plug(erase_context(up_model), RbTree::Node(identity, grandparent, color, old(t.model), sibling_model)));
                 close();
             }
             have rb_parent_consistent(plug(erase_context(u.model), sub.model), anchor) == 1 by {
@@ -155,7 +160,8 @@ tactic open_erase_spine_link(focus: struct rb_node*, parent: struct rb_node*, an
         EraseSpine::Top => {
             have erase_spine_parent(c.model, anchor) == anchor by {
                 rewrite(c.model, EraseSpine::Top);
-                reveal(erase_spine_parent(EraseSpine::Top, anchor)); close();
+                reveal(erase_spine_parent(EraseSpine::Top, anchor));
+                rewrite(erase_spine_parent(EraseSpine::Top, anchor), anchor); close();
             }
             have parent == anchor by { rewrite(parent, erase_spine_parent(c.model, anchor)); close(); }
             unfold(c);
@@ -167,7 +173,8 @@ tactic open_erase_spine_link(focus: struct rb_node*, parent: struct rb_node*, an
         EraseSpine::Left(identity, grandparent, color, sibling_model, up_model) => {
             have erase_spine_parent(c.model, anchor) == identity by {
                 rewrite(c.model, EraseSpine::Left(identity, grandparent, color, sibling_model, up_model));
-                reveal(erase_spine_parent(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model), anchor)); close();
+                reveal(erase_spine_parent(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model), anchor));
+                rewrite(erase_spine_parent(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model), anchor), identity); close();
             }
             have parent == identity by { rewrite(parent, erase_spine_parent(c.model, anchor)); close(); }
             let { sibling: sibling, up: up } = unfold(c);
@@ -223,7 +230,8 @@ tactic graft_erase_spine(focus: struct rb_node*, anchor: struct rb_node*, root: 
         EraseAnchorFrame::At(ap, ac, ar, au) => {
     have erase_anchor_context(anchor, old(base.model)) == Context::Left(anchor, ap, ac, ar, au) by {
         rewrite(old(base.model), EraseAnchorFrame::At(ap, ac, ar, au));
-        reveal(erase_anchor_context(anchor, EraseAnchorFrame::At(ap, ac, ar, au))); close();
+        reveal(erase_anchor_context(anchor, EraseAnchorFrame::At(ap, ac, ar, au)));
+        rewrite(erase_anchor_context(anchor, EraseAnchorFrame::At(ap, ac, ar, au)), Context::Left(anchor, ap, ac, ar, au)); close();
     }
     match c.model {
         EraseSpine::Top => {
@@ -237,7 +245,9 @@ tactic graft_erase_spine(focus: struct rb_node*, anchor: struct rb_node*, root: 
                 Context::Left(anchor, ap, ac, ar, au)) by {
                 rewrite(old(c.model), EraseSpine::Top);
                 reveal(erase_context(EraseSpine::Top));
+                rewrite(erase_context(EraseSpine::Top), Context::Top());
                 reveal(ctx_concat(Context::Top, Context::Left(anchor, ap, ac, ar, au)));
+                rewrite(ctx_concat(Context::Top, Context::Left(anchor, ap, ac, ar, au)), Context::Left(anchor, ap, ac, ar, au));
                 close();
             }
             have context.model == ctx_concat(erase_context(old(c.model)), erase_anchor_context(anchor, old(base.model))) by {
@@ -263,7 +273,8 @@ tactic graft_erase_spine(focus: struct rb_node*, anchor: struct rb_node*, root: 
             apply(erase_spine_depth_is_nonnegative(up_model));
             have erase_spine_depth(old(c.model)) == erase_spine_depth(up_model) + 1 by {
                 rewrite(old(c.model), EraseSpine::Left(identity, grandparent, color, sibling_model, up_model));
-                reveal(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model))); close();
+                reveal(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(erase_spine_depth(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)), ((erase_spine_depth(up_model) + 1) : Integer)); close();
             }
             have erase_spine_depth(path_tail.model) < erase_spine_depth(old(c.model));
             mark grafting_tail;
@@ -288,8 +299,11 @@ tactic graft_erase_spine(focus: struct rb_node*, anchor: struct rb_node*, root: 
                 Context::Left(anchor, ap, ac, ar, au)) by {
                 rewrite(old(c.model), EraseSpine::Left(identity, grandparent, color, sibling_model, up_model));
                 reveal(erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)));
+                rewrite(erase_context(EraseSpine::Left(identity, grandparent, color, sibling_model, up_model)), Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)));
                 reveal(ctx_concat(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)),
                     Context::Left(anchor, ap, ac, ar, au)));
+                rewrite(ctx_concat(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)),
+                    Context::Left(anchor, ap, ac, ar, au)), Context::Left(identity, grandparent, color, sibling_model, ctx_concat(erase_context(up_model), Context::Left(anchor, ap, ac, ar, au))));
                 close();
             }
             have context.model == ctx_concat(erase_context(old(c.model)), erase_anchor_context(anchor, old(base.model)));
@@ -637,8 +651,20 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 otherwise {
                                                     have plug(erase_context(c.model), t.model) == rl;
                                                     have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
-                                                        reveal(erase_spine_up(c.model));
-                                                        rewrite(erase_spine_up(c.model), match c.model { EraseSpine::Top() => EraseSpine::Top(), EraseSpine::Left(identity, grandparent, color, sibling, up) => up }); close();
+                                                        match c.model {
+                                                            EraseSpine::Top => {
+                                                                rewrite(c.model, EraseSpine::Top);
+                                                                reveal(erase_spine_up(EraseSpine::Top));
+                                                                rewrite(erase_spine_up(EraseSpine::Top), EraseSpine::Top);
+                                                                close();
+                                                            },
+                                                            EraseSpine::Left(id, above, shade, sibling_model, outer) => {
+                                                                rewrite(c.model, EraseSpine::Left(id, above, shade, sibling_model, outer));
+                                                                reveal(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)));
+                                                                rewrite(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)), outer);
+                                                                close();
+                                                            },
+                                                        }
                                                     }
                                                 }
                                                 maintain by {
@@ -1431,11 +1457,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             let out = fold(erase_out(root, result), { model: EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model))), deficit: deficit });
                                                             have erase_out_rb(out.model) == 1 by {
                                                                 rewrite(out.model, EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model))));
-                                                                reveal(erase_out_rb(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model))))); close();
+                                                                reveal(erase_out_rb(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model)))));
+                                                                rewrite(erase_out_rb(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model)))), (ctx_rb(erase_deep_context(old(tree.model), old(up.model)), Nat::Succ(Nat::Zero()), Color::Black()) as int32)); close();
                                                             }
                                                             have erase_out_tree(out.model) == plug(erase_deep_context(old(tree.model), old(up.model)), RbTree::Empty) by {
                                                                 rewrite(out.model, EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model))));
-                                                                reveal(erase_out_tree(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model))))); close();
+                                                                reveal(erase_out_tree(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model)))));
+                                                                rewrite(erase_out_tree(EraseOutcome::Deficit(erase_deep_context(old(tree.model), old(up.model)))), plug(erase_deep_context(old(tree.model), old(up.model)), RbTree::Empty())); close();
                                                             }
                                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                                 rewrite(erase_out_tree(out.model), plug(erase_deep_context(old(tree.model), old(up.model)), RbTree::Empty)); close();
@@ -1559,8 +1587,20 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 otherwise {
                                                     have plug(erase_context(c.model), t.model) == rl;
                                                     have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
-                                                        reveal(erase_spine_up(c.model));
-                                                        rewrite(erase_spine_up(c.model), match c.model { EraseSpine::Top() => EraseSpine::Top(), EraseSpine::Left(identity, grandparent, color, sibling, up) => up }); close();
+                                                        match c.model {
+                                                            EraseSpine::Top => {
+                                                                rewrite(c.model, EraseSpine::Top);
+                                                                reveal(erase_spine_up(EraseSpine::Top));
+                                                                rewrite(erase_spine_up(EraseSpine::Top), EraseSpine::Top);
+                                                                close();
+                                                            },
+                                                            EraseSpine::Left(id, above, shade, sibling_model, outer) => {
+                                                                rewrite(c.model, EraseSpine::Left(id, above, shade, sibling_model, outer));
+                                                                reveal(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)));
+                                                                rewrite(erase_spine_up(EraseSpine::Left(id, above, shade, sibling_model, outer)), outer);
+                                                                close();
+                                                            },
+                                                        }
                                                     }
                                                 }
                                                 maintain by {
@@ -2361,17 +2401,20 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 rewrite(erase_splice(old(tree.model)), erase_child_deep_model(old(tree.model))); close();
                                                             }
                                                             have rb_tree_parent_consistent(plug(old(up.model), erase_child_deep_model(old(tree.model)))) == 1 by {
-                                                            reveal(rb_tree_parent_consistent(plug(old(up.model), erase_child_deep_model(old(tree.model))))); rewrite(plug(old(up.model), erase_child_deep_model(old(tree.model))), deep_whole.model); close();
+                                                            reveal(rb_tree_parent_consistent(plug(old(up.model), erase_child_deep_model(old(tree.model)))));
+                                                            rewrite(rb_tree_parent_consistent(plug(old(up.model), erase_child_deep_model(old(tree.model)))), (rb_parent_consistent(plug(old(up.model), erase_child_deep_model(old(tree.model))), 0) as int32)); rewrite(plug(old(up.model), erase_child_deep_model(old(tree.model))), deep_whole.model); close();
                                                             }
                                                             have is_rb_root(plug(old(up.model), erase_child_deep_model(old(tree.model)))) == 1 by { rewrite(plug(old(up.model), erase_child_deep_model(old(tree.model))), deep_whole.model); close(); }
                                                             let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model)))), whole: deep_whole });
                                                             have erase_out_rb(out.model) == 1 by {
                                                             rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model)))));
-                                                            reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model)))))); close();
+                                                            reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model))))));
+                                                            rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model))))), (is_rb_root(plug(old(up.model), erase_child_deep_model(old(tree.model)))) as int32)); close();
                                                             }
                                                             have erase_out_tree(out.model) == plug(old(up.model), erase_child_deep_model(old(tree.model))) by {
                                                             rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model)))));
-                                                            reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model)))))); close();
+                                                            reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model))))));
+                                                            rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), erase_child_deep_model(old(tree.model))))), plug(old(up.model), erase_child_deep_model(old(tree.model)))); close();
                                                             }
                                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                             rewrite(erase_out_tree(out.model), plug(old(up.model), erase_child_deep_model(old(tree.model)))); close();
@@ -2513,11 +2556,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(RbTree::Empty), whole: whole });
                                             have erase_out_rb(out.model) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Balanced(RbTree::Empty));
-                                                reveal(erase_out_rb(EraseOutcome::Balanced(RbTree::Empty))); close();
+                                                reveal(erase_out_rb(EraseOutcome::Balanced(RbTree::Empty)));
+                                                rewrite(erase_out_rb(EraseOutcome::Balanced(RbTree::Empty)), (is_rb_root(RbTree::Empty()) as int32)); close();
                                             }
                                             have erase_out_tree(out.model) == RbTree::Empty by {
                                                 rewrite(out.model, EraseOutcome::Balanced(RbTree::Empty));
-                                                reveal(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty))); close();
+                                                reveal(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)), RbTree::Empty()); close();
                                             }
                                             have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                                 rewrite(out.model, EraseOutcome::Balanced(RbTree::Empty));
@@ -2528,11 +2573,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Balanced(RbTree::Empty));
                                                 reveal(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)), RbTree::Empty());
                                                 close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                 rewrite(out.model, EraseOutcome::Balanced(RbTree::Empty));
                                                 reveal(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(RbTree::Empty)), RbTree::Empty());
                                                 rewrite(erase_splice(old(tree.model)), RbTree::Empty);
                                                 rewrite(plug(old(up.model), RbTree::Empty), RbTree::Empty);
                                                 close();
@@ -2574,11 +2621,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             let out = fold(erase_out(root, result), { model: EraseOutcome::Deficit(old(up.model)), deficit: remaining });
                                             have erase_out_rb(out.model) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
-                                                reveal(erase_out_rb(EraseOutcome::Deficit(old(up.model)))); close();
+                                                reveal(erase_out_rb(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_rb(EraseOutcome::Deficit(old(up.model))), (ctx_rb(old(up.model), Nat::Succ(Nat::Zero()), Color::Black()) as int32)); close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), RbTree::Empty) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
-                                                reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model)))); close();
+                                                reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty())); close();
                                             }
                                             have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
@@ -2589,11 +2638,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
                                                 reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty()));
                                                 close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
                                                 reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty()));
                                                 rewrite(erase_splice(old(tree.model)), RbTree::Empty);
                                                 close();
                                             }
@@ -2632,11 +2683,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             let out = fold(erase_out(root, result), { model: EraseOutcome::Deficit(old(up.model)), deficit: remaining });
                                             have erase_out_rb(out.model) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
-                                                reveal(erase_out_rb(EraseOutcome::Deficit(old(up.model)))); close();
+                                                reveal(erase_out_rb(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_rb(EraseOutcome::Deficit(old(up.model))), (ctx_rb(old(up.model), Nat::Succ(Nat::Zero()), Color::Black()) as int32)); close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), RbTree::Empty) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
-                                                reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model)))); close();
+                                                reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty())); close();
                                             }
                                             have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
@@ -2647,11 +2700,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
                                                 reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty()));
                                                 close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                 rewrite(out.model, EraseOutcome::Deficit(old(up.model)));
                                                 reveal(erase_out_tree(EraseOutcome::Deficit(old(up.model))));
+                                                rewrite(erase_out_tree(EraseOutcome::Deficit(old(up.model))), plug(old(up.model), RbTree::Empty()));
                                                 rewrite(erase_splice(old(tree.model)), RbTree::Empty);
                                                 close();
                                             }
@@ -2728,11 +2783,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                     let out = fold(erase_out(root, result), { model: EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)), whole: whole });
                                     have erase_out_rb(out.model) == 1 by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
-                                        reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)))); close();
+                                        reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))));
+                                        rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))), (is_rb_root(plug(old(up.model), RbTree::Empty())) as int32)); close();
                                     }
                                     have erase_out_tree(out.model) == plug(old(up.model), RbTree::Empty) by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
-                                        reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)))); close();
+                                        reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))));
+                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))), plug(old(up.model), RbTree::Empty())); close();
                                     }
                                     have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
@@ -2743,11 +2800,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                     have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
                                         reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))));
+                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))), plug(old(up.model), RbTree::Empty()));
                                         close();
                                     }
                                     have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty)));
                                         reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))));
+                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), RbTree::Empty))), plug(old(up.model), RbTree::Empty()));
                                         rewrite(erase_splice(old(tree.model)), RbTree::Empty);
                                         close();
                                     }
@@ -2891,12 +2950,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 have erase_out_rb(out.model) == 1 by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                     reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                    rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), (is_rb_root(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))) as int32));
                                     rewrite(rb_erase_one_child_model(old(tree.model)), rb_reparent(rb_recolor(erased_right, Color::Black), erased_parent));
                                     close();
                                 }
                                 have erase_out_tree(out.model) == plug(old(up.model), rb_erase_one_child_model(old(tree.model))) by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
-                                    reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))))); close();
+                                    reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                    rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model)))); close();
                                 }
                                 have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
@@ -2906,12 +2967,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                     reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                    rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
                                     rewrite(rb_erase_one_child_model(old(tree.model)), rb_reparent(rb_recolor(erased_right, Color::Black), erased_parent));
                                     close();
                                 }
                                 have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                     rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                     reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                    rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
                                     rewrite(erase_splice(old(tree.model)), rb_erase_one_child_model(old(tree.model)));
                                     close();
                                 }
@@ -2932,6 +2995,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                 rewrite(erased_right, RbTree::Empty);
                                 reveal(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty), old(up.model)));
+                                rewrite(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty), old(up.model)), EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty())))));
                                 close();
                             }
                             have erase_splice(old(tree.model)) == rb_erase_one_child_model(old(tree.model));
@@ -2948,19 +3012,24 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             apply(plug_parent_consistent_transport(up.model, rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent), 0));
                             have rb_tree_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent))) == 1 by {
                                 reveal(rb_tree_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent))));
+                                rewrite(rb_tree_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent))), (rb_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black()), erased_parent)), 0) as int32));
                             }
                             have rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent)
                                 == RbTree::Node(el_id, erased_parent, Color::Black, el_left, el_right) by {
                                 rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                 reveal(rb_recolor(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), Color::Black));
-                                reveal(rb_reparent(RbTree::Node(el_id, el_parent, Color::Black, el_left, el_right), erased_parent)); close();
+                                rewrite(rb_recolor(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), Color::Black), RbTree::Node(el_id, el_parent, Color::Black(), el_left, el_right));
+                                reveal(rb_reparent(RbTree::Node(el_id, el_parent, Color::Black, el_left, el_right), erased_parent));
+                                rewrite(rb_reparent(RbTree::Node(el_id, el_parent, Color::Black, el_left, el_right), erased_parent), RbTree::Node(el_id, erased_parent, Color::Black(), el_left, el_right)); close();
                             }
                             have rb_erase_one_child_model(old(tree.model)) == rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent) by {
                                 rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                 reveal(rb_erase_one_child_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                rewrite(rb_erase_one_child_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), rb_reparent(rb_recolor(rb_erase_root_child(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), Color::Black()), erased_parent));
                                 rewrite(erased_right, RbTree::Empty);
                                 rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                 reveal(rb_erase_root_child(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty)));
+                                rewrite(rb_erase_root_child(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Empty)), RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                 close();
                             }
                             have rb_inorder(erase_splice(old(tree.model))) == list::append(rb_inorder(rb_left(old(tree.model))), rb_inorder(rb_right(old(tree.model)))) by {
@@ -2969,6 +3038,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 rewrite(rb_inorder(rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent)), rb_inorder(erased_left));
                                 rewrite(rb_left(old(tree.model)), erased_left); rewrite(rb_right(old(tree.model)), RbTree::Empty);
                                 reveal(rb_inorder(RbTree::Empty));
+                                rewrite(rb_inorder(RbTree::Empty), List<struct rb_node*>::Nil());
                                 apply(list::append_right_identity(rb_inorder(erased_left)));
                                 rewrite(list::append(rb_inorder(erased_left), List<struct rb_node*>::Nil), rb_inorder(erased_left)); close();
                             }
@@ -3032,6 +3102,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                 rewrite(remaining.model, old(up.model));
                                 rewrite(replacement.model, rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent));
                                 reveal(rb_tree_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent))));
+                                rewrite(rb_tree_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent))), (rb_parent_consistent(plug(old(up.model), rb_reparent(rb_recolor(erased_left, Color::Black()), erased_parent)), 0) as int32));
                                 close();
                             }
                             mark balanced;
@@ -3049,12 +3120,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             have erase_out_rb(out.model) == 1 by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                 reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), (is_rb_root(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))) as int32));
                                 rewrite(rb_erase_one_child_model(old(tree.model)), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent));
                                 close();
                             }
                             have erase_out_tree(out.model) == plug(old(up.model), rb_erase_one_child_model(old(tree.model))) by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
-                                reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))))); close();
+                                reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model)))); close();
                             }
                             have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
@@ -3064,12 +3137,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                 reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
                                 rewrite(rb_erase_one_child_model(old(tree.model)), rb_reparent(rb_recolor(erased_left, Color::Black), erased_parent));
                                 close();
                             }
                             have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model)))));
                                 reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))));
+                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_one_child_model(old(tree.model))))), plug(old(up.model), rb_erase_one_child_model(old(tree.model))));
                                 rewrite(erase_splice(old(tree.model)), rb_erase_one_child_model(old(tree.model)));
                                 close();
                             }
@@ -3086,11 +3161,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_left(old(tree.model)) == erased_left by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         reveal(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        rewrite(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_left);
                                                         close();
                                                     }
                                                     have rb_right(old(tree.model)) == erased_right by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         reveal(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        rewrite(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_right);
                                                         close();
                                                     }
                                                     have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))) by {
@@ -3099,6 +3176,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty); rewrite(er_color, Color::Red);
                                                         reveal(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty)), old(up.model)));
+                                                        rewrite(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty)), old(up.model)), EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red(), RbTree::Empty(), RbTree::Empty()))))));
                                                         close();
                                                     }
                                                     have erase_splice(old(tree.model)) == rb_erase_immediate_leaf_model(old(tree.model)) by {
@@ -3108,6 +3186,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty);
                                                         rewrite(er_color, Color::Red);
                                                         reveal(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty))));
+                                                        rewrite(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty))), rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Red(), RbTree::Empty(), RbTree::Empty()))));
                                                         close();
                                                     }
                                                     have is_rb(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)) == 1 by {
@@ -3121,6 +3200,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty); rewrite(er_color, Color::Red);
                                                         reveal(rb_minimum(RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty)));
+                                                        rewrite(rb_minimum(RbTree::Node(er_id, er_parent, Color::Red, RbTree::Empty, RbTree::Empty)), RbMinimum::Found(er_id, Color::Red(), RbTree::Empty()));
                                                         close();
                                                     }
                                                     apply(rb_erase_red_successor_splice(erased, er_id, erased_parent, erased_color, erased_left, erased_right, up.model, 0));
@@ -3128,18 +3208,23 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right)
                                                         == RbTree::Node(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), RbTree::Empty) by {
                                                         reveal(rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
+                                                        rewrite(rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right), RbTree::Node(er_id, erased_parent, erased_color, rb_reparent(erased_left, er_id), rb_reparent(rb_remove_min(erased_right), er_id)));
                                                         rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty);
                                                         reveal(rb_remove_min(RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Empty)));
-                                                        reveal(rb_reparent(RbTree::Empty, er_parent)); reveal(rb_reparent(RbTree::Empty, er_id));
+                                                        rewrite(rb_remove_min(RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Empty)), rb_reparent(RbTree::Empty(), er_parent));
+                                                        reveal(rb_reparent(RbTree::Empty, er_parent));
+                                                        rewrite(rb_reparent(RbTree::Empty, er_parent), RbTree::Empty()); reveal(rb_reparent(RbTree::Empty, er_id)); rewrite(rb_reparent(RbTree::Empty, er_id), RbTree::Empty());
                                                         reveal(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id));
+                                                        rewrite(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), RbTree::Node(el_id, er_id, el_color, el_left, el_right));
                                                         close();
                                                     }
                                                     have rb_erase_immediate_leaf_model(old(tree.model)) == rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right) by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         reveal(rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))));
+                                                        rewrite(rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right)));
                                                         close();
                                                     }
                                                     have rb_inorder(erase_splice(old(tree.model))) == list::append(rb_inorder(rb_left(old(tree.model))), rb_inorder(rb_right(old(tree.model)))) by {
@@ -3149,6 +3234,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     }
                                                     have rb_tree_parent_consistent(plug(old(up.model), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right))) == 1 by {
                                                         reveal(rb_tree_parent_consistent(plug(old(up.model), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right))));
+                                                        rewrite(rb_tree_parent_consistent(plug(old(up.model), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right))), (rb_parent_consistent(plug(old(up.model), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right)), 0) as int32));
                                                     }
                                                     have is_rb_root(plug(old(up.model), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right))) == 1 by {
                                                         rewrite(old(up.model), up.model); close();
@@ -3232,9 +3318,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     let empty_right = fold(rb_at(0), { model: RbTree::Empty });
                                                     have rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id) == 1 by {
-                                                        reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id)); close();
+                                                        reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id));
+                                                        rewrite(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id), ((if er_id == er_id { 1 } else { 0 }) as int32)); close();
                                                     }
-                                                    have rb_parent_is(RbTree::Empty, er_id) == 1 by { reveal(rb_parent_is(RbTree::Empty, er_id)); close(); }
+                                                    have rb_parent_is(RbTree::Empty, er_id) == 1 by { reveal(rb_parent_is(RbTree::Empty, er_id)); rewrite(rb_parent_is(RbTree::Empty, er_id), (1 as int32)); close(); }
                                                     unfold(erased_tag);
                                                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                                                     step_until(call(__rb_change_child, 2).entry);
@@ -3263,7 +3350,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(successor, er_id);
                                                         rewrite((er_id->__rb_parent_color & 1), color_bit(er_color));
                                                         rewrite(er_color, Color::Red);
-                                                        reveal(color_bit(Color::Red)); close();
+                                                        reveal(color_bit(Color::Red));
+                                                        rewrite(color_bit(Color::Red), (0 as int32)); close();
                                                     }
                                                     step_until(statement(4).statement(5).statement(15).entry);
                                                     have ((pc & ~3) as (struct rb_node *)) == erased_parent by close();
@@ -3301,12 +3389,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have erase_out_rb(out.model) == 1 by {
                                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))));
                                                         reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))));
+                                                        rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))), (is_rb_root(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))) as int32));
                                                         rewrite(rb_erase_immediate_leaf_model(old(tree.model)), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
                                                         close();
                                                     }
                                                     have erase_out_tree(out.model) == plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))) by {
                                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))));
-                                                        reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))))); close();
+                                                        reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))); close();
                                                     }
                                                     have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))));
@@ -3316,12 +3406,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))));
                                                         reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))));
                                                         rewrite(rb_erase_immediate_leaf_model(old(tree.model)), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
                                                         close();
                                                     }
                                                     have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                         rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model)))));
                                                         reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))));
                                                         rewrite(erase_splice(old(tree.model)), rb_erase_immediate_leaf_model(old(tree.model)));
                                                         close();
                                                     }
@@ -3333,11 +3425,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_left(old(tree.model)) == erased_left by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         reveal(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        rewrite(rb_left(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_left);
                                                         close();
                                                     }
                                                     have rb_right(old(tree.model)) == erased_right by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         reveal(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                        rewrite(rb_right(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_right);
                                                         close();
                                                     }
                                                     have erase_outcome(old(tree.model), old(up.model)) == EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))) by {
@@ -3347,6 +3441,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty);
                                                         rewrite(er_color, Color::Black);
                                                         reveal(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty)), old(up.model)));
+                                                        rewrite(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty)), old(up.model)), EraseOutcome::Deficit(rb_erase_immediate_black_context(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black(), RbTree::Empty(), RbTree::Empty())), old(up.model))));
                                                         close();
                                                     }
                                                     have erase_splice(old(tree.model)) == rb_erase_immediate_leaf_model(old(tree.model)) by {
@@ -3356,6 +3451,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty);
                                                         rewrite(er_color, Color::Black);
                                                         reveal(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty))));
+                                                        rewrite(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty))), rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, Color::Black(), RbTree::Empty(), RbTree::Empty()))));
                                                         close();
                                                     }
                                                     have is_rb(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)) == 1 by {
@@ -3369,6 +3465,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty); rewrite(er_color, Color::Black);
                                                         reveal(rb_minimum(RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty)));
+                                                        rewrite(rb_minimum(RbTree::Node(er_id, er_parent, Color::Black, RbTree::Empty, RbTree::Empty)), RbMinimum::Found(er_id, Color::Black(), RbTree::Empty()));
                                                         close();
                                                     }
                                                     apply(rb_erase_black_successor_splice(erased, er_id, erased_parent, erased_color, erased_left, erased_right, up.model, 0));
@@ -3376,18 +3473,23 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right)
                                                         == RbTree::Node(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), RbTree::Empty) by {
                                                         reveal(rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
+                                                        rewrite(rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right), RbTree::Node(er_id, erased_parent, erased_color, rb_reparent(erased_left, er_id), rb_reparent(rb_remove_min(erased_right), er_id)));
                                                         rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Empty);
                                                         reveal(rb_remove_min(RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Empty)));
-                                                        reveal(rb_reparent(RbTree::Empty, er_parent)); reveal(rb_reparent(RbTree::Empty, er_id));
+                                                        rewrite(rb_remove_min(RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Empty)), rb_reparent(RbTree::Empty(), er_parent));
+                                                        reveal(rb_reparent(RbTree::Empty, er_parent));
+                                                        rewrite(rb_reparent(RbTree::Empty, er_parent), RbTree::Empty()); reveal(rb_reparent(RbTree::Empty, er_id)); rewrite(rb_reparent(RbTree::Empty, er_id), RbTree::Empty());
                                                         reveal(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id));
+                                                        rewrite(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), RbTree::Node(el_id, er_id, el_color, el_left, el_right));
                                                         close();
                                                     }
                                                     have rb_erase_immediate_leaf_model(old(tree.model)) == rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right) by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         reveal(rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))));
+                                                        rewrite(rb_erase_immediate_leaf_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right)));
                                                         close();
                                                     }
                                                     have rb_inorder(erase_splice(old(tree.model))) == list::append(rb_inorder(rb_left(old(tree.model))), rb_inorder(rb_right(old(tree.model)))) by {
@@ -3398,19 +3500,25 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model))
                                                         == Context::Right(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), old(up.model)) by {
                                                         reveal(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
+                                                        rewrite(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), rb_min_context(rb_reparent(erased_right, er_id), Context::Right(er_id, erased_parent, erased_color, rb_reparent(erased_left, er_id), old(up.model))));
                                                         rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         reveal(rb_reparent(RbTree::Node(er_id, er_parent, er_color, er_left, er_right), er_id));
+                                                        rewrite(rb_reparent(RbTree::Node(er_id, er_parent, er_color, er_left, er_right), er_id), RbTree::Node(er_id, er_id, er_color, er_left, er_right));
                                                         rewrite(er_left, RbTree::Empty);
                                                         reveal(rb_min_context(RbTree::Node(er_id, er_id, er_color, RbTree::Empty, er_right),
                                                             Context::Right(er_id, erased_parent, erased_color, rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), old(up.model))));
-                                                        reveal(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id)); close();
+                                                        rewrite(rb_min_context(RbTree::Node(er_id, er_id, er_color, RbTree::Empty, er_right),
+                                                            Context::Right(er_id, erased_parent, erased_color, rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), old(up.model))), Context::Right(er_id, erased_parent, erased_color, rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), old(up.model)));
+                                                        reveal(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id));
+                                                        rewrite(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), RbTree::Node(el_id, er_id, el_color, el_left, el_right)); close();
                                                     }
                                                     have rb_erase_immediate_black_context(old(tree.model), old(up.model))
                                                         == rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)) by {
                                                         rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                         reveal(rb_erase_immediate_black_context(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right)), old(up.model)));
+                                                        rewrite(rb_erase_immediate_black_context(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right)), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right), old(up.model)));
                                                         close();
                                                     }
                                                     have ctx_rb(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), Nat::Succ(Nat::Zero), Color::Black) == 1 by {
@@ -3423,6 +3531,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     apply(plug_parent_consistent_transport(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), RbTree::Empty, 0));
                                                     have rb_tree_parent_consistent(plug(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), RbTree::Empty)) == 1 by {
                                                         reveal(rb_tree_parent_consistent(plug(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), RbTree::Empty)));
+                                                        rewrite(rb_tree_parent_consistent(plug(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), RbTree::Empty)), (rb_parent_consistent(plug(rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)), RbTree::Empty()), 0) as int32));
                                                     }
                                                     have ctx_node_is(old(up.model), erased_parent) == 1 by { rewrite(old(up.model), up.model); close(); }
                                                     have old(up.model) == ctx_reroot(old(up.model), erased_parent) by { rewrite(old(up.model), up.model); close(); }
@@ -3505,9 +3614,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     let empty_right = fold(rb_at(0), { model: RbTree::Empty });
                                                     have rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id) == 1 by {
-                                                        reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id)); close();
+                                                        reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id));
+                                                        rewrite(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id), ((if er_id == er_id { 1 } else { 0 }) as int32)); close();
                                                     }
-                                                    have rb_parent_is(RbTree::Empty, er_id) == 1 by { reveal(rb_parent_is(RbTree::Empty, er_id)); close(); }
+                                                    have rb_parent_is(RbTree::Empty, er_id) == 1 by { reveal(rb_parent_is(RbTree::Empty, er_id)); rewrite(rb_parent_is(RbTree::Empty, er_id), (1 as int32)); close(); }
                                                     unfold(erased_tag);
                                                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                                                     step_until(call(__rb_change_child, 2).entry);
@@ -3580,7 +3690,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     }
                                                     have ctx_node_is(deficit.model, result) == 1 by {
                                                         rewrite(deficit.model, Context::Right(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), old(up.model))); rewrite(result, er_id);
-                                                        reveal(ctx_node_is(Context::Right(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), old(up.model)), er_id)); close();
+                                                        reveal(ctx_node_is(Context::Right(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), old(up.model)), er_id));
+                                                        rewrite(ctx_node_is(Context::Right(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), old(up.model)), er_id), ((if er_id == er_id { 1 } else { 0 }) as int32)); close();
                                                     }
                                                     have rb_erase_immediate_black_context(old(tree.model), old(up.model)) != Context::Top by { rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), deficit.model); close(); }
                                                     have ctx_node_is(rb_erase_immediate_black_context(old(tree.model), old(up.model)), result) == 1 by { rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), deficit.model); close(); }
@@ -3588,12 +3699,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have erase_out_rb(out.model) == 1 by {
                                                         rewrite(out.model, EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))));
                                                         reveal(erase_out_rb(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))));
+                                                        rewrite(erase_out_rb(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))), (ctx_rb(rb_erase_immediate_black_context(old(tree.model), old(up.model)), Nat::Succ(Nat::Zero()), Color::Black()) as int32));
                                                         rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
                                                         close();
                                                     }
                                                     have erase_out_tree(out.model) == plug(old(up.model), rb_erase_immediate_leaf_model(old(tree.model))) by {
                                                         rewrite(out.model, EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))));
                                                         reveal(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))), plug(rb_erase_immediate_black_context(old(tree.model), old(up.model)), RbTree::Empty()));
                                                         rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
                                                         rewrite(rb_erase_immediate_leaf_model(old(tree.model)), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
                                                         close();
@@ -3601,6 +3714,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                         rewrite(out.model, EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))));
                                                         reveal(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))), plug(rb_erase_immediate_black_context(old(tree.model), old(up.model)), RbTree::Empty()));
                                                         rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
                                                         close();
                                                     }
@@ -3612,12 +3726,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                         rewrite(out.model, EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))));
                                                         reveal(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))), plug(rb_erase_immediate_black_context(old(tree.model), old(up.model)), RbTree::Empty()));
                                                         rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
                                                         close();
                                                     }
                                                     have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                         rewrite(out.model, EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model))));
                                                         reveal(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))));
+                                                        rewrite(erase_out_tree(EraseOutcome::Deficit(rb_erase_immediate_black_context(old(tree.model), old(up.model)))), plug(rb_erase_immediate_black_context(old(tree.model), old(up.model)), RbTree::Empty()));
                                                         rewrite(erase_splice(old(tree.model)), rb_erase_immediate_leaf_model(old(tree.model)));
                                                         rewrite(rb_erase_immediate_black_context(old(tree.model), old(up.model)), rb_successor_context(er_id, erased_parent, erased_color, erased_left, erased_right, old(up.model)));
                                                         rewrite(rb_erase_immediate_leaf_model(old(tree.model)), rb_successor_splice(er_id, erased_parent, erased_color, erased_left, erased_right));
@@ -3639,6 +3755,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                 rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right));
                                                 reveal(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right))), old(up.model)));
+                                                rewrite(erase_outcome(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right))), old(up.model)), EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty(), RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right)))))));
                                                 close();
                                             }
                                             have erase_splice(old(tree.model)) == rb_erase_immediate_child_model(old(tree.model)) by {
@@ -3647,6 +3764,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                 rewrite(er_left, RbTree::Empty); rewrite(er_right, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right));
                                                 reveal(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right)))));
+                                                rewrite(erase_splice(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right)))), rb_erase_immediate_child_model(RbTree::Node(erased, erased_parent, erased_color, RbTree::Node(el_id, el_parent, el_color, el_left, el_right), RbTree::Node(er_id, er_parent, er_color, RbTree::Empty(), RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right)))));
                                                 close();
                                             }
                                             have is_rb(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)) == 1 by {
@@ -3663,7 +3781,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have ctx_rb(up.model, black_height(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_color)
                                                 == ctx_rb(up.model, black_height(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)),
                                                     rb_color(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right))) by {
-                                                reveal(rb_color(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right))); close();
+                                                reveal(rb_color(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)));
+                                                rewrite(rb_color(RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right)), erased_color); close();
                                             }
                                             let { left: l, right: r } = unfold(tree);
                                             let old_left = fold(erase_saved_left(node), { child: node->rb_left });
@@ -3693,6 +3812,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             apply(plug_parent_consistent_transport(up.model, rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right), 0));
                                             have rb_tree_parent_consistent(plug(old(up.model), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right))) == 1 by {
                                                 reveal(rb_tree_parent_consistent(plug(old(up.model), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right))));
+                                                rewrite(rb_tree_parent_consistent(plug(old(up.model), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right))), (rb_parent_consistent(plug(old(up.model), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right)), 0) as int32));
                                             }
                                             have is_rb_root(plug(old(up.model), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right))) == 1 by {
                                                 rewrite(old(up.model), up.model); close();
@@ -3701,6 +3821,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 rewrite(old(tree.model), RbTree::Node(erased, erased_parent, erased_color, erased_left, erased_right));
                                                 rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
                                                 reveal(rb_erase_immediate_child_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))));
+                                                rewrite(rb_erase_immediate_child_model(RbTree::Node(erased, erased_parent, erased_color, erased_left, RbTree::Node(er_id, er_parent, er_color, er_left, er_right))), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right));
                                                 close();
                                             }
                                             have rb_inorder(erase_splice(old(tree.model))) == list::append(rb_inorder(rb_left(old(tree.model))), rb_inorder(rb_right(old(tree.model)))) by {
@@ -3713,11 +3834,15 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right)
                                                 == RbTree::Node(er_id, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right)) by {
                                                 reveal(rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right));
+                                                rewrite(rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right), RbTree::Node(er_id, erased_parent, erased_color, rb_reparent(erased_left, er_id), rb_reparent(rb_recolor(er_right, Color::Black()), er_id)));
                                                 rewrite(erased_left, RbTree::Node(el_id, el_parent, el_color, el_left, el_right));
                                                 rewrite(er_right, RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right));
                                                 reveal(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id));
+                                                rewrite(rb_reparent(RbTree::Node(el_id, el_parent, el_color, el_left, el_right), er_id), RbTree::Node(el_id, er_id, el_color, el_left, el_right));
                                                 reveal(rb_recolor(RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right), Color::Black));
+                                                rewrite(rb_recolor(RbTree::Node(ec_id, ec_parent, ec_color, ec_left, ec_right), Color::Black), RbTree::Node(ec_id, ec_parent, Color::Black(), ec_left, ec_right));
                                                 reveal(rb_reparent(RbTree::Node(ec_id, ec_parent, Color::Black, ec_left, ec_right), er_id));
+                                                rewrite(rb_reparent(RbTree::Node(ec_id, ec_parent, Color::Black, ec_left, ec_right), er_id), RbTree::Node(ec_id, er_id, Color::Black(), ec_left, ec_right));
                                                 close();
                                             }
                                             let { left: sleft, right: sright } = unfold(r);
@@ -3785,7 +3910,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 left: lleft, right: lright
                                             });
                                             have rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id) == 1 by {
-                                                reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id)); close();
+                                                reveal(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id));
+                                                rewrite(rb_parent_is(RbTree::Node(el_id, er_id, el_color, el_left, el_right), er_id), ((if er_id == er_id { 1 } else { 0 }) as int32)); close();
                                             }
                                             unfold(erased_tag);
                                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
@@ -3818,6 +3944,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have (child2->__rb_parent_color & 1) == color_bit(Color::Black) by {
                                                 rewrite(child2->__rb_parent_color, (address(successor) | 1));
                                                 reveal(color_bit(Color::Black));
+                                                rewrite(color_bit(Color::Black), (1 as int32));
                                             }
                                             apply(click::integer::uint64_or_commute(address(successor), 1u64));
                                             apply(packed_parent_word(successor, 1u64));
@@ -3845,7 +3972,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have tmp->rb_right == ec_id by close();
                                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                                             have rb_parent_is(RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right), er_id) == 1 by {
-                                                reveal(rb_parent_is(RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right), er_id)); close();
+                                                reveal(rb_parent_is(RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right), er_id));
+                                                rewrite(rb_parent_is(RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right), er_id), ((if er_id == er_id { 1 } else { 0 }) as int32)); close();
                                             }
                                             let replacement = fold(rb_at(tmp), {
                                                 model: RbTree::Node(tmp, erased_parent, erased_color, RbTree::Node(el_id, er_id, el_color, el_left, el_right), RbTree::Node(ec_id, er_id, Color::Black, ec_left, ec_right)),
@@ -3870,18 +3998,21 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have erase_out_rb(out.model) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
                                                 reveal(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))));
+                                                rewrite(erase_out_rb(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))), (is_rb_root(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))) as int32));
                                                 rewrite(rb_erase_immediate_child_model(old(tree.model)), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right));
                                                 close();
                                             }
                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
                                                 reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))));
                                                 rewrite(rb_erase_immediate_child_model(old(tree.model)), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right));
                                                 close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))) by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
-                                                reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))))); close();
+                                                reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))); close();
                                             }
                                             have out.model == erase_outcome(old(tree.model), old(up.model)) by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
@@ -3891,12 +4022,14 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             have rb_tree_parent_consistent(erase_out_tree(out.model)) == 1 by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
                                                 reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))));
                                                 rewrite(rb_erase_immediate_child_model(old(tree.model)), rb_immediate_successor_child(er_id, erased_parent, erased_color, erased_left, er_right));
                                                 close();
                                             }
                                             have erase_out_tree(out.model) == plug(old(up.model), erase_splice(old(tree.model))) by {
                                                 rewrite(out.model, EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model)))));
                                                 reveal(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))));
+                                                rewrite(erase_out_tree(EraseOutcome::Balanced(plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))))), plug(old(up.model), rb_erase_immediate_child_model(old(tree.model))));
                                                 rewrite(erase_splice(old(tree.model)), rb_erase_immediate_child_model(old(tree.model)));
                                                 close();
                                             }
@@ -3914,7 +4047,8 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                     have rb_right(tree.model) != RbTree::Empty by { rewrite(rb_right(tree.model), erased_right); close(); }
                                     have rb_left(erased_right) == er_left by {
                                         rewrite(erased_right, RbTree::Node(er_id, er_parent, er_color, er_left, er_right));
-                                        reveal(rb_left(RbTree::Node(er_id, er_parent, er_color, er_left, er_right))); close();
+                                        reveal(rb_left(RbTree::Node(er_id, er_parent, er_color, er_left, er_right)));
+                                        rewrite(rb_left(RbTree::Node(er_id, er_parent, er_color, er_left, er_right)), er_left); close();
                                     }
                                     have er_left != RbTree::Empty;
                                     have rb_left(rb_right(tree.model)) != RbTree::Empty by {

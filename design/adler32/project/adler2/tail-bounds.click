@@ -17,29 +17,36 @@ theorem adler_tail_index_before_next(total: int32, remaining: int32) {
  requires total <= 3;
  ensures adler_tail_consumed(total, remaining) <= 2 by {
   reveal(adler_tail_consumed(total, remaining));
+  rewrite(adler_tail_consumed(total, remaining), ((to_integer(total) - to_integer(remaining)) : Integer));
   deduce(1 <= to_integer(remaining), to_integer(total) <= 3);
  }
 }
 theorem adler_tail_ceiling_before_next(k: Integer) {
  requires k <= 2;
  ensures adler_tail_a_ceiling(k) <= 328110 by {
-  reveal(adler_tail_a_ceiling(k)); deduce(k <= 2);
+  reveal(adler_tail_a_ceiling(k));
+  rewrite(adler_tail_a_ceiling(k), ((327600 + (255 * to_integer(k))) : Integer)); deduce(k <= 2);
  }
  ensures adler_tail_b_ceiling(k) <= 2163696 by {
-  reveal(adler_tail_b_ceiling(k)); deduce(k <= 2);
+  reveal(adler_tail_b_ceiling(k));
+  rewrite(adler_tail_b_ceiling(k), ((1506966 + (328365 * to_integer(k))) : Integer)); deduce(k <= 2);
  }
 }
 theorem adler_tail_ceiling_increments(k: Integer) {
  ensures adler_tail_a_ceiling(k + 1) == adler_tail_a_ceiling(k) + 255 by {
   reveal(adler_tail_a_ceiling(k + 1));
+  rewrite(adler_tail_a_ceiling(k + 1), ((327600 + (255 * to_integer((k + 1)))) : Integer));
   reveal(adler_tail_a_ceiling(k));
+  rewrite(adler_tail_a_ceiling(k), ((327600 + (255 * to_integer(k))) : Integer));
   apply(integer::multiply_add_left(255, k, 1));
   rewrite(255 * (k + 1), 255 * k + 255 * 1);
   deduce();
  }
  ensures adler_tail_b_ceiling(k + 1) == adler_tail_b_ceiling(k) + 328365 by {
   reveal(adler_tail_b_ceiling(k + 1));
+  rewrite(adler_tail_b_ceiling(k + 1), ((1506966 + (328365 * to_integer((k + 1)))) : Integer));
   reveal(adler_tail_b_ceiling(k));
+  rewrite(adler_tail_b_ceiling(k), ((1506966 + (328365 * to_integer(k))) : Integer));
   apply(integer::multiply_add_left(328365, k, 1));
   rewrite(328365 * (k + 1), 328365 * k + 328365 * 1);
   deduce();
@@ -111,7 +118,9 @@ theorem adler_tail_remaining_progress(total: int32, remaining: int32) {
   have defined(remaining - 1) by deduce(1 <= remaining, remaining <= total, total <= 3);
   have to_integer(remaining - 1) == to_integer(remaining) - to_integer(1);
   reveal(adler_tail_consumed(total, remaining - 1));
+  rewrite(adler_tail_consumed(total, remaining - 1), ((to_integer(total) - to_integer(((remaining - 1) as int32))) : Integer));
   reveal(adler_tail_consumed(total, remaining));
+  rewrite(adler_tail_consumed(total, remaining), ((to_integer(total) - to_integer(remaining)) : Integer));
   deduce(to_integer(remaining - 1) == to_integer(remaining) - to_integer(1));
  }
 }

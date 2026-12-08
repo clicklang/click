@@ -47,11 +47,13 @@ theorem length_nonnegative<T>(xs: List<T>) {
         match xs {
             List::Nil => {
                 reveal(length(List<T>::Nil));
+                rewrite(length(List<T>::Nil), (0 : Integer));
                 close();
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
                 reveal(length(List<T>::Cons(value, rest)));
+                rewrite(length(List<T>::Cons(value, rest)), ((length(rest) + 1) : Integer));
                 deduce(length(rest) >= 0);
             }
         }
@@ -226,6 +228,7 @@ fn generic_container::round_trip(x: u32) -> Option<u32> {
 theorem first_cons<T>(v: T, xs: List<T>) {
     ensures first(List::Cons(v, xs)) == Option<T>::Some(v) by {
         reveal(first(List::Cons(v, xs)));
+        rewrite(first(List::Cons(v, xs)), Option<T>::Some(v));
         close();
     }
 }
@@ -233,6 +236,7 @@ theorem first_cons<T>(v: T, xs: List<T>) {
 theorem rest_cons<T>(v: T, xs: List<T>) {
     ensures rest(List::Cons(v, xs)) == xs by {
         reveal(rest(List::Cons(v, xs)));
+        rewrite(rest(List::Cons(v, xs)), xs);
         close();
     }
 }

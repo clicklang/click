@@ -1230,7 +1230,7 @@ fn parses_and_prints_structural_induction_arms() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
-fn parses_and_prints_pure_function_unfold() {
+fn parses_and_prints_pure_function_reveal() {
     let source = r#"
         function clamp(n: int32) -> int32 {
             if n <= 0 { 0 } else { n }
@@ -1244,7 +1244,7 @@ fn parses_and_prints_pure_function_unfold() {
             }
         }
     "#;
-    let file = parse(source).expect("pure-function unfold should parse");
+    let file = parse(source).expect("pure-function reveal should parse");
     let SourceProof::Script(tactics) = file.theorem_definitions()[0].ensures()[0].proof() else {
         panic!("expected an explicit theorem proof");
     };
@@ -5672,7 +5672,7 @@ test_batches! {
     ],
     surface_syntax_batch_07: [
         parses_and_prints_structural_induction_arms,
-        parses_and_prints_pure_function_unfold,
+        parses_and_prints_pure_function_reveal,
         rejects_removed_fold_tactic_syntax,
         parses_and_prints_deduce_premise_lists,
     ],

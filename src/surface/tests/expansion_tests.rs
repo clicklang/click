@@ -19800,14 +19800,14 @@ fn outcome_solve_instantiates_an_unfolded_byte_predicate_on_the_checked_proof() 
     "#;
     let sources = [("byte_prefix.c", c_source)];
     let ordinary_source = click_source
+        .replace("reveal(bytes::all_not_equal(p, 0, 3, 'y'));", "")
         .replace(
             "bytes::all_not_equal(p, 0, 3, 'y')",
             "(0u64..3u64).all(|k| { p[k] != 'y' })",
-        )
-        .replace("unfold((0u64..3u64).all(|k| { p[k] != 'y' }));", "");
+        );
     for source in [click_source, ordinary_source.as_str()] {
         verify_c_sources(source, &sources)
-            .expect("universal instantiation must work with or without a predicate unfold");
+            .expect("universal instantiation must work with or without a predicate reveal");
         let expanded = expand_c_claim_source(
             source,
             &sources,
@@ -26518,7 +26518,7 @@ fn unfolding_proof_bound_integer_arguments_expands_and_rechecks() {
         let source = fixture
             .click_source
             .unwrap()
-            .replace("unfold(black", "have d == d; unfold(black");
+            .replace("reveal(black", "have d == d; reveal(black");
         verify_c_sources(&source, &[]).unwrap();
         let expanded = expand_c_claim_source_by_label(
             &source,

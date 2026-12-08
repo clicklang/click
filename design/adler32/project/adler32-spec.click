@@ -215,6 +215,7 @@ theorem adler_spec_a_canonical(bytes: uint8[], n: int32, a0: Integer) {
   apply(integer::positive_divisor_remainder_upper(a0 + adler_byte_sum(bytes, n), 65521));
   have truncating_remainder(a0 + adler_byte_sum(bytes, n), 65521) <= 65520 by { deduce(truncating_remainder(a0 + adler_byte_sum(bytes, n), 65521) <= 65521 - 1); }
   reveal(adler_spec_a(bytes, n, a0));
+  rewrite(adler_spec_a(bytes, n, a0), (truncating_remainder((to_integer(a0) + adler_byte_sum(bytes, n)), 65521) : Integer));
   all { 0 <= (truncating_remainder((to_integer(a0) + adler_byte_sum(bytes, n)), 65521) : Integer) => { close(); } (truncating_remainder((to_integer(a0) + adler_byte_sum(bytes, n)), 65521) : Integer) <= 65520 => { close(); } }
  }
 }
@@ -236,6 +237,7 @@ theorem adler_spec_b_canonical(bytes: uint8[], n: int32, a0: Integer, b0: Intege
   apply(integer::positive_divisor_remainder_upper(b0 + to_integer(n) * a0 + adler_weighted_sum(bytes, n, n), 65521));
   have truncating_remainder(b0 + to_integer(n) * a0 + adler_weighted_sum(bytes, n, n), 65521) <= 65520 by { deduce(truncating_remainder(b0 + to_integer(n) * a0 + adler_weighted_sum(bytes, n, n), 65521) <= 65521 - 1); }
   reveal(adler_spec_b(bytes, n, a0, b0));
+  rewrite(adler_spec_b(bytes, n, a0, b0), (truncating_remainder((to_integer(b0) + (to_integer(n) * to_integer(a0)) + adler_weighted_sum(bytes, n, n)), 65521) : Integer));
   all { 0 <= (truncating_remainder((to_integer(b0) + (to_integer(n) * to_integer(a0)) + adler_weighted_sum(bytes, n, n)), 65521) : Integer) => { close(); } (truncating_remainder((to_integer(b0) + (to_integer(n) * to_integer(a0)) + adler_weighted_sum(bytes, n, n)), 65521) : Integer) <= 65520 => { close(); } }
  }
 }
@@ -249,6 +251,7 @@ theorem adler_spec_packing_bounds(bytes: uint8[], n: int32, a0: Integer, b0: Int
   apply(adler_spec_a_canonical(bytes, n, a0));
   apply(adler_spec_b_canonical(bytes, n, a0, b0));
   reveal(adler_spec_checksum(bytes, n, a0, b0));
+  rewrite(adler_spec_checksum(bytes, n, a0, b0), (((65536 * adler_spec_b(bytes, n, a0, b0)) + adler_spec_a(bytes, n, a0)) : Integer));
   all {
       0 <= (((65536 * adler_spec_b(bytes, n, a0, b0)) + adler_spec_a(bytes, n, a0)) : Integer) => {
           deduce(0 <= adler_spec_b(bytes, n, a0, b0), 0 <= adler_spec_a(bytes, n, a0));
@@ -270,6 +273,7 @@ theorem adler_spec_empty(bytes: uint8[], a0: Integer, b0: Integer) {
   have a0 == 0 * 65521 + a0 by { deduce(); }
   apply(adler_residue_unique(a0, 0, a0));
   reveal(adler_spec_a(bytes, 0, a0));
+  rewrite(adler_spec_a(bytes, 0, a0), (truncating_remainder((to_integer(a0) + adler_byte_sum(bytes, 0)), 65521) : Integer));
   rewrite(adler_byte_sum(bytes, 0), 0);
   deduce(truncating_remainder(a0, 65521) == a0);
  }
@@ -278,6 +282,7 @@ theorem adler_spec_empty(bytes: uint8[], a0: Integer, b0: Integer) {
   have b0 == 0 * 65521 + b0 by { deduce(); }
   apply(adler_residue_unique(b0, 0, b0));
   reveal(adler_spec_b(bytes, 0, a0, b0));
+  rewrite(adler_spec_b(bytes, 0, a0, b0), (truncating_remainder((to_integer(b0) + (to_integer(0) * to_integer(a0)) + adler_weighted_sum(bytes, 0, 0)), 65521) : Integer));
   rewrite(adler_weighted_sum(bytes, 0, 0), 0);
   have b0 + 0 * a0 + 0 == b0 by { close(); }
   rewrite(b0 + 0 * a0 + 0, b0);
@@ -404,6 +409,7 @@ theorem adler_spec_one(bytes: uint8[]) {
   apply(adler_sum_empty(bytes, 1));
   apply(adler_sum_append(bytes, 1));
   reveal(adler_spec_a(bytes, 1, 1));
+  rewrite(adler_spec_a(bytes, 1, 1), (truncating_remainder((to_integer(1) + adler_byte_sum(bytes, 1)), 65521) : Integer));
   rewrite(adler_byte_sum(bytes, 1), adler_byte_sum(bytes, 0) + to_integer(bytes[0] as int32));
   rewrite(adler_byte_sum(bytes, 0), 0);
   close();
@@ -412,6 +418,7 @@ theorem adler_spec_one(bytes: uint8[]) {
   apply(adler_sum_empty(bytes, 1));
   apply(adler_weighted_append(bytes, 1, 1));
   reveal(adler_spec_b(bytes, 1, 1, 0));
+  rewrite(adler_spec_b(bytes, 1, 1, 0), (truncating_remainder((to_integer(0) + (to_integer(1) * to_integer(1)) + adler_weighted_sum(bytes, 1, 1)), 65521) : Integer));
   have adler_weighted_sum(bytes, 1, 1) == adler_weighted_sum(bytes, 0, 1) + to_integer(bytes[0] as int32) by { deduce(adler_weighted_sum(bytes, 1, 1) == adler_weighted_sum(bytes, 0, 1) + (1 - 0) * to_integer(bytes[0] as int32)); }
   rewrite(adler_weighted_sum(bytes, 1, 1), adler_weighted_sum(bytes, 0, 1) + to_integer(bytes[0] as int32));
   rewrite(adler_weighted_sum(bytes, 0, 1), 0);

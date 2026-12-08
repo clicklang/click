@@ -47,7 +47,7 @@ pub(in crate::kernel) fn named_contract_refinement_theorem_skeleton(
         return format!(
             "theorem {theorem}() {{\n    \
              ensures {contract}(&{function}) by {{\n        \
-             unfold({contract}(&{function}));\n        \
+             reveal({contract}(&{function}));\n        \
              close();\n    \
              }}\n\
              }}",

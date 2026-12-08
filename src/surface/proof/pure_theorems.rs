@@ -1862,7 +1862,7 @@ fn verify_contract_refinement_theorem(
                 if internal {
                     error.with_kind(ClickErrorKind::Internal)
                 } else {
-                    error.with_proof_refusal(ProofRefusal::Tactic).with_failed_tactic("unfold")
+                    error.with_proof_refusal(ProofRefusal::Tactic).with_failed_tactic("reveal")
                 }
             })?
         }
@@ -2847,7 +2847,7 @@ pub(super) fn click_function_applications(
 
 /// The applications of [`click_function_applications`], also entering the arm
 /// an `if` over constants selects, such as `if 2 <= 0` in an unfolded
-/// recursive body. The arms are only candidates: an `unfold` of an
+/// recursive body. The arms are only candidates: a `reveal` of an
 /// application in either arm is valid, so a guard read here only directs the
 /// search.
 pub(super) fn click_function_applications_deciding_constant_guards(
