@@ -528,8 +528,14 @@ fn string_literal_alias_lookup_ignores_other_aliases_of_the_pointer_and_unrelate
         });
         let ((hit, miss), query) = crate::instrumentation::measure_deterministic_work(|| {
             (
-                context.equality_graph.unique_string_literal_alias(&p).cloned(),
-                context.equality_graph.unique_string_literal_alias(&missing).cloned(),
+                context
+                    .equality_graph
+                    .unique_string_literal_alias(&p)
+                    .cloned(),
+                context
+                    .equality_graph
+                    .unique_string_literal_alias(&missing)
+                    .cloned(),
             )
         });
         assert_eq!(hit, Some(k.clone()));
@@ -549,7 +555,10 @@ fn string_literal_alias_lookup_ignores_other_aliases_of_the_pointer_and_unrelate
                 StoredConditionTerm::address_equal(&p.clone(), &m.clone()),
                 true,
             );
-            context.equality_graph.unique_string_literal_alias(&p).cloned()
+            context
+                .equality_graph
+                .unique_string_literal_alias(&p)
+                .cloned()
         });
         assert_eq!(ambiguous, None);
         let work = (admission, query, refusal);
