@@ -1478,6 +1478,39 @@ fn alpha_machine_key<const ALLOW_LOADS: bool>(
                 alpha_machine_read_key::<ALLOW_LOADS>(point, address, kind, bindings, next_binder)?;
             *next_binder = outer_next_binder;
             AlphaMachineNode::Leaf(leaf)
+        } else if let V::Shared(root) = view
+            && matches!(root.node(), N::WrittenMachine(_))
+            && let Some(crate::kernel::WrittenWordSlot::MixedCall(call)) =
+                root.node().written_word_slot()
+        {
+            use crate::kernel::{ApplicationArgumentView, ApplicationSlot};
+            alpha_work_checkpoint(bindings, 1)?;
+            let outer_next_binder = *next_binder;
+            let (name, slots) = call.parts();
+            let arguments = slots
+                .iter()
+                .map(|slot| {
+                    let view = match slot {
+                        ApplicationSlot::Input(argument) => {
+                            ApplicationArgumentView::Descriptor(argument)
+                        }
+                        ApplicationSlot::Scalar { producer, .. } => {
+                            ApplicationArgumentView::Scalar(producer)
+                        }
+                    };
+                    alpha_application_slot_key::<ALLOW_LOADS>(
+                        view,
+                        || slot.written(),
+                        bindings,
+                        next_binder,
+                    )
+                })
+                .collect::<Option<_>>()?;
+            *next_binder = outer_next_binder;
+            AlphaMachineNode::Leaf(AlphaBitvectorKey::ClickFunctionApplication {
+                name: name.to_owned(),
+                arguments,
+            })
         } else if let Some((condition, [left, right])) = view.conditional_view() {
             let arms = [child(left)?, child(right)?];
             let outer_next_binder = *next_binder;
@@ -2772,18 +2805,51 @@ fn alpha_application_count_key<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaBitvectorKey> {
     Some(AlphaBitvectorKey::PureApplicationCount {
         name: application.name().to_owned(),
-        arguments: application
-            .arguments()
-            .iter()
-            .map(|argument| {
-                alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                    argument,
-                    bindings,
-                    next_binder,
-                )
-            })
-            .collect::<Option<_>>()?,
+        arguments: alpha_application_arguments::<ALLOW_LOADS>(application, bindings, next_binder)?,
     })
+}
+
+fn alpha_application_slot_key<'a, const ALLOW_LOADS: bool>(
+    argument: crate::kernel::ApplicationArgumentView<'a>,
+    written: impl FnOnce() -> &'a PureFunctionArgument,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaPureFunctionArgumentKey> {
+    use crate::kernel::ApplicationArgumentView;
+    let argument = match argument {
+        ApplicationArgumentView::Descriptor(argument) => argument,
+        ApplicationArgumentView::Scalar(producer) => {
+            if let Some((carrier, operand)) = producer.boxed_integer_operand() {
+                alpha_work_checkpoint(bindings, 1)?; // argument
+                alpha_work_checkpoint(bindings, 1)?; // program value
+                return Some(AlphaPureFunctionArgumentKey::Value(
+                    AlphaProgramValueKey::Scalar(
+                        carrier.program_type(),
+                        alpha_machine_key::<ALLOW_LOADS>(operand, bindings, next_binder)?,
+                    ),
+                ));
+            }
+            written()
+        }
+    };
+    alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(argument, bindings, next_binder)
+}
+
+fn alpha_application_arguments<const ALLOW_LOADS: bool>(
+    application: &crate::kernel::SharedPureApplication,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<Vec<AlphaPureFunctionArgumentKey>> {
+    (0..application.arity())
+        .map(|index| {
+            alpha_application_slot_key::<ALLOW_LOADS>(
+                application.argument_slot(index)?,
+                || application.argument(index),
+                bindings,
+                next_binder,
+            )
+        })
+        .collect()
 }
 
 fn alpha_machine_read_key<const ALLOW_LOADS: bool>(
@@ -3221,17 +3287,7 @@ fn alpha_boolean_application_key<const ALLOW_LOADS: bool>(
 ) -> Option<AlphaConditionKey> {
     Some(AlphaConditionKey::BoolApplication {
         name: application.name().to_owned(),
-        arguments: application
-            .arguments()
-            .iter()
-            .map(|argument| {
-                alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                    argument,
-                    bindings,
-                    next_binder,
-                )
-            })
-            .collect::<Option<Vec<_>>>()?,
+        arguments: alpha_application_arguments::<ALLOW_LOADS>(application, bindings, next_binder)?,
     })
 }
 
@@ -4863,6 +4919,77 @@ mod memory_state_alpha_tests {
         IntegerRangeFoldIndex, ProgramValue, SharedIntegerRangeEndpoint, SharedIntegerTerm,
         SharedMachineIntegerTerm, SymbolicMemory,
     };
+
+    #[test]
+    fn alpha_call_keys_keep_boxed_integer_arguments_cold() {
+        use crate::kernel::{MachineOperandView, SharedPureApplication, WrittenWordSlot};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let arguments = vec![
+            PureFunctionArgument::Value(ProgramValue::uint64_literal(17)),
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(23).into()),
+            PureFunctionArgument::Value(ProgramValue::int64_literal(29)),
+        ];
+        let name = "retained_alpha_call_slots";
+        let native = OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments: arguments.clone(),
+        };
+        let retained = KernelTerm::owned_written_machine_operand(format, native.clone());
+        let Some(WrittenWordSlot::MixedCall(call)) = retained.node().written_word_slot() else {
+            panic!("retained mixed call");
+        };
+
+        let mut old = fold_keys::bindings();
+        let expected =
+            alpha_machine_key::<false>(MachineOperandView::Old(&native), &mut old, &mut 0);
+        assert!(expected.is_some());
+        let mut written = fold_keys::bindings();
+        let actual =
+            alpha_machine_key::<false>(MachineOperandView::Shared(&retained), &mut written, &mut 0);
+        assert_eq!(actual, expected);
+        assert_eq!(written.work_units, old.work_units);
+        assert!(!call.has_native_output());
+        assert!(call.parts().1.iter().all(|slot| match slot {
+            crate::kernel::ApplicationSlot::Scalar { output, .. } => output.get().is_none(),
+            crate::kernel::ApplicationSlot::Input(_) => true,
+        }));
+
+        let arguments_key = arguments
+            .iter()
+            .map(|argument| {
+                alpha_pure_function_argument_key_with_bindings::<false>(
+                    argument,
+                    &mut fold_keys::bindings(),
+                    &mut 0,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        let application = SharedPureApplication::intern(name.into(), arguments);
+        assert_eq!(
+            alpha_application_count_key::<false>(&application, &mut fold_keys::bindings(), &mut 0),
+            Some(AlphaBitvectorKey::PureApplicationCount {
+                name: name.into(),
+                arguments: arguments_key.clone(),
+            })
+        );
+        assert_eq!(
+            alpha_boolean_application_key::<false>(
+                &application,
+                &mut fold_keys::bindings(),
+                &mut 0
+            ),
+            Some(AlphaConditionKey::BoolApplication {
+                name: name.into(),
+                arguments: arguments_key,
+            })
+        );
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_written_scalar_argument_output(2));
+        assert!(!application.has_native_call_output());
+    }
 
     #[test]
     fn retained_read_alpha_keys_preserve_selection_budget_and_refusal() {

@@ -2880,6 +2880,17 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    /// Borrow a boxed integer argument whose program carrier already owns
+    /// its written operand.
+    pub(in crate::kernel) fn boxed_integer_operand(
+        &self,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        let StoredProgramPayload::Value(ExecutionValue::Native(value)) = &self.0.value else {
+            return None;
+        };
+        value.written_integer_operand()
+    }
+
     /// The already admitted UInt64 payload of a boxed scalar, read directly
     /// from its storage without opening the scalar's compatibility output.
     pub(in crate::kernel) fn retained_uint64_payload(&self) -> Option<RetainedUInt64> {
