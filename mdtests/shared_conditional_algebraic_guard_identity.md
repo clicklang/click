@@ -16,14 +16,14 @@ theorem identity(x: Payload, a: int32, b: int32) {
         match x {
             Payload::Item(n) => {
                 rewrite(x, Payload::Item(n));
-                unfold(joined(Payload::Item(n), a));
-                unfold(joined(Payload::Item(n), b));
+                reveal(joined(Payload::Item(n), a));
+                reveal(joined(Payload::Item(n), b));
                 close();
             },
             Payload::Empty => {
                 rewrite(x, Payload::Empty);
-                unfold(joined(Payload::Empty, a));
-                unfold(joined(Payload::Empty, b));
+                reveal(joined(Payload::Empty, a));
+                reveal(joined(Payload::Empty, b));
                 close();
             },
         }

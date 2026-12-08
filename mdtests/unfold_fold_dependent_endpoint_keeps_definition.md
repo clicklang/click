@@ -7,7 +7,7 @@ function weighted(lo: int32, hi: int32) -> Integer {
 theorem weighted_definition(lo: int32, hi: int32) {
     requires lo < hi;
     ensures weighted(lo, hi) == (lo..hi).fold(0, |acc, k| { acc + to_integer(hi) }) by {
-        unfold(weighted(lo, hi));
+        reveal(weighted(lo, hi));
         close();
     }
 }

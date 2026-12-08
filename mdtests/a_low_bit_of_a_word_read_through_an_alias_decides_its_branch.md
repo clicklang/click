@@ -21,7 +21,7 @@ int flip(struct node *g, struct node *z) {
     requires (z->pc & 1) == zero();
     ensures result == 1;
 } by {
-    unfold(zero());
+    reveal(zero());
     step_until(function.exit);
 }
 ```

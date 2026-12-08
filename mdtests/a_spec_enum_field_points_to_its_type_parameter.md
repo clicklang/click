@@ -25,14 +25,14 @@ function data<T>(s: Span<T>) -> T* {
 
 theorem len_of(p: uint8*, n: uint64) {
     ensures len(Span<uint8>::Span(p, n)) == n by {
-        unfold(len(Span<uint8>::Span(p, n)));
+        reveal(len(Span<uint8>::Span(p, n)));
         close();
     }
 }
 
 theorem data_of(p: int32*, n: uint64) {
     ensures data(Span<int32>::Span(p, n)) == p by {
-        unfold(data(Span<int32>::Span(p, n)));
+        reveal(data(Span<int32>::Span(p, n)));
         close();
     }
 }

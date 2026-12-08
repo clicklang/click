@@ -38,8 +38,8 @@ uint32 join(uint32 first_code, uint32 second_code) {
     have to_integer(second_code & 1023u32) <= 1023 by { close(); }
     have integer::power_of_two(8) == 256 by { close(); }
     have integer::power_of_two(10) == 1024 by {
-        unfold(integer::power_of_two(10));
-        unfold(integer::power_of_two(9));
+        reveal(integer::power_of_two(10));
+        reveal(integer::power_of_two(9));
         close();
     }
     have to_integer(first_code & 1023u32) * integer::power_of_two(10) < 4294967296 by {

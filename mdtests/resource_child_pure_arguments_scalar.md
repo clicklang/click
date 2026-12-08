@@ -22,7 +22,7 @@ int32 read_value(int32* p) {
     ensures result == old(root.value);
     ensures root.value == old(root.value);
 } by {
-    have scalar_index(root.value) == root.value by { unfold(scalar_index(root.value)); close(); }
+    have scalar_index(root.value) == root.value by { reveal(scalar_index(root.value)); close(); }
     let { value: v, child: child } = unfold(root);
     unfold(child);
     step_until(function.exit);

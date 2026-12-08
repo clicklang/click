@@ -89,8 +89,8 @@ theorem equal_literal_boxes(p: Number, q: Slot) {
     requires p == Number::Hold(7);
     requires q == Slot::Right(Envelope::Hold(Box::Value(7)));
     ensures rebuilt_box(p) == box_of(q) by {
-        unfold(rebuilt_box(p));
-        unfold(box_of(q));
+        reveal(rebuilt_box(p)); rewrite(rebuilt_box(p), match p { Number::Hold(value) => Box::Value(value) });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Number::Hold(7));
         rewrite(q, Slot::Right(Envelope::Hold(Box::Value(7))));
         close();
@@ -101,8 +101,8 @@ theorem equal_symbolic_boxes(p: Number, q: Slot, a: Integer, b: Integer) {
     requires p == Number::Hold(a);
     requires q == Slot::Right(Envelope::Hold(Box::Value(a)));
     ensures rebuilt_box(p) == box_of(q) by {
-        unfold(rebuilt_box(p));
-        unfold(box_of(q));
+        reveal(rebuilt_box(p)); rewrite(rebuilt_box(p), match p { Number::Hold(value) => Box::Value(value) });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Number::Hold(a));
         rewrite(q, Slot::Right(Envelope::Hold(Box::Value(a))));
         close();
@@ -113,8 +113,8 @@ theorem equal_opaque_boxes(p: Slot, q: Slot, a: Box, b: Box) {
     requires p == Slot::Left(Envelope::Hold(a));
     requires q == Slot::Right(Envelope::Hold(b));
     ensures captured_box(p, a) == capture_or_return(q, a) by {
-        unfold(captured_box(p, a));
-        unfold(capture_or_return(q, a));
+        reveal(captured_box(p, a)); rewrite(captured_box(p, a), match p { Slot::Left(e) => a, Slot::Right(e) => a });
+        reveal(capture_or_return(q, a)); rewrite(capture_or_return(q, a), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => a });
         rewrite(p, Slot::Left(Envelope::Hold(a)));
         rewrite(q, Slot::Right(Envelope::Hold(b)));
         close();
@@ -125,8 +125,8 @@ theorem equal_flags(p: FlagInput, q: FlagSlot, a: Bool) {
     requires p == FlagInput::Hold(a);
     requires q == FlagSlot::Right(FlagEnvelope::Hold(Flag::Value(a)));
     ensures rebuilt_flag(p) == flag_of(q) by {
-        unfold(rebuilt_flag(p));
-        unfold(flag_of(q));
+        reveal(rebuilt_flag(p)); rewrite(rebuilt_flag(p), match p { FlagInput::Hold(a) => Flag::Value(a) });
+        reveal(flag_of(q)); rewrite(flag_of(q), match q { FlagSlot::Left(e) => match e { FlagEnvelope::Hold(b) => b }, FlagSlot::Right(e) => match e { FlagEnvelope::Hold(b) => b } });
         rewrite(p, FlagInput::Hold(a));
         rewrite(q, FlagSlot::Right(FlagEnvelope::Hold(Flag::Value(a))));
         close();
@@ -137,8 +137,8 @@ theorem equal_words(p: WordInput, q: WordSlot, a: uint64) {
     requires p == WordInput::Hold(a);
     requires q == WordSlot::Right(WordEnvelope::Hold(Word::Value(a)));
     ensures rebuilt_word(p) == word_of(q) by {
-        unfold(rebuilt_word(p));
-        unfold(word_of(q));
+        reveal(rebuilt_word(p)); rewrite(rebuilt_word(p), match p { WordInput::Hold(a) => Word::Value(a) });
+        reveal(word_of(q)); rewrite(word_of(q), match q { WordSlot::Left(e) => match e { WordEnvelope::Hold(w) => w }, WordSlot::Right(e) => match e { WordEnvelope::Hold(w) => w } });
         rewrite(p, WordInput::Hold(a));
         rewrite(q, WordSlot::Right(WordEnvelope::Hold(Word::Value(a))));
         close();
@@ -149,8 +149,8 @@ theorem equal_pairs(p: PairInput, q: PairSlot, a: Integer, b: Integer) {
     requires p == PairInput::Hold(a, b);
     requires q == PairSlot::Right(PairEnvelope::Hold(Pair::Both(Box::Value(a), Box::Value(b))));
     ensures rebuilt_pair(p) == pair_of(q) by {
-        unfold(rebuilt_pair(p));
-        unfold(pair_of(q));
+        reveal(rebuilt_pair(p)); rewrite(rebuilt_pair(p), match p { PairInput::Hold(a, b) => Pair::Both(Box::Value(a), Box::Value(b)) });
+        reveal(pair_of(q)); rewrite(pair_of(q), match q { PairSlot::Left(e) => match e { PairEnvelope::Hold(pair) => pair }, PairSlot::Right(e) => match e { PairEnvelope::Hold(pair) => pair } });
         rewrite(p, PairInput::Hold(a, b));
         rewrite(q, PairSlot::Right(PairEnvelope::Hold(Pair::Both(Box::Value(a), Box::Value(b)))));
         close();
@@ -161,8 +161,8 @@ theorem capture_equals_binding(p: Slot, q: Slot, a: Box, b: Box) {
     requires p == Slot::Left(Envelope::Hold(b));
     requires q == Slot::Right(Envelope::Hold(a));
     ensures captured_box(p, a) == box_of(q) by {
-        unfold(captured_box(p, a));
-        unfold(box_of(q));
+        reveal(captured_box(p, a)); rewrite(captured_box(p, a), match p { Slot::Left(e) => a, Slot::Right(e) => a });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Slot::Left(Envelope::Hold(b)));
         rewrite(q, Slot::Right(Envelope::Hold(a)));
         close();
@@ -173,8 +173,8 @@ theorem rebuilt_equals_binding(p: Slot, q: Slot, a: Integer) {
     requires p == Slot::Left(Envelope::Hold(Box::Value(0)));
     requires q == Slot::Right(Envelope::Hold(Box::Value(a)));
     ensures rebuilt_capture(p, a) == box_of(q) by {
-        unfold(rebuilt_capture(p, a));
-        unfold(box_of(q));
+        reveal(rebuilt_capture(p, a)); rewrite(rebuilt_capture(p, a), match p { Slot::Left(e) => Box::Value(a), Slot::Right(e) => Box::Value(a) });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Slot::Left(Envelope::Hold(Box::Value(0))));
         rewrite(q, Slot::Right(Envelope::Hold(Box::Value(a))));
         close();
@@ -185,8 +185,8 @@ theorem variant_equals_binding(p: ChoiceSlot, q: Slot, a: Integer, other: Box) {
     requires p == ChoiceSlot::Hold(Choice::Right(Box::Value(a)));
     requires q == Slot::Right(Envelope::Hold(Box::Value(a)));
     ensures chosen_box(p, other) == box_of(q) by {
-        unfold(chosen_box(p, other));
-        unfold(box_of(q));
+        reveal(chosen_box(p, other)); rewrite(chosen_box(p, other), match p { ChoiceSlot::Hold(c) => match c { Choice::Left(b) => other, Choice::Right(b) => b } });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, ChoiceSlot::Hold(Choice::Right(Box::Value(a))));
         rewrite(q, Slot::Right(Envelope::Hold(Box::Value(a))));
         close();
@@ -197,8 +197,8 @@ theorem shadow_equals_binding(p: PairInput, q: Slot, a: Integer, b: Integer) {
     requires p == PairInput::Hold(a, b);
     requires q == Slot::Right(Envelope::Hold(Box::Value(a)));
     ensures shadowed_rebuilt_box(p) == box_of(q) by {
-        unfold(shadowed_rebuilt_box(p));
-        unfold(box_of(q));
+        reveal(shadowed_rebuilt_box(p)); rewrite(shadowed_rebuilt_box(p), match p { PairInput::Hold(x, other) => match PairInput::Hold(x, other) { PairInput::Hold(saved, x) => Box::Value(saved) } });
+        reveal(box_of(q)); rewrite(box_of(q), match q { Slot::Left(e) => match e { Envelope::Hold(b) => b }, Slot::Right(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, PairInput::Hold(a, b));
         rewrite(q, Slot::Right(Envelope::Hold(Box::Value(a))));
         close();

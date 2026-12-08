@@ -68,7 +68,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         close();
     }
     have terminated_at(owner->data, owner->len) by {
-        unfold(terminated_at(owner->data, owner->len));
+        reveal(terminated_at(owner->data, owner->len));
         close();
     }
     have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[old(owner->len)]))) by close();
@@ -92,7 +92,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         close();
     }
     have owner->data[owner->len] == 0 by {
-        unfold(terminated_at(owner->data, owner->len));
+        reveal(terminated_at(owner->data, owner->len));
         close();
     }
     fold(owned_string(owner));

@@ -40,12 +40,12 @@ void f(int32* q) {
         Chain::Leaf => { step_until(function.exit); },
         Chain::Link(at, v, rest) => {
             have chain_size(Chain::Link(at, v, rest)) == 1 + chain_size(rest) by {
-                unfold(chain_size(Chain::Link(at, v, rest)));
+                reveal(chain_size(Chain::Link(at, v, rest)));
                 close();
             }
             have weight(wrap(at, v, rest)) == chain_size(rest) + 2 by {
-                unfold(wrap(at, v, rest));
-                unfold(weight(Chain::Link(at, v, rest)));
+                reveal(wrap(at, v, rest));
+                reveal(weight(Chain::Link(at, v, rest)));
                 deduce();
             }
             step_until(function.exit);

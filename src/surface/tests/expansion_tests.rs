@@ -848,6 +848,25 @@ fn memcmp_stored_byte_order_expands_without_normalize() {
 }
 
 #[test]
+fn nested_bool_function_reveal_expands_and_replays() {
+    let (source, _) = mdtest_sources("mdtests/a_bool_pure_function_states_a_claim.md");
+    let claim = crate::surface::claim_labels::claim(
+        &source,
+        &[],
+        "requires a[0] == 7;\n    ‸ensures guarded_head(positive(x), a) by {",
+    );
+    let expanded = expand_c_claim_source_by_label(&source, &[], &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("reveal("), "{expanded}");
+    assert!(expanded.contains("rewrite("), "{expanded}");
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &[], &claim),
+        || verify_click_theorems(&expanded),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and cold-verifies five decimal and padding calculations"]
 fn closed_decimal_calculations_expand_without_normalize() {
@@ -891,7 +910,7 @@ fn closed_decimal_calculations_expand_without_normalize() {
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
         assert!(
-            expanded.contains("unfold(") && expanded.contains("close();"),
+            expanded.contains("reveal(") && expanded.contains("close();"),
             "{label}\n{expanded}"
         );
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
@@ -942,7 +961,7 @@ fn decimal_call_requirements_expand_without_normalize() {
         assert!(
             expanded
                 .lines()
-                .any(|line| line.contains("unfold(") && line.contains("stdio::decimal_length(")),
+                .any(|line| line.contains("reveal(") && line.contains("stdio::decimal_length(")),
             "{label}\n{expanded}"
         );
         assert!(expanded.contains("close();"), "{label}\n{expanded}");

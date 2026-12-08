@@ -32,7 +32,7 @@ void increment_cell(int32* cell) {
 theorem increment_cell_makes_progress() {
     ensures MakesProgress(&increment_cell) by {
         unfold(MakesProgress(&increment_cell));
-        unfold(Increased(old(cell[0]), cell[0]));
+        reveal(Increased(old(cell[0]), cell[0]));
         close();
     }
 }

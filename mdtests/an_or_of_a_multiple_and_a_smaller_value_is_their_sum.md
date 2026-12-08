@@ -21,8 +21,8 @@ theorem join_is_sum(high: uint64, low: uint64) {
     ensures to_integer(high | low) == to_integer(high) + to_integer(low) by {
         have integer::power_of_two(8) == 256 by { close(); }
         have integer::power_of_two(10) == 1024 by {
-            unfold(integer::power_of_two(10));
-            unfold(integer::power_of_two(9));
+            reveal(integer::power_of_two(10));
+            reveal(integer::power_of_two(9));
             close();
         }
         apply(integer::uint64_remainder_to_integer(high, 1024u64));

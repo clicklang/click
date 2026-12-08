@@ -36,7 +36,7 @@ void touch(int32 n) {
         Walk::At(wd, rest) => {
             have depth(c.model) == wd by {
                 rewrite(c.model, Walk::At(wd, rest));
-                unfold(depth(Walk::At(wd, rest)));
+                reveal(depth(Walk::At(wd, rest))); rewrite(depth(Walk::At(wd, rest)), (wd : Integer));
                 close();
             }
             have wd == 3 by {

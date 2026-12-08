@@ -22,7 +22,7 @@ int demo(int n) {
     ensures result == 42;
 } by {
     with(r) {
-        unfold(is_zero(n));
+        reveal(is_zero(n));
         close();
     }
 }

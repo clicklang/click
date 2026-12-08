@@ -31,7 +31,7 @@ void bump(int32 a[], int32 n) {
     have a[0] == 5;
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        unfold(icount(a, 0, 0));
+        apply(integer_range_fold_empty(icount(a, 0, 0)));
         close();
     }
     step();

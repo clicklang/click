@@ -22,7 +22,7 @@ float negate32(float x) {
 
 double negate64(double x) {
     requires -x == -x;
-    ensures result == flip(x) by { step(); unfold(flip(x)); close(); }
+    ensures result == flip(x) by { step(); reveal(flip(x)); close(); }
 }
 
 theorem negate_zero() {

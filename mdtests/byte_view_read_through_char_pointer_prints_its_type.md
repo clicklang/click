@@ -22,7 +22,7 @@ void copy_c(char* dst, const char* src) {
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         step();
         step();
-        unfold(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
+        reveal(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have forall (k: uint64) { true and k < 4u64 implies *(&dst[0u64 + k] as (uint8 *)) == old(*(&src[0u64 + k] as (uint8 *))) } by {
             close();
         }

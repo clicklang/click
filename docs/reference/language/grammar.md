@@ -799,7 +799,7 @@ function every(predicate: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop {
 A `Prop` function parses its body as a proposition and elaborates its calls
 directly to that proposition. Ordinary `intro` and `witness` rules therefore
 apply to its returned quantifier. Scalar and `Integer` helpers retain the
-usual `unfold(f(args))` syntax. Arbitrary-function theorem parameters,
+usual `reveal(f(args))` syntax. Arbitrary-function theorem parameters,
 function-valued results, function equality, and recursive callback-taking
 functions remain unsupported. A named specification function is not implicitly
 a callback value; wrap its call in a typed lambda.

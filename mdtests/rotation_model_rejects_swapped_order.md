@@ -92,7 +92,7 @@ struct tree_node* rotate_left(struct tree_node* root) {
         HeapTree::Node(node, value, left_model, right_model) => {
             have heap_right(t.model) == right_model by {
                 rewrite(t.model, HeapTree::Node(node, value, left_model, right_model));
-                unfold(heap_right(HeapTree::Node(node, value, left_model, right_model)));
+                reveal(heap_right(HeapTree::Node(node, value, left_model, right_model)));
                 deduce();
             }
             have right_model != HeapTree::Empty by {
@@ -230,7 +230,7 @@ struct tree_node* rotate_left(struct tree_node* root) {
                     have rotated.model == heap_rotate_left(old(t.model)) by {
                         rewrite(old(t.model), HeapTree::Node(node, value, left_model, right_model));
                         rewrite(right_model, HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model));
-                        unfold(heap_rotate_left(HeapTree::Node(node, value, left_model,
+                        reveal(heap_rotate_left(HeapTree::Node(node, value, left_model,
                             HeapTree::Node(pivot_node, pivot_value, middle_model, far_right_model))));
                         deduce();
                     }

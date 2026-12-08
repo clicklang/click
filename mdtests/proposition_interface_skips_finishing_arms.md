@@ -40,7 +40,7 @@ theorem via_match(item: Item) {
             Item::Stop => { finish(); close(); },
             Item::Continue(value) => {
                 rewrite(item, Item::Continue(value));
-                unfold(continues(Item::Continue(value)));
+                reveal(continues(Item::Continue(value)));
                 close();
             },
         }

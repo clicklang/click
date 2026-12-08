@@ -39,7 +39,7 @@ int32 keep_h() {
 } by {
     have 0 <= 0;
     have icount(h, 0, 0) == 0 by {
-        unfold(icount(h, 0, 0));
+        apply(integer_range_fold_empty(icount(h, 0, 0)));
         close();
     }
     step_until(function.exit);

@@ -25,7 +25,7 @@ int32 keep(int32 a[]) {
     ensures result == 7;
 } by {
     have total(a, 0, 0) == 0 by {
-        unfold(total(a, 0, 0));
+        apply(integer_range_fold_empty(total(a, 0, 0)));
         close();
     }
     step();

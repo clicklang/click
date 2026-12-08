@@ -7,7 +7,7 @@ theorem shadowed_integer(d: Integer) {
     requires d == 0;
     ensures forall (d: Integer) { number(NumberBox::Wrap(d)) == d } by {
         intro() {
-            unfold(number(NumberBox::Wrap(d))); close();
+            reveal(number(NumberBox::Wrap(d))); close();
         }
     }
 }

@@ -2725,7 +2725,8 @@ predicate reveal publishes the defining equivalence and also exposes the
 body if the selected application is already known. The goal, program point,
 and owned resources stay the same. A saved program point selects the state
 in which the arguments and body are read. Calls inside the revealed body stay
-opaque. Use `rewrite` for an explicit equality substitution in the goal.
+opaque. A written quantified predicate proposition selects its application
+under the quantifier. Use `rewrite` for an explicit equality substitution in the goal.
 
 For a named Integer range fold, use
 `apply(integer_range_fold_empty(f(args)))` for the initial-value law or
@@ -3491,7 +3492,7 @@ before exit, or at a function outcome after the C has returned) or in a `tactic`
 - Inside `have ... by { ... }` or another fixed-state proposition proof: run
   `unfold` at the frontier before the `have`.
 - Reading one layer without consuming it: `observe(resource)`.
-- A predicate: `unfold(predicate(args))` with explicit arguments.
+- A predicate: `reveal(predicate(args))` with explicit arguments.
 
 **Failure, checking, and tools:**
 

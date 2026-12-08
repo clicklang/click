@@ -1421,6 +1421,39 @@ impl<'a> Proof<'a> {
         Ok(locals)
     }
 
+    pub(in crate::surface::proof) fn named_range_fold_candidates(
+        &self,
+        application: &ClickFunctionApplication,
+    ) -> Vec<TheoremApplication> {
+        let definitions = match self.context.as_ref() {
+            ProofContext::Pure(context) => context.spec_definitions,
+            ProofContext::FixedState(context) => context.spec_definitions,
+            ProofContext::Execution(context) => context.spec_definitions,
+        };
+        let Some(definition) = definitions.functions.get(&application.name) else {
+            return Vec::new();
+        };
+        let make = |law: &str, arguments: Vec<SyntaxTerm>| TheoremApplication {
+            name: format!("integer_range_fold_{law}"),
+            arguments: vec![SyntaxTerm::Call {
+                name: application.name.clone(),
+                arguments,
+            }],
+        };
+        let mut candidates = vec![make("empty", application.arguments.clone())];
+        if let Ok(position) = self.function_range_fold_endpoint_position(definition)
+            && position < application.arguments.len()
+        {
+            let mut arguments = application.arguments.clone();
+            arguments[position] = SyntaxTerm::Subtract(
+                Box::new(arguments[position].clone()),
+                Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+            );
+            candidates.push(make("append", arguments));
+        }
+        candidates
+    }
+
     pub(in crate::surface::proof) fn named_range_fold_law(
         &self,
         application: &TheoremApplication,
@@ -1675,6 +1708,7 @@ impl<'a> Proof<'a> {
                     application.name
                 ))
             })?;
+        let written_application = application;
         let expanded_application;
         let application = if action == DefinitionAction::RangeFoldAppend {
             let position = self.function_range_fold_endpoint_position(definition)?;
@@ -1682,10 +1716,20 @@ impl<'a> Proof<'a> {
             let endpoint = arguments.get_mut(position).ok_or_else(|| {
                 self.step_error("named range-fold append is missing its endpoint argument")
             })?;
-            *endpoint = SyntaxTerm::Add(
-                Box::new(endpoint.clone()),
-                Box::new(SyntaxTerm::IntegerLiteral("1".to_string())),
-            );
+            let one = SyntaxTerm::IntegerLiteral("1".to_string());
+            let unsigned_one =
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
+            // The checked append law still requires the predecessor to
+            // lie below the carrier maximum. In that range, extending a
+            // written predecessor recovers the original endpoint exactly.
+            *endpoint = match &*endpoint {
+                SyntaxTerm::Subtract(original, offset)
+                    if **offset == one || **offset == unsigned_one =>
+                {
+                    original.as_ref().clone()
+                }
+                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
+            };
             expanded_application = ClickFunctionApplication {
                 name: application.name.clone(),
                 arguments,
@@ -1700,6 +1744,18 @@ impl<'a> Proof<'a> {
             .map(|argument| self.substitute_fixed_state_locals_in_expression(argument))
             .collect::<Result<Vec<_>, _>>()?;
         let variable_types = generics::concrete_variable_types(&values, &algebraic_values);
+        let argument_type = |argument: &SyntaxTerm| {
+            generics::syntactic_expression_type(argument, &variable_types).or_else(|| {
+                let SyntaxTerm::Call { name, .. } = argument else {
+                    return None;
+                };
+                let called = spec_definitions.functions.get(name)?;
+                called
+                    .type_parameters()
+                    .is_empty()
+                    .then(|| called.return_type().clone())
+            })
+        };
         let definition = generics::instantiate_function_for_surface_call_with_variables(
             definition,
             &checked_arguments,
@@ -1731,7 +1787,7 @@ impl<'a> Proof<'a> {
                     crate::surface::lowering::pure_function_parameter_argument_of_type(
                         parameter,
                         argument,
-                        generics::syntactic_expression_type(argument, &variable_types).as_ref(),
+                        argument_type(argument).as_ref(),
                     ),
                 )
             })
@@ -1893,11 +1949,28 @@ impl<'a> Proof<'a> {
                 ),
                 None => return Err(self.step_error("function `unfold` requires an open goal")),
             };
+            let mut locals = self.state().locals().clone();
+            if action != DefinitionAction::LegacyUnfold {
+                if let Some(spelling) = self.named_range_fold_equation_surface(
+                    application,
+                    written_application,
+                    &definition,
+                    action == DefinitionAction::RangeFoldAppend,
+                )? {
+                    locals
+                        .checked_lowerings
+                        .record_lowering(&spelling, &derived)?;
+                }
+            }
+            let mut checked_facts = added.clone();
+            if checked_facts.last() != Some(&derived) {
+                checked_facts.push(derived);
+            }
             return Ok(CheckedFocusedTransition {
-                locals: self.state().locals().clone(),
+                locals,
                 branch,
-                added_facts: added.clone(),
-                checked_facts: added,
+                added_facts: added,
+                checked_facts,
             });
         }
 
@@ -1913,6 +1986,7 @@ impl<'a> Proof<'a> {
             .into_iter()
             .collect::<Vec<_>>();
         facts = facts.with_kernel_checked_fact(equality.clone());
+        let checked_facts = vec![equality.clone()];
 
         // Unfold constructed this equation under the pre-step facts. Retain
         // that completed judgment on its return path, so a later `have` or
@@ -1949,8 +2023,8 @@ impl<'a> Proof<'a> {
             return Ok(CheckedFocusedTransition::replacing(
                 locals,
                 Some(OpenBranch::function_outcome(goal.clone(), state)),
-                added_facts.clone(),
                 added_facts,
+                checked_facts,
             ));
         }
 
@@ -1967,11 +2041,7 @@ impl<'a> Proof<'a> {
                             crate::surface::lowering::pure_function_parameter_argument_of_type(
                                 parameter,
                                 argument,
-                                generics::syntactic_expression_type(
-                                    checked_argument,
-                                    &variable_types,
-                                )
-                                .as_ref(),
+                                argument_type(checked_argument).as_ref(),
                             ),
                         )
                     })
@@ -2057,8 +2127,8 @@ impl<'a> Proof<'a> {
         Ok(CheckedFocusedTransition {
             locals,
             branch,
-            added_facts: added_facts.clone(),
-            checked_facts: added_facts,
+            added_facts,
+            checked_facts,
         })
     }
 
@@ -2323,6 +2393,65 @@ impl<'a> Proof<'a> {
                     "the fold end `{end_parameter}` is not a parameter of `{name}`"
                 ))
             })
+    }
+
+    /// Name the law's conclusion using the written prefix and the bound
+    /// variables of the definition that supplied the checked fold.
+    fn named_range_fold_equation_surface(
+        &self,
+        whole: &ClickFunctionApplication,
+        written: &ClickFunctionApplication,
+        definition: &ClickFunctionDefinition,
+        append: bool,
+    ) -> Result<Option<SyntaxProposition>, ClickError> {
+        let body = definition
+            .body()
+            .expect("checked fold definition has a body");
+        let body = lambdas::reduce_head_fully(body).map_err(|error| self.step_error(error))?;
+        let SyntaxTerm::RangeFold {
+            initial,
+            accumulator,
+            item,
+            body,
+            ..
+        } = body.as_ref()
+        else {
+            return Ok(None);
+        };
+        let call = |application: &ClickFunctionApplication| SyntaxTerm::Call {
+            name: application.name.clone(),
+            arguments: application.arguments.clone(),
+        };
+        let mut substitutions = definition
+            .parameters()
+            .iter()
+            .zip(&written.arguments)
+            .map(|(parameter, argument)| {
+                (
+                    parameter.binding_name(),
+                    crate::surface::lowering::pure_function_parameter_argument(parameter, argument),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let replacement = if append {
+            let position = self.function_range_fold_endpoint_position(definition)?;
+            let item_value = crate::surface::lowering::pure_function_parameter_argument(
+                &definition.parameters()[position],
+                &written.arguments[position],
+            );
+            substitutions.insert(accumulator.clone().into(), call(written));
+            substitutions.insert(item.clone().into(), item_value);
+            body
+        } else {
+            initial
+        };
+        let replacement = substitute_contract_expression(replacement, &substitutions)
+            .map_err(|error| self.step_error(error))?;
+        Ok(Some(SyntaxProposition::Comparison {
+            left: call(whole),
+            operator: ComparisonOperator::Equal,
+            right: crate::surface::lowering::pure_function_result_value(definition, replacement),
+        }))
     }
 
     /// The Surface spelling of the goal `unfold(f(args))` just

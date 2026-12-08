@@ -35,11 +35,11 @@ theorem depth_ok_of(t: Tree) {
         let ih = induct(t);
         match t {
             Tree::Empty => {
-                unfold(depth_ok(Tree::Empty));
+                reveal(depth_ok(Tree::Empty));
                 close();
             }
             Tree::Node(id, value, left) => {
-                unfold(depth_ok(Tree::Node(id, value, left)));
+                reveal(depth_ok(Tree::Node(id, value, left)));
                 close();
             }
         }

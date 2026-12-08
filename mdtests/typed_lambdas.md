@@ -39,15 +39,15 @@ theorem lambda_application() {
 
 theorem lambda_capture() {
     ensures shadowed_argument(5) == 105 by {
-        unfold(shadowed_argument(5));
+        reveal(shadowed_argument(5));
         close();
     }
     ensures captured(5) == 7 by {
-        unfold(captured(5));
+        reveal(captured(5));
         close();
     }
     ensures composed(5) == 7 by {
-        unfold(composed(5));
+        reveal(composed(5));
         close();
     }
 }
@@ -59,7 +59,7 @@ theorem simultaneous_arguments(x: Integer, y: Integer) {
 theorem lambda_machine_arithmetic(value: int32) {
     ensures (|x: int32| -> Integer { x + 1 })(value) == to_integer(value) + 1 by close();
     ensures (|x: Integer| -> Integer { plus_one(x) })(5) == 6 by {
-        unfold(plus_one(5));
+        reveal(plus_one(5));
         close();
     }
 }

@@ -71,7 +71,7 @@ void detach(struct node* n) {
             step_until(function.exit);
             let u = fold(tree_at(n), { model: Tree::Node(identity, 0, value) });
             have is_root(Tree::Node(identity, 0, value)) == 1 by {
-                unfold(is_root(Tree::Node(identity, 0, value)));
+                reveal(is_root(Tree::Node(identity, 0, value)));
                 close();
             }
             have is_root(u.model) == 1 by {

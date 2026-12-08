@@ -24,7 +24,7 @@ int32 set_second_return_first(int32 p[2]) {
 
     ensures result == 7;
 } by {
-    unfold(first_is_seven(p));
+    reveal(first_is_seven(p));
     step();
     have p[0] == 7 by { close(); }
     step();

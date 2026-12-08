@@ -5,7 +5,7 @@ function machine(x: int32) -> int32 { x }
 theorem rejects_integer_machine_argument() {
     ensures forall (d: Integer) { d == d } by {
         intro() {
-            unfold(machine(d));
+            reveal(machine(d));
             close();
         }
     }

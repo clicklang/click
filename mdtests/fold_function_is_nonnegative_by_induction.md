@@ -26,7 +26,7 @@ theorem marks_nonnegative(lo: int32, hi: int32) {
     ensures 0 <= marks(lo, hi) by {
         let ih = induct(hi);
         if hi <= lo {
-            unfold(marks(lo, hi));
+            apply(integer_range_fold_empty(marks(lo, hi)));
             close();
         } else {
             have lo < hi;
@@ -35,7 +35,8 @@ theorem marks_nonnegative(lo: int32, hi: int32) {
             apply(ih(hi - 1));
             have to_integer(lo) <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
             have to_integer(hi - 1) < 2147483647 by { deduce(0 <= lo, lo < hi); }
-            unfold(marks(lo, hi));
+            apply(integer_range_fold_append(marks(lo, hi - 1)));
+            rewrite(marks(lo, hi), marks(lo, hi - 1) + to_integer(if (hi - 1) as int32 == 0 { 1 } else { 0 }));
             have 0 <= to_integer(if (hi - 1) as int32 == 0 { 1 } else { 0 });
             deduce(
                 0 <= marks(lo, hi - 1),

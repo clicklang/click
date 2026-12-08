@@ -737,7 +737,7 @@ a `have` of the same text there would; an expression a proof evaluates goes
 the same way (`elaborate_fixed_state_expression`,
 `program_evaluate_speprogram_expression_at_state`). Every pure-function call stays a
 typed logical application during lowering, including calls whose arguments
-are constants. Only the checked `unfold(function(args))` proof step exposes
+are constants. Only the checked `reveal(function(args))` proof step exposes
 one instantiated defining equation; lowering itself never executes Click.
 Likewise, a match on an unknown algebraic value remains one symbolic term
 rather than creating execution paths. A function's requirements at the proof's

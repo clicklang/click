@@ -21,11 +21,11 @@ theorem t(n: int32) {
     ensures cd(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(cd(n));
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
             deduce(n <= 0);
         } else {
             apply(ih(n - 1));
-            unfold(cd(n));
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
             rewrite(cd(n - 1), 0);
             close();
         }

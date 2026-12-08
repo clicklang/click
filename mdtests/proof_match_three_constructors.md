@@ -46,7 +46,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Tri::Zero });
             have tri_code(old(c.model)) == 0 by {
                 rewrite(old(c.model), Tri::Zero);
-                unfold(tri_code(Tri::Zero));
+                reveal(tri_code(Tri::Zero));
                 close();
             }
             close();
@@ -57,7 +57,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Tri::One });
             have tri_code(old(c.model)) == 1 by {
                 rewrite(old(c.model), Tri::One);
-                unfold(tri_code(Tri::One));
+                reveal(tri_code(Tri::One));
                 close();
             }
             close();
@@ -68,7 +68,7 @@ int read(int* p) {
             let c = fold(cell(p), { model: Tri::Other(value) });
             have tri_code(old(c.model)) == value by {
                 rewrite(old(c.model), Tri::Other(value));
-                unfold(tri_code(Tri::Other(value)));
+                reveal(tri_code(Tri::Other(value)));
                 close();
             }
             close();

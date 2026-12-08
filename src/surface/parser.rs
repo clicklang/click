@@ -9755,9 +9755,13 @@ impl Parser {
                 name: call.name,
                 arguments: call.arguments,
             }),
-            PropositionOrCall::Proposition(target @ SyntaxProposition::PredicateCall { .. }) => {
-                Ok(target)
-            }
+            PropositionOrCall::Proposition(
+                target @ (SyntaxProposition::PredicateCall { .. }
+                | SyntaxProposition::ForAll { .. }
+                | SyntaxProposition::Exists { .. }
+                | SyntaxProposition::RangeAll { .. }
+                | SyntaxProposition::RangeAny { .. }),
+            ) => Ok(target),
             _ => Err(self.error("reveal requires one defined function or predicate application")),
         }
     }

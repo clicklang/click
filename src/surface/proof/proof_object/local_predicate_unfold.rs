@@ -76,7 +76,16 @@ impl Proof<'_> {
                 action,
             );
         }
-        if !legacy_unfold && !matches!(operand, SyntaxProposition::PredicateCall { .. }) {
+        if !legacy_unfold
+            && !matches!(
+                operand,
+                SyntaxProposition::PredicateCall { .. }
+                    | SyntaxProposition::ForAll { .. }
+                    | SyntaxProposition::Exists { .. }
+                    | SyntaxProposition::RangeAll { .. }
+                    | SyntaxProposition::RangeAny { .. }
+            )
+        {
             return Err(
                 self.step_error("reveal requires one defined function or predicate application")
             );

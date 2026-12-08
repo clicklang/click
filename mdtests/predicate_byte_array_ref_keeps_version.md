@@ -31,7 +31,7 @@ uint8 keep_h() {
 } by {
     step();
     have first_is(h, 7) by { close(); }
-    unfold(first_is(h, 7));
+    reveal(first_is(h, 7));
     step_until(function.exit);
     close();
 }

@@ -47,7 +47,7 @@ theorem length_nonnegative(xs: CellList) {
         let ih = induct(xs);
         match xs {
             CellList::Nil => {
-                unfold(length(CellList::Nil));
+                reveal(length(CellList::Nil)); rewrite(length(CellList::Nil()), (0 : Integer));
                 close();
             }
             CellList::Cons(value, rest) => {

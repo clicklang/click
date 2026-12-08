@@ -82,7 +82,7 @@ void clear(struct cell* c) {
         Owned::Held(owner, v) => {
             unfold(t);
             have is_owner(Owned::Held(c, 0), c) == 1 by {
-                unfold(is_owner(Owned::Held(c, 0), c));
+                reveal(is_owner(Owned::Held(c, 0), c));
                 close();
             }
             step_until(function.exit);

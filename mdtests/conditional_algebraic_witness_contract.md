@@ -19,8 +19,8 @@ int32 found(int32 from) {
 } by {
     have exists (path: Path) { endpoint(from, path) == from } by {
         witness(Path::Left(Path::Here));
-        unfold(endpoint(from, Path::Left(Path::Here)));
-        unfold(endpoint(from, Path::Here));
+        reveal(endpoint(from, Path::Left(Path::Here)));
+        reveal(endpoint(from, Path::Here));
         close();
     }
     step(); close();

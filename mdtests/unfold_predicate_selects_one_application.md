@@ -11,9 +11,9 @@ theorem unfold_selected_applications(a: int32, b: int32, c: int32) {
     requires 0 <= c;
     requires c <= 5;
     ensures 0 <= a and 0 <= b by {
-        unfold(small(a));
-        unfold(small(b));
-        have small(c) by { unfold(small(c)); close(); }
+        reveal(small(a));
+        reveal(small(b));
+        have small(c) by { reveal(small(c)); close(); }
         close();
     }
 }

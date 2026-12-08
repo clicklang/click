@@ -11,14 +11,14 @@ function pick(n: Integer, c: Bool) -> Integer { if c { n + 1 } else { n } }
 
 theorem pick_true(n: Integer) {
     ensures pick(n, true) == n + 1 by {
-        unfold((pick(n, true)));
+        reveal((pick(n, true)));
         close();
     }
 }
 
 theorem pick_is_at_least_its_argument(n: Integer, c: Bool) {
     ensures pick(n, c) >= n by {
-        unfold(pick(n, c));
+        reveal(pick(n, c)); rewrite(pick(n, c), ((if c == true { (to_integer(n) + 1) } else { to_integer(n) }) : Integer));
         if c {
             have (if c { n + 1 } else { n }) == n + 1 by close();
             close();

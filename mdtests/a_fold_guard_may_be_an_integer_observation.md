@@ -18,7 +18,7 @@ theorem step(n: uint64, k: uint64) {
     requires 0 <= to_integer(n - k);
     requires to_integer(n - k) < 18446744073709551615;
     ensures total(0u64, (n - k) + 1u64) == total(0u64, n - k) + to_integer(n - k) by {
-        unfold(total(0u64, (n - k) + 1u64));
+        apply(integer_range_fold_append(total(0u64, n - k)));
         close();
     }
 }

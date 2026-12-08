@@ -35,7 +35,7 @@ int32 duplicate_byte(uint8 p[2]) {
     have permutation::count(old(p), 0, 2, 0u8) == 1 by close();
     step();
     have byte_permutation(p, old(p), 0, 2) by {
-        unfold(byte_permutation(p, old(p), 0, 2));
+        reveal(byte_permutation(p, old(p), 0, 2));
         have forall (x: uint8) { permutation::count(p, 0, 2, x) == permutation::count(old(p), 0, 2, x) } by {
             intro() {
                 if x == 0u8 {

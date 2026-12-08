@@ -37,7 +37,7 @@ function adt_equal<T>(xs: List<T>, ys: List<T>) -> int32 {
 
 theorem symbolic_comparison(xs: List<int32>, ys: List<int32>) {
     ensures adt_equal(xs, ys) == if xs == ys { 1 } else { 0 } by {
-        unfold(adt_equal(xs, ys));
+        reveal(adt_equal(xs, ys));
         close();
     }
 }

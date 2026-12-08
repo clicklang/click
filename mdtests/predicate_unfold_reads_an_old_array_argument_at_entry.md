@@ -24,7 +24,7 @@ int32 keep_first(int32 p[3]) {
     ensures kept: same0(p, old(p)) by {
         step();
         step();
-        unfold(same0(p, old(p)));
+        reveal(same0(p, old(p)));
         close();
     }
 }

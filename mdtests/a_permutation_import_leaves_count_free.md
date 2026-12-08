@@ -13,7 +13,7 @@ function count(x: int32) -> int32 {
 
 theorem own_count() {
     ensures count(1) == 2 by {
-        unfold(count(1));
+        reveal(count(1));
         close();
     }
 }

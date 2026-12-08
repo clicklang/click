@@ -7,7 +7,7 @@ function same_payload(x: int32, y: int32) -> int32 {
 }
 theorem unequal_fields_are_not_assumed_equal(x: int32, y: int32) {
     ensures same_payload(x, y) == 1 by {
-        unfold(same_payload(x, y));
+        reveal(same_payload(x, y));
         deduce();
     }
 }

@@ -40,7 +40,7 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
         invariant first_byte(p) == old(first_byte(p));
         maintain by {
             let before_store = statement(2).statement(0).entry;
-            unfold(first_byte(p));
+            reveal(first_byte(p));
             have p[0] == old(first_byte(p)) by { close(); }
             have i != 0 by { close(); }
             apply(click::separation::separate_elements(p, i, 0));
@@ -56,7 +56,7 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
                 close();
             }
             step();
-            have first_byte(p) == p[0] by { unfold(first_byte(p)); close(); }
+            have first_byte(p) == p[0] by { reveal(first_byte(p)); close(); }
             have first_byte(p) == old(first_byte(p)) by {
                 rewrite(first_byte(p), p[0]);
                 close();
@@ -64,7 +64,7 @@ uint8 fill_byte_tail(uint8 p[], int32 n) {
             close();
         }
         otherwise {
-            have first_byte(p) == p[0] by { unfold(first_byte(p)); close(); }
+            have first_byte(p) == p[0] by { reveal(first_byte(p)); close(); }
             have p[0] == old(first_byte(p)) by {
                 rewrite(p[0], first_byte(p));
                 close();

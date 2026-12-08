@@ -22,8 +22,8 @@ uint16 replace_word(uint16 *a) {
     ensures result == at(function.entry, mixed_word(nested_word(a[0]), to_integer(a[0])));
 } by {
     have at(function.entry, mixed_word(nested_word(a[0]), to_integer(a[0]))) == at(function.entry, a[0]) by {
-        unfold(at(function.entry, mixed_word(nested_word(a[0]), to_integer(a[0]))));
-        unfold(at(function.entry, nested_word(a[0])));
+        reveal(at(function.entry, mixed_word(nested_word(a[0]), to_integer(a[0]))));
+        reveal(at(function.entry, nested_word(a[0])));
         close();
     }
 }

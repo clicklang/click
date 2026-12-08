@@ -16,7 +16,7 @@ theorem unequal_prefix(left: uint8[], right: uint8[]) {
         } by {
             intro() {
                 intro() {
-                    unfold(bytes::equal_range(left, right, 0u64, k));
+                    reveal(bytes::equal_range(left, right, 0u64, k));
                     instantiate((0u64..k).all(|j| { left[j] == right[j] }), 0u64);
                     close();
                 }

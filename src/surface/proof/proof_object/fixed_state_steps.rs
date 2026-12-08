@@ -2701,7 +2701,7 @@ impl<'a> Proof<'a> {
         );
         // The equality's direction is the order the tactic wrote it in.
         let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
-            || self.lower_surface_proposition(surface_equality, "`rewrite` equality"),
+            || self.lower_cited_surface_proposition(surface_equality, "`rewrite` equality"),
         )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()

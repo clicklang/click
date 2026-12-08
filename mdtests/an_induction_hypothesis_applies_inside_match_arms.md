@@ -23,14 +23,14 @@ theorem t(n: int32, c: Choice) {
     ensures cd(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(cd(n));
+            reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
             deduce(n <= 0);
         } else {
             have 0 <= to_integer(n - 1);
             have to_integer(n - 1) < to_integer(n);
             match c {
-                Choice::A => { apply(ih(n - 1)); unfold(cd(n)); rewrite(cd(n - 1), 0); close(); },
-                Choice::B => { apply(ih(n - 1)); unfold(cd(n)); rewrite(cd(n - 1), 0); close(); },
+                Choice::A => { apply(ih(n - 1)); reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32)); rewrite(cd(n - 1), 0); close(); },
+                Choice::B => { apply(ih(n - 1)); reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32)); rewrite(cd(n - 1), 0); close(); },
             }
         }
     }

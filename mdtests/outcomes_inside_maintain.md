@@ -39,12 +39,12 @@ int32 caller(int32 n, bool should_throw) {
         maintain by {
             outcomes ensuring { fact positive(n); } {
                 returned => {
-                    have positive(n) by { unfold(positive(n)); close(); }
+                    have positive(n) by { reveal(positive(n)); close(); }
                 }
                 threw(error) => {
                     have error == 7;
                     step();
-                    have positive(n) by { unfold(positive(n)); close(); }
+                    have positive(n) by { reveal(positive(n)); close(); }
                 }
             }
             have positive(n);

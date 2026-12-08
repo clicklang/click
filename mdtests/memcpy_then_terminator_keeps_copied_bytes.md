@@ -23,11 +23,11 @@ void copy_n(char* dst, const char* src, uint64 n) {
     requires separate(memory(dst[0u64..n + 1u64]), memory(src[0u64..n]));
     ensures bytes::equal(dst, 0u64, src, 0u64, n);
 } by {
-    unfold(bytes::equal(dst, 0u64, src, 0u64, n));
+    reveal(bytes::equal(dst, 0u64, src, 0u64, n));
     step();
     step();
     have bytes::equal(dst, 0u64, src, 0u64, n) by {
-        unfold(bytes::equal(dst, 0u64, src, 0u64, n));
+        reveal(bytes::equal(dst, 0u64, src, 0u64, n));
         have (0u64..n).all(|k| { (dst as (uint8 *))[0u64 + k] == (src as (uint8 *))[0u64 + k] }) by {
             intro() {
                 have separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])) by {

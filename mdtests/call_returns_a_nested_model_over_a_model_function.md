@@ -60,7 +60,7 @@ void graft(int32* p) {
         Shape::Node(left, right) => {
             have shape_left(old(t.model)) == left by {
                 rewrite(old(t.model), Shape::Node(left, right));
-                unfold(shape_left(Shape::Node(left, right)));
+                reveal(shape_left(Shape::Node(left, right)));
                 close();
             }
             have left != Shape::Empty;

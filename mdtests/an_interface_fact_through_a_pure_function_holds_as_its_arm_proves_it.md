@@ -34,11 +34,11 @@ int32 n(int32 j) {
     if j == 1 ensuring {
         fact tmp[tl(j)] == 0u8;
     } then {
-        have tl(j) == 2u64 by { unfold(tl(j)); close(); }
+        have tl(j) == 2u64 by { reveal(tl(j)); rewrite(tl(j), ((if j == 0 { 0u64 } else { (j as uint64 + 1u64) }) as uint64)); close(); }
         have tmp[tl(j)] == 0u8 by { rewrite(tl(j), 2u64); close(); }
     } else {
         have j == 2 by { deduce(1 <= j, j <= 2, j != 1); }
-        have tl(j) == 3u64 by { unfold(tl(j)); close(); }
+        have tl(j) == 3u64 by { reveal(tl(j)); rewrite(tl(j), ((if j == 0 { 0u64 } else { (j as uint64 + 1u64) }) as uint64)); close(); }
         have tmp[tl(j)] == 0u8 by { rewrite(tl(j), 3u64); close(); }
     }
 }

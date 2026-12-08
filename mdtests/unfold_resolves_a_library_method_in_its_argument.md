@@ -15,7 +15,7 @@ theorem empty(v: Vec<uint32>) {
     requires v.len() == 0u64;
     ensures total(v.len()) == 0 by {
         have to_integer(v.len()) <= to_integer(0u64);
-        unfold(total(v.len()));
+        reveal(total(v.len()));
         close();
     }
 }

@@ -49,7 +49,7 @@ void pool_checkout(struct pool* pool, struct object* object) {
     with(pool_control(pool)) {
         have 1 <= count(pool_slot(pool)) by close();
     }
-    step_until(function.exit); unfold(valid_pool(pool)); close();
+    step_until(function.exit); reveal(valid_pool(pool)); close();
 }
 
 ```

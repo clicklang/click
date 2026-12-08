@@ -87,21 +87,21 @@ theorem algebraic_function_result(value: int32) {
 
 theorem algebraic_lets_are_first_class(value: int32, fallback: int32) {
     ensures inferred_let(value) == Maybe<int32>::Some(value) by {
-        unfold(inferred_let(value));
+        reveal(inferred_let(value)); rewrite(inferred_let(value), (let m = wrap(value); m));
         unfold(wrap(value));
         close();
     }
     ensures annotated_let(value) == Maybe<int32>::Some(value) by {
-        unfold(annotated_let(value));
+        reveal(annotated_let(value));
         close();
     }
     ensures chained_let(value) == Maybe<int32>::Some(value) by {
-        unfold(chained_let(value));
+        reveal(chained_let(value)); rewrite(chained_let(value), (let first = wrap(value); (let second = first; second)));
         unfold(wrap(value));
         close();
     }
     ensures match_through_let(value, fallback) == value by {
-        unfold(match_through_let(value, fallback));
+        reveal(match_through_let(value, fallback)); rewrite(match_through_let(value, fallback), ((let m = wrap(value); match m { Maybe::None() => fallback, Maybe::Some(inner) => inner }) as int32));
         unfold(wrap(value));
         close();
     }
@@ -110,7 +110,7 @@ theorem algebraic_lets_are_first_class(value: int32, fallback: int32) {
 theorem algebraic_function_parameter(m: Maybe<int32>, fallback: int32) {
     ensures value_or(m, fallback) == value_or(m, fallback) by close();
     ensures rebuild(m) == m by {
-        unfold(rebuild(m));
+        reveal(rebuild(m)); rewrite(rebuild(m), match m { Maybe::None() => Maybe<int32>::None(), Maybe::Some(value) => Maybe<int32>::Some(value) });
         close();
     }
 }

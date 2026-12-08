@@ -29,24 +29,24 @@ function even(n: int32) -> Bool
 
 theorem two_is_even() {
     ensures even(2) by {
-        unfold(even(2));
-        unfold(even(1));
-        unfold(even(0));
+        reveal(even(2));
+        reveal(even(1));
+        reveal(even(0));
         close();
     }
 }
 
 theorem three_is_in_range() {
     ensures in_range(3) by {
-        unfold(in_range(3));
+        reveal(in_range(3));
         close();
     }
 }
 
 theorem twelve_is_outside() {
     ensures outside(12) by {
-        unfold(outside(12));
-        unfold(in_range(12));
+        reveal(outside(12));
+        reveal(in_range(12));
         close();
     }
 }
@@ -55,15 +55,15 @@ theorem chosen_positive(flag: Bool, x: int32) {
     requires flag;
     requires x > 0;
     ensures choose(flag, x) by {
-        unfold(choose(flag, x));
-        unfold(positive(x));
+        reveal(choose(flag, x));
+        reveal(positive(x));
         close();
     }
 }
 
 theorem unchosen(x: int32) {
     ensures choose(false, x) == false by {
-        unfold(choose(false, x));
+        reveal(choose(false, x));
         close();
     }
 }
@@ -77,8 +77,8 @@ theorem nested_call(x: int32, a: int32[]) {
     requires viewable(a[0..1]);
     requires a[0] == 7;
     ensures guarded_head(positive(x), a) by {
-        unfold(guarded_head(positive(x), a));
-        unfold(positive(x));
+        reveal(guarded_head(positive(x), a));
+        reveal(positive(x));
         close();
     }
 }

@@ -6778,6 +6778,61 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(None)
     }
 
+    /// Plan one explicit definition citation and, when it applies, a
+    /// separate substitution into the focused goal.
+    pub(in crate::surface::proof) fn try_reveal_function_for_goal(
+        proof: &Proof<'a>,
+        application: &ClickFunctionApplication,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_reveal_function_for_goal");
+        let target = SyntaxProposition::PredicateCall {
+            name: application.name.clone(),
+            arguments: application.arguments.clone(),
+        };
+        let Some(revealed) =
+            attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Reveal(target)))?
+        else {
+            return Ok(None);
+        };
+        let Some(kernel) = revealed.checked_facts().first() else {
+            return Ok(None);
+        };
+        if matches!(kernel.written_integer_comparison(),
+            Some((Op::Equal, [_, definition], true))
+                if matches!(definition.as_ref(), crate::kernel::IntegerTerm::RangeFold { .. }))
+        {
+            for application in proof.named_range_fold_candidates(application) {
+                let candidate = revealed
+                    .driver()
+                    .apply_step(ProofStep::ApplyTheorem(application));
+                if let Some(applied) = attempt::candidate_outcome(candidate)? {
+                    if let Some(rewritten) = Self::try_rewrite_revealed_equation(&applied)? {
+                        return Ok(Some(rewritten));
+                    }
+                    return Ok(Some(applied));
+                }
+            }
+        }
+        Ok(Self::try_rewrite_revealed_equation(&revealed)?.or(Some(revealed)))
+    }
+
+    fn try_rewrite_revealed_equation(proof: &Proof<'a>) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_rewrite_revealed_equation");
+        let Some(kernel) = proof.checked_facts().last() else {
+            return Ok(None);
+        };
+        let Some(spelling) = proof.revealed_equation(kernel) else {
+            return Ok(None);
+        };
+        let premise = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        };
+        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&premise))
+    }
+
     /// Tries the finite set of function applications already present in the
     /// current surface goal. Each accepted candidate is a normal checked
     /// `unfold` step. The recursive simplification attempt disables further
@@ -6820,10 +6875,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut unfolded_any = false;
         let mut proof = search_input.clone();
         for application in applications {
-            let attempted = proof
-                .driver()
-                .apply_step(ProofStep::UnfoldFunction(application));
-            let Some(unfolded) = attempt::candidate_outcome(attempted)? else {
+            let Some(unfolded) = Self::try_reveal_function_for_goal(&proof, &application)? else {
                 continue;
             };
             proof = unfolded;
@@ -7007,18 +7059,24 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     operator: ComparisonOperator::Equal,
                     right: at_point(arm),
                 };
-                let unfold = if point.is_some() {
-                    ProofStep::UnfoldProposition(SyntaxProposition::Value(call_expression))
-                } else {
-                    ProofStep::UnfoldFunction(call.clone())
+                let application = SyntaxProposition::PredicateCall {
+                    name: call.name.clone(),
+                    arguments: call.arguments.clone(),
                 };
+                let reveal = ProofStep::Reveal(match &point {
+                    Some(selector) => SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(application),
+                    },
+                    None => application,
+                });
                 let Some(nested) = attempt::candidate_outcome(scope.driver().open_have(level))?
                 else {
                     complete = false;
                     break;
                 };
                 let Some(mut nested) =
-                    attempt::candidate_outcome(nested.driver().apply_step(unfold))?
+                    attempt::candidate_outcome(nested.driver().apply_step(reveal))?
                 else {
                     complete = false;
                     break;
@@ -7143,11 +7201,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     .into_iter()
                     .filter(|application| !outside.contains(application));
             for application in outside.iter().cloned().chain(in_selected_arms) {
-                if let Some(unfolded) = attempt::candidate_outcome(
-                    proof
-                        .driver()
-                        .apply_step(ProofStep::UnfoldFunction(application.clone())),
-                )? {
+                if let Some(unfolded) = Self::try_reveal_function_for_goal(&proof, &application)?
+                    && unfolded.surface_goal() != proof.surface_goal()
+                {
                     next = Some(unfolded);
                     break;
                 }

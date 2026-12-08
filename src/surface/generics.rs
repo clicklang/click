@@ -832,6 +832,16 @@ pub(super) fn syntactic_expression_type(
             }
         }
 
+        SyntaxTerm::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let then_type = syntactic_expression_type(then_branch, variables)?;
+            (syntactic_expression_type(else_branch, variables).as_ref() == Some(&then_type))
+                .then_some(then_type)
+        }
+
         SyntaxTerm::Resource(_) => Some(ClickType::Resource),
         SyntaxTerm::IntegerLiteral(_) | SyntaxTerm::Negate(_) => {
             default_numeral_click_type(expression)

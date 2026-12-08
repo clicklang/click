@@ -18,8 +18,8 @@ function select(tree: Tree, flag: int32) -> Tree {
 
 theorem select_left(left: Tree, right: Tree) {
     ensures select(Tree::Node(left, right), 0) == left by {
-        unfold(select(Tree::Node(left, right), 0));
-        unfold(identity(left));
+        reveal(select(Tree::Node(left, right), 0)); rewrite(select(Tree::Node(left, right), 0), (if 0 == 0 { identity(left) } else { identity(right) }));
+        reveal(identity(left));
         close();
     }
 }
@@ -27,8 +27,8 @@ theorem select_left(left: Tree, right: Tree) {
 theorem select_right(left: Tree, right: Tree, flag: int32) {
     requires flag != 0;
     ensures select(Tree::Node(left, right), flag) == right by {
-        unfold(select(Tree::Node(left, right), flag));
-        unfold(identity(right));
+        reveal(select(Tree::Node(left, right), flag)); rewrite(select(Tree::Node(left, right), flag), (if flag == 0 { identity(left) } else { identity(right) }));
+        reveal(identity(right)); rewrite(identity(right), right);
         deduce(flag != 0);
     }
 }

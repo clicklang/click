@@ -18,7 +18,7 @@ int demo(int n) {
 } by {
     branch {
         true => {
-            unfold(is_zero(n));
+            reveal(is_zero(n));
             have false by close();
             close();
         }

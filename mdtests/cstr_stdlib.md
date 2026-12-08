@@ -59,7 +59,7 @@ int32 plain_cstr(uint8 p[]) {
         string::len(p, len)
     } by {
         step_until(function.exit);
-        unfold(string::cstr(p));
+        reveal(string::cstr(p));
         let found_len = obtain(at(function.entry, exists (found_len: uint64) { string::len(p, found_len) }));
         witness(found_len);
         close();

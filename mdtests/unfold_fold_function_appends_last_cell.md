@@ -1,6 +1,6 @@
-# Unfolding a fold-bodied function appends its last cell
+# Applying the append law for a named fold
 
-With the nonempty range established, `unfold(f(args))` opens the append-last-cell
+With the nonempty range established, `apply(integer_range_fold_append(f(args)))` states the append-last-cell
 equation over the same function at the predecessor endpoint. Ordinary
 obligations establish the law's remaining guards. The body reads the array,
 and the C proof can name the last cell at its execution frontier.
@@ -25,7 +25,7 @@ int32 prefix_sum_equation(int32 a[], int32 n) {
     ensures icount(a, 0, n) == icount(a, 0, n - 1) + to_integer(a[n - 1]) by {
         step_until(function.exit);
         have 0 <= to_integer(n - 1);
-        unfold(icount(a, 0, n));
+        apply(integer_range_fold_append(icount(a, 0, n - 1)));
         close();
     }
 }

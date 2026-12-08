@@ -44,15 +44,15 @@ theorem append_right_identity(xs: TestList<int32>) {
         let ih = induct(xs);
         match xs {
             TestList::Nil => {
-                unfold(append(TestList<int32>::Nil, TestList<int32>::Nil));
+                reveal(append(TestList<int32>::Nil, TestList<int32>::Nil));
                 close();
             }
             TestList::Cons(head, tail) => {
                 apply(ih(tail));
-                unfold(append(
+                reveal(append(
                     TestList<int32>::Cons(head, tail),
                     TestList<int32>::Nil
-                ));
+                )); rewrite(append(TestList<int32>::Cons(head, tail), TestList<int32>::Nil()), TestList<int32>::Cons(head, append(tail, TestList<int32>::Nil())));
                 rewrite(append(tail, TestList<int32>::Nil), tail);
                 close();
             }
@@ -65,13 +65,13 @@ theorem copy_tree_identity(tree: Tree<int32>) {
         let ih = induct(tree);
         match tree {
             Tree::Empty => {
-                unfold(copy_tree(Tree<int32>::Empty));
+                reveal(copy_tree(Tree<int32>::Empty));
                 close();
             }
             Tree::Node(left, value, right) => {
                 apply(ih(left));
                 apply(ih(right));
-                unfold(copy_tree(Tree<int32>::Node(left, value, right)));
+                reveal(copy_tree(Tree<int32>::Node(left, value, right))); rewrite(copy_tree(Tree<int32>::Node(left, value, right)), Tree<int32>::Node(copy_tree(left), value, copy_tree(right)));
                 rewrite(copy_tree(left), left);
                 rewrite(copy_tree(right), right);
                 close();

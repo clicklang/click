@@ -27,8 +27,8 @@ void mark_any(int32 *v, int32 lo, int32 hi, int32 j, int32 n) {
     have zeros(at(statement(0).entry, v), lo, hi) == zeros(at(statement(0).entry, v), lo, hi) by close();
     step();
     have zeros(v, lo, hi) == zeros(at(statement(0).entry, v), lo, hi) by {
-        unfold(zeros(v, lo, hi));
-        unfold(zeros(at(statement(0).entry, v), lo, hi));
+        reveal(zeros(v, lo, hi));
+        reveal(zeros(at(statement(0).entry, v), lo, hi));
         close();
     }
 }

@@ -14,7 +14,7 @@ theorem positive_seven(left: uint8[], right: uint8[]) {
     ensures bytes::comparison(left, right, 2u64, 7) by {
         have not bytes::equal(left, 0u64, right, 0u64, 2u64) by {
             if bytes::equal(left, 0u64, right, 0u64, 2u64) {
-                unfold(bytes::equal(left, 0u64, right, 0u64, 2u64));
+                reveal(bytes::equal(left, 0u64, right, 0u64, 2u64));
                 instantiate((0u64..2u64).all(|k| { left[0u64 + k] == right[0u64 + k] }), 0u64);
                 have false by { close(); }
                 close();
@@ -49,14 +49,14 @@ theorem positive_seven(left: uint8[], right: uint8[]) {
                                 close();
                             }
                         }
-                        unfold(bytes::equal_range(left, right, 0u64, k));
+                        reveal(bytes::equal_range(left, right, 0u64, k));
                         instantiate((0u64..k).all(|j| { left[j] == right[j] }), 0u64);
                         close();
                     }
                 }
             }
         }
-        unfold(bytes::comparison(left, right, 2u64, 7));
+        reveal(bytes::comparison(left, right, 2u64, 7));
         close();
     }
 }

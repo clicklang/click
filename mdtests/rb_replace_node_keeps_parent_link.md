@@ -250,7 +250,7 @@ void replace_root_node(struct rb_node* victim, struct rb_node* new_node,
     unfold(l);
     unfold(r);
     have color_bit(Color::Black) == 1 by {
-        unfold(color_bit(Color::Black));
+        reveal(color_bit(Color::Black));
         close();
     }
     have (victim->__rb_parent_color & 1u64) == (color_bit(Color::Black) as uint64) by close();
@@ -273,7 +273,7 @@ void replace_root_node(struct rb_node* victim, struct rb_node* new_node,
     let d = fold(ctx_at(victim, root), { model: old(c.model) });
     have u.model == rb_substitute(old(t.model), new_node) by {
         rewrite(old(t.model), RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty));
-        unfold(rb_substitute(
+        reveal(rb_substitute(
             RbTree::Node(victim, parent, Color::Black, RbTree::Empty, RbTree::Empty),
             new_node));
         close();

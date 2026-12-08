@@ -95,7 +95,7 @@ struct rb_node* rb_parent_of(struct rb_node* node) {
             step();
             have parent == entry_parent by close();
             have link_parent_is(Link::Node(entry_identity, entry_parent), entry_parent) == 1 by {
-                unfold(link_parent_is(Link::Node(entry_identity, entry_parent), entry_parent));
+                reveal(link_parent_is(Link::Node(entry_identity, entry_parent), entry_parent));
                 close();
             }
             step_until(function.exit);

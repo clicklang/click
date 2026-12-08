@@ -30,8 +30,8 @@ theorem construction_and_projection(x: int32, y: int32) {
 
 theorem swap_twice(p: (int32, int32)) {
     ensures swap(swap(p)) == p by {
-        unfold(swap(p));
-        unfold(swap((p.1, p.0)));
+        reveal(swap(p));
+        reveal(swap((p.1, p.0)));
         match p {
             (a, b) => {
                 close();
@@ -62,7 +62,7 @@ theorem singleton_and_unit(x: int32) {
 
 theorem destructured(m: Integer, n: Integer) {
     ensures sum_parts((m, n)) == m + n by {
-        unfold(sum_parts((m, n)));
+        reveal(sum_parts((m, n)));
         close();
     }
 }

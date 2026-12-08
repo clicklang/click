@@ -37,18 +37,18 @@ void caller(int32 a[], int32 n) {
 } by {
     have 0 <= 0;
     have icount(a, 0, 0) == 0 by {
-        unfold(icount(a, 0, 0));
+        reveal(icount(a, 0, 0));
         close();
     }
     have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
-        unfold(icount(a, 0, 1));
+        reveal(icount(a, 0, 1));
         deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
     step();
     have icount(a, 0, 1) == 5 by {
-        unfold(icount(a, 0, 1));
-        unfold(icount(a, 0, 0));
+        reveal(icount(a, 0, 1));
+        reveal(icount(a, 0, 0));
         deduce(icount(a, 0, 0) == 0, to_integer(old(a[0])) == 5);
     }
 }

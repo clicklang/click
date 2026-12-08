@@ -8,7 +8,7 @@ theorem tally_append(lo: int32, hi: int32) {
     requires 0 < hi;
     requires to_integer(lo) <= to_integer(hi - 1);
     ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {
-        unfold(tally(lo, hi));
+        reveal(tally(lo, hi));
         close();
     }
 }

@@ -67,7 +67,7 @@ struct cell* read_unowned_offset(struct cell* node, struct cell* parent) {
         Holder::Full(identity, value) => {
             have holder_reroot(Holder::Full(identity, value), parent)
                 == Holder::Full(parent, value) by {
-                unfold(holder_reroot(Holder::Full(identity, value), parent));
+                reveal(holder_reroot(Holder::Full(identity, value), parent));
                 close();
             }
             have identity == parent by close();

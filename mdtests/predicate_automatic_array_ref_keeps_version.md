@@ -26,7 +26,7 @@ int32 keep_local() {
 } by {
     step();
     step();
-    have first_is(a, 7) by { unfold(first_is(a, 7)); close(); }
+    have first_is(a, 7) by { reveal(first_is(a, 7)); close(); }
     step();
     step();
     have first_is(a, 7) by { close(); }

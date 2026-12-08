@@ -93,7 +93,7 @@ int32 increment_value(int32 x) {
     ensures result_value: result == inc(x);
     ensures predicate_value: one_more(x, result) by {
         step_until(function.exit);
-        unfold(one_more(x, result));
+        reveal(one_more(x, result));
         close();
     }
 }
@@ -331,7 +331,7 @@ int32 identity_permutation(int32 p[3]) {
     requires viewable(p[0..3]);
     ensures same_multiset: permutation::permutation(p, p, 0, 3) by {
         step_until(function.exit);
-        unfold(permutation::permutation(p, p, 0, 3));
+        reveal(permutation::permutation(p, p, 0, 3));
         close();
     }
 }

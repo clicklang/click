@@ -25,7 +25,7 @@ function insert<T>(xs: List<T>, x: T) -> List<T> {
 theorem insert_absent<T>(xs: List<T>, x: T) {
     requires not list::contains(xs, x);
     ensures insert(xs, x) == List<T>::Cons(x, xs) by {
-        unfold(insert(xs, x));
+        reveal(insert(xs, x)); rewrite(insert(xs, x), (if click::list::contains(xs, x) == true { xs } else { List<T>::Cons(x, xs) }));
         deduce(not list::contains(xs, x));
     }
 }
@@ -34,14 +34,14 @@ theorem insert_contains<T>(xs: List<T>, x: T) {
     ensures list::contains(insert(xs, x), x) by {
         if list::contains(xs, x) {
             have insert(xs, x) == xs by {
-                unfold(insert(xs, x));
+                reveal(insert(xs, x)); rewrite(insert(xs, x), (if click::list::contains(xs, x) == true { xs } else { List<T>::Cons(x, xs) }));
                 close();
             }
             rewrite(insert(xs, x), xs);
             close();
         } else {
             have insert(xs, x) == List<T>::Cons(x, xs) by {
-                unfold(insert(xs, x));
+                reveal(insert(xs, x)); rewrite(insert(xs, x), (if click::list::contains(xs, x) == true { xs } else { List<T>::Cons(x, xs) }));
                 close();
             }
             rewrite(insert(xs, x), List<T>::Cons(x, xs));
@@ -55,11 +55,11 @@ theorem insert_absent_grows<T>(xs: List<T>, x: T) {
     requires not list::contains(xs, x);
     ensures list::length(insert(xs, x)) == Nat::Succ(list::length(xs)) by {
         have insert(xs, x) == List<T>::Cons(x, xs) by {
-            unfold(insert(xs, x));
+            reveal(insert(xs, x)); rewrite(insert(xs, x), (if click::list::contains(xs, x) == true { xs } else { List<T>::Cons(x, xs) }));
             deduce(not list::contains(xs, x));
         }
         rewrite(insert(xs, x), List<T>::Cons(x, xs));
-        unfold(list::length(List<T>::Cons(x, xs)));
+        reveal(list::length(List<T>::Cons(x, xs)));
         close();
     }
 }

@@ -199,7 +199,7 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
     match c.model {
         Context::Top => {
             have ctx_up_is_framed(Context::Top) == 0 by {
-                unfold(ctx_up_is_framed(Context::Top));
+                reveal(ctx_up_is_framed(Context::Top));
                 close();
             }
             have ctx_up_is_framed(c.model) == 0 by {
@@ -216,7 +216,7 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
             have ctx_up_is_framed(Context::Left(identity, grandparent, color,
                                                 sibling_model, up_model))
                 == ctx_is_framed(up_model) by {
-                unfold(ctx_up_is_framed(Context::Left(identity, grandparent, color,
+                reveal(ctx_up_is_framed(Context::Left(identity, grandparent, color,
                                                       sibling_model, up_model)));
                 close();
             }
@@ -235,7 +235,7 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
             match u.model {
                 Context::Top => {
                     have ctx_is_framed(Context::Top) == 0 by {
-                        unfold(ctx_is_framed(Context::Top));
+                        reveal(ctx_is_framed(Context::Top));
                         close();
                     }
                     have ctx_is_framed(u.model) == 0 by {
@@ -262,7 +262,7 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
             have ctx_up_is_framed(Context::Right(identity, grandparent, color,
                                                  sibling_model, up_model))
                 == ctx_is_framed(up_model) by {
-                unfold(ctx_up_is_framed(Context::Right(identity, grandparent, color,
+                reveal(ctx_up_is_framed(Context::Right(identity, grandparent, color,
                                                        sibling_model, up_model)));
                 close();
             }
@@ -281,7 +281,7 @@ struct rb_node* rb_focus(struct rb_node* node, struct rb_root* root) {
             match u.model {
                 Context::Top => {
                     have ctx_is_framed(Context::Top) == 0 by {
-                        unfold(ctx_is_framed(Context::Top));
+                        reveal(ctx_is_framed(Context::Top));
                         close();
                     }
                     have ctx_is_framed(u.model) == 0 by {

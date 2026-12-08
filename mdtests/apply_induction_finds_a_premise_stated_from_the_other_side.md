@@ -17,13 +17,13 @@ theorem countdown_is_zero(n: int32) {
     ensures countdown(n) == 0 by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(countdown(n));
+            reveal(countdown(n)); rewrite(countdown(n), ((if n <= 0 { 0 } else { countdown((n - 1)) }) as int32));
             deduce(n <= 0);
         } else {
             have to_integer(n - 1) >= 0;
             have to_integer(n) > to_integer(n - 1);
             apply(ih(n - 1));
-            unfold(countdown(n));
+            reveal(countdown(n)); rewrite(countdown(n), ((if n <= 0 { 0 } else { countdown((n - 1)) }) as int32));
             rewrite(countdown(n - 1), 0);
             close();
         }

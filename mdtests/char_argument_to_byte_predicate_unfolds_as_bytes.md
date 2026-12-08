@@ -47,9 +47,9 @@ void copy_u(uint8* dst, const uint8* src) {
             }
         }
         step();
-        unfold(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
+        reveal(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-            unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+            reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
             have (0u64..4u64).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
                 intro() {
                     instantiate(forall (k1: uint64) { true and k1 < 4u64 implies dst[0u64 + k1] == old(src[0u64 + k1]) }, k);
@@ -95,9 +95,9 @@ void copy_c(char* dst, const char* src) {
             }
         }
         step();
-        unfold(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
+        reveal(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
         have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
-            unfold(bytes::equal(dst, 0u64, src, 0u64, 4u64));
+            reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
             have (0u64..4u64).all(|k| { *(&dst[0u64 + k] as (uint8 *)) == *(&src[0u64 + k] as (uint8 *)) }) by {
                 intro() {
                     instantiate(forall (k1: uint64) { true and k1 < 4u64 implies *(&dst[0u64 + k1] as (uint8 *)) == old(*(&src[0u64 + k1] as (uint8 *))) }, k);

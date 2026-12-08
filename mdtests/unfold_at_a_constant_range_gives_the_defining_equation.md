@@ -16,12 +16,12 @@ function wide_total(hi: uint64) -> Integer {
 theorem none() {
     ensures total(0) == 0 by {
         have 0 <= 0;
-        unfold(total(0));
+        reveal(total(0));
         close();
     }
     ensures wide_total(0u64) == 0 by {
         have 0u64 <= 0u64;
-        unfold(wide_total(0u64));
+        reveal(wide_total(0u64));
         close();
     }
 }

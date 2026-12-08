@@ -26,7 +26,7 @@ int lowbit(uint64 a, uint64 b) {
     requires (b & 1) == zero();
     ensures result == 0;
 } by {
-    unfold(zero());
+    reveal(zero());
     step_until(function.exit);
 }
 ```

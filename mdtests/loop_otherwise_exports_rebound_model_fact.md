@@ -37,7 +37,7 @@ void finish(int32* p, int32* stop) {
             let w = fold(walk_at(), { model: Walk::Done });
             have pending(w.model) == 0 by {
                 rewrite(w.model, Walk::Done);
-                unfold(pending(Walk::Done));
+                reveal(pending(Walk::Done));
                 close();
             }
             step();

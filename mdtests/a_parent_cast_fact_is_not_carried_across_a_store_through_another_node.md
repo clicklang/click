@@ -105,11 +105,11 @@ struct rb_node* peek(struct rb_node* g, struct rb_node* o) {
             match u.model {
                 Up::Frame(xid, xc) => {
                     have node_parent(Node::Inner(gid, gp)) == gp by {
-                        unfold(node_parent(Node::Inner(gid, gp)));
+                        reveal(node_parent(Node::Inner(gid, gp)));
                         close();
                     }
                     have up_identity(Up::Frame(xid, xc)) == xid by {
-                        unfold(up_identity(Up::Frame(xid, xc)));
+                        reveal(up_identity(Up::Frame(xid, xc)));
                         close();
                     }
                     have gp == xid by {

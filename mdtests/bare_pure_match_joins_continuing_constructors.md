@@ -15,14 +15,14 @@ theorem via_match(item: Item) {
             Item::Stop => {
                 finish();
                 rewrite(item, Item::Stop);
-                unfold(value(Item::Stop));
+                reveal(value(Item::Stop));
                 close();
             },
             Item::Scalar(field) => {
                 rewrite(item, Item::Scalar(field));
                 have value(item) == 0 by {
                     rewrite(item, Item::Scalar(field));
-                    unfold(value(Item::Scalar(field)));
+                    reveal(value(Item::Scalar(field)));
                     close();
                 }
             },
@@ -30,7 +30,7 @@ theorem via_match(item: Item) {
                 rewrite(item, Item::Empty);
                 have value(item) == 0 by {
                     rewrite(item, Item::Empty);
-                    unfold(value(Item::Empty));
+                    reveal(value(Item::Empty));
                     close();
                 }
             },

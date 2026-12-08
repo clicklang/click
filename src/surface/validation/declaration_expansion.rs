@@ -1931,9 +1931,10 @@ fn expand_declared_resource_tactic_with_expressions(
                 )?,
             ))
         }
-        ProofTactic::Reveal(target) => Ok(ProofTactic::Reveal(
-            expand_declared_resource_proposition(target, resource_definitions)?,
-        )),
+        ProofTactic::Reveal(target) => Ok(ProofTactic::Reveal(expand_reveal_target(
+            target,
+            resource_definitions,
+        )?)),
         ProofTactic::UnfoldFunction(mut application) => {
             application.arguments = application
                 .arguments
@@ -1958,6 +1959,32 @@ fn expand_declared_resource_tactic_with_expressions(
                 .collect::<Result<_, _>>()?,
         }),
         _ => unreachable!("tactic dispatched to the wrong declaration-expansion helper"),
+    }
+}
+
+fn expand_reveal_target(
+    target: SyntaxProposition,
+    scope: &DeclaredResourceScope,
+) -> Result<SyntaxProposition, ClickError> {
+    match target {
+        SyntaxProposition::At {
+            selector,
+            proposition,
+        } => Ok(SyntaxProposition::At {
+            selector,
+            proposition: Box::new(expand_reveal_target(*proposition, scope)?),
+        }),
+        SyntaxProposition::PredicateCall { name, arguments } => {
+            let mut arguments = arguments
+                .into_iter()
+                .map(|argument| expand_declared_resource_expression(argument, scope))
+                .collect::<Result<Vec<_>, _>>()?;
+            scope
+                .constructors
+                .resolve_call(CallKind::Definition, &name, &mut arguments);
+            Ok(SyntaxProposition::PredicateCall { name, arguments })
+        }
+        target => expand_declared_resource_proposition(target, scope),
     }
 }
 

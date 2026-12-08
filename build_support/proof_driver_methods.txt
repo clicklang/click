@@ -110,3 +110,4 @@ plan_bare_statement_step
 try_signed_definedness_bounds
 try_indexed_separation_restriction
 try_struct_field_equality
+plan_function_definition

@@ -25,13 +25,13 @@ theorem surrounding(xs: Chain, n: int32) {
         match xs {
             Chain::Nil => {
                 finish();
-                unfold(copy_chain(Chain::Nil));
+                reveal(copy_chain(Chain::Nil));
                 close();
             }
             Chain::Link(tail) => {
                 finish();
                 apply(ih(tail));
-                unfold(copy_chain(Chain::Link(tail)));
+                reveal(copy_chain(Chain::Link(tail)));
                 close();
             }
         }
@@ -44,10 +44,10 @@ theorem match_in_helper(xs: Chain) {
         let ih = induct(xs);
         have answer: copy_chain(xs) == xs by {
             match xs {
-                Chain::Nil => { unfold(copy_chain(Chain::Nil)); close(); }
+                Chain::Nil => { reveal(copy_chain(Chain::Nil)); close(); }
                 Chain::Link(tail) => {
                     apply(ih(tail));
-                    unfold(copy_chain(Chain::Link(tail)));
+                    reveal(copy_chain(Chain::Link(tail)));
                     close();
                 }
             }
@@ -65,13 +65,13 @@ theorem branch_before_declaration(xs: Chain, n: int32) {
         match xs {
             Chain::Nil => {
                 finish();
-                unfold(copy_chain(Chain::Nil));
+                reveal(copy_chain(Chain::Nil));
                 close();
             }
             Chain::Link(tail) => {
                 finish();
                 apply(ih(tail));
-                unfold(copy_chain(Chain::Link(tail)));
+                reveal(copy_chain(Chain::Link(tail)));
                 close();
             }
         }
@@ -87,13 +87,13 @@ theorem branch_after_declaration(xs: Chain, n: int32) {
         match xs {
             Chain::Nil => {
                 finish();
-                unfold(copy_chain(Chain::Nil));
+                reveal(copy_chain(Chain::Nil));
                 close();
             }
             Chain::Link(tail) => {
                 finish();
                 apply(ih(tail));
-                unfold(copy_chain(Chain::Link(tail)));
+                reveal(copy_chain(Chain::Link(tail)));
                 close();
             }
         }

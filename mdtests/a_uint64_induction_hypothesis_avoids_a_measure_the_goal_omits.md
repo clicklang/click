@@ -18,7 +18,7 @@ theorem with_using(n: uint64) {
     ensures k(3u64) == 3u64 by {
         let ih = induct(n);
         if n <= 0u64 {
-            unfold(k(3u64));
+            reveal(k(3u64));
             close();
         } else {
             have 0u64 < n by close();
@@ -32,7 +32,7 @@ theorem bare(n: uint64) {
     ensures k(3u64) == 3u64 by {
         let ih = induct(n);
         if n <= 0u64 {
-            unfold(k(3u64));
+            reveal(k(3u64));
             close();
         } else {
             have 0u64 < n by close();

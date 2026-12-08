@@ -49,8 +49,8 @@ theorem leaf_left_size(value: int, left: Tree, right: Tree) {
     requires left == Tree::Leaf;
     ensures size(Tree::Node(value, left, right)) == size(right) + 1 by {
         rewrite(left, Tree::Leaf);
-        unfold(size(Tree::Node(value, Tree::Leaf, right)));
-        unfold(size(Tree::Leaf));
+        reveal(size(Tree::Node(value, Tree::Leaf, right))); rewrite(size(Tree::Node(value, Tree::Leaf(), right)), ((size(Tree::Leaf()) + size(right) + 1) : Integer));
+        reveal(size(Tree::Leaf)); rewrite(size(Tree::Leaf()), (0 : Integer));
         close();
     }
 }

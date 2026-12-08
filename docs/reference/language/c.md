@@ -2420,7 +2420,7 @@ combinations of footprint guards.
 <!-- verified-example: mdtests/c_named_contract_ordinary_rejects_missing_premise.md -->
 
 The same proof may explicitly open stateful predicates used by either
-interface. After the contract itself is open, `unfold(predicate(args))` opens the
+interface. After the contract itself is open, `reveal(predicate(args))` opens the
 selected application in the local comparison. This remains an explicit proof step: direct function
 pointer formation does not unfold a predicate whose opaque interface differs,
 and naming an unrelated predicate grants no authority. Ordinary `close()` may

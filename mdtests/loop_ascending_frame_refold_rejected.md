@@ -138,7 +138,7 @@ struct tree_node* tree_root_of(struct tree_node* node, struct tree_node* parent)
                     have plug(up_model,
                               HeapTree::Node(identity, value, t.model, sibling_model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Left(identity, grandparent, value,
+                        reveal(plug(Context::Left(identity, grandparent, value,
                                                   sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      HeapTree::Node(identity, value, t.model, sibling_model)), plug(Context::Left(identity, grandparent, value,
@@ -164,7 +164,7 @@ struct tree_node* tree_root_of(struct tree_node* node, struct tree_node* parent)
                     have plug(up_model,
                               HeapTree::Node(identity, value, sibling_model, t.model))
                         == plug(old(c.model), old(t.model)) by {
-                        unfold(plug(Context::Right(identity, grandparent, value,
+                        reveal(plug(Context::Right(identity, grandparent, value,
                                                    sibling_model, up_model), t.model));
                         rewrite(plug(up_model,
                                      HeapTree::Node(identity, value, sibling_model, t.model)), plug(Context::Right(identity, grandparent, value,
@@ -186,7 +186,7 @@ struct tree_node* tree_root_of(struct tree_node* node, struct tree_node* parent)
     }
     have plug(c.model, t.model) == t.model by {
         rewrite(c.model, Context::Top);
-        unfold(plug(Context::Top, t.model));
+        reveal(plug(Context::Top, t.model));
         close();
     }
     have t.model == plug(old(c.model), old(t.model)) by {

@@ -56,7 +56,7 @@ function choose_twice(p: DoubleInput) -> Box {
 theorem selected_tag(p: Switch) {
     requires p == Switch::Hold(true);
     ensures choose_tag(p) == Decision::Yes by {
-        unfold(choose_tag(p));
+        reveal(choose_tag(p)); rewrite(choose_tag(p), match p { Switch::Hold(flag) => (if flag == true { Decision::Yes() } else { Decision::No() }) });
         rewrite(p, Switch::Hold(true));
         close();
     }
@@ -65,7 +65,7 @@ theorem selected_tag(p: Switch) {
 theorem selected_true_literal(p: Switch) {
     requires p == Switch::Hold(true);
     ensures choose_literal(p) == Box::Value(7) by {
-        unfold(choose_literal(p));
+        reveal(choose_literal(p)); rewrite(choose_literal(p), match p { Switch::Hold(flag) => (if flag == true { Box::Value(7) } else { Box::Value(8) }) });
         rewrite(p, Switch::Hold(true));
         close();
     }
@@ -74,7 +74,7 @@ theorem selected_true_literal(p: Switch) {
 theorem selected_false_literal(p: Switch) {
     requires p == Switch::Hold(false);
     ensures choose_literal(p) == Box::Value(8) by {
-        unfold(choose_literal(p));
+        reveal(choose_literal(p)); rewrite(choose_literal(p), match p { Switch::Hold(flag) => (if flag == true { Box::Value(7) } else { Box::Value(8) }) });
         rewrite(p, Switch::Hold(false));
         close();
     }
@@ -83,7 +83,7 @@ theorem selected_false_literal(p: Switch) {
 theorem selected_number(p: NumberInput, a: Integer) {
     requires p == NumberInput::Hold(true, a);
     ensures choose_number(p) == Box::Value(a) by {
-        unfold(choose_number(p));
+        reveal(choose_number(p)); rewrite(choose_number(p), match p { NumberInput::Hold(flag, value) => (if flag == true { Box::Value(value) } else { Box::Value(0) }) });
         rewrite(p, NumberInput::Hold(true, a));
         close();
     }
@@ -92,7 +92,7 @@ theorem selected_number(p: NumberInput, a: Integer) {
 theorem selected_capture(p: BoxInput, a: Box, b: Box) {
     requires p == BoxInput::Hold(true, b);
     ensures choose_capture(p, a) == a by {
-        unfold(choose_capture(p, a));
+        reveal(choose_capture(p, a)); rewrite(choose_capture(p, a), match p { BoxInput::Hold(flag, boxed) => (if flag == true { a } else { boxed }) });
         rewrite(p, BoxInput::Hold(true, b));
         close();
     }
@@ -101,7 +101,7 @@ theorem selected_capture(p: BoxInput, a: Box, b: Box) {
 theorem selected_flag(p: FlagInput, a: Bool) {
     requires p == FlagInput::Hold(false, a);
     ensures choose_flag(p) == Flag::Value(a) by {
-        unfold(choose_flag(p));
+        reveal(choose_flag(p)); rewrite(choose_flag(p), match p { FlagInput::Hold(flag, value) => (if flag == true { Flag::Value(false) } else { Flag::Value(value) }) });
         rewrite(p, FlagInput::Hold(false, a));
         close();
     }
@@ -110,7 +110,7 @@ theorem selected_flag(p: FlagInput, a: Bool) {
 theorem selected_word(p: WordInput, a: uint64) {
     requires p == WordInput::Hold(true, a);
     ensures choose_word(p) == Word::Value(a) by {
-        unfold(choose_word(p));
+        reveal(choose_word(p)); rewrite(choose_word(p), match p { WordInput::Hold(flag, value) => (if flag == true { Word::Value(value) } else { Word::Value(0u64) }) });
         rewrite(p, WordInput::Hold(true, a));
         close();
     }
@@ -119,7 +119,7 @@ theorem selected_word(p: WordInput, a: uint64) {
 theorem selected_nested_match(p: BoxInput, a: Integer) {
     requires p == BoxInput::Hold(true, Box::Value(a));
     ensures choose_nested(p) == Box::Value(a) by {
-        unfold(choose_nested(p));
+        reveal(choose_nested(p)); rewrite(choose_nested(p), match p { BoxInput::Hold(flag, boxed) => (if flag == true { match boxed { Box::Value(value) => Box::Value(value) } } else { Box::Value(0) }) });
         rewrite(p, BoxInput::Hold(true, Box::Value(a)));
         close();
     }
@@ -128,7 +128,7 @@ theorem selected_nested_match(p: BoxInput, a: Integer) {
 theorem selected_second_guard(p: DoubleInput) {
     requires p == DoubleInput::Hold(true, false);
     ensures choose_twice(p) == Box::Value(2) by {
-        unfold(choose_twice(p));
+        reveal(choose_twice(p)); rewrite(choose_twice(p), match p { DoubleInput::Hold(first, second) => (if first == true { (if second == true { Box::Value(1) } else { Box::Value(2) }) } else { Box::Value(3) }) });
         rewrite(p, DoubleInput::Hold(true, false));
         close();
     }
@@ -138,8 +138,8 @@ theorem selected_both_sides(p: NumberInput, q: Switch) {
     requires p == NumberInput::Hold(true, 7);
     requires q == Switch::Hold(true);
     ensures choose_number(p) == choose_literal(q) by {
-        unfold(choose_number(p));
-        unfold(choose_literal(q));
+        reveal(choose_number(p)); rewrite(choose_number(p), match p { NumberInput::Hold(flag, value) => (if flag == true { Box::Value(value) } else { Box::Value(0) }) });
+        reveal(choose_literal(q)); rewrite(choose_literal(q), match q { Switch::Hold(flag) => (if flag == true { Box::Value(7) } else { Box::Value(8) }) });
         rewrite(p, NumberInput::Hold(true, 7));
         rewrite(q, Switch::Hold(true));
         close();

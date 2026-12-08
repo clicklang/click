@@ -16,7 +16,7 @@ theorem carry_seed_returns_the_same_integer(n: int32, seed: Integer) {
     ensures carry_seed(n, seed) == seed by {
         let ih = induct(n);
         if n <= 0 {
-            unfold(carry_seed(n, seed));
+            reveal(carry_seed(n, seed));
             close();
         } else {
             have 0 < n by close();
@@ -24,7 +24,7 @@ theorem carry_seed_returns_the_same_integer(n: int32, seed: Integer) {
             have to_integer(n - 1) < 2147483647 by deduce(0 < n);
             have to_integer(n - 1) < to_integer(n);
             apply(ih(n - 1));
-            unfold(carry_seed(n, seed));
+            reveal(carry_seed(n, seed));
             close();
         }
     }

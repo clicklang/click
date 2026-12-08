@@ -65,7 +65,7 @@ struct node* skip(struct node* p, struct node* q, int32 n) {
         initialize by close();
         maintain by {
             have holds(Box::Box(p), p) == 1 by {
-                unfold(holds(Box::Box(p), p));
+                reveal(holds(Box::Box(p), p));
                 close();
             }
             have holds(Box::Box(p), p) != 0 by {

@@ -25,14 +25,14 @@ function rest(xs: List<int32>) -> List<int32> {
 
 theorem singleton_is_one_cons(x: int32) {
     ensures singleton(x) == List::Cons(x, List<int32>::Nil) by {
-        unfold(singleton(x));
+        reveal(singleton(x));
         close();
     }
 }
 
 theorem append_nothing(xs: List<int32>) {
     ensures list::append(List::Nil, xs) == xs by {
-        unfold(list::append(List::Nil, xs));
+        reveal(list::append(List::Nil, xs));
         close();
     }
 }

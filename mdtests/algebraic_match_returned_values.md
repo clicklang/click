@@ -26,7 +26,7 @@ function project_returns_literal_box(p: Slot) -> Box {
 theorem returns_literal_box(p: Slot) {
     requires p == Slot::Hold(Envelope::Hold(Box::Value(7)));
     ensures project_returns_literal_box(p) == Box::Value(7) by {
-        unfold(project_returns_literal_box(p));
+        reveal(project_returns_literal_box(p)); rewrite(project_returns_literal_box(p), match p { Slot::Hold(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Slot::Hold(Envelope::Hold(Box::Value(7))));
         close();
     }
@@ -41,7 +41,7 @@ function project_returns_symbolic_box(p: Slot, value: Integer) -> Box {
 theorem returns_symbolic_box(p: Slot, value: Integer) {
     requires p == Slot::Hold(Envelope::Hold(Box::Value(value)));
     ensures project_returns_symbolic_box(p, value) == Box::Value(value) by {
-        unfold(project_returns_symbolic_box(p, value));
+        reveal(project_returns_symbolic_box(p, value)); rewrite(project_returns_symbolic_box(p, value), match p { Slot::Hold(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Slot::Hold(Envelope::Hold(Box::Value(value))));
         close();
     }
@@ -56,7 +56,7 @@ function project_returns_opaque_box(p: Slot, value: Box, other: Box) -> Box {
 theorem returns_opaque_box(p: Slot, value: Box, other: Box) {
     requires p == Slot::Hold(Envelope::Hold(value));
     ensures project_returns_opaque_box(p, value, other) == value by {
-        unfold(project_returns_opaque_box(p, value, other));
+        reveal(project_returns_opaque_box(p, value, other)); rewrite(project_returns_opaque_box(p, value, other), match p { Slot::Hold(e) => match e { Envelope::Hold(b) => b } });
         rewrite(p, Slot::Hold(Envelope::Hold(value)));
         close();
     }
@@ -69,7 +69,7 @@ function project_returns_capture(p: Envelope, boxed: Box, value: Box, other: Box
 theorem returns_capture(p: Envelope, boxed: Box, value: Box, other: Box) {
     requires p == Envelope::Hold(boxed);
     ensures project_returns_capture(p, boxed, value, other) == value by {
-        unfold(project_returns_capture(p, boxed, value, other));
+        reveal(project_returns_capture(p, boxed, value, other)); rewrite(project_returns_capture(p, boxed, value, other), match p { Envelope::Hold(b) => value });
         rewrite(p, Envelope::Hold(boxed));
         close();
     }
@@ -82,7 +82,7 @@ function project_returns_flag(p: FlagSlot, flag: Bool) -> Flag {
 theorem returns_flag(p: FlagSlot, flag: Bool) {
     requires p == FlagSlot::Hold(FlagEnvelope::Hold(Flag::Value(flag)));
     ensures project_returns_flag(p, flag) == Flag::Value(flag) by {
-        unfold(project_returns_flag(p, flag));
+        reveal(project_returns_flag(p, flag)); rewrite(project_returns_flag(p, flag), match p { FlagSlot::Hold(e) => match e { FlagEnvelope::Hold(b) => b } });
         rewrite(p, FlagSlot::Hold(FlagEnvelope::Hold(Flag::Value(flag))));
         close();
     }
@@ -95,7 +95,7 @@ function project_returns_word(p: WordSlot, value: uint64) -> Word {
 theorem returns_word(p: WordSlot, value: uint64) {
     requires p == WordSlot::Hold(WordEnvelope::Hold(Word::Value(value)));
     ensures project_returns_word(p, value) == Word::Value(value) by {
-        unfold(project_returns_word(p, value));
+        reveal(project_returns_word(p, value)); rewrite(project_returns_word(p, value), match p { WordSlot::Hold(e) => match e { WordEnvelope::Hold(w) => w } });
         rewrite(p, WordSlot::Hold(WordEnvelope::Hold(Word::Value(value))));
         close();
     }
@@ -108,7 +108,7 @@ function project_returns_pair(p: PairSlot, first: Integer, second: Integer) -> P
 theorem returns_pair(p: PairSlot, first: Integer, second: Integer) {
     requires p == PairSlot::Hold(PairEnvelope::Hold(Pair::Both(Box::Value(first), Box::Value(second))));
     ensures project_returns_pair(p, first, second) == Pair::Both(Box::Value(first), Box::Value(second)) by {
-        unfold(project_returns_pair(p, first, second));
+        reveal(project_returns_pair(p, first, second)); rewrite(project_returns_pair(p, first, second), match p { PairSlot::Hold(e) => match e { PairEnvelope::Hold(p) => p } });
         rewrite(p, PairSlot::Hold(PairEnvelope::Hold(Pair::Both(Box::Value(first), Box::Value(second)))));
         close();
     }
@@ -126,7 +126,7 @@ function project_returns_selected_variant(p: ChoiceSlot, value: Integer, other: 
 theorem returns_selected_variant(p: ChoiceSlot, value: Integer, other: Box) {
     requires p == ChoiceSlot::Hold(Choice::Right(Box::Value(value)));
     ensures project_returns_selected_variant(p, value, other) == Box::Value(value) by {
-        unfold(project_returns_selected_variant(p, value, other));
+        reveal(project_returns_selected_variant(p, value, other)); rewrite(project_returns_selected_variant(p, value, other), match p { ChoiceSlot::Hold(choice) => match choice { Choice::Left(b) => other, Choice::Right(b) => b } });
         rewrite(p, ChoiceSlot::Hold(Choice::Right(Box::Value(value))));
         close();
     }
@@ -139,7 +139,7 @@ function project_returns_rebuilt_value(p: Number, value: Integer) -> Box {
 theorem returns_rebuilt_value(p: Number, value: Integer) {
     requires p == Number::Hold(value);
     ensures project_returns_rebuilt_value(p, value) == Box::Value(value) by {
-        unfold(project_returns_rebuilt_value(p, value));
+        reveal(project_returns_rebuilt_value(p, value)); rewrite(project_returns_rebuilt_value(p, value), match p { Number::Hold(n) => match Envelope::Hold(Box::Value(n)) { Envelope::Hold(b) => b } });
         rewrite(p, Number::Hold(value));
         close();
     }
@@ -152,7 +152,7 @@ function project_returns_shadowed_value(p: Pair, first: Integer, second: Integer
 theorem returns_shadowed_value(p: Pair, first: Integer, second: Integer) {
     requires p == Pair::Both(Box::Value(first), Box::Value(second));
     ensures project_returns_shadowed_value(p, first, second) == Box::Value(first) by {
-        unfold(project_returns_shadowed_value(p, first, second));
+        reveal(project_returns_shadowed_value(p, first, second)); rewrite(project_returns_shadowed_value(p, first, second), match p { Pair::Both(x, other) => match Pair::Both(x, other) { Pair::Both(saved, x) => saved } });
         rewrite(p, Pair::Both(Box::Value(first), Box::Value(second)));
         close();
     }

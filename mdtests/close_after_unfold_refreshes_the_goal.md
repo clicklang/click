@@ -30,11 +30,11 @@ int32 red_bit(int32 n) {
     ensures result == red_bit_value();
 } by {
     have color_bit(Color::Red) == 0 by {
-        unfold(color_bit(Color::Red));
+        reveal(color_bit(Color::Red));
         close();
     }
     have red_bit_value() == 0 by {
-        unfold(red_bit_value());
+        reveal(red_bit_value());
         close();
     }
 }

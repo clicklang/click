@@ -34,19 +34,19 @@ int32 test(int32* p, int32* q, int32 flag) {
     step();
     with(r) {
         if flag == 0 {
-            have from_if() by { unfold(from_if()); close(); }
+            have from_if() by { reveal(from_if()); close(); }
         } else {
-            have from_if() by { unfold(from_if()); close(); }
+            have from_if() by { reveal(from_if()); close(); }
         }
         have from_if() by close();
         cases {
-            flag == 0 => { have from_cases() by { unfold(from_cases()); close(); } }
-            flag == 1 => { have from_cases() by { unfold(from_cases()); close(); } }
+            flag == 0 => { have from_cases() by { reveal(from_cases()); close(); } }
+            flag == 1 => { have from_cases() by { reveal(from_cases()); close(); } }
         }
         have from_cases() by close();
         match c.model {
-            Choice::First => { have from_match() by { unfold(from_match()); close(); } }
-            Choice::Second => { have from_match() by { unfold(from_match()); close(); } }
+            Choice::First => { have from_match() by { reveal(from_match()); close(); } }
+            Choice::Second => { have from_match() by { reveal(from_match()); close(); } }
         }
         have from_match() by close();
     }

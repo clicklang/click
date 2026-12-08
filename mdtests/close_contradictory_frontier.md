@@ -17,7 +17,7 @@ int demo(int n) {
     requires n != 0;
     ensures result == 0;
 } by {
-    unfold(is_zero(n));
+    reveal(is_zero(n));
     have n != 0 by close();
     close();
 }

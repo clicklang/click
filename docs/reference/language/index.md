@@ -1273,7 +1273,7 @@ entry or current point, and definedness while the pattern is lowered and
 rechecked. See [resource field examples](https://github.com/clicklang/click/blob/master/mdtests/integer_resource_fields.md).
 
 Pure functions with Integer parameters and results are supported. Calls remain
-opaque until an explicit `unfold(function(args))` exposes the defining equation.
+opaque until an explicit `reveal(function(args))` exposes the defining equation.
 Arithmetic may treat an opaque result as an unknown Integer without unfolding.
 A smart tactic may emit a checked unfold step; expansion makes that step visible.
 See [the function example](https://github.com/clicklang/click/blob/master/mdtests/integer_function_successor.md).
@@ -1438,7 +1438,7 @@ those fixed obligations against the facts already in scope. Use `have` to
 establish a missing premise. Expansion keeps the same application.
 
 Pure-function calls can be opened explicitly with
-`unfold(function(args))`. This simple operation exposes one defining equation
+`reveal(function(args))`. This simple operation exposes one defining equation
 at the current proof state. It never recursively expands the resulting call
 tree; a recursive call in the selected body remains opaque until a later
 explicit unfold. Lowering never executes a pure Click function, even when all

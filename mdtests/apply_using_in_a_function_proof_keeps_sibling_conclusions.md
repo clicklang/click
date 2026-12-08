@@ -15,8 +15,8 @@ predicate small(x: int32) {
 
 theorem two_bounds(x: int32) {
     requires small(x);
-    ensures x >= 0 by { unfold(small(x)); close(); }
-    ensures x <= 10 by { unfold(small(x)); close(); }
+    ensures x >= 0 by { reveal(small(x)); close(); }
+    ensures x <= 10 by { reveal(small(x)); close(); }
 }
 
 theorem needs_upper(x: int32) {

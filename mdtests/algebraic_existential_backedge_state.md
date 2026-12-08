@@ -42,7 +42,7 @@ void traverse(int32 *next, int32 *visited) diverges {
             have next[0] == 0;
             have exists (fuel: Nat) { walk(next, 0, fuel) == cur } by {
                 witness(Nat::Zero);
-                unfold(walk(next, 0, Nat::Zero));
+                reveal(walk(next, 0, Nat::Zero));
             }
             close();
         }
@@ -64,8 +64,8 @@ void traverse(int32 *next, int32 *visited) diverges {
             step();
             have exists (fuel: Nat) { walk(next, 0, fuel) == cur } by {
                 witness(Nat::Succ(Nat::Zero));
-                unfold(walk(next, 0, Nat::Zero));
-                unfold(walk(next, 0, Nat::Succ(Nat::Zero)));
+                reveal(walk(next, 0, Nat::Zero));
+                reveal(walk(next, 0, Nat::Succ(Nat::Zero))); rewrite(walk(next, 0, Nat::Succ(Nat::Zero())), (next[walk(next, 0, Nat::Zero())] as int32));
                 close();
             }
         }
