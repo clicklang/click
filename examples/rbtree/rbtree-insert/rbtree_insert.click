@@ -701,8 +701,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                             rewrite(Context::Top, c.model);
                                             close();
                                         }
-                                        unfold(ctx_node_is(Context::Top, parent));
-                                        have parent == 0;
+                                        apply(ctx_node_is_top_null(parent));
                                         close();
                                     },
                                     Context::Left(cid, cgp, ccolor, csib, cup) => {
@@ -899,6 +898,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 }
                                                                 have uncolor == Color::Black by {
                                                                     apply(color_bit_one_is_black(uncolor));
+                                                                    close();
+                                                                }
+                                                                have (tmp->__rb_parent_color & 1) == 1 by {
+                                                                    rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
+                                                                    rewrite(color_bit(uncolor), 1);
                                                                     close();
                                                                 }
                                                                 step();
@@ -1287,6 +1291,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
                                                                             let flip_tmp_rb_right = fold(insert_right_link(tmp), { link: InsertLink::To(tmp->rb_right) });
                                                                             let flip_parent_rb_left = fold(insert_left_link(parent), { link: InsertLink::To(parent->rb_left) });
+                                                                            have parent->rb_right == at(loop(0).head, cid->rb_right) by close();
                                                                             let flip_parent_rb_right = fold(insert_right_link(parent), { link: InsertLink::To(parent->rb_right) });
                                                                             let flip_gparent_rb_left = fold(insert_left_link(gparent), { link: InsertLink::To(gparent->rb_left) });
                                                                             let flip_gparent_rb_right = fold(insert_right_link(gparent), { link: InsertLink::To(gparent->rb_right) });
@@ -1419,6 +1424,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 }
                                                                 have uncolor == Color::Black by {
                                                                     apply(color_bit_one_is_black(uncolor));
+                                                                    close();
+                                                                }
+                                                                have (tmp->__rb_parent_color & 1) == 1 by {
+                                                                    rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
+                                                                    rewrite(color_bit(uncolor), 1);
                                                                     close();
                                                                 }
                                                                 step();
@@ -1606,6 +1616,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have at(before_inner_node_left, node->rb_left == node->rb_left) by { close(); }
                                                                     have separate(memory(node->rb_left), memory(parent->rb_left)) by { close(); }
                                                                     have separate(memory(node->rb_left), memory(node->rb_right)) by { close(); }
+                                                                    have parent->rb_right == at(loop(0).head, cid->rb_right) by close();
                                                                     let inner_parent_other = fold(insert_right_link(parent), { link: InsertLink::To(parent->rb_right) });
                                                                     let inner_node_other = fold(insert_left_link(node), { link: InsertLink::To(original_left) });
                                                                     match nr_at.model ensuring {
@@ -1625,7 +1636,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(nr_at);
                                                                             step();
                                                                             step();
+                                                                            let empty_parent_focus = fold(insert_left_link(parent), { link: InsertLink::To(tmp) });
                                                                             step();
+                                                                            let empty_node_focus = fold(insert_right_link(node), { link: InsertLink::To(parent) });
                                                                             step();
                                                                             step();
                                                                             have rb_reparent(nright, cid) == RbTree::Empty by {
@@ -1634,9 +1647,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             }
                                                                             unfold(inner_parent_other);
                                                                             have parent->rb_right == at(before_inner_parent_right, parent->rb_right) by close();
+                                                                            unfold(empty_parent_focus);
                                                                             have parent->rb_left == tmp by { close(); }
                                                                             unfold(inner_uncle);
                                                                             have gparent->rb_left == at(triangle_uncle_pointer, tmp) by close();
+                                                                            unfold(empty_node_focus);
                                                                             have node->rb_right == parent by { close(); }
                                                                             let bn = fold(rb_at(tmp), { model: RbTree::Empty });
                                                                             have bn.model == rb_reparent(nright, cid) by {
@@ -2045,6 +2060,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
                                                                             let flip_tmp_rb_right = fold(insert_right_link(tmp), { link: InsertLink::To(tmp->rb_right) });
                                                                             let flip_parent_rb_left = fold(insert_left_link(parent), { link: InsertLink::To(parent->rb_left) });
+                                                                            have parent->rb_right == at(loop(0).head, cid->rb_right) by close();
                                                                             let flip_parent_rb_right = fold(insert_right_link(parent), { link: InsertLink::To(parent->rb_right) });
                                                                             let flip_gparent_rb_left = fold(insert_left_link(gparent), { link: InsertLink::To(gparent->rb_left) });
                                                                             let flip_gparent_rb_right = fold(insert_right_link(gparent), { link: InsertLink::To(gparent->rb_right) });
@@ -2321,6 +2337,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     apply(color_bit_one_is_black(uncolor));
                                                                     close();
                                                                 }
+                                                                have (tmp->__rb_parent_color & 1) == 1 by {
+                                                                    rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
+                                                                    rewrite(color_bit(uncolor), 1);
+                                                                    close();
+                                                                }
                                                                 step();
                                                                 have ucolor == Color::Black by {
                                                                     apply(ctx_rb_left_red_focus_black(uid, ugp, ucolor, usib, uup, black_height(t.model)));
@@ -2487,6 +2508,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have at(before_inner_node_left, node->rb_right == node->rb_right) by { close(); }
                                                                     have separate(memory(node->rb_right), memory(parent->rb_right)) by { close(); }
                                                                     have separate(memory(node->rb_right), memory(node->rb_left)) by { close(); }
+                                                                    have parent->rb_left == at(loop(0).head, cid->rb_left) by close();
                                                                     let inner_parent_other = fold(insert_left_link(parent), { link: InsertLink::To(parent->rb_left) });
                                                                     let inner_node_other = fold(insert_right_link(node), { link: InsertLink::To(original_outer_child) });
                                                                     match nl_at.model ensuring {
@@ -2948,6 +2970,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(read_tag);
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
                                                                             let flip_tmp_rb_right = fold(insert_right_link(tmp), { link: InsertLink::To(tmp->rb_right) });
+                                                                            have parent->rb_left == at(loop(0).head, cid->rb_left) by close();
                                                                             let flip_parent_rb_left = fold(insert_left_link(parent), { link: InsertLink::To(parent->rb_left) });
                                                                             let flip_parent_rb_right = fold(insert_right_link(parent), { link: InsertLink::To(parent->rb_right) });
                                                                             let flip_gparent_rb_left = fold(insert_left_link(gparent), { link: InsertLink::To(gparent->rb_left) });
@@ -3081,6 +3104,11 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                 }
                                                                 have uncolor == Color::Black by {
                                                                     apply(color_bit_one_is_black(uncolor));
+                                                                    close();
+                                                                }
+                                                                have (tmp->__rb_parent_color & 1) == 1 by {
+                                                                    rewrite((tmp->__rb_parent_color & 1), color_bit(uncolor));
+                                                                    rewrite(color_bit(uncolor), 1);
                                                                     close();
                                                                 }
                                                                 step();
@@ -3502,6 +3530,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                         }
                                                                             let flip_tmp_rb_left = fold(insert_left_link(tmp), { link: InsertLink::To(tmp->rb_left) });
                                                                             let flip_tmp_rb_right = fold(insert_right_link(tmp), { link: InsertLink::To(tmp->rb_right) });
+                                                                            have parent->rb_left == at(loop(0).head, cid->rb_left) by close();
                                                                             let flip_parent_rb_left = fold(insert_left_link(parent), { link: InsertLink::To(parent->rb_left) });
                                                                             let flip_parent_rb_right = fold(insert_right_link(parent), { link: InsertLink::To(parent->rb_right) });
                                                                             let flip_gparent_rb_left = fold(insert_left_link(gparent), { link: InsertLink::To(gparent->rb_left) });
