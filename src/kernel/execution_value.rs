@@ -128,6 +128,50 @@ impl From<KernelTerm> for ExecutionValue {
         Self::Shared(value)
     }
 }
+
+impl LoadKind {
+    /// Decode a terminal word32 cell without opening its compatibility word.
+    /// A symbolic sign cast, complete pointer word, or compound value needs
+    /// its existing decoding path.
+    pub(in crate::kernel) fn read_retained_word32_cell(
+        self,
+        stored: &ExecutionValue,
+    ) -> Option<KernelTerm> {
+        use MachineIntegerType::{Int32, UInt32};
+
+        let decoding = match self {
+            Self::Int32 => Int32,
+            Self::UInt32 => UInt32,
+            _ => return None,
+        };
+        if stored.is_pointer_integer() {
+            return None;
+        }
+        let (source @ (Int32 | UInt32), MachineOperandView::Shared(operand)) =
+            stored.written_machine()?
+        else {
+            return None;
+        };
+        if stored.program_type() != source.program_type() {
+            return None;
+        }
+        match operand.node() {
+            KernelTermNode::MachineLiteral(_) if source == decoding => Some(operand.clone()),
+            KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(
+                stored,
+                decoding,
+                crate::kernel::IntegerCastMode::Modulo,
+            ),
+            KernelTermNode::Variable(variable)
+                if source == decoding && !crate::kernel::is_load_variable(variable) =>
+            {
+                Some(operand.clone())
+            }
+            _ => None,
+        }
+    }
+}
+
 impl ExecutionValue {
     pub fn shared(&self) -> Option<&KernelTerm> {
         match self {
