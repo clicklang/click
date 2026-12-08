@@ -5854,10 +5854,19 @@ pub(in crate::kernel) enum RewrittenScalarRead {
 }
 
 impl RewrittenScalarRead {
-    pub(in crate::kernel) fn from_value(
-        value: &ProgramValue,
+    pub(in crate::kernel) fn from_stored_cell(
+        stored: ExecutionValue,
+        kind: LoadKind,
         source: MachineOperandView<'_>,
     ) -> Option<Self> {
+        if matches!(source, MachineOperandView::Shared(_))
+            && let Some(producer) = kind.read_retained_integer_cell(&stored)
+        {
+            return Some(Self::Producer(producer));
+        }
+        // Float and Boolean words, a pointer record, or a decoding the
+        // retained reader does not support use the exact compatibility rule.
+        let value = kind.read_cell(&stored.into_native())?;
         if matches!(source, MachineOperandView::Shared(_))
             && let Some((
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
@@ -5866,7 +5875,7 @@ impl RewrittenScalarRead {
         {
             return Some(Self::Producer(root.clone()));
         }
-        crate::kernel::spec::program_value_bitvector_term(value).map(Self::Value)
+        crate::kernel::spec::program_value_bitvector_term(&value).map(Self::Value)
     }
 
     pub(in crate::kernel) fn written(self) -> OldMachineTerm {
