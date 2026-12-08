@@ -1449,10 +1449,27 @@ impl<'a> Proof<'a> {
             && position < application.arguments.len()
         {
             let mut arguments = application.arguments.clone();
-            arguments[position] = SyntaxTerm::Subtract(
-                Box::new(arguments[position].clone()),
-                Box::new(SyntaxTerm::IntegerLiteral("1".into())),
-            );
+            let one = SyntaxTerm::IntegerLiteral("1".into());
+            let int32_one = crate::kernel::program_expression::int32_literal(1);
+            let uint64_one = crate::kernel::program_expression::uint64_literal(1);
+            let signed_one = SyntaxTerm::ProgramExpression(int32_one.clone());
+            let unsigned_one = SyntaxTerm::ProgramExpression(uint64_one.clone());
+            // Match the kernel's predecessor normalization so the written
+            // `integer_range_fold_append` argument and the recorded surface
+            // spelling agree with the normalized predecessor fact on cold replay.
+            arguments[position] = match &arguments[position] {
+                SyntaxTerm::Add(original, offset)
+                    if **offset == one || **offset == signed_one || **offset == unsigned_one =>
+                {
+                    original.as_ref().clone()
+                }
+                SyntaxTerm::ProgramExpression(ProgramExpression::Add(original, offset))
+                    if **offset == int32_one || **offset == uint64_one =>
+                {
+                    SyntaxTerm::ProgramExpression(original.as_ref().clone())
+                }
+                endpoint => SyntaxTerm::Subtract(Box::new(endpoint.clone()), Box::new(one)),
+            };
             candidates.push(make("append", arguments));
         }
         candidates

@@ -169,7 +169,7 @@ fn libcxx_std_function_holds_a_capturing_lambda() {
         (
             "    ensures result == y + k;\n",
             "    ensures result >= y;\n",
-            "is missing prerequisite (precondition clause 1 of `apply`)",
+            "`step()` requires an explicit prerequisite proof (precondition clause 1 of `apply`)",
         ),
         (
             "    ensures result == y + k;\n",
