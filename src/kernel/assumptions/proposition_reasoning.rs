@@ -5115,42 +5115,10 @@ mod constant_prefix_certificate_tests {
 }
 
 fn word32_equality_path_operands(proposition: &Proposition) -> Option<[MachineOperandView<'_>; 2]> {
-    use crate::kernel::{KernelTermNode, KernelType};
-    let operands = crate::kernel::load_address_equality_operands(proposition)?;
-    let safe_endpoint = |operand: MachineOperandView<'_>| {
-        if let MachineOperandView::Shared(root) = operand
-            && !matches!(
-                root.ty(),
-                KernelType::Program(ProgramType::Int32 | ProgramType::UInt32)
-            )
-        {
-            return false;
-        }
-        if let Some((_, _, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
-            return kind.is_word32();
-        }
-        let plain_written_atom = match operand {
-            MachineOperandView::Shared(root) => matches!(
-                root.node(),
-                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
-            ),
-            MachineOperandView::Old(word) => matches!(
-                word,
-                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_)
-            ),
-        };
-        plain_written_atom
-            && (operand
-                .variable()
-                .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
-                || operand.written_literal().is_some_and(|literal| {
-                    matches!(
-                        literal.written_bits().0,
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
-                    )
-                }))
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
     };
-    operands.into_iter().all(safe_endpoint).then_some(operands)
+    condition.borrowed_word32_equality_atoms()
 }
 
 fn retained_atomic_memo_root(proposition: &Proposition) -> Option<&crate::kernel::KernelTerm> {

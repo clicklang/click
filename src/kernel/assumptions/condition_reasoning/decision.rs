@@ -1546,7 +1546,7 @@ impl PureFactContext {
         if let Some((format, relation, operands)) = view.comparison() {
             if literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some() {
                 return self
-                    .exact_retained_match_comparison(equivalent, format, relation, operands)
+                    .exact_retained_machine_comparison(equivalent, format, relation, operands)
                     .or_else(|| {
                         self.known_machine_comparison_graph_value(view, format, relation, operands)
                     });
@@ -1756,9 +1756,10 @@ impl PureFactContext {
             return self.exact_stored_overflow(condition, format, op, operands);
         }
         if let Some((format, relation, operands)) = view.comparison()
-            && literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some()
+            && (literal_machine_match_operand(format, CompareRelation::Equal, operands).is_some()
+                || condition.borrowed_word32_equality_atoms().is_some())
         {
-            return self.exact_retained_match_comparison(condition, format, relation, operands);
+            return self.exact_retained_machine_comparison(condition, format, relation, operands);
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self.exact_machine_comparison_value(view, format, relation, operands);
@@ -1796,9 +1797,9 @@ impl PureFactContext {
         self.exact_written_condition_value(condition)
     }
 
-    /// A literal match shares the native comparison buckets. Leave its arms
-    /// in storage while selecting the original premise or its equivalent ordering.
-    fn exact_retained_match_comparison(
+    /// Select the written premise, a numeric observation, or the equivalent
+    /// comparison spelling without opening the retained predicate pair.
+    fn exact_retained_machine_comparison(
         &self,
         condition: &StoredConditionTerm,
         format: MachineIntegerType,
@@ -1845,7 +1846,12 @@ impl PureFactContext {
                 .map(|(_, value)| value)
         };
         let value = match relation {
-            CompareRelation::Equal => read(MachineIntegerType::Int32, relation, [right, left]),
+            CompareRelation::Equal => match (left.written_word32(), right.written_word32()) {
+                (Some(a), Some(b)) => self
+                    .condition_facts
+                    .stored_value(&StoredConditionTerm::constant(a == b)),
+                _ => read(MachineIntegerType::Int32, relation, [right, left]),
+            },
             relation => {
                 let (mirrored, converse) = comparison_mirror_and_converse(relation);
                 read(format, mirrored, [right, left])
