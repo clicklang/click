@@ -79,7 +79,7 @@ pub(crate) use generics::primitive_instance_type;
 mod integer_conversions;
 mod integer_truncation;
 mod lambdas;
-mod lowering;
+pub(crate) mod lowering;
 mod modules;
 mod names;
 mod parser;

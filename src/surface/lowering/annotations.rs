@@ -4263,9 +4263,214 @@ fn collect_local_pointer_element_types(
     }
 }
 
+/// Bind a typed frontend's loop clauses to the declarations live at each loop
+/// head. Typed statements have declaration IDs but no C statement-site scope.
+/// Carry the lexical scope through the one preorder walk used to number loops.
+pub(crate) fn typed_loop_source_bindings(
+    body: &ProgramStatement,
+) -> BTreeMap<usize, syntax::CSourceBindings> {
+    type Previous =
+        imbl::OrdMap<crate::kernel::BindingName, Option<(usize, crate::kernel::BindingName)>>;
+
+    fn visit(
+        statement: &ProgramStatement,
+        visible: &mut syntax::CSourceBindings,
+        previous: &mut Previous,
+        next_loop: &mut usize,
+        result: &mut BTreeMap<usize, syntax::CSourceBindings>,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        match statement {
+            ProgramStatement::Seq(statements) => {
+                for statement in statements.iter() {
+                    visit(statement, visible, previous, next_loop, result);
+                }
+            }
+            ProgramStatement::Declare { name, .. }
+            | ProgramStatement::DeclareAggregate { name, .. } => {
+                let binding = name.binding();
+                if let Some(spelling) = binding.local_id().and_then(|id| id.spelling()) {
+                    let earlier = visible.insert(spelling.to_owned(), (0, binding.clone()));
+                    previous.insert(binding.clone(), earlier);
+                }
+            }
+            ProgramStatement::EndAutomaticLifetimes { names, .. } => {
+                for name in names {
+                    let Some(spelling) = name.local_id().and_then(|id| id.spelling()) else {
+                        continue;
+                    };
+                    if visible
+                        .get(spelling)
+                        .is_some_and(|(_, current)| current == name)
+                    {
+                        match previous.remove(name).flatten() {
+                            Some(earlier) => {
+                                visible.insert(spelling.to_owned(), earlier);
+                            }
+                            None => {
+                                visible.remove(spelling);
+                            }
+                        }
+                    }
+                }
+            }
+            ProgramStatement::Loop {
+                test, update, body, ..
+            } => {
+                let index = *next_loop;
+                *next_loop += 1;
+                result.insert(index, visible.clone());
+                let mut nested = visible.clone();
+                let mut nested_previous = previous.clone();
+                let source_test = test.source_region();
+                if let Some(test) = source_test
+                    .as_ref()
+                    .filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
+                {
+                    visit(
+                        &test.statement,
+                        &mut nested,
+                        &mut nested_previous,
+                        next_loop,
+                        result,
+                    );
+                }
+                visit(body, &mut nested, &mut nested_previous, next_loop, result);
+                if let Some(update) = update {
+                    visit(update, &mut nested, &mut nested_previous, next_loop, result);
+                }
+                if let Some(test) = source_test
+                    .as_ref()
+                    .filter(|test| test.position == crate::kernel::LoopTestPosition::AfterBody)
+                {
+                    visit(
+                        &test.statement,
+                        &mut nested,
+                        &mut nested_previous,
+                        next_loop,
+                        result,
+                    );
+                }
+            }
+            ProgramStatement::If {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | ProgramStatement::TryCatchInt32 {
+                try_body: then_branch,
+                handler: else_branch,
+                ..
+            }
+            | ProgramStatement::UnwindCleanup {
+                body: then_branch,
+                cleanup: else_branch,
+            } => {
+                visit(
+                    then_branch,
+                    &mut visible.clone(),
+                    &mut previous.clone(),
+                    next_loop,
+                    result,
+                );
+                visit(
+                    else_branch,
+                    &mut visible.clone(),
+                    &mut previous.clone(),
+                    next_loop,
+                    result,
+                );
+            }
+            ProgramStatement::Switch { cases, .. } => {
+                for case in cases {
+                    visit(
+                        &case.body,
+                        &mut visible.clone(),
+                        &mut previous.clone(),
+                        next_loop,
+                        result,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut result = BTreeMap::new();
+    visit(
+        body,
+        &mut Default::default(),
+        &mut Default::default(),
+        &mut 0,
+        &mut result,
+    );
+    result
+}
+
+#[cfg(test)]
+mod typed_loop_binding_tests {
+    use super::*;
+
+    #[test]
+    fn loop_heads_select_the_innermost_live_shadow_of_a_parameter() {
+        let owner = crate::kernel::LocalFunctionId::new(None, "shadow".into());
+        let parameter: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner.clone(), true, 0, Some("bytes".into())).into();
+        let outer: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner.clone(), false, 1, Some("bytes".into()))
+                .into();
+        let inner: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner, false, 2, Some("bytes".into())).into();
+        let slice = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+        let loop_body = || {
+            crate::kernel::program_while(
+                crate::kernel::program_expression::int32_literal(1),
+                Vec::new(),
+                ProgramStatement::Skip,
+            )
+        };
+        let body = crate::kernel::program_seq(
+            crate::kernel::program_declare(parameter.clone(), slice),
+            crate::kernel::program_seq(
+                crate::kernel::program_declare(outer.clone(), slice),
+                crate::kernel::program_seq(
+                    crate::kernel::program_while(
+                        crate::kernel::program_expression::int32_literal(1),
+                        Vec::new(),
+                        crate::kernel::program_seq(
+                            crate::kernel::program_declare(inner.clone(), slice),
+                            loop_body(),
+                        ),
+                    ),
+                    crate::kernel::program_seq(
+                        ProgramStatement::EndAutomaticLifetimes {
+                            names: vec![outer.clone()],
+                            steps: Vec::new(),
+                        },
+                        loop_body(),
+                    ),
+                ),
+            ),
+        );
+        let bindings = typed_loop_source_bindings(&body);
+        assert_eq!(
+            bindings[&0].get("bytes").map(|(_, name)| name),
+            Some(&outer)
+        );
+        assert_eq!(
+            bindings[&1].get("bytes").map(|(_, name)| name),
+            Some(&inner)
+        );
+        assert_eq!(
+            bindings[&2].get("bytes").map(|(_, name)| name),
+            Some(&parameter)
+        );
+    }
+}
+
 /// Each loop invariant of `clauses`, by loop and item, elaborated where it
 /// is written: at its loop's head, from the function's declarations and the
-/// C names in scope there, with the loop's `iterations` bound
+/// source names in scope there, with the loop's `iterations` bound
 /// (`design/typed-surface.md`). With `only_loop`, just that loop's: a
 /// lowering of one loop statement without nested loops reads no other, and
 /// elaborating every bound clause there made each later loop pay for all the
@@ -4286,6 +4491,9 @@ fn elaborate_loop_invariants<'a>(
         return Ok(elaborated);
     }
     let built_layout;
+    let typed_bindings = parsed_function
+        .prelowered_kernel_function()
+        .map(|function| typed_loop_source_bindings(function.body()));
     let layout = match (parsed_function.prelowered_kernel_function(), source_layout) {
         (Some(_), _) => None,
         (None, Some(layout)) => Some(layout),
@@ -4305,12 +4513,16 @@ fn elaborate_loop_invariants<'a>(
             .collect::<BTreeSet<_>>(),
     };
     for loop_index in loops {
-        let bindings = layout.and_then(|layout| {
-            let head = layout
-                .execution_region_entry(CodeRegion::Loop(loop_index))
-                .ok()?;
-            layout.site(head)?.source_bindings()
-        });
+        let bindings = typed_bindings
+            .as_ref()
+            .and_then(|bindings| bindings.get(&loop_index))
+            .or_else(|| {
+                let layout = layout?;
+                let head = layout
+                    .execution_region_entry(CodeRegion::Loop(loop_index))
+                    .ok()?;
+                layout.site(head)?.source_bindings()
+            });
         let context = SpecElaborationContext::for_loop_invariant(loop_index);
         for (item_index, item) in clauses
             .for_loop(loop_index)
