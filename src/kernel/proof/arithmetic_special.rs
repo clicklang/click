@@ -4992,22 +4992,53 @@ fn float_reflexive(finite: &Proposition, result: &Proposition) -> bool {
     if finite.format() != format {
         return false;
     }
-    // Keep the arithmetic certificate's bounded syntax and read identity
-    // checks, even when two selected operands have the same shared root.
-    let Some(finite) = charged_float_operand(finite) else {
+    let Some(finite_size) = charged_float_payload(finite) else {
         return false;
     };
-    let Some(left) = charged_float_operand(left) else {
+    let Some(left_size) = charged_float_payload(left) else {
         return false;
     };
-    let Some(right) = charged_float_operand(right) else {
+    let Some(right_size) = charged_float_payload(right) else {
         return false;
     };
-    bitvector_equal(left, right) && bitvector_equal(left, finite)
+    charge_payload(left_size)
+        && charge_payload(right_size)
+        && float_operand_equal_after_payload_check(left, right)
+        && charge_payload(left_size)
+        && charge_payload(finite_size)
+        && float_operand_equal_after_payload_check(left, finite)
 }
 
-// Count written occurrences before exporting shared arithmetic with repeated children.
-fn charged_float_operand(operand: FloatOperandView<'_>) -> Option<&OldMachineTerm> {
+enum FloatCertificateAtom {
+    Literal(MachineIntegerType, u128),
+    Variable(crate::kernel::Variable),
+}
+
+fn float_certificate_atom(value: FloatOperandView<'_>) -> Option<FloatCertificateAtom> {
+    use crate::kernel::KernelTermNode;
+    match value {
+        FloatOperandView::Shared(term) => match term.node() {
+            KernelTermNode::FloatLiteral { carrier, bits } => {
+                Some(FloatCertificateAtom::Literal(*carrier, *bits))
+            }
+            KernelTermNode::Variable(variable) => Some(FloatCertificateAtom::Variable(*variable)),
+            _ => None,
+        },
+        FloatOperandView::Native(_, word) => match word {
+            OldMachineTerm::RetainedLiteral(_) => {
+                let (carrier, bits) = value.literal()?;
+                Some(FloatCertificateAtom::Literal(carrier, bits))
+            }
+            OldMachineTerm::RetainedVariable(variable) => {
+                Some(FloatCertificateAtom::Variable(*variable.variable()))
+            }
+            _ => None,
+        },
+    }
+}
+
+// Count written occurrences, even when operands share one retained node.
+fn charged_float_payload(operand: FloatOperandView<'_>) -> Option<usize> {
     let mut pending = vec![operand];
     let mut size = 0usize;
     while let Some(value) = pending.pop() {
@@ -5019,6 +5050,8 @@ fn charged_float_operand(operand: FloatOperandView<'_>) -> Option<&OldMachineTer
             1
         } else if value.is_call() {
             return None;
+        } else if float_certificate_atom(value).is_some() {
+            1
         } else {
             bitvector_payload(value.written_operand()?)?
         };
@@ -5027,8 +5060,42 @@ fn charged_float_operand(operand: FloatOperandView<'_>) -> Option<&OldMachineTer
             return None;
         }
     }
-    charge_payload(size).then_some(())?;
-    operand.written_operand()
+    charge_payload(size).then_some(size)
+}
+
+fn float_operand_equal_after_payload_check(
+    left: FloatOperandView<'_>,
+    right: FloatOperandView<'_>,
+) -> bool {
+    use FloatCertificateAtom::{Literal, Variable};
+    let mut pending = vec![(left, right)];
+    while let Some((left, right)) = pending.pop() {
+        if let (Some((a, [al, ar])), Some((b, [bl, br]))) = (left.binary(), right.binary()) {
+            if a != b || left.format() != right.format() {
+                return false;
+            }
+            pending.extend([(al, bl), (ar, br)]);
+        } else if let (Some(a), Some(b)) =
+            (float_certificate_atom(left), float_certificate_atom(right))
+        {
+            let equal = match (a, b) {
+                (Literal(a, x), Literal(b, y)) => operand_identity::literal_equal((a, x), (b, y)),
+                (Variable(a), Variable(b)) => a == b,
+                _ => false,
+            };
+            if !equal {
+                return false;
+            }
+        } else {
+            let Some((left, right)) = left.written_operand().zip(right.written_operand()) else {
+                return false;
+            };
+            if !legacy_bitvector_equal_after_payload_check(left, right) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Extract the operands when the comparison has the polarity it would have
@@ -5123,6 +5190,65 @@ mod tests {
             &le(cancellation, number(i32::MAX)),
             &[le(number(0), x.clone()), le(x, number(i32::MAX))],
         ));
+    }
+
+    #[test]
+    fn finite_float_replay_borrows_bounded_binary_operands() {
+        use crate::kernel::{
+            FloatBinaryOperator, KernelTerm, KernelTermExport, KernelType, StoredConditionTerm,
+            Variable, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let variable =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(895023));
+            let literal = format.literal_from_bits(0);
+            let binary = |operator, left, right| {
+                KernelTerm::float_binary(format, operator, [left, right]).unwrap()
+            };
+            let add = |left, right| binary(FloatBinaryOperator::Add, left, right);
+            let first = add(variable.clone(), literal.clone());
+            let other = add(literal.clone(), variable.clone());
+            let finite =
+                |operand: &KernelTerm| finite_float_requirement(format, operand.clone()).unwrap();
+            let equality = |left: &KernelTerm, right: &KernelTerm| {
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(
+                        KernelTerm::float_compare(
+                            format,
+                            ComparisonOperator::Equal,
+                            [left.clone(), right.clone()],
+                        )
+                        .unwrap(),
+                    )
+                    .unwrap(),
+                    true,
+                )
+            };
+
+            let before = KernelTermExport::float_export_count();
+            assert!(float_reflexive(&finite(&first), &equality(&first, &first)));
+            assert!(!float_reflexive(&finite(&first), &equality(&first, &other)));
+            assert!(!float_reflexive(&finite(&other), &equality(&first, &first)));
+
+            let mut deep = first.clone();
+            for _ in 0..8 {
+                deep = add(deep.clone(), deep);
+            }
+            assert!(!float_reflexive(&finite(&deep), &equality(&deep, &deep)));
+            assert_eq!(KernelTermExport::float_export_count(), before);
+            for term in [&first, &other, &deep, &variable, &literal] {
+                assert!(!term.has_cached_machine_leaf());
+            }
+
+            let view = FloatOperandView::Shared(&first);
+            let old = view.written_operand().unwrap();
+            assert_eq!(charged_float_payload(view), bitvector_payload(old));
+            assert!(float_operand_equal_after_payload_check(
+                FloatOperandView::Native(format, old),
+                view,
+            ));
+        }
     }
 
     #[test]
