@@ -190,7 +190,14 @@ lent nor recovered. So does a view of a composite whose checked one-level
 expansion is only string-literal bytes and whose body facts those bytes
 decide (`string_literal_composite_holds` in `src/kernel/functions.rs`), such
 as `cstr_at` of a literal; a contract value parameter such as its `len` takes
-the one value the bytes leave (`string_literal_instance_values`). A view of a
+the one value the bytes leave (`string_literal_instance_values`). An argument
+is a literal pointer when its written address is a literal's, or when a
+stated fact makes it equal to exactly one literal: `string_literal_argument`
+reads that from the literal-alias index
+(`EqualityGraph::unique_string_literal_alias`, maintained on admission beside
+the exact pointer aliases) by one keyed get, and the checks run on the
+instance with that literal in its place. A second literal stated equal to the
+same pointer leaves it naming neither. A view of a
 composite, restricted the same way, whose checked one-level expansion is only
 unsupplied caller-local storage, such as `cstr_at` of a local `char` array, is
 backed by those pieces: each is lent as a checked local-storage borrow, as a
