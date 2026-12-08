@@ -1015,27 +1015,36 @@ pub(in crate::kernel) fn memory_range_anchor(range: &MemoryRange) -> Option<Addr
         .then(|| range.start_pointer().offset.clone())
 }
 
+fn resource_words_equal_ignoring_memories(
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> bool {
+    let loads_match = &load_atoms_equal_ignoring_memories;
+    if let Some(equal) = compare_load_atoms(left, right, loads_match) {
+        return equal;
+    }
+    if let (Some(left), Some(right)) = (left.written_leaf(), right.written_leaf()) {
+        return left == right;
+    }
+    let (Ok(left), Ok(right)) = (
+        left.try_written_predicate_operand(),
+        right.try_written_predicate_operand(),
+    ) else {
+        return false;
+    };
+    terms_equal_with_load_atoms(&left, &right, loads_match)
+}
+
 pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resource) -> bool {
     let values_match = |left: &ProgramValue, right: &ProgramValue| match (left, right) {
-        (ProgramValue::Int32(left), ProgramValue::Int32(right)) => {
-            match (left.export_written_word(), right.export_written_word()) {
-                (Some(left), Some(right)) => {
-                    terms_equal_with_load_atoms(&left, &right, &load_atoms_equal_ignoring_memories)
-                }
-                _ => false,
-            }
-        }
-        (ProgramValue::Int8(_), ProgramValue::Int8(_))
+        (ProgramValue::Int32(_), ProgramValue::Int32(_))
+        | (ProgramValue::Int8(_), ProgramValue::Int8(_))
         | (ProgramValue::UInt8(_), ProgramValue::UInt8(_))
         | (ProgramValue::Int16(_), ProgramValue::Int16(_))
         | (ProgramValue::UInt16(_), ProgramValue::UInt16(_)) => {
-            let (_, left) = left.written_integer_operand().expect("narrow operand");
-            let (_, right) = right.written_integer_operand().expect("narrow operand");
-            terms_equal_with_load_atoms(
-                &left.written_predicate_operand(),
-                &right.written_predicate_operand(),
-                &load_atoms_equal_ignoring_memories,
-            )
+            let (_, left) = left.written_integer_operand().expect("integer operand");
+            let (_, right) = right.written_integer_operand().expect("integer operand");
+            resource_words_equal_ignoring_memories(left, right)
         }
         (ProgramValue::Pointer(left), ProgramValue::Pointer(right)) => {
             pointers_equal_ignoring_memories(left.address(), right.address())
@@ -1046,19 +1055,17 @@ pub(super) fn resources_equal_ignoring_memories(left: &Resource, right: &Resourc
         (Resource::Memory(left), Resource::Memory(right)) => {
             // The bounds are compared as terms, so ranges of one kind are
             // read alike; a wide range and an `Int32` one are not equal.
-            let (left_start, left_end) = left.bound_terms();
-            let (right_start, right_end) = right.bound_terms();
+            let (left_start, left_end) = left.retained_bounds();
+            let (right_start, right_end) = right.retained_bounds();
             left.element_width() == right.element_width()
-                && left.wide_bounds().is_some() == right.wide_bounds().is_some()
-                && terms_equal_with_load_atoms(
-                    left_start,
-                    right_start,
-                    &load_atoms_equal_ignoring_memories,
+                && left.kind() == right.kind()
+                && resource_words_equal_ignoring_memories(
+                    left_start.operand_view(),
+                    right_start.operand_view(),
                 )
-                && terms_equal_with_load_atoms(
-                    left_end,
-                    right_end,
-                    &load_atoms_equal_ignoring_memories,
+                && resource_words_equal_ignoring_memories(
+                    left_end.operand_view(),
+                    right_end.operand_view(),
                 )
                 && pointers_equal_ignoring_memories(left.base(), right.base())
         }
@@ -15623,6 +15630,46 @@ mod fold_lookup_scaling_tests {
 mod shared_load_atom_comparison_tests {
     use super::*;
     use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    #[test]
+    fn resource_candidate_bounds_keep_selected_reads_without_exports() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = SymbolicMemory::global_pointer("resource-prefilter-bound");
+        let before = SymbolicMemory::new().with_block("resource-prefilter-bound", 4);
+        let after = before
+            .clone()
+            .store(cell.clone(), crate::kernel::int32(1u32));
+        let base = Address::symbolic(Variable(998_619));
+        let make_range = |memory: &SymbolicMemory, address: &Address, kind| {
+            let point = ProgramPoint::starting_at(memory).for_exact_read();
+            let read = WrittenMachineRead::named(point, Box::new(address.clone()), kind);
+            let root = KernelTerm::from_owned_machine_read(format, read);
+            let bound = StoredMachineTerm::from_root(root.clone()).unwrap();
+            let zero = StoredMachineTerm::from_root(KernelTerm::int32_literal(0)).unwrap();
+            let range = MemoryRange::from_int32_bounds(base.clone(), zero, bound).unwrap();
+            (Resource::Memory(range), root)
+        };
+        let (first, first_root) = make_range(&before, &cell, LoadKind::Int32);
+        let (later, later_root) = make_range(&after, &cell, LoadKind::Int32);
+        let (other_cell, _) = make_range(&after, &cell.offset_by_bytes(4), LoadKind::Int32);
+        let (other_kind, _) = make_range(&after, &cell, LoadKind::UInt32);
+
+        let exports = KernelTermExport::machine_export_count();
+        assert!(resources_equal_ignoring_memories(&first, &later));
+        assert!(resources_equal_ignoring_memories(&later, &first));
+        assert!(!resources_equal_ignoring_memories(&first, &other_cell));
+        assert!(!resources_equal_ignoring_memories(&first, &other_kind));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for root in [&first_root, &later_root] {
+            let Some(crate::kernel::WrittenWordSlot::Read(_, cache)) =
+                root.node().written_word_slot()
+            else {
+                panic!("expected the original held read");
+            };
+            assert!(cache.get().is_none());
+        }
+    }
 
     #[test]
     fn stored_numeric_address_disequality_cites_the_separation_in_both_directions() {
