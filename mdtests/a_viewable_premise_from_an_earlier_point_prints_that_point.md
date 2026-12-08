@@ -49,5 +49,5 @@ uint8 last(const uint8* p, uint64 n, uint64 k) {
 ```
 
 ```expect
-fail: at(function.entry, viewable(q[0..k + 4u64 - k]))
+fail: at(function.entry, viewable(old(q)[0..k + 4u64 - k]))
 ```

@@ -21,7 +21,7 @@ fn untyped_nested_call_lends_one_slot_with_whole_call_and_sibling_outputs_cold()
         let root =
             KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt8, written.clone());
         let KernelTermNode::WrittenMachine(KernelWrittenMachine {
-            source: WrittenMachineSource::Expression { value, .. },
+            source: WrittenMachineSource::Expression(value),
             ..
         }) = root.node()
         else {
@@ -182,4 +182,88 @@ fn written_address_leaves_keep_their_object_class() {
         works.push(work);
     }
     assert!(works.windows(2).all(|pair| pair[0] == pair[1]), "{works:?}");
+}
+
+#[test]
+fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
+    use crate::kernel::{
+        AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
+        KernelMatch, ProgramType,
+    };
+    use std::hash::{Hash, Hasher};
+    /// Counts the bytes a key writes: its hashing work.
+    struct Bytes(usize);
+    impl Hasher for Bytes {
+        fn finish(&self) -> u64 {
+            0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            self.0 += bytes.len();
+        }
+    }
+    let match_word = |size: u64, variant: &str| {
+        let field = |index: u64| {
+            AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(
+                988_000 + index,
+            ))))
+        };
+        let mut scrutinee =
+            KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32);
+                size as usize
+            ]);
+        scrutinee.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: (0..size).map(field).collect(),
+        };
+        OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: variant.into(),
+                bindings: vec![],
+                body: OldMachineTerm::var(Variable(987_999)),
+                binding_names: Default::default(),
+            }],
+        }
+    };
+    let (mut builds, mut hashes) = (Vec::new(), Vec::new());
+    for size in [4, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = match_word(size, "Arm");
+        let (first, build) = crate::instrumentation::measure_deterministic_work(|| {
+            KernelTerm::owned_written_machine_operand(MachineIntegerType::UInt64, word)
+        });
+        // Another native copy of the same match is the same leaf; another
+        // arm variant is another leaf.
+        let again = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            match_word(size, "Arm"),
+        );
+        assert_eq!(first, again);
+        let other = KernelTerm::owned_written_machine_operand(
+            MachineIntegerType::UInt64,
+            match_word(size, "Other"),
+        );
+        assert_ne!(first, other);
+        let KernelTermNode::WrittenMachine(leaf) = first.node() else {
+            panic!("written match leaf")
+        };
+        let mut bytes = Bytes(0);
+        leaf.hash(&mut bytes);
+        builds.push(build);
+        hashes.push(bytes.0);
+    }
+    // Hashing reads the scrutinee's root, never its fields.
+    assert!(
+        hashes.windows(2).all(|pair| pair[0] == pair[1]),
+        "{hashes:?}"
+    );
+    // Building imports the scrutinee once: linear in its own fields.
+    assert!(builds[0] > 0, "{builds:?}");
+    assert!(
+        builds
+            .windows(2)
+            .all(|pair| pair[1] <= pair[0] * 4 * 2 + 100),
+        "{builds:?}"
+    );
 }

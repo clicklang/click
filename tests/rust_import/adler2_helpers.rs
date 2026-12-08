@@ -583,7 +583,7 @@ fn recheck_helper_tools(index: usize, commands: &[&str], expand: bool) {
     let proof = helper_proof(index);
     fs::write(p.root.join("borrow.click"), &proof).unwrap();
     for command in commands {
-        assert_cli(&p, &[command]);
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     if expand {
         assert_cli(
@@ -605,19 +605,19 @@ fn recheck_helper_tools(index: usize, commands: &[&str], expand: bool) {
 #[test]
 #[ignore = "nightly: whole-fixture proof-tool agreement and expansion coverage"]
 fn charon_adler2_helpers_from_tools_recheck_expanded_certificate() {
-    recheck_helper_tools(0, &["profile", "audit"], true);
+    recheck_helper_tools(0, &["profile", "audit expansion"], true);
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: whole-fixture proof-tool agreement and expansion coverage"]
 fn charon_adler2_helpers_add_tools_recheck_expanded_certificate() {
-    recheck_helper_tools(1, &["profile", "audit"], true);
+    recheck_helper_tools(1, &["profile", "audit expansion"], true);
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: whole-fixture proof-tool agreement and expansion coverage"]
 fn charon_adler2_helpers_rem_tools_recheck_expanded_certificate() {
-    recheck_helper_tools(2, &["profile", "audit"], true);
+    recheck_helper_tools(2, &["profile", "audit expansion"], true);
 }
 #[cfg(not(feature = "fast-gate"))]
 #[test]
@@ -639,7 +639,14 @@ fn audit_mul_site(tactic: &str) {
     // These named nightly tests must run the audit when selected with
     // `--ignored`, without the generic CLI helper's nightly-only shortcut.
     let result = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -787,8 +794,8 @@ fn charon_adler2_recombination_bounds_tools_recheck_certificates() {
             String::from_utf8_lossy(&result.stderr)
         );
     };
-    for command in ["profile", "audit"] {
-        check(&[command]);
+    for command in ["profile", "audit expansion"] {
+        check(&command.split(' ').collect::<Vec<_>>());
     }
     for clause in [
         "ensures to_integer(65521u32 - a) == 65521 - to_integer(a)",
@@ -880,9 +887,9 @@ fn charon_adler2_lane_bounds_verify_with_original_helper_contracts() {
 fn charon_adler2_lane_bounds_tools_recheck_expanded_certificates() {
     let p = adler2_helpers_project();
     fs::write(p.root.join("bounds.click"), BOUNDS).unwrap();
-    for command in ["profile", "audit"] {
+    for command in ["profile", "audit expansion"] {
         let result = Command::new(env!("CARGO_BIN_EXE_click"))
-            .arg(command)
+            .args(command.split(' '))
             .arg(p.root.join("bounds.click"))
             .output()
             .unwrap();
@@ -1104,9 +1111,9 @@ fn charon_adler2_iterator_bounds_verify_with_locked_original_helpers() {
 #[ignore = "nightly: whole-fixture proof-tool agreement and expansion coverage"]
 fn charon_adler2_iterator_bounds_tools_verify_profile_and_audit() {
     let p = iterator_bounds_project();
-    for command in ["profile", "audit"] {
+    for command in ["profile", "audit expansion"] {
         let result = Command::new(env!("CARGO_BIN_EXE_click"))
-            .arg(command)
+            .args(command.split(' '))
             .arg(p.root.join("iterator-bounds.click"))
             .output()
             .unwrap();
@@ -1251,14 +1258,21 @@ fn charon_adler2_empty_compute_proves_original_body_and_rejects_false_outputs() 
 fn charon_adler2_empty_compute_tools_recheck_original_contract() {
     let p = adler2_helpers_project();
     for command in ["verify", "profile"] {
-        assert_cli(&p, &[command]);
+        assert_cli(&p, &command.split(' ').collect::<Vec<_>>());
     }
     let source = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let offset = source.find("step_until(assignment(b, 4).entry)").unwrap();
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -1343,7 +1357,14 @@ fn recheck_compute_tools(contract: &str, bytes: usize) {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -1900,7 +1921,7 @@ fn charon_adler2_small_batch_compute_tools_recheck_original_contract() {
     // Helpers and arithmetic lemmas have their own audits. Selecting the
     // complete computation claim keeps this long nightly check within one
     // bounded audit run and still expands every smart site of the body.
-    assert_cli(&p, &["audit", "--claim", claim]);
+    assert_cli(&p, &["audit", "expansion", "--claim", claim]);
     assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
@@ -2508,7 +2529,7 @@ fn charon_adler2_general_compute_tools_recheck_original_contract() {
     // Profile verifies the complete original input. The final full CLI verify
     // below checks every proof again after expanding the computation.
     assert_cli(&p, &["profile"]);
-    assert_cli(&p, &["audit", "--claim", claim]);
+    assert_cli(&p, &["audit", "expansion", "--claim", claim]);
     assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
@@ -2758,7 +2779,14 @@ fn charon_adler2_checksum_tools_recheck_original_contract() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -2879,7 +2907,14 @@ fn charon_adler2_public_checksum_tools_recheck_original_contracts() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -3329,7 +3364,14 @@ fn check_public_boundary_tools(lengths: &[usize]) {
         let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
         let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
         let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+            .args([
+                "audit",
+                "expansion",
+                "--start-at",
+                &cursor,
+                "--max-sites",
+                "1",
+            ])
             .arg(p.root.join("borrow.click"))
             .output()
             .unwrap();
@@ -3491,7 +3533,14 @@ fn adler_deferred_batch_b_tools_expand_and_reverify() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -3638,7 +3687,14 @@ fn adler_native_vector_prefix_tools_expand_and_reverify() {
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let cursor = format!("{}:{line}:2", p.root.join("borrow.click").display());
     let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["audit", "--start-at", &cursor, "--max-sites", "1"])
+        .args([
+            "audit",
+            "expansion",
+            "--start-at",
+            &cursor,
+            "--max-sites",
+            "1",
+        ])
         .arg(p.root.join("borrow.click"))
         .output()
         .unwrap();
@@ -3831,7 +3887,7 @@ fn adler_count_byte_observation_tools_expand_and_reverify() {
     ] {
         let claim = theorem_clause(&p.root.join("borrow.click"), name, 0);
         let audit = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args(["audit", "--claim", &claim])
+            .args(["audit", "expansion", "--claim", &claim])
             .arg(p.root.join("borrow.click"))
             .output()
             .unwrap();

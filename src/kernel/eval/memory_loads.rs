@@ -2383,24 +2383,9 @@ fn evaluate_retained_memory_load_case(
         let keeps_written_type = value_type.pointee_type().is_some()
             || MachineIntegerType::from_program_type(value_type)
                 .is_some_and(|format| format.format().bits() < 64);
-        // DEFECT, waiting on the pointer work: a pointer slot the facts alone
-        // select that holds a string-literal pointer still takes the slot's
-        // value, so the facts choose the term. A contract that sizes a string
-        // (`cstr_at` in `string_literal_instance_values`) reads the literal
-        // from its argument's written address and does not follow the side
-        // equation to it; `string_get_size` prints such a table entry. This
-        // exception goes once that lookup follows a proven equality.
-        let folds_string_literal = selected_by_facts.get()
-            && value.pointer().is_some_and(|pointer| {
-                matches!(pointer.address().base, AddressBase::StringLiteral { .. })
-            });
         let keeps_written_cell =
             keeps_written_cell || (selected_by_facts.get() && purpose != LoadPurpose::Logical);
-        if selected_through_alias.get()
-            && keeps_written_cell
-            && keeps_written_type
-            && !folds_string_literal
-        {
+        if selected_through_alias.get() && keeps_written_cell && keeps_written_type {
             // Facts reached this cell through an alias of the written
             // address, or by an index they fix. The read stays at the
             // written address, and the cell's value enters as a side

@@ -11416,7 +11416,7 @@ theorem uint64_or_low_bits(x: uint64, y: uint64, k: int32, q: Integer) {
 
 **Verified use:** [`an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md`](https://github.com/clicklang/click/blob/master/mdtests/an_or_of_a_multiple_and_a_smaller_value_is_their_sum.md).
 
-These declarations give `uint32` operands the `uint64` `|` laws and state C's unsigned shifts as multiplication and division by powers of two.
+These declarations give `uint32` operands the `uint64` `|` and `&` laws and state C's unsigned shifts as multiplication and division by powers of two.
 
 ### `integer::uint32_or_widen`
 
@@ -11446,6 +11446,36 @@ theorem uint32_or_low_bits(x: uint32, y: uint32, k: int32, q: Integer) {
 ```
 
 **Proved:** from `integer::uint32_or_widen` and `integer::uint64_or_low_bits`. `x | y` is `x + y` when `x` is a multiple of 2^k and `y` is below 2^k.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_and_widen`
+
+```click
+axiom uint32_and_widen(a: uint32, b: uint32) {
+    ensures ((a & b) as uint64) == ((a as uint64) & (b as uint64));
+}
+```
+
+**Axiom:** trusted, not proved. A `uint32` `&` is the `uint64` `&` of the zero-extended words, so the `uint64` bit laws apply to `uint32` operands.
+
+**Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
+
+### `integer::uint32_and_low_mask`
+
+```click
+theorem uint32_and_low_mask(x: uint32, m: uint32, k: int32) {
+    requires k >= 0;
+    requires to_integer(m) == integer::power_of_two(k) - 1;
+    ensures 1 <= integer::power_of_two(k) and to_integer(x & m) == truncating_remainder(to_integer(x), integer::power_of_two(k)) by {
+        apply(integer::uint32_and_widen(x, m));
+        apply(integer::uint64_and_low_mask(x as uint64, m as uint64, k));
+        close();
+    }
+}
+```
+
+**Proved:** from `integer::uint32_and_widen` and `integer::uint64_and_low_mask`. `x & m` is `x` modulo 2^k when `m` is 2^k - 1.
 
 **Verified use:** [`shifts_are_power_of_two_products_and_quotients.md`](https://github.com/clicklang/click/blob/master/mdtests/shifts_are_power_of_two_products_and_quotients.md).
 

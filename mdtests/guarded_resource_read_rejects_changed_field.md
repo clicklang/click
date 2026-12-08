@@ -44,5 +44,5 @@ int32 f(struct cell* root) {
 ```
 
 ```expect
-fail: unproved obligation: `at(statement(4).exit, selected->value) == old(child.number)`
+fail: unproved obligation: `at(statement(4).exit, selected->value) == child.number`
 ```

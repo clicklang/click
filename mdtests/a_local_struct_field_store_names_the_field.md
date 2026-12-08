@@ -44,5 +44,5 @@ int32 loop_writes_field() {
 ```
 
 ```expect
-fail: left side evaluated to at(loop(0).exit, s.b), right side evaluated to 3; `s.b` may have changed since earlier in this function
+fail: left side evaluated to at(loop(0).head, s.b), right side evaluated to 3; `s.b` may have changed since earlier in this function
 ```

@@ -2654,37 +2654,39 @@ fn memory_hash_collisions_still_compare_values() {
 
 #[test]
 fn mixed_call_storage_keys_keep_each_arguments_written_read() {
-    let _session = VerificationSession::enter();
-    let point = ExecutionState::new()
-        .begin_function_entry_memory()
-        .program_point();
-    let address = Address::symbolic(Variable(998807));
-    let store = |exact| {
-        let point = if exact {
-            point.clone().for_exact_read()
-        } else {
-            point.clone().for_indexed_cell_read()
-        };
-        let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Bits64);
-        let call = OldMachineTerm::ClickFunctionApplication {
-            name: "observe".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(read),
-            ))],
-        };
-        let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(call));
-        let key = ProgramStorageKey::native(&value);
-        let stored = RetainedProgramValue::from(value);
-        assert_eq!(stored.storage_key(), &key);
-        let root = stored.root().expect("retained mixed call");
-        let Some(WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot() else {
-            panic!("selected mixed call");
-        };
-        assert!(!call.has_native_output());
-        assert!(!stored.has_written_machine_output());
-        stored
-    };
+    // Each order builds its calls in a fresh session: one spelling built
+    // twice is one leaf, whose outputs the first order already opened.
     for first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998807));
+        let store = |exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Bits64);
+            let call = OldMachineTerm::ClickFunctionApplication {
+                name: "observe".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
+                    crate::kernel::RetainedUInt64::from_test_word(read),
+                ))],
+            };
+            let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(call));
+            let key = ProgramStorageKey::native(&value);
+            let stored = RetainedProgramValue::from(value);
+            assert_eq!(stored.storage_key(), &key);
+            let root = stored.root().expect("retained mixed call");
+            let Some(WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot() else {
+                panic!("selected mixed call");
+            };
+            assert!(!call.has_native_output());
+            assert!(!stored.has_written_machine_output());
+            stored
+        };
         let a = store(first);
         let b = store(!first);
         assert_eq!(a.storage_key(), b.storage_key());

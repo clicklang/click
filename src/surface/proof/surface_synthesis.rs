@@ -1829,6 +1829,51 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
     raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
 }
 
+/// A pointer into a storage object (a static, a string literal, a
+/// contract result) at an element index, such as `&rounding[j]` for a
+/// static array: the object's storage stepped at the element's stride by
+/// the raised index, `((storage as (uint8 *)) as (uint32 *)) + j`, which
+/// lowers back to the same base and the same scaled offset. The index is a
+/// kernel value, so it is raised as the source names it; an index with no
+/// spelling at `state` has none here either, never an embedded value.
+fn synthesize_storage_element_pointer(
+    address: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<ProgramExpression> {
+    let stride = match address.offset.view() {
+        OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
+            byte_width
+        }
+        _ => return None,
+    };
+    let stride_type = match stride {
+        1 => ProgramType::UInt8Pointer,
+        2 => ProgramType::UInt16Pointer,
+        4 => ProgramType::UInt32Pointer,
+        8 => ProgramType::UInt64Pointer,
+        16 => ProgramType::UInt128Pointer,
+        _ => return None,
+    };
+    let origin = address.with_offset(AddressOffset::constant(0));
+    let index = synthesis_element_index(address, &origin, u32::try_from(stride).ok()?)?;
+    let index = contract_expression_to_program_expression(&pointer_indices::raise(
+        index.operand_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )?)?;
+    let storage = crate::kernel::program_expression::cast(
+        ProgramExpression::value(ProgramValue::typed_pointer(
+            origin,
+            ProgramType::UInt8Pointer,
+        )),
+        stride_type,
+    );
+    Some(ProgramExpression::Add(Box::new(storage), Box::new(index)))
+}
+
 pub(in crate::surface) fn synthesize_surface_value(
     value: &ProgramValue,
     parameter_binding: ParameterBinding<'_>,
@@ -1839,11 +1884,35 @@ pub(in crate::surface) fn synthesize_surface_value(
     {
         return synthesize_materialized_result(pointer.address());
     }
-    if matches!(value, ProgramValue::Pointer(pointer) if matches!(pointer.address().base, AddressBase::ContractResult | AddressBase::ContractException | AddressBase::AggregateReturn { .. } | AddressBase::StringLiteral { .. } | AddressBase::AutomaticLocal { .. } | AddressBase::ReferenceCarrier { .. } | AddressBase::StaticObject { .. }))
+    if let ProgramValue::Pointer(pointer) = value
+        && matches!(
+            pointer.address().base,
+            AddressBase::ContractResult
+                | AddressBase::ContractException
+                | AddressBase::AggregateReturn { .. }
+                | AddressBase::StringLiteral { .. }
+                | AddressBase::AutomaticLocal { .. }
+                | AddressBase::ReferenceCarrier { .. }
+                | AddressBase::StaticObject { .. }
+        )
     {
-        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            value.clone(),
-        )));
+        // A storage base prints as itself, and a constant byte offset as
+        // `byte_offset`. An element index is a kernel value: it is raised,
+        // never embedded, so the spelling names it as the source does.
+        if matches!(pointer.address().offset.view(), OffsetView::Constant(_)) {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                value.clone(),
+            )));
+        }
+        let element = synthesize_storage_element_pointer(
+            pointer.address(),
+            parameter_binding,
+            state,
+            &BTreeMap::new(),
+        )?;
+        return Some(SyntaxTerm::ProgramExpression(
+            crate::kernel::program_expression::cast(element, pointer.program_type()),
+        ));
     }
     if let Some(name) = pointer_names::native_name(value) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -7541,26 +7610,25 @@ pub(super) fn synthesize_surface_resource_subject(
             });
             return None;
         }
-        if let Some(callee) = instance
-            .introduction()
-            .and_then(|introduced| introduced.minted_by.proof_step_callee())
-        {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                format!(
-                    "resource instance: minted by a proof step (`{callee}`), which no program point names"
-                )
-            });
-            return None;
-        }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let points = slot.borrow();
             let points = points.as_ref()?;
-            let Some((selector, at_point)) =
-                points.mint_point(identity, instance.introduction()?)
-            else {
-                crate::surface::proof::raise_lower_audit::note_reason(|| {
-                    "resource instance: no recorded transition or point names its mint".to_string()
-                });
+            let introduced = instance.introduction()?;
+            let Some((selector, at_point)) = points.mint_point(identity, introduced) else {
+                // A proof step's mint is named only by an author's mark
+                // recorded after it that still holds it.
+                if let Some(callee) = introduced.minted_by.proof_step_callee() {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!(
+                            "resource instance: minted by a proof step (`{callee}`), which no mark recorded after it names"
+                        )
+                    });
+                } else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        "resource instance: no recorded transition or point names its mint"
+                            .to_string()
+                    });
+                }
                 return None;
             };
             match crate::surface::point_instance(at_point, Some(state), identity.into()) {
@@ -10009,6 +10077,21 @@ fn synthesize_surface_bitvector_unaudited(
                 false,
             ))
         }
+        OldMachineTerm::RetainedBinary {
+            op: MachineBinaryOp::Subtract,
+            format: MachineIntegerType::Int64,
+            left,
+            right,
+        } if let Some(difference) = parameter_pointer_difference(
+            left,
+            right,
+            parameter_binding,
+            state,
+            bound_variables,
+        ) =>
+        {
+            Some(difference)
+        }
         cast_term!(UInt32From64, value) => Some(SyntaxTerm::CUnary {
             operand: Box::new(synthesize_surface_bitvector(
                 value,
@@ -11126,6 +11209,36 @@ fn synthesis_element_index(
 /// address: the parameter itself, or `s.as_ptr()` when the argument is a
 /// slice `s`, whose name is the slice and not its data pointer
 /// (`design/rust-slice-values.md`, step 3b).
+/// `e - p` for two pointer parameters of one element width. A parameter's
+/// address keeps its coordinate as an `int32` element index with no name of
+/// its own, and C pointer subtraction subtracts the two sign-extended
+/// coordinates: the term this spelling lowers back to.
+fn parameter_pointer_difference(
+    left: &OldMachineTerm,
+    right: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let naming = parameter_binding.naming?;
+    let operand = |term: &OldMachineTerm| {
+        let cast_term!(Int64From32, coordinate) = term else {
+            return None;
+        };
+        let pointer = naming.pointer_with_coordinate(*coordinate.written_variable()?)?;
+        let OffsetView::Int32Scaled { byte_width, .. } = pointer.offset.view() else {
+            return None;
+        };
+        let name = synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;
+        Some((name, byte_width))
+    };
+    let (left, left_width) = operand(left)?;
+    let (right, right_width) = operand(right)?;
+    (left_width == right_width).then(|| {
+        SyntaxTerm::ProgramExpression(crate::kernel::program_expression::subtract(left, right))
+    })
+}
+
 fn parameter_pointer_name(
     parameter: &crate::languages::interface::ImportedParameter,
     argument: &ProgramExpression,
@@ -11510,6 +11623,20 @@ fn synthesize_surface_pointer_in_frame(
             | AddressBase::ReferenceCarrier { .. }
             | AddressBase::StaticObject { .. }
     ) {
+        // A constant byte offset prints as `byte_offset` of the storage; an
+        // element index is raised (`synthesize_storage_element_pointer`).
+        if !matches!(pointer.offset.view(), OffsetView::Constant(_)) {
+            let element = synthesize_storage_element_pointer(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
+            return Some(crate::kernel::program_expression::cast(
+                element,
+                ProgramType::UInt8Pointer,
+            ));
+        }
         return Some(ProgramExpression::value(ProgramValue::typed_pointer(
             pointer.clone(),
             ProgramType::UInt8Pointer,

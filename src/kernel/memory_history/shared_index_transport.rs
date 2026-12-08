@@ -92,8 +92,6 @@ pub(in crate::kernel) fn normalize_exact_index(
 }
 
 fn normalize_stored_index_read(root: &KernelTerm) -> Option<KernelTerm> {
-    use MachineIntegerType::{Int32, UInt32};
-
     if crate::kernel::assumptions::reasoning_interrupted()
         || !matches!(
             root.node(),
@@ -108,44 +106,24 @@ fn normalize_stored_index_read(root: &KernelTerm) -> Option<KernelTerm> {
     let KernelType::Program(ty) = root.ty() else {
         return None;
     };
-    let format @ (Int32 | UInt32) = MachineIntegerType::from_program_type(*ty)? else {
-        return None;
-    };
+    let format = MachineIntegerType::from_program_type(*ty)?;
     let (point, address, kind) = root.borrowed_read_descriptor()?;
-    let decoding = match kind {
-        LoadKind::Int32 => Int32,
-        LoadKind::UInt32 => UInt32,
-        _ => return None,
-    };
+    if (!kind.is_word32() && LoadKind::of_type(ProgramType::Int64) != Some(kind))
+        || kind.byte_width() != format.format().bits() / 8
+    {
+        return None;
+    }
     let stored = point.seen_memory().known_retained_value(address)?;
-    if stored.is_pointer_integer() {
-        return None;
-    }
-    let (source @ (Int32 | UInt32), MachineOperandView::Shared(operand)) =
-        stored.written_machine()?
-    else {
-        return None;
-    };
-    if stored.program_type() != source.program_type() {
-        return None;
-    }
-    let normalized = match operand.node() {
-        KernelTermNode::MachineLiteral(_) if source == decoding => operand.clone(),
-        KernelTermNode::MachineLiteral(_) => crate::kernel::spec::execution_machine_cast(
-            &stored,
-            decoding,
-            crate::kernel::IntegerCastMode::Modulo,
-        )?,
-        KernelTermNode::Variable(variable)
-            if source == decoding && !crate::kernel::is_load_variable(variable) =>
-        {
+    let normalized = kind.read_retained_integer_cell(&stored)?;
+    let normalized = match normalized.node() {
+        KernelTermNode::Variable(variable) => {
             KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
         }
-        _ => return None,
+        _ => normalized.with_machine_observation_type(format),
     };
     // The exact-load walker visits the read and then the terminal value.
     crate::instrumentation::record_deterministic_work(2);
-    Some(normalized.with_machine_observation_type(format))
+    Some(normalized)
 }
 
 /// Native syntax equality without materializing a shared arithmetic tree.
@@ -468,6 +446,34 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn exact_wide_index_read_preserves_the_stored_signedness() {
+        use MachineIntegerType::{Int64, UInt64};
+
+        let _session = VerificationSession::enter();
+        let pointer = Address::new("cold-wide-index-cell".into(), AddressOffset::constant(0));
+        let facts = PureFactContext::new();
+        let bits = (1u128 << 63) | 7;
+        for format in [Int64, UInt64] {
+            let value = KernelTerm::machine_word(format, bits);
+            let memory = SymbolicMemory::new()
+                .with_block("cold-wide-index-cell", 8)
+                .store_retained(pointer.clone(), value.into());
+            let point = ProgramPoint::starting_at(&memory).for_exact_read();
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let root = KernelTerm::scalar_read_descriptor(format, &point, &pointer, kind).unwrap();
+            let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let actual = normalize_exact_index(&input, &facts).unwrap();
+            assert_eq!(
+                actual.operand_view().written_literal_bits(),
+                Some((format, bits))
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
         }
     }
 

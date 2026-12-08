@@ -2083,6 +2083,23 @@ impl SharedMachineIntegerTerm {
     pub fn ty(&self) -> MachineIntegerType {
         self.0.ty
     }
+    /// A native spelling supplied during import, independent of whether a
+    /// compatibility reader has since materialized the retained producer.
+    pub(in crate::kernel) fn supplied_written_operand(&self) -> Option<&OldMachineTerm> {
+        match &self.0.operand {
+            MachineIntegerOperand::Shared { native_source, .. } => match native_source.get()? {
+                MachineIntegerNativeSource::Written(MachineWordSpelling::Supplied(slot)) => {
+                    Some(slot.written())
+                }
+                _ => None,
+            },
+            MachineIntegerOperand::ExactShared { producer, .. } => {
+                producer.supplied_written_operand()
+            }
+            _ => None,
+        }
+    }
+
     /// An exact read can supply its atom directly before this observation
     /// has a separate written spelling. Prefer an established spelling.
     pub(in crate::kernel) fn unexported_read_leaf(&self) -> Option<&OldMachineTerm> {

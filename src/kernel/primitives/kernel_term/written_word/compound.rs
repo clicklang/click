@@ -8,6 +8,8 @@ use crate::kernel::execution_value::storage_keys::AlgebraicStorageKey;
 #[derive(Debug)]
 pub(crate) struct WrittenCompound {
     parts: Box<[WrittenCompoundPart]>,
+    /// One key per match part, in order, built when the compound is built.
+    match_keys: Box<[MatchKey]>,
     has_written_source: bool,
     native: OnceLock<OldMachineTerm>,
     exact_cast_key: OnceLock<Option<ExactCastKey>>,
@@ -21,6 +23,29 @@ pub(crate) enum WrittenCompoundPart {
     Match(StoredAlgebraicTerm, Box<[WrittenMatchDeclaration]>),
     Atom(WrittenOperandLeaf),
     Leaf(WrittenWordSlot),
+}
+
+/// A match's identity apart from its declarations' spelling: its
+/// scrutinee's root and each binding's field key. A scrutinee or binding that
+/// arrived as a native input is imported once, here, so later comparisons
+/// compare roots and interned keys and never walk the input.
+#[derive(Debug, Eq, PartialEq, Hash)]
+pub(in crate::kernel) struct MatchKey {
+    scrutinee: KernelTerm,
+    bindings: Box<[AlgebraicStorageKey]>,
+}
+
+impl MatchKey {
+    fn new(scrutinee: &StoredAlgebraicTerm, declarations: &[WrittenMatchDeclaration]) -> Self {
+        Self {
+            scrutinee: scrutinee.kernel_operand(),
+            bindings: declarations
+                .iter()
+                .flat_map(|declaration| &declaration.bindings)
+                .map(WrittenMatchBinding::key)
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -44,6 +69,14 @@ impl From<AlgebraicValue> for WrittenMatchBinding {
             AlgebraicValue::Integer(value) => Self::Integer(value.into()),
             AlgebraicValue::Algebraic(value) => Self::Algebraic(value.into()),
         }
+    }
+}
+
+impl WrittenMatchDeclaration {
+    /// The written name of the binding at `index`, when it has one. Binding
+    /// names compare equal by design, so a key compares these instead.
+    pub(in crate::kernel) fn binding_name(&self, index: usize) -> Option<&str> {
+        self.binding_names.get(index)
     }
 }
 
@@ -145,8 +178,18 @@ impl WrittenCompound {
             Part::Choice(_) | Part::Fold(..) | Part::Match(..) => true,
             Part::Leaf(slot) => slot.has_written_source(),
         });
+        let match_keys = parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Match(scrutinee, declarations) => {
+                    Some(MatchKey::new(scrutinee, declarations))
+                }
+                _ => None,
+            })
+            .collect();
         Self {
             parts: parts.into_boxed_slice(),
+            match_keys,
             has_written_source,
             native: OnceLock::new(),
             exact_cast_key: OnceLock::new(),
@@ -159,6 +202,11 @@ impl WrittenCompound {
 
     pub(in crate::kernel) fn parts(&self) -> &[WrittenCompoundPart] {
         &self.parts
+    }
+
+    /// The keys of this compound's match parts, in part order.
+    pub(in crate::kernel) fn match_keys(&self) -> &[MatchKey] {
+        &self.match_keys
     }
 
     pub(super) fn exact_cast_key(&self) -> Option<&ExactCastKey> {

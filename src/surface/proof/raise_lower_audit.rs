@@ -919,6 +919,30 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    /// An instance a tactic call made is named at the author's mark after
+    /// the call, so facts about it after a step consumes it raise as
+    /// `at(before, b)`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.52s in a debug build"]
+    fn a_tactic_s_instance_round_trips_at_the_mark_after_it() {
+        let lines = round_trips(
+            "a_tactic_s_instance_is_named_at_the_mark_after_it.md",
+            include_str!("../../../mdtests/a_tactic_s_instance_is_named_at_the_mark_after_it.md"),
+        );
+        assert!(
+            lines.contains(&(
+                "same".to_owned(),
+                "contains(box(child), region(0).footprint)".to_owned()
+            )),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn boolean_field_round_trips_its_entry_and_exit_reads() {
         let lines = round_trips(
@@ -1925,6 +1949,36 @@ int32 keep(int32* p) {
         );
         assert!(
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// An element of a static array at an index the kernel introduced (`j`
+    /// after a loop) raises as the array's storage stepped by the index the
+    /// source names, and lowers back to the same base and scaled offset. It
+    /// used to embed the raw address, whose index printed as `…`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 6s in the parallel gate"]
+    fn a_static_array_element_at_a_loop_index_raises_its_index() {
+        let lines = raised_round_trips(
+            "a_static_array_read_at_a_loop_index_expands.md",
+            include_str!("../../../mdtests/a_static_array_read_at_a_loop_index_expands.md"),
+        );
+        let element = |raised: &str| raised.contains(".storage()") && raised.contains("+ j");
+        assert!(
+            lines.iter().any(|(_, raised)| element(raised)),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .filter(|(_, raised)| element(raised))
+                .all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(_, raised)| !raised.contains('…')),
             "{lines:#?}"
         );
     }

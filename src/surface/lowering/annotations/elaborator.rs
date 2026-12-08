@@ -609,7 +609,10 @@ impl Elaborator<'_> {
             SyntaxTerm::Add(left, right) => self
                 .contract_pointer_element_type(left, typing)
                 .or_else(|| self.contract_pointer_element_type(right, typing)),
-            SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_type(left, typing),
+            // A pointer minus a pointer is their element distance, an integer.
+            SyntaxTerm::Subtract(left, right) => self
+                .contract_pointer_element_type(left, typing)
+                .filter(|_| self.contract_pointer_element_type(right, typing).is_none()),
             // A call's pointer result steps by the pointee of its recorded
             // type, as `contract_expression_click_type` reads its slice.
             SyntaxTerm::RegionResult(region) => self
@@ -762,9 +765,12 @@ impl Elaborator<'_> {
             ProgramExpression::PointerOffsetBytes { pointer, .. } => {
                 self.pointee_less_program_operand(pointer, typing)
             }
-            ProgramExpression::Add(left, right) | ProgramExpression::Subtract(left, right) => self
+            ProgramExpression::Add(left, right) => self
                 .pointee_less_program_operand(left, typing)
                 .or_else(|| self.pointee_less_program_operand(right, typing)),
+            ProgramExpression::Subtract(left, right) => self
+                .pointee_less_program_operand(left, typing)
+                .filter(|_| self.pointee_less_program_operand(right, typing).is_none()),
             ProgramExpression::Variable(name @ crate::kernel::BindingName::Named(_)) => match self
                 .contract_expression_click_type(
                     &SyntaxTerm::ProgramExpression(operand.clone()),
@@ -870,7 +876,9 @@ impl Elaborator<'_> {
             SyntaxTerm::Add(left, right) => self
                 .pointee_element_type(left, typing)
                 .or_else(|| self.pointee_element_type(right, typing)),
-            SyntaxTerm::Subtract(left, _) => self.pointee_element_type(left, typing),
+            SyntaxTerm::Subtract(left, right) => self
+                .pointee_element_type(left, typing)
+                .filter(|_| self.pointee_element_type(right, typing).is_none()),
             // `pp[0]` for an `int32 **` `pp` is an `int32 *`, which steps by
             // `int32`.
             SyntaxTerm::Index(base, _) => self.pointee_element_type(base, typing)?.pointee_type(),
@@ -1026,7 +1034,15 @@ impl Elaborator<'_> {
                     None => self.contract_pointer_element_width(right, typing),
                 }
             }
-            SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_width(left, typing),
+            SyntaxTerm::Subtract(left, right) => {
+                if self
+                    .contract_pointer_element_width(right, typing)?
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                self.contract_pointer_element_width(left, typing)
+            }
             _ => Ok(self
                 .contract_pointer_element_type(expression, typing)
                 .map(ProgramType::byte_width)),
@@ -1140,7 +1156,13 @@ impl Elaborator<'_> {
                     None => self.program_expression_array_element_width(right, typing)?,
                 }
             }
-            ProgramExpression::Subtract(left, _) => {
+            ProgramExpression::Subtract(left, right) => {
+                if self
+                    .program_expression_array_element_width(right, typing)?
+                    .is_some()
+                {
+                    return Ok(None);
+                }
                 return self.program_expression_array_element_width(left, typing);
             }
             _ => None,
