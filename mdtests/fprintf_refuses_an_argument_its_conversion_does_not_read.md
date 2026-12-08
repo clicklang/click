@@ -25,5 +25,5 @@ int32 report(FILE* file, int32 value) {
 ```
 
 ```expect
-fail:unproved obligation: `click::c::stdio::format_accepts(("fprintf_refuses_an_argument_its_conversion_does_not_read.c"::report.string_literal(0) as (uint8 *)), 0u64, 2, List<VarArg>::Cons(VarArg::Int(value), List<VarArg>::Nil()), FormatState::Text()) == true`
+fail:unproved obligation: `click::c::stdio::format_accepts("fprintf_refuses_an_argument_its_conversion_does_not_read.c"::report.string_literal(0), 0u64, (2u64 as int32), List<VarArg>::Cons(VarArg::Int(value), List<VarArg>::Nil()), FormatState::Text()) == true`
 ```

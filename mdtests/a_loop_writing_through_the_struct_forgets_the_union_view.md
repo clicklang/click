@@ -66,5 +66,5 @@ int32 loop_writes_past_tag() {
 ```
 
 ```expect
-fail: left side evaluated to at(loop(0).exit, source.payload.number), right side evaluated to 3
+fail: left side evaluated to at(loop(0).head, source.payload.number), right side evaluated to 3
 ```
