@@ -67,6 +67,8 @@ const RB_INSERT_CONTRACT: &str = "requires AugmentRotate(augment_rotate);
     ensures rb_tree_parent_consistent(tree.model) == 1;
 } ‸by";
 
+const SIZED_RB_INSERT_CONTRACT: &str = "} ‸by {\n    match state.phase {";
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4s in the parallel gate"]
@@ -468,10 +470,11 @@ fn audit_whole_claim_failure_is_fatal() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_click"));
         // This child deliberately fails. The parent test reports its verdict.
         command.env_remove(click::nightly_report::REPORT_DIR);
+        let scalar_claim = format!("{}:16:5", root.join("mdtests/scalar.md").display());
         command.args([
             "audit",
             "--claim",
-            "scalar.arithmetic_result",
+            &scalar_claim,
             "--verification-work-limit",
             "1",
         ]);
@@ -827,8 +830,11 @@ fn rbtree_sized_uncle_rotation_origin_order_and_expansion_recheck() {
         move || {
             let source = fs::read_to_string(&path).unwrap();
             let (project, inputs) = click::cli::read_lone_sidecar_inputs(&path, &source).unwrap();
-            let claim =
-                &claims::claim_in_project(&project, &inputs.program_inputs(), RB_INSERT_CONTRACT);
+            let claim = &claims::claim_in_project(
+                &project,
+                &inputs.program_inputs(),
+                SIZED_RB_INSERT_CONTRACT,
+            );
             let position =
                 project_tactic_source_position(&project, &inputs.program_inputs(), claim, 0)
                     .unwrap();
@@ -910,7 +916,7 @@ fn check_sized_context_rotation_retained_expansion(sidecar: &str) {
             let claim = &claims::claim_in_project(
                 &loaded.project,
                 &loaded.inputs.program_inputs(),
-                RB_INSERT_CONTRACT,
+                SIZED_RB_INSERT_CONTRACT,
             );
             let expanded = click::surface::expand_verified_function_claim_source_by_label(
                 &loaded.click_source,
@@ -1182,7 +1188,7 @@ fn rbtree_erase_refuses_a_skipped_right_child_parent_color() {
     general_erase_refuses_mutation(
         "\t\t\tchild->__rb_parent_color = pc;\n",
         "\t\t\tchild = child;\n",
-        "could not establish `er_id->__rb_parent_color == pc`",
+        "to_integer(child->__rb_parent_color) == to_integer(pc)",
     );
 }
 
@@ -1290,7 +1296,7 @@ fn rbtree_erase_red_leaf_requires_no_fixup() {
     general_erase_refuses_mutation(
         "\t\t\trebalance = __rb_is_black(pc) ? parent : NULL;\n",
         "\t\t\trebalance = parent;\n",
-        "unproved obligation: `result == 0`",
+        "`have` failed for `result == 0`",
     );
 }
 
@@ -1302,7 +1308,7 @@ fn rbtree_erase_right_child_requires_blackening() {
     general_erase_refuses_mutation(
         "\t\t\tchild->__rb_parent_color = pc;\n",
         "\t\t\tchild->__rb_parent_color = pc & ~1;\n",
-        "could not establish `er_id->__rb_parent_color == pc`",
+        "to_integer(child->__rb_parent_color) == to_integer(pc)",
     );
 }
 
@@ -1314,7 +1320,7 @@ fn rbtree_erase_left_child_requires_blackening() {
     general_erase_refuses_mutation(
         "\t\ttmp->__rb_parent_color = pc = node->__rb_parent_color;\n",
         "\t\ttmp->__rb_parent_color = pc = node->__rb_parent_color & ~1;\n",
-        "unproved obligation: `(tmp->__rb_parent_color & 1) == color_bit(Color::Black())`",
+        "`have` failed for `(pc & 1) == color_bit(Color::Black())`",
     );
 }
 
@@ -1326,7 +1332,7 @@ fn rbtree_erase_right_child_requires_no_fixup() {
     general_erase_refuses_mutation(
         "\t\t\tchild->__rb_parent_color = pc;\n\t\t\trebalance = NULL;",
         "\t\t\tchild->__rb_parent_color = pc;\n\t\t\trebalance = parent;",
-        "unproved obligation: `result == 0`",
+        "`have` failed for `result == 0`",
     );
 }
 
@@ -1338,7 +1344,7 @@ fn rbtree_erase_left_child_requires_no_fixup() {
     general_erase_refuses_mutation(
         "\t\t__rb_change_child(node, tmp, parent, root);\n\t\trebalance = NULL;",
         "\t\t__rb_change_child(node, tmp, parent, root);\n\t\trebalance = parent;",
-        "unproved obligation: `result == 0`",
+        "`have` failed for `result == 0`",
     );
 }
 

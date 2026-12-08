@@ -205,14 +205,22 @@ impl AssumedMutexProtocol {
                     acquired_from,
                 )
                 .map_err(MutexTransitionError::OwnedRefusal)?;
-            // As for a control a call returns: the held control's checked
-            // body permits observing its populations' counts while folded.
-            if definition.contains().iter().any(|spec| {
-                matches!(
-                    spec.term(),
-                    crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                )
-            }) {
+            // As for a control a call returns: a flat authority control's
+            // checked body permits observing its populations' counts while
+            // folded. Composite resources with child resources or branches
+            // expose their authorities when unfolded.
+            if definition.matched.is_none()
+                && definition.witnesses.is_empty()
+                && definition.condition.is_none()
+                && definition.children.is_empty()
+                && definition.resource_parameters.is_empty()
+                && definition.contains().iter().any(|spec| {
+                    matches!(
+                        spec.term(),
+                        crate::kernel::ResourceTerm::PopulationAuthority { .. }
+                    )
+                })
+            {
                 state = state
                     .with_checked_current_control_wrapper(
                         &ResourceFact::own(Resource::Instance(payload.clone())),
