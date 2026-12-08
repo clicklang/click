@@ -817,7 +817,6 @@ fn contract_expression_is_algebraic(
 }
 use crate::kernel::FloatClassification;
 use crate::kernel::PredicateUnfolding;
-use crate::kernel::SpecSequenceExpression;
 use crate::kernel::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
     SpecAlgebraicExpression, SpecAlgebraicExpressionNode, SpecAlgebraicResultMatchArm,
@@ -9407,13 +9406,6 @@ impl AnnotationLowerer<'_> {
                         native_parameter_argument(parameter, value),
                     ))
                 }
-                crate::surface::SurfaceArgument::Untyped(argument) => self
-                    .lower_click_function_argument_to_spec(
-                        definition,
-                        parameter,
-                        argument,
-                        environment,
-                    ),
             })
             .collect()
     }
@@ -9714,68 +9706,6 @@ impl AnnotationLowerer<'_> {
             item: item.kernel_name(),
             body: Box::new(lower_body(self, &body_environment)?),
         })
-    }
-
-    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
-    /// it hands the level back, so one written term lowers to one term
-    /// wherever it occurs at the same depth.
-    fn lower_contract_sequence_to_spec(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecSequenceExpression, String> {
-        self.binder_scope(|lowerer| {
-            lowerer.lower_contract_sequence_to_spec_at_level(expression, environment)
-        })
-    }
-
-    fn lower_contract_sequence_to_spec_at_level(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecSequenceExpression, String> {
-        match expression {
-            SyntaxTerm::SequenceLiteral(elements) => Ok(SpecSequenceExpression::Literal(
-                elements
-                    .iter()
-                    .map(|element| self.lower_contract_expression_to_spec(element, environment))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )),
-            SyntaxTerm::SequenceConcat(left, right) => Ok(SpecSequenceExpression::Concat(
-                Box::new(self.lower_contract_sequence_to_spec(left, environment)?),
-                Box::new(self.lower_contract_sequence_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::Old(inner) => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_contract_sequence_to_spec(inner, &old_environment)
-            }
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => {
-                if let Some(retained_state) = self.point_environment(selector, environment)? {
-                    return self.lower_contract_sequence_to_spec(expression, &retained_state);
-                }
-                match self.resolve_visit_selector(selector, environment)? {
-                    ResolvedProgramPoint::Current => {
-                        self.lower_contract_sequence_to_spec(expression, environment)
-                    }
-                    ResolvedProgramPoint::FunctionEntry => {
-                        let old_environment = environment.old_state(
-                            &self.entry_values,
-                            Some(&self.entry_state.program_point()),
-                        )?;
-                        self.lower_contract_sequence_to_spec(expression, &old_environment)
-                    }
-                    ResolvedProgramPoint::LoopEntry(_) => Err(
-                        "sequence states at loop entry are not in the first sequence slice"
-                            .to_string(),
-                    ),
-                }
-            }
-            _ => Err("sequence equality requires a sequence on both sides".to_string()),
-        }
     }
 
     pub(super) fn spec_segment_environment(

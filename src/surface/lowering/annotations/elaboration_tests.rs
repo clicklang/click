@@ -984,8 +984,8 @@ fn a_bool_value_claimed_as_a_proposition_is_its_comparison_with_true() {
 
 #[test]
 fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
-    // The declarations may type what the lowering context leaves Untyped,
-    // but where both type a construct they must agree.
+    // The declarations may type what the lowering context could not, but
+    // where both type a construct they must agree.
     let x = SurfaceTerm::Name {
         name: "x".into(),
         ty: LeafType::Program(ProgramType::Int32),
@@ -998,7 +998,9 @@ fn a_declared_elaboration_refines_a_lowering_context_that_knows_less() {
     };
     let typed = comparison(x.clone(), ComparisonKind::Native);
     let untyped_operand = comparison(
-        SurfaceTerm::Untyped(c_variable("x")),
+        SurfaceTerm::Refused {
+            message: crate::surface::typed_surface::unelaborated_message("C name"),
+        },
         ComparisonKind::Native,
     );
     let syntax = SyntaxProposition::Value(c_variable("x"));

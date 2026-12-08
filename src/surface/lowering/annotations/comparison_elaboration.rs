@@ -56,7 +56,7 @@ fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
 /// refused as the internal error it would be.
 fn unelaborated(form: &str) -> SurfaceTerm {
     SurfaceTerm::Refused {
-        message: format!("internal error: elaboration could not type this {form}"),
+        message: crate::surface::typed_surface::unelaborated_message(form),
     }
 }
 
@@ -923,9 +923,6 @@ impl AnnotationLowerer<'_> {
     ) -> Result<SpecExpression, String> {
         use ArithmeticOperator as Op;
         match term {
-            SurfaceTerm::Untyped(syntax) => {
-                self.lower_contract_expression_to_spec(syntax, environment)
-            }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
             SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
@@ -1577,9 +1574,6 @@ impl AnnotationLowerer<'_> {
     ) -> Result<crate::kernel::SpecIntegerExpression, String> {
         use crate::kernel::SpecIntegerExpression;
         match term {
-            SurfaceTerm::Untyped(syntax) => {
-                self.lower_contract_integer_to_spec(syntax, environment)
-            }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
             // An Integer position reports a name it cannot read as lowering
@@ -2137,7 +2131,7 @@ impl AnnotationLowerer<'_> {
             fields,
         } = term
         else {
-            return self.lower_contract_algebraic_to_spec(term.untyped_syntax(), environment);
+            unreachable!("an algebraic operand elaborates to an algebraic form: {term:?}");
         };
         let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
         let fields = fields
@@ -2563,9 +2557,6 @@ impl AnnotationLowerer<'_> {
                     ),
                 }
             }
-            SurfaceTerm::Untyped(syntax) => {
-                self.lower_contract_sequence_to_spec(syntax, environment)
-            }
             // Elaboration refused the term: report its reason.
             SurfaceTerm::Refused { message } => Err(message.clone()),
             SurfaceTerm::Unbound { name } => Err(format!("unbound variable `{name}`")),
@@ -2720,12 +2711,7 @@ impl Elaborator<'_> {
                             message: message.to_string(),
                         }
                     }
-                    (_, None) => SurfaceTerm::Untyped(SyntaxTerm::Let {
-                        name,
-                        click_type,
-                        value,
-                        body,
-                    }),
+                    (_, None) => unelaborated("`let`"),
                 }
             }
             // An Integer `match` over a scrutinee of a known algebraic type,
@@ -2865,7 +2851,7 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::Unbound { name }
             }
-            term => SurfaceTerm::Untyped(term),
+            _ => unelaborated("Integer term"),
         }
     }
 
@@ -3070,12 +3056,6 @@ impl Elaborator<'_> {
         {
             return Some(refused.clone());
         }
-        if std::iter::once(&surface_base)
-            .chain(&surface_indexes)
-            .any(|operand| matches!(operand, SurfaceTerm::Untyped(_)))
-        {
-            return Some(SurfaceTerm::Untyped(term.clone()));
-        }
         Some(SurfaceTerm::MultiIndex {
             base: Box::new(surface_base),
             indexes: surface_indexes,
@@ -3208,12 +3188,7 @@ impl Elaborator<'_> {
                 None if let Some(message) = native_value_refusal(&value) => SurfaceTerm::Refused {
                     message: message.to_string(),
                 },
-                None => SurfaceTerm::Untyped(SyntaxTerm::Let {
-                    name,
-                    click_type,
-                    value,
-                    body,
-                }),
+                None => unelaborated("`let`"),
             };
         }
         // A cast of an operand with no C value, an Integer binder or an
@@ -3465,12 +3440,6 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             let base = self.native_surface_term(*base, typing);
-            if matches!(base, SurfaceTerm::Untyped(_)) {
-                return SurfaceTerm::Untyped(SyntaxTerm::Index(
-                    Box::new(base.untyped_syntax().clone()),
-                    index,
-                ));
-            }
             if let SurfaceTerm::Refused { .. } = base {
                 return base;
             }
@@ -3676,7 +3645,7 @@ impl Elaborator<'_> {
                 match states.region_parameter(&region, &name) {
                     Ok((object, _)) => match self.declarations.c_variable_type(object) {
                         Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
-                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionParameter { region, name }),
+                        None => unelaborated("region parameter"),
                     },
                     Err(message) => SurfaceTerm::Refused { message },
                 }
@@ -3706,7 +3675,7 @@ impl Elaborator<'_> {
                 match layout.region_result_local(&region) {
                     Ok((_, local)) => match self.declarations.c_variable_type(local.clone()) {
                         Some(ty) => SurfaceTerm::RegionResult { region, ty },
-                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionResult(region)),
+                        None => unelaborated("call result"),
                     },
                     Err(message) => SurfaceTerm::Refused { message },
                 }
@@ -3743,7 +3712,7 @@ impl Elaborator<'_> {
                 match layout.region_parameter_object(&region, &name) {
                     Ok((object, _)) => match self.declarations.c_variable_type(object.clone()) {
                         Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
-                        None => SurfaceTerm::Untyped(SyntaxTerm::RegionParameter { region, name }),
+                        None => unelaborated("region parameter"),
                     },
                     Err(message) => SurfaceTerm::Refused { message },
                 }
@@ -3764,17 +3733,13 @@ impl Elaborator<'_> {
             // spelling, typed as that name is. An algebraic one, which
             // lowering refuses here, and one with no known type stay
             // `Untyped`.
-            SyntaxTerm::Binding(name) if !typing.binding_is_algebraic(name.as_str()) => {
-                match self.native_surface_term(
+            SyntaxTerm::Binding(name) if !typing.binding_is_algebraic(name.as_str()) => self
+                .native_surface_term(
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                        crate::kernel::BindingName::Named(name.clone()),
+                        crate::kernel::BindingName::Named(name),
                     )),
                     typing,
-                ) {
-                    SurfaceTerm::Untyped(_) => SurfaceTerm::Untyped(SyntaxTerm::Binding(name)),
-                    typed => typed,
-                }
-            }
+                ),
             // A binder the clause declares, read by its C spelling, is a
             // name at the type its binder declares.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -3791,9 +3756,7 @@ impl Elaborator<'_> {
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
                     message: integer_binding_as_c_value(&name),
                 },
-                None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
-                    ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
-                )),
+                None => unelaborated("C name"),
             },
             // A C variable with a known declared type is a typed name. One
             // that nothing in scope binds or declares, not even to a value
@@ -3832,9 +3795,7 @@ impl Elaborator<'_> {
                     name,
                     ty: LeafType::Program(ProgramType::UInt8Pointer),
                 },
-                None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
-                    ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
-                )),
+                None => unelaborated("C name"),
             },
             // A generated binder bound to a native value, by the clause or
             // an enclosing scope, is read at that value's type.
@@ -3976,7 +3937,7 @@ impl Elaborator<'_> {
             }
             term => match self.refusal_as_c_value(&term, typing) {
                 Some(message) => SurfaceTerm::Refused { message },
-                None => SurfaceTerm::Untyped(term),
+                None => unelaborated("C value"),
             },
         }
     }
@@ -4621,7 +4582,9 @@ impl Elaborator<'_> {
                                             ),
                                     })
                                 }
-                                None => crate::surface::SurfaceArgument::Untyped(argument),
+                                None => crate::surface::SurfaceArgument::Native(unelaborated(
+                                    "array argument",
+                                )),
                             },
                         },
                     }
@@ -4637,7 +4600,9 @@ impl Elaborator<'_> {
                                     message,
                                 })
                             }
-                            None => crate::surface::SurfaceArgument::Untyped(argument),
+                            None => {
+                                crate::surface::SurfaceArgument::Native(unelaborated("C argument"))
+                            }
                         },
                     }
                 }
@@ -5532,7 +5497,10 @@ impl Elaborator<'_> {
                     operand: Box::new(operand),
                 }
             }
-            term => SurfaceTerm::Untyped(term),
+            // Lowering reads no other form as a sequence.
+            _ => SurfaceTerm::Refused {
+                message: "sequence equality requires a sequence on both sides".to_string(),
+            },
         }
     }
 
@@ -5851,12 +5819,7 @@ impl Elaborator<'_> {
                     name,
                     value: Box::new(bound),
                 },
-                None => SurfaceTerm::Untyped(SyntaxTerm::Let {
-                    name,
-                    click_type,
-                    value,
-                    body,
-                }),
+                None => unelaborated("`let`"),
             };
         }
         // A state reference's operand is typed where it is read, in that
@@ -6002,7 +5965,7 @@ impl Elaborator<'_> {
             arguments,
         } = &term
         else {
-            return SurfaceTerm::Untyped(term);
+            return unelaborated("algebraic term");
         };
         // A generic type's constructor whose type arguments nothing fixed
         // is refused, as lowering refuses it.
@@ -6035,7 +5998,7 @@ impl Elaborator<'_> {
             })
             .filter(|fields| fields.len() == arguments.len());
         let Some(field_types) = schema else {
-            return SurfaceTerm::Untyped(term);
+            return unelaborated("constructor");
         };
         let SyntaxTerm::AlgebraicConstructor {
             algebraic_type,
@@ -6084,11 +6047,7 @@ impl Elaborator<'_> {
             })
             .collect::<Option<Vec<_>>>();
         let Some(program_fields) = program_fields else {
-            return SurfaceTerm::Untyped(SyntaxTerm::AlgebraicConstructor {
-                algebraic_type,
-                variant,
-                arguments,
-            });
+            return unelaborated("constructor");
         };
         let fields = arguments
             .into_iter()

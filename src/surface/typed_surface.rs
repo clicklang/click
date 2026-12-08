@@ -5,10 +5,10 @@
 //! the kernel makes from the syntactic context, and lowering builds kernel
 //! terms from Surface without inferring anything (`design/typed-surface.md`).
 //!
-//! The migration types one construct at a time. Comparisons are typed first:
-//! a Surface comparison records its kind, which elaboration chose from the
-//! operands and which lowering only reads. Operands not yet migrated are
-//! carried as Syntax in `SurfaceTerm::Untyped`.
+//! A Surface comparison records its kind, which elaboration chose from the
+//! operands and which lowering only reads. Every term has a typed form; one
+//! elaboration cannot type is refused, with lowering's reason where lowering
+//! always refuses it and as an internal error where no clause reaches it.
 use super::{ComparisonOperator, SyntaxTerm};
 
 /// Which kind of comparison a written comparison is.
@@ -479,9 +479,6 @@ pub(crate) enum SurfaceTerm {
         selector: super::ProgramPointSelector,
         operand: Box<SurfaceTerm>,
     },
-    /// A term elaboration has not typed yet; lowering reads it the old way,
-    /// as the surrounding typed node says.
-    Untyped(SyntaxTerm),
     /// A term elaboration refused, with the reason; lowering reports it
     /// where it reaches the term.
     Refused { message: String },
@@ -670,9 +667,6 @@ pub(crate) enum SurfaceArgument {
         array: SurfaceArrayRef,
         view: Option<super::ProgramType>,
     },
-    /// An argument at a parameter of another type, which lowering reads at
-    /// that type.
-    Untyped(SyntaxTerm),
 }
 
 /// The array an element is read from: a C name, read here or at a state.
@@ -719,16 +713,20 @@ pub(crate) enum SurfaceArray {
     Pointer(Box<SurfaceTerm>),
 }
 
-impl SurfaceTerm {
-    /// The Syntax of a term not yet typed. Only Integer and native
-    /// comparisons' operands have typed forms so far, so every other
-    /// comparison's operands are `Untyped`.
-    pub(crate) fn untyped_syntax(&self) -> &SyntaxTerm {
-        match self {
-            Self::Untyped(term) => term,
-            typed => unreachable!("only Integer and native operands are typed so far: {typed:?}"),
-        }
-    }
+const UNELABORATED: &str = "internal error: elaboration could not type this ";
+
+/// The refusal of a form elaboration has no typed Surface form for in its
+/// context. No checked clause reaches one, so it is an internal error.
+pub(crate) fn unelaborated_message(form: &str) -> String {
+    format!("{UNELABORATED}{form}")
+}
+
+/// Debug builds: whether `message` is an elaboration's internal-error
+/// refusal of a form it could not type, which a context knowing less than
+/// the declarations may give where they type the form.
+#[cfg(debug_assertions)]
+fn is_unelaborated(message: &str) -> bool {
+    message.starts_with(UNELABORATED)
 }
 
 /// The Syntax a Surface proposition keeps of a construct: borrowed from
@@ -1649,7 +1647,11 @@ fn arguments_refine<'a>(
             .zip(context_arguments)
             .all(
                 |(argument, context_argument)| match (argument, context_argument) {
-                    (_, SurfaceArgument::Untyped(_)) => true,
+                    (_, SurfaceArgument::Native(SurfaceTerm::Refused { message }))
+                        if is_unelaborated(message) =>
+                    {
+                        true
+                    }
                     (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
                     | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
                     | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
@@ -1901,7 +1903,7 @@ fn let_value_refines<'a>(
 }
 
 /// Whether the stored term refines the lowering context's at this node:
-/// the context leaves it `Untyped` or unbound, or both are the same form with the same
+/// the context could not type it or leaves it unbound, or both are the same form with the same
 /// non-term parts. Its subterms are queued on `terms`, and its clauses on
 /// `propositions`.
 fn refines_term<'a, 'c>(
@@ -1915,7 +1917,8 @@ where
     'a: 'c,
 {
     use SurfaceTerm as T;
-    if matches!(context, T::Untyped(_) | T::Unbound { .. })
+    if matches!(context, T::Unbound { .. })
+        || matches!(context, T::Refused { message } if is_unelaborated(message))
         || (!renaming.renames && stored == context)
     {
         return true;
