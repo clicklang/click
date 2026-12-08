@@ -62,11 +62,21 @@ fn unelaborated(form: &str) -> SurfaceTerm {
 /// Whether `region` names a volatile read's event, whose `.result` the
 /// execution records apart from any local.
 fn reads_volatile_event(region: &crate::surface::CodeRegionRef) -> bool {
-    matches!(
-        region,
-        crate::surface::CodeRegionRef::Path(steps)
-            if matches!(steps.last(), Some(crate::surface::SourcePathStep::ReadEvent(_)))
-    )
+    volatile_read_event(region).is_some()
+}
+
+/// The region and event number `region` names when it names a volatile
+/// read's event.
+fn volatile_read_event(
+    region: &crate::surface::CodeRegionRef,
+) -> Option<(&[crate::surface::SourcePathStep], usize)> {
+    let crate::surface::CodeRegionRef::Path(steps) = region else {
+        return None;
+    };
+    match steps.split_last()? {
+        (crate::surface::SourcePathStep::ReadEvent(event), parent) => Some((parent, *event)),
+        _ => None,
+    }
 }
 
 /// Whether `term` is an algebraic constructor or variable, read now or at
@@ -1283,6 +1293,31 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::RegionParameter { region, name, .. } => {
                 self.lower_region_parameter_object(region, name, environment)
             }
+            // As the Syntax lowering reads a field through a region's record
+            // result: the typed load through its recorded address, at the
+            // producer's exit for an aggregate result.
+            SurfaceTerm::RegionResultField {
+                region,
+                offset_bytes,
+                value_type,
+                through_pointer,
+            } => {
+                let retained_states = self
+                    .retained_states
+                    .ok_or("aggregate result requires a function execution")?;
+                let (expression, exit) = region_result_field_load(
+                    retained_states,
+                    region,
+                    *offset_bytes,
+                    *value_type,
+                    *through_pointer,
+                )?;
+                let read = SurfaceTerm::Program { expression };
+                match exit {
+                    None => self.lower_surface_native(&read, environment),
+                    Some(selector) => self.lower_surface_native_at(&selector, &read, environment),
+                }
+            }
             // As the Syntax lowering reads a region's recorded allocation.
             SurfaceTerm::RegionAllocation { region, .. } => {
                 let retained_states = self
@@ -1772,6 +1807,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::RegionResult { .. }
             | SurfaceTerm::RegionParameter { .. }
             | SurfaceTerm::RegionAllocation { .. }
+            | SurfaceTerm::RegionResultField { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -3616,6 +3652,32 @@ impl Elaborator<'_> {
                     Err(message) => SurfaceTerm::Refused { message },
                 }
             }
+            // A volatile read's result is at the type of the load the
+            // program reads it with.
+            SyntaxTerm::RegionResult(region)
+                if reads_volatile_event(&region)
+                    && let Some(layout) = self.statement_layout() =>
+            {
+                let (parent, event) = volatile_read_event(&region).expect("matched above");
+                let index = match parent {
+                    [crate::surface::SourcePathStep::Region(index)] => Ok(*index),
+                    _ => layout.source_path_region(parent, crate::surface::ProgramPointKind::Exit),
+                };
+                let read_type = index.map(|index| layout.volatile_read_type(index, event));
+                match read_type {
+                    Ok(Ok(Some(ty))) => SurfaceTerm::RegionResult { region, ty },
+                    // No load of the region is its `event`-th, so no
+                    // execution records that result.
+                    Ok(Ok(None)) => SurfaceTerm::Refused {
+                        message: format!(
+                            "`{}.result` has no recorded volatile read result",
+                            diagnostics::describe_code_region_ref(&region)
+                        ),
+                    },
+                    Ok(Err(())) => unelaborated("volatile read result"),
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
             SyntaxTerm::RegionParameter { region, name }
                 if let Some(layout) = self.statement_layout() =>
             {
@@ -4279,20 +4341,30 @@ impl Elaborator<'_> {
     /// lowering resolves it, or the reason lowering refuses it; `None` for
     /// any other term, or with no execution to resolve it in.
     fn region_record_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
-        self.retained_states?;
+        if self.retained_states.is_none() {
+            return self.layout_parameter_read(term);
+        }
         let resolved = match region_result_record_read(self.retained_states, term) {
             Err(message) => return Some(SurfaceTerm::Refused { message }),
             Ok(Some((region, accesses, through_pointer))) => {
+                // Refused as lowering refuses the read; otherwise the field,
+                // from the program's layout of the result.
                 resolve_region_result_read(self.retained_states, region, &accesses, through_pointer)
-                    .map(|(expression, exit)| {
-                        let read = SurfaceTerm::Program { expression };
-                        match exit {
-                            None => read,
-                            Some(selector) => SurfaceTerm::At {
-                                selector,
-                                operand: Box::new(read),
-                            },
-                        }
+                    .and_then(|_| {
+                        let states = self.retained_states.expect("checked above");
+                        let layout = states
+                            .source_layout
+                            .as_ref()
+                            .ok_or("aggregate result requires a source layout")?;
+                        let index = states.result_region_index(region)?;
+                        let (offset_bytes, value_type) =
+                            region_result_field(layout, index, region, &accesses, through_pointer)?;
+                        Ok(SurfaceTerm::RegionResultField {
+                            region: region.clone(),
+                            offset_bytes,
+                            value_type,
+                            through_pointer,
+                        })
                     })
             }
             Ok(None) => {
@@ -4315,6 +4387,38 @@ impl Elaborator<'_> {
             }
         };
         Some(resolved.unwrap_or_else(|message| SurfaceTerm::Refused { message }))
+    }
+
+    /// A read through a call's record result or by-value aggregate
+    /// parameter with no execution to resolve it in: the same field, from
+    /// the program's layout of the result or the call's copy. `None` for any
+    /// other term, or for a reference parameter, whose view only an
+    /// execution binds.
+    fn layout_parameter_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+        let layout = self.statement_layout()?;
+        if let Some(read) = layout_result_read(layout, term) {
+            return Some(read);
+        }
+        let (region, name, accesses) = region_parameter_read(term)?;
+        let index = match region {
+            CodeRegionRef::Path(steps) => layout
+                .source_path_region(steps, ProgramPointKind::Exit)
+                .ok()?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return None,
+        };
+        if layout.reference_parameter_binding(index, name).is_some() {
+            return None;
+        }
+        let read = layout
+            .region_parameter_object(region, name)
+            .and_then(|(object, aggregate)| {
+                region_parameter_field_read(object, aggregate, region, name, &accesses)
+            });
+        Some(match read {
+            Ok(expression) => SurfaceTerm::Program { expression },
+            Err(message) => SurfaceTerm::Refused { message },
+        })
     }
 
     /// Whether `term` is a field read lowering reads as the front end
@@ -6086,4 +6190,42 @@ fn native_literal_click_type(term: &SurfaceTerm) -> Option<ClickType> {
         )),
         _ => None,
     }
+}
+
+/// A field read through the record result of a call, from the program's
+/// layout alone, as [`region_result_record_read`] and
+/// [`region_result_field`] read it with an execution; `None` for a term
+/// that reads no record result's field.
+fn layout_result_read(layout: &SourceExecutionLayout, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    let (region, accesses) = region_result_read(term)?;
+    let index = match region {
+        CodeRegionRef::Path(steps) => {
+            match layout.source_path_region(steps, ProgramPointKind::Exit) {
+                Ok(index) => index,
+                Err(message) => return Some(SurfaceTerm::Refused { message }),
+            }
+        }
+        CodeRegionRef::Region(index) => *index,
+        _ => return None,
+    };
+    let through_pointer = if layout.is_aggregate_result(index) {
+        false
+    } else if layout.is_pointee_result(index)
+        && matches!(accesses.first(), Some(RegionParameterAccess::Field(_)))
+    {
+        true
+    } else {
+        return None;
+    };
+    Some(
+        match region_result_field(layout, index, region, &accesses, through_pointer) {
+            Ok((offset_bytes, value_type)) => SurfaceTerm::RegionResultField {
+                region: region.clone(),
+                offset_bytes,
+                value_type,
+                through_pointer,
+            },
+            Err(message) => SurfaceTerm::Refused { message },
+        },
+    )
 }

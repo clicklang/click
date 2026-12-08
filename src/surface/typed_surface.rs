@@ -204,6 +204,18 @@ pub(crate) enum SurfaceTerm {
         name: String,
         ty: super::ProgramType,
     },
+    /// `R.result.f...`: the C field of `value_type` `offset_bytes` into the
+    /// record the region's call returned, read in the record's storage at
+    /// the call's exit; or, `through_pointer`, in the record the call's
+    /// pointer result points at, in the current state. The field is the
+    /// program's layout of the result; the record's address is recorded in
+    /// the function's execution.
+    RegionResultField {
+        region: super::CodeRegionRef,
+        offset_bytes: u32,
+        value_type: super::ProgramType,
+        through_pointer: bool,
+    },
     /// `R.allocation`: the allocation the region's call produced, recorded
     /// in the function's execution, at that value's type.
     RegionAllocation {
