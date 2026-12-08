@@ -163,8 +163,7 @@ pub(in crate::kernel) use memory_loads::observed_scalar_read_width;
 pub(crate) use memory_loads::offsets_have_same_canonical_form;
 #[cfg(test)]
 pub(crate) use memory_loads::proposition_mentions_scalar_read;
-#[cfg(test)]
-pub(crate) use memory_loads::read_access_width;
+pub(in crate::kernel) use memory_loads::read_access_width;
 pub(crate) use memory_loads::read_over_write_execution_value;
 #[cfg(test)]
 pub(crate) use memory_loads::read_over_write_value;
