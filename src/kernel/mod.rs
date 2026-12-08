@@ -251,6 +251,7 @@ pub(crate) use loops::{
 };
 // Used through other modules' glob imports of `crate::kernel`, which the unused
 // import lint does not see once nothing here is `pub`.
+pub(crate) use eval::is_verified_load_variable_defining_fact;
 #[allow(unused_imports)]
 pub(crate) use memory_history::*;
 pub(crate) use model_fields::algebraic_value_variable;
@@ -271,7 +272,6 @@ pub(crate) use reasoning::{
 pub(crate) use reasoning::{
     substitute_pointer_value_in_proposition, substitute_pointer_variable_in_proposition,
 };
-pub(crate) use spec::is_verified_load_variable_defining_fact;
 pub(crate) use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,

@@ -137,6 +137,7 @@ pub(crate) use memory_loads::is_load_variable;
 pub(crate) use memory_loads::is_load_variable_defining_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::is_store_fact;
+pub(crate) use memory_loads::is_verified_load_variable_defining_fact;
 pub(crate) use memory_loads::latest_pointer_read_observation;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;

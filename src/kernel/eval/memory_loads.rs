@@ -4368,42 +4368,67 @@ pub(crate) fn is_load_variable(variable: &Variable) -> bool {
     variable.is_ordinary() && LOAD_VARIABLE_RANGE.contains(&variable.0)
 }
 
-/// Whether a proposition is a load-variable defining equation
-/// (a reserved read handle equated to its own structural read). Raw
-/// descriptors remain recognized for retained internal equations. These
-/// equations are true by construction, so path wrapping treats them as
-/// ambient truths rather than premises.
-pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
-    if let Proposition::ConditionIs(condition, true) = proposition
-        && let Some((BitvectorComparisonOp::Compare(_, CompareRelation::Equal), operands)) =
-            condition
-                .root()
-                .and_then(KernelTerm::machine_predicate_roots)
-        && operands
-            .iter()
-            .any(|operand| matches!(operand.node(), KernelTermNode::Match(_)))
+enum LoadDefinitionOperand<'a> {
+    Name(&'a Variable),
+    Read(&'a Load, LoadKind),
+}
+
+fn load_definition(proposition: &Proposition) -> Option<(&Variable, LoadDefinitionOperand<'_>)> {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return None;
+    };
+    let (BitvectorComparisonOp::Compare(_, CompareRelation::Equal), [left, right]) =
+        condition.root()?.machine_predicate_roots()?
+    else {
+        return None;
+    };
+    if matches!(left.node(), KernelTermNode::Match(_))
+        || matches!(right.node(), KernelTermNode::Match(_))
     {
-        // A match keeps its arms in its written form, so it cannot spell
-        // either the defining handle or the read in this equation.
-        return false;
+        return None;
     }
-    let Some(operands) = proposition.written_machine_equality() else {
+    let name = MachineOperandView::Shared(left).variable()?;
+    if !is_load_variable(name) {
+        return None;
+    }
+    let operand = MachineOperandView::Shared(right);
+    if let Some(other_name) = operand.variable() {
+        return Some((name, LoadDefinitionOperand::Name(other_name)));
+    }
+    if let Some((load, kind)) = operand.held_read_identity() {
+        return Some((name, LoadDefinitionOperand::Read(load, kind)));
+    }
+    // Earlier predicates can hold unregistered raw descriptors. Asking for
+    // their old syntax preserves the existing structural admission rule.
+    let [_, OldMachineTerm::MemoryLoad(_, cell, kind)] = proposition.written_machine_equality()?
+    else {
+        return None;
+    };
+    Some((name, LoadDefinitionOperand::Read(cell.load(), *kind)))
+}
+
+/// A reserved load name equated to itself or to a written read. This
+/// structural test does not consult the name registry.
+pub(crate) fn is_load_variable_defining_fact(proposition: &Proposition) -> bool {
+    match load_definition(proposition) {
+        Some((name, LoadDefinitionOperand::Name(other_name))) => name == other_name,
+        Some((_, LoadDefinitionOperand::Read(..))) => true,
+        None => false,
+    }
+}
+
+/// Only a registered name and its own read count as a certified definition.
+/// The read must match the registry's exact load identity and kind.
+pub(crate) fn is_verified_load_variable_defining_fact(proposition: &Proposition) -> bool {
+    let Some((name, operand)) = load_definition(proposition) else {
         return false;
     };
-    match operands {
-        [
-            OldMachineTerm::RetainedVariable(variable),
-            OldMachineTerm::MemoryLoad(_, _, _),
-        ] => is_load_variable(variable.variable()),
-        [
-            OldMachineTerm::RetainedVariable(variable),
-            OldMachineTerm::RetainedVariable(read),
-        ] => {
-            let variable = variable.variable();
-            let read = read.variable();
-            variable == read && is_load_variable(variable)
+    match operand {
+        LoadDefinitionOperand::Name(other_name) => {
+            name == other_name && registered_load_kind_for_variable(name).is_some()
         }
-        _ => false,
+        LoadDefinitionOperand::Read(load, kind) => registered_load_read_for_variable(name)
+            .is_some_and(|read| read.borrowed_identity() == (load, kind)),
     }
 }
 
@@ -10893,6 +10918,15 @@ mod tests {
             let (variable, descriptor) = load_variable_for_term(&raw).unwrap();
             let mut facts = ExecutionFacts::new();
             record_load_variable_defining_fact(variable, descriptor.clone(), &mut facts);
+            let proposition = facts[0].proposition();
+            let Proposition::ConditionIs(condition, true) = proposition else {
+                panic!("expected a defining equation");
+            };
+            let root = condition.root().expect("the equation has a producer");
+            assert!(!root.has_cached_machine_leaf());
+            assert!(is_load_variable_defining_fact(proposition));
+            assert!(is_verified_load_variable_defining_fact(proposition));
+            assert!(!root.has_cached_machine_leaf());
             let expected = Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
@@ -10902,10 +10936,6 @@ mod tests {
                 true,
             );
             assert_eq!(facts[0].proposition(), &expected, "{kind:?}");
-            assert!(is_load_variable_defining_fact(facts[0].proposition()));
-            assert!(crate::kernel::is_verified_load_variable_defining_fact(
-                facts[0].proposition()
-            ));
             assert!(
                 facts[0]
                     .clone()

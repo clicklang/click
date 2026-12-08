@@ -2624,8 +2624,9 @@ impl ReadAddressDependencies {
 /// point, declaration and decoding. A registered name supplies its own read.
 fn comparison_read_coordinate(operand: MachineOperandView<'_>) -> Option<WrittenReadCoordinate> {
     operand.written_cell().or_else(|| {
-        let read = crate::kernel::eval::registered_load_term_for_variable(operand.variable()?)?;
-        MachineOperandView::Old(&read).written_cell()
+        let read = crate::kernel::eval::registered_load_read_for_variable(operand.variable()?)?;
+        let (point, address, kind) = read.written_read_parts();
+        Some((KernelMemoryRead::at(point.clone(), address), kind))
     })
 }
 
