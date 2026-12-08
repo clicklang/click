@@ -2041,6 +2041,7 @@ impl TermClasses {
                 ) else {
                     continue;
                 };
+                let source = source.into_word();
                 let source = match bytes {
                     8 => self.intern_machine(&source, true),
                     4 => self.intern_machine(&source, false),

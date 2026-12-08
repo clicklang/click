@@ -4594,11 +4594,29 @@ pub(crate) fn read_over_write_value(term: &OldMachineTerm) -> Option<OldMachineT
 
 /// Inspect the selected stored operand while its cell is borrowed. A counted
 /// application carries its original argument slots into the caller.
-pub(in crate::kernel) fn with_read_over_write_operand<T>(
-    term: &OldMachineTerm,
+pub(in crate::kernel) fn with_read_over_write_operand<'a, T>(
+    operand: impl Into<MachineOperandView<'a>>,
     inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
 ) -> Option<T> {
-    let read = viewed_as_written_read(term)?;
+    let operand = operand.into();
+    if let MachineOperandView::Shared(root) = operand
+        && let Some(WrittenWordSlot::Read(read, _)) = root.node().written_word_slot()
+        && read.is_registered()
+    {
+        return with_selected_read_over_write(read, None, inspect);
+    }
+    let word = operand.read_source()?;
+    let read = viewed_as_written_read(&word)?;
+    let name =
+        matches!(word.as_ref(), OldMachineTerm::RetainedVariable(_)).then_some(word.as_ref());
+    with_selected_read_over_write(&read, name, inspect)
+}
+
+fn with_selected_read_over_write<T>(
+    read: &WrittenMachineRead,
+    name: Option<&OldMachineTerm>,
+    inspect: impl FnOnce(MachineOperandView<'_>) -> Option<T>,
+) -> Option<T> {
     let (point, pointer, kind) = read.written_read_parts();
     let (read_load, _) = read.borrowed_identity();
     // A slice's count is the count of the slice memory shows stored in the
@@ -4630,7 +4648,7 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
             operand
         };
         // A structural read from the same cell cannot resolve to itself.
-        if matches!(term, OldMachineTerm::MemoryLoad(..))
+        if name.is_none()
             && let Some((selected_point, address, selected_kind)) = operand.written_read_point()
             && selected_kind == kind
             && selected_point.read_key() == point.read_key()
@@ -4651,11 +4669,13 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
         // A read across a call the caller kept the cell across returns what
         // the same read made before that call returns.
         let source = call_kept_scalar_read_source(point, pointer, kind, kind.byte_width())?;
-        return with_read_over_write_operand(&source, inspect);
+        return with_selected_read_over_write(&source, None, inspect);
     };
-    let is_same_read = |read: &crate::kernel::WrittenMachineRead| {
-        let (load, read_kind) = read.borrowed_identity();
-        matches!(term, OldMachineTerm::MemoryLoad(..)) && load == read_load && read_kind == kind
+    let has_same_read_identity =
+        |load: &Load, read_kind| name.is_none() && load == read_load && read_kind == kind;
+    let is_same_read = |read: &WrittenMachineRead| {
+        let (load, kind) = read.borrowed_identity();
+        has_same_read_identity(load, kind)
     };
     // Read the registered word with its stored signed or unsigned carrier.
     // Inspecting a cold descriptor must not intern a load.
@@ -4681,7 +4701,11 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     let value = crate::kernel::spec::program_value_bitvector_input(read)?;
     let same_read = match (read, value) {
         (ProgramValue::UInt64(word), _) => word.written_read().is_some_and(is_same_read),
-        (_, MachineOperandView::Old(word)) => word == term,
+        (_, MachineOperandView::Old(word)) => match name {
+            Some(name) => word == name,
+            None => matches!(word, OldMachineTerm::MemoryLoad(_, cell, kind)
+                if has_same_read_identity(cell.load(), *kind)),
+        },
         _ => false,
     };
     if same_read {
@@ -5295,7 +5319,7 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
     let Some(source) = source else {
         return Some(combined);
     };
-    let resolved = with_read_over_write_operand(&source, |operand| {
+    let resolved = with_read_over_write_operand(source.as_ref(), |operand| {
         Some(match operand {
             MachineOperandView::Old(word) => {
                 combined.clone().with_replaced_element_count(word.clone())
@@ -5419,13 +5443,13 @@ pub(crate) fn call_kept_scalar_read_source(
     cell: &Address,
     kind: LoadKind,
     bytes: u32,
-) -> Option<OldMachineTerm> {
+) -> Option<WrittenMachineRead> {
     let before = call_kept_read_source_point(point, cell, bytes)?;
     // Named at its version there, as an ordinary read at that point is.
     let version = before
         .unchanged_since(cell, bytes)
         .unwrap_or_else(|| before.for_exact_read());
-    Some(scalar_read_for_exact_cell_at(&version, cell, kind, bytes))
+    Some(select_exact_scalar_cell(&version, cell, kind, bytes).written_read(kind))
 }
 
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at
@@ -13168,20 +13192,30 @@ mod pointer_comparison_tests {
         let was_cached = selected.has_cached_native_argument();
         let exports = KernelTermExport::machine_export_count();
 
-        assert_eq!(
-            with_read_over_write_operand(&requested, |operand| {
-                let MachineOperandView::Shared(root) = operand else {
-                    panic!("expected the stored signed producer");
-                };
-                assert_eq!(root, &selected);
-                let (point, address, selected_kind) = operand.written_read_point()?;
-                assert!(point.written_read_key() == source_point.written_read_key());
-                assert_eq!(address, source);
-                assert_eq!(selected_kind, kind);
-                Some(())
-            }),
-            Some(())
+        let held_request = KernelTerm::from_owned_machine_read(
+            format,
+            WrittenMachineRead::from_word(requested.clone()).unwrap(),
         );
+        for input in [
+            MachineOperandView::Old(&requested),
+            MachineOperandView::Shared(&held_request),
+        ] {
+            assert_eq!(
+                with_read_over_write_operand(input, |operand| {
+                    let MachineOperandView::Shared(root) = operand else {
+                        panic!("expected the stored signed producer");
+                    };
+                    assert_eq!(root, &selected);
+                    let (point, address, selected_kind) = operand.written_read_point()?;
+                    assert!(point.written_read_key() == source_point.written_read_key());
+                    assert_eq!(address, source);
+                    assert_eq!(selected_kind, kind);
+                    Some(())
+                }),
+                Some(())
+            );
+        }
+        assert!(!held_request.has_cached_native_argument());
         assert_eq!(selected.has_cached_native_argument(), was_cached);
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(with_read_over_write_operand(&wrong_kind, |_| Some(())).is_none());
