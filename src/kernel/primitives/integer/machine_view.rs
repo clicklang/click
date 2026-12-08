@@ -1286,6 +1286,20 @@ impl<'a> MachineOperandView<'a> {
         ))
     }
 
+    /// Inspect a written read already carrying its address's written block
+    /// identity, without opening a compatibility word or interning a block.
+    pub(in crate::kernel) fn borrowed_written_read_parts(
+        self,
+    ) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
+        if let Self::Shared(root) = self {
+            let KernelTermNode::MemoryLoad { address, .. } = root.node() else {
+                return None;
+            };
+            address.borrow_written_address()?;
+        }
+        self.written_read_parts()
+    }
+
     pub(crate) fn written_read_parts(self) -> Option<(&'a ProgramPoint, &'a Address, LoadKind)> {
         if let Self::Shared(root) = self {
             if let Some(slot) = root.written_machine_slot() {
