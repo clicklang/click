@@ -2979,20 +2979,20 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let Some(source) = value.operand_view().read_source() else {
         return false;
     };
-    let load = match source.as_ref() {
-        load @ OldMachineTerm::MemoryLoad(_, _, _) => Some(load.clone()),
+    let read = match source.as_ref() {
+        OldMachineTerm::MemoryLoad(..) => WrittenMachineRead::from_word(source.into_owned()).ok(),
         OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::eval::registered_load_origin_term_for_variable(variable)
+            crate::kernel::eval::registered_load_origin_read_for_variable(variable.variable())
         }
         _ => None,
     };
-    let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) = load else {
+    let Some(read) = read else {
         return false;
     };
-    let bytes = crate::kernel::load_term_access_width_at(&memory, &pointer, kind);
+    let (point, pointer, kind) = read.written_read_parts();
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let Some(ProgramValue::Pointer(stored)) =
-        crate::kernel::eval::memory_shown_cell_value(memory.point(), &pointer, bytes)
+        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
             .and_then(|value| kind.read_cell(&value.native()))
     else {
         return false;

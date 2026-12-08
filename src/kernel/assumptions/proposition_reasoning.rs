@@ -4455,9 +4455,9 @@ impl PureFactContext {
         crate::kernel::shared_state_read_pairs(&left, &right).is_some_and(|pairs| {
             pairs.values().all(|(left, right)| {
                 crate::instrumentation::record_deterministic_work(1);
-                memory_load_terms_equal_for_fact_transport(
-                    &V::Shared(left).read_source().expect("selected state read"),
-                    &V::Shared(right).read_source().expect("selected state read"),
+                memory_operand_reads_equal_for_fact_transport(
+                    V::Shared(left),
+                    V::Shared(right),
                     self,
                 )
             })
@@ -4474,7 +4474,11 @@ impl PureFactContext {
         }
         match (left, right) {
             (OldMachineTerm::MemoryLoad(_, _, _), OldMachineTerm::MemoryLoad(_, _, _)) => {
-                memory_load_terms_equal_for_fact_transport(left, right, self)
+                memory_operand_reads_equal_for_fact_transport(
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                    self,
+                )
             }
             (
                 binary_term!(Bits32 @ left_format, Add, left_a, left_b),
