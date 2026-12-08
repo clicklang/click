@@ -624,6 +624,11 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         if let Some(value) = retained_integer_conversion_comparison(format, relation, operands) {
             return Some(value);
         }
+        if let Some(value) =
+            machine_affine_equality(format, relation, operands, retained_affine_atom_key)
+        {
+            return Some(value);
+        }
     }
     if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
         let a = MachineOperandView::Old(left);
@@ -736,7 +741,11 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         }
         // Raw goal atoms retain their exact typed state identities.
         // In particular, this key must never canonicalize a memory read.
-        return machine_affine_equality(format, relation, [left, right], ScalarStorageKey::native);
+        return machine_affine_equality(format, relation, [a, b], |operand| {
+            Some(ScalarStorageKey::native(
+                &operand.written_predicate_operand(),
+            ))
+        });
     }
     condition.reflexive_value()
 }
@@ -1406,22 +1415,39 @@ fn constructor_match_projection(term: &AlgebraicTerm) -> Option<&AlgebraicTerm> 
     selected.filter(|_| term.is_well_formed())
 }
 
-/// Decide a C machine equality whose sides are sums and differences, at
-/// either width, by their affine forms over `Z/2^width`. Each side flattens
-/// into signed atoms and a constant; the two are equal exactly when every
-/// atom cancels and the constants agree, and differ in every model when
-/// every atom cancels and the constants do not. The identities used --
-/// reordering, regrouping, and cancellation -- hold for exact and for
-/// wrapping arithmetic alike, so a C signed overflow, which is a separate
-/// definedness obligation, does not affect the verdict. Atoms are keyed by
-/// the caller-selected key; anything else, including a product, is an atom.
-/// The walk visits each node of the goal once.
-pub(super) fn machine_affine_equality(
+fn retained_affine_atom_key(operand: MachineOperandView<'_>) -> Option<ScalarStorageKey> {
+    let MachineOperandView::Shared(root) = operand else {
+        return None;
+    };
+    (root.plain_word_depth().is_some() || root.held_written_machine_read().is_some())
+        .then(|| root.scalar_storage_key())
+}
+
+pub(super) fn canonical_affine_atom_key(
+    operand: MachineOperandView<'_>,
+) -> Option<ScalarStorageKey> {
+    if let MachineOperandView::Shared(root) = operand
+        && root.plain_word_depth().is_some()
+    {
+        return Some(root.scalar_storage_key());
+    }
+    let written = operand.written_predicate_operand();
+    Some(ScalarStorageKey::native(
+        &crate::kernel::eval::canonical_term(&written),
+    ))
+}
+
+/// Decide a machine equality by flattening sums and differences modulo the
+/// observed width. Propagate coefficients through shared operands before
+/// visiting their atoms, so repeated subexpressions need only one visit.
+pub(super) fn machine_affine_equality<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
-    [left, right]: [&OldMachineTerm; 2],
-    atom_key: fn(&OldMachineTerm) -> ScalarStorageKey,
+    [left, right]: [MachineOperandView<'a>; 2],
+    atom_key: impl Fn(MachineOperandView<'a>) -> Option<ScalarStorageKey>,
 ) -> Option<bool> {
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
     if relation != CompareRelation::Equal {
         return None;
     }
@@ -1431,103 +1457,94 @@ pub(super) fn machine_affine_equality(
         _ => return None,
     };
     let mask = if wide { u64::MAX } else { u64::from(u32::MAX) };
-    let mut atoms = std::collections::BTreeMap::new();
+
+    #[derive(Clone, Copy, Eq, Hash, PartialEq)]
+    enum OperandId {
+        Shared(u64),
+        Written(*const OldMachineTerm),
+    }
+    let identity = |operand| match operand {
+        MachineOperandView::Shared(root) => OperandId::Shared(root.id()),
+        MachineOperandView::Old(word) => OperandId::Written(std::ptr::from_ref(word)),
+    };
+    enum Step<'a> {
+        Visit(MachineOperandView<'a>),
+        Finish(MachineOperandView<'a>, [MachineOperandView<'a>; 2], bool),
+    }
+    let mut pending = vec![Step::Visit(right), Step::Visit(left)];
+    let mut seen = HashSet::new();
+    let mut ordered = Vec::new();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Visit(operand) if seen.insert(identity(operand)) => {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some((
+                    format,
+                    op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+                    children,
+                )) = operand.binary()
+                    && if wide {
+                        matches!(
+                            format,
+                            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                        )
+                    } else {
+                        format == MachineIntegerType::Int32
+                    }
+                {
+                    pending.push(Step::Finish(
+                        operand,
+                        children,
+                        op == MachineBinaryOp::Subtract,
+                    ));
+                    pending.extend(children.into_iter().rev().map(Step::Visit));
+                } else {
+                    ordered.push((operand, None));
+                }
+            }
+            Step::Visit(_) => {}
+            Step::Finish(operand, children, subtract) => {
+                ordered.push((operand, Some((children, subtract))));
+            }
+        }
+    }
+
+    let mut weights = HashMap::new();
+    weights.insert(identity(left), 1u64);
+    let right_weight = weights.entry(identity(right)).or_insert(0);
+    *right_weight = right_weight.wrapping_sub(1);
+    let mut atoms: BTreeMap<ScalarStorageKey, u64> = BTreeMap::new();
     let mut constant = 0u64;
-    collect_machine_affine_atoms(left, 1, wide, &mut atoms, &mut constant, atom_key);
-    collect_machine_affine_atoms(right, u64::MAX, wide, &mut atoms, &mut constant, atom_key);
+    for (operand, children) in ordered.into_iter().rev() {
+        let weight = weights.remove(&identity(operand)).unwrap_or(0);
+        if let Some(([left, right], subtract)) = children {
+            let left = weights.entry(identity(left)).or_insert(0);
+            *left = left.wrapping_add(weight);
+            let right = weights.entry(identity(right)).or_insert(0);
+            *right = right.wrapping_add(if subtract {
+                weight.wrapping_neg()
+            } else {
+                weight
+            });
+            continue;
+        }
+        let literal = match (operand.written_literal_bits(), wide) {
+            (Some((MachineIntegerType::Int32, bits)), false) => Some(u64::from(constant_u32(bits))),
+            (Some((MachineIntegerType::Int64, bits)), true) => Some(constant_i64(bits) as u64),
+            (Some((MachineIntegerType::UInt64, bits)), true) => Some(constant_u64(bits)),
+            _ => None,
+        };
+        if let Some(bits) = literal {
+            constant = constant.wrapping_add(weight.wrapping_mul(bits));
+        } else {
+            let coefficient = atoms.entry(atom_key(operand)?).or_insert(0);
+            *coefficient = coefficient.wrapping_add(weight);
+        }
+    }
     atoms
         .values()
         .all(|coefficient| coefficient & mask == 0)
         .then_some(constant & mask == 0)
-}
-
-fn collect_machine_affine_atoms(
-    term: &OldMachineTerm,
-    coefficient: u64,
-    wide: bool,
-    atoms: &mut std::collections::BTreeMap<ScalarStorageKey, u64>,
-    constant: &mut u64,
-    atom_key: fn(&OldMachineTerm) -> ScalarStorageKey,
-) {
-    crate::instrumentation::record_deterministic_work(1);
-    match (term, wide) {
-        (binary_term!(Int32, Add, left, right), false)
-        | (
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Add,
-                left,
-                right,
-            },
-            true,
-        )
-        | (
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left,
-                right,
-            },
-            true,
-        ) => {
-            collect_machine_affine_atoms(left, coefficient, wide, atoms, constant, atom_key);
-            collect_machine_affine_atoms(right, coefficient, wide, atoms, constant, atom_key);
-        }
-        (binary_term!(Int32, Subtract, left, right), false)
-        | (
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Subtract,
-                left,
-                right,
-            },
-            true,
-        )
-        | (
-            OldMachineTerm::RetainedBinary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Subtract,
-                left,
-                right,
-            },
-            true,
-        ) => {
-            collect_machine_affine_atoms(left, coefficient, wide, atoms, constant, atom_key);
-            collect_machine_affine_atoms(
-                right,
-                coefficient.wrapping_neg(),
-                wide,
-                atoms,
-                constant,
-                atom_key,
-            );
-        }
-        (literal_word, false)
-            if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            *constant =
-                constant.wrapping_add(coefficient.wrapping_mul(u64::from(constant_u32(*value))));
-        }
-        (literal_word, true)
-            if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            *constant =
-                constant.wrapping_add(coefficient.wrapping_mul(constant_i64(*value) as u64));
-        }
-        (literal_word, true)
-            if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
-                &literal_word.written_literal_bits() =>
-        {
-            *constant = constant.wrapping_add(coefficient.wrapping_mul(constant_u64(*value)));
-        }
-        (atom, _) => {
-            let key = atom_key(atom);
-            let entry = atoms.entry(key).or_insert(0);
-            *entry = entry.wrapping_add(coefficient);
-        }
-    }
 }
 
 /// The exact `Integer` counterpart of [`machine_affine_equality`]: sums,

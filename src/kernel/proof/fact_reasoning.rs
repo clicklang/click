@@ -111,16 +111,17 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             return value == expected;
         }
     } else if let Proposition::ConditionIs(condition, expected) = goal
-        && let Some((format, relation, operands)) = condition.written_comparison_operands()
+        && let Some((format, relation, operands)) = condition.producer_view().comparison()
         && let Some(value) = computation::known_int32_match_comparison_value(
             condition.producer_view(),
         )
         .or_else(|| {
-            computation::machine_affine_equality(format, relation, operands, |term| {
-                crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
-                    &crate::kernel::eval::canonical_term(term),
-                )
-            })
+            computation::machine_affine_equality(
+                format,
+                relation,
+                operands,
+                computation::canonical_affine_atom_key,
+            )
         })
     {
         return value == *expected;
@@ -151,6 +152,67 @@ fn vacuously_guarded(goal: &Proposition) -> bool {
         Proposition::ForAll { body, .. } => vacuously_guarded(body),
         _ => false,
     }
+}
+
+#[test]
+fn retained_affine_proofs_keep_shared_work_and_read_selection() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let sum = |left, right| {
+        KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+    };
+    let equal = |left: &KernelTerm, right: &KernelTerm| {
+        Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [left, right].map(MachineOperandView::Shared),
+            ),
+            true,
+        )
+    };
+
+    let x = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(982_101));
+    let y = KernelTerm::variable(KernelType::Program(ProgramType::Int64), Variable(982_102));
+    let mut forward = sum(x.clone(), y.clone());
+    let mut backward = sum(y, x);
+    for _ in 0..30 {
+        forward = sum(forward.clone(), forward);
+        backward = sum(backward.clone(), backward);
+    }
+    let goal = equal(&forward, &backward);
+    let exports = KernelTermExport::machine_export_count();
+    let (proved, work) =
+        crate::instrumentation::measure_deterministic_work(|| computes_leaf(&goal));
+    assert!(proved);
+    assert!(work < 2_000, "shared affine work: {work}");
+    assert!(normalizes_context_free(&goal));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let address = SymbolicMemory::global_pointer("retained-affine-read");
+    let entry = SymbolicMemory::new().with_block("global:retained-affine-read", 8);
+    let store = |memory: &SymbolicMemory, value| {
+        memory
+            .clone()
+            .store(address.clone(), ProgramValue::int64_literal(value))
+    };
+    let first = store(&entry, 13);
+    let changed = store(&first, 29);
+    let restored = store(&changed, 13);
+    let kind = LoadKind::of_type(ProgramType::Int64).unwrap();
+    let read = |memory: &SymbolicMemory| {
+        KernelTerm::from_owned_machine_read(
+            format,
+            KernelMemoryRead::at(ProgramPoint::starting_at(memory).for_exact_read(), &address)
+                .written_read(kind),
+        )
+    };
+    let left = sum(read(&first), KernelTerm::machine_word(format, 2));
+    let right = sum(KernelTerm::machine_word(format, 2), read(&restored));
+    let other = sum(KernelTerm::machine_word(format, 2), read(&changed));
+    assert!(!computes_leaf(&equal(&left, &right)));
+    assert!(normalizes_context_free(&equal(&left, &right)));
+    assert!(!normalizes_context_free(&equal(&left, &other)));
 }
 
 /// Transitional leaf check for structural-normalization migration:
