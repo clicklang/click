@@ -3119,7 +3119,7 @@ pub(crate) fn borrowed_atomic_load_equality(
     Some(atomic_memory_load_equality_parts(left, right).is_some())
 }
 
-type AtomicReadParts<'a> = (&'a ProgramPoint, &'a Address, LoadKind);
+pub(super) type AtomicReadParts<'a> = (&'a ProgramPoint, &'a Address, LoadKind);
 
 fn borrowed_atomic_read_pair(
     [left, right]: [MachineOperandView<'_>; 2],
@@ -3130,7 +3130,9 @@ fn borrowed_atomic_read_pair(
     ])
 }
 
-fn borrowed_named_atomic_read(operand: MachineOperandView<'_>) -> Option<AtomicReadParts<'_>> {
+pub(super) fn borrowed_named_atomic_read(
+    operand: MachineOperandView<'_>,
+) -> Option<AtomicReadParts<'_>> {
     let read = operand.borrowed_written_read_parts()?;
     read.0.read_version_id()?;
     Some(read)
@@ -3244,6 +3246,81 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
         assert!(!term.has_cached_machine_leaf());
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn borrowed_load_address_congruence_replays_only_the_selected_reads() {
+    use crate::kernel::{ExecutionState, KernelTerm, KernelTermExport, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let base = AddressBase::Concrete("local:borrowed-congruence-evidence".into());
+    let address = |index| {
+        Address::new(
+            base.clone(),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(index)), 4),
+        )
+    };
+    let left_address = address(895026);
+    let right_address = address(895027);
+    let unrelated_address = address(895028);
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("local:borrowed-congruence-evidence", 32))
+        .begin_function_entry_memory();
+    let point = state.program_point().for_exact_read();
+    let changed = state.clone().with_memory(state.memory().clone().store(
+        left_address.clone(),
+        crate::kernel::int32(OldMachineTerm::constant(7)),
+    ));
+    let read =
+        |point, address, kind| KernelMemoryRead::at(point, address).scalar_operand(format, kind);
+    let left = read(point.clone(), &left_address, LoadKind::Int32);
+    let right = read(point.clone(), &right_address, LoadKind::Int32);
+    let unrelated = read(point.clone(), &unrelated_address, LoadKind::Int32);
+    let wrong_kind = read(point, &right_address, LoadKind::UInt32);
+    let wrong_point = read(
+        changed.program_point().for_exact_read(),
+        &right_address,
+        LoadKind::Int32,
+    );
+    let premise = Proposition::condition_is(
+        StoredConditionTerm::address_offset_equal(&left_address.offset, &right_address.offset),
+        true,
+    );
+    let selected = crate::kernel::assumptions::SelectedFacts::from_propositions(&[premise]);
+    let equality = |right: &KernelTerm, polarity| {
+        Proposition::condition_is(
+            StoredConditionTerm::signed_word32_comparison_views(
+                CompareRelation::Equal,
+                MachineOperandView::Shared(&left),
+                MachineOperandView::Shared(right),
+            ),
+            polarity,
+        )
+    };
+    let goal = equality(&right, true);
+    let before = KernelTermExport::machine_export_count();
+    let (
+        Some(crate::kernel::AtomicPropositionDerivationEvidence::LoadAddressCongruence(evidence)),
+        _,
+    ) = selected.proves_atomic_for_derivation_with_id(&goal, false)
+    else {
+        panic!("expected selected address congruence evidence");
+    };
+    assert!(evidence.checks(&goal, &selected));
+    assert!(!evidence.checks(&goal, &PureFactContext::new()));
+    for wrong in [&unrelated, &wrong_kind, &wrong_point] {
+        assert!(!evidence.checks(&equality(wrong, true), &selected));
+    }
+    assert!(!evidence.checks(&equality(&right, false), &selected));
+    for term in [&left, &right, &unrelated, &wrong_kind, &wrong_point] {
+        assert!(!term.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+    let Proposition::ConditionIs(field, true) = goal else {
+        unreachable!()
+    };
+    assert!(field.root().unwrap().cached_predicate_operands().is_none());
 }
 
 /// Evidence-producing form of

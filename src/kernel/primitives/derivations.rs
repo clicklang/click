@@ -1240,35 +1240,56 @@ impl LoadAddressCongruenceEvidence {
         proposition: &Proposition,
         assumptions: &PureFactContext,
     ) -> bool {
-        let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-            true,
-        )) = proposition.written_machine_comparison()
-        else {
+        let Some([left, right]) = load_address_equality_operands(proposition) else {
             return false;
         };
         let (Some(left), Some(right)) = (
-            crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(
-                left,
-            )),
-            crate::kernel::eval::scalar_read_observation(crate::kernel::MachineOperandView::Old(
-                right,
-            )),
+            load_address_read_coordinates(left),
+            load_address_read_coordinates(right),
         ) else {
             return false;
         };
-        let (left_pointer, right_pointer) = (&left.pointer, &right.pointer);
-        left.point == right.point
-            && left.kind == right.kind
-            && *left_pointer == self.left_pointer
-            && *right_pointer == self.right_pointer
+        let (left_point, left_pointer, left_kind) = left;
+        let (right_point, right_pointer, right_kind) = right;
+        left_point == right_point
+            && left_kind == right_kind
+            && left_pointer == self.left_pointer
+            && right_pointer == self.right_pointer
             && left_pointer.base == right_pointer.base
             && self
                 .offset
                 .checks(&left_pointer.offset, &right_pointer.offset, assumptions)
     }
+}
+
+pub(in crate::kernel) fn load_address_equality_operands(
+    proposition: &Proposition,
+) -> Option<[crate::kernel::MachineOperandView<'_>; 2]> {
+    let Proposition::ConditionIs(field, true) = proposition else {
+        return None;
+    };
+    let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, operands) =
+        field.producer_view().comparison()?
+    else {
+        return None;
+    };
+    Some(operands)
+}
+
+/// Read congruence uses only the selected point, written address and load
+/// kind. A registered variable still resolves through its existing read
+/// observation; an arbitrary symbolic word cannot supply these coordinates.
+pub(in crate::kernel) fn load_address_read_coordinates(
+    operand: crate::kernel::MachineOperandView<'_>,
+) -> Option<(ProgramPoint, Address, LoadKind)> {
+    if let Some((point, address, kind)) = crate::kernel::api::borrowed_named_atomic_read(operand) {
+        return Some((point.clone(), address.clone(), kind));
+    }
+    let word = operand.written_predicate_operand();
+    let observation = crate::kernel::eval::scalar_read_observation(
+        crate::kernel::MachineOperandView::Old(&word),
+    )?;
+    Some((observation.point, observation.pointer, observation.kind))
 }
 
 impl OrderDerivationStep {
