@@ -2839,6 +2839,122 @@ impl<'a> Proof<'a> {
         Ok(())
     }
 
+    /// An application may select an existing instance, but the actual
+    /// rewrite always uses that instance's identity.
+    pub(super) fn try_unfold_instance_by_arguments(
+        &self,
+        resource: &ResourceClause,
+        source_resource: &ResourceClause,
+        witness_names: &[(String, String)],
+    ) -> Result<Option<CheckedFocusedTransition>, ClickError> {
+        let ResourceClause::Declared {
+            name, arguments, ..
+        } = resource
+        else {
+            return Ok(None);
+        };
+        let Some(context) = self.execution_context() else {
+            return Ok(None);
+        };
+        let Some(view) = self.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let requires_instance = context
+            .resource_environment
+            .get(name)
+            .is_some_and(|definition| !definition.is_fieldless());
+        let state = view.fixed_state.state;
+        let candidates = state
+            .resources()
+            .owned_instances_of_shape(name, arguments.len());
+        let missing_instance = || {
+            self.step_error(format!(
+                "no owned instance matches `{}`",
+                crate::surface::printing::format_resource_call(source_resource),
+            ))
+        };
+        if candidates.is_empty() {
+            return if requires_instance {
+                Err(missing_instance())
+            } else {
+                Ok(None)
+            };
+        }
+
+        let assumptions = self.facts().assumptions();
+        let requested = lower_resource_clause_at_current_locals_with_entry_and_assumptions(
+            resource,
+            view.parameter_binding,
+            view.fixed_state.pre_state,
+            state,
+            view.fixed_state.result,
+            assumptions,
+        )?;
+        let Resource::Composite { arguments, .. } = requested.resource() else {
+            return Ok(None);
+        };
+        let references =
+            crate::surface::lowering::lower_resource_reference_arguments(resource, state)?;
+        let mut matching = candidates.into_iter().filter(|instance| {
+            crate::instrumentation::record_deterministic_work(1);
+            instance.resource_arguments() == references
+                && instance
+                    .arguments()
+                    .iter()
+                    .zip(arguments.iter())
+                    .all(|(held, asked)| {
+                        crate::kernel::resource_field_values_proven_equal(held, asked, assumptions)
+                    })
+        });
+        let Some(instance) = matching.next() else {
+            return if requires_instance {
+                Err(missing_instance())
+            } else {
+                Ok(None)
+            };
+        };
+        if matching.next().is_some()
+            || state
+                .resources()
+                .directly_supporting_fact(&requested, assumptions)
+                .is_some()
+            || state
+                .resources()
+                .directly_supporting_fact(
+                    &ResourceFact::View(requested.resource().clone()),
+                    assumptions,
+                )
+                .is_some()
+        {
+            return Err(self.step_error(format!(
+                "`unfold({})` matches more than one held resource; use the intended instance name",
+                crate::surface::printing::format_resource_call(source_resource),
+            )));
+        }
+
+        let name = self
+            .scope_name_of(instance.identity())
+            .or_else(|| instance.source_name().map(str::to_owned));
+        let binding = ResourceInstanceBinding {
+            unnamed: name.is_none(),
+            name: name
+                .unwrap_or_else(|| crate::surface::printing::format_resource_call(source_resource)),
+            identity: crate::kernel::ResourceBinder::Instance(instance.identity()),
+            children: Vec::new(),
+            schema: None,
+            fields: None,
+            fold_fields: None,
+            child_bindings: None,
+            from_call: false,
+        };
+        let named = ResourceClause::Named {
+            binding: binding.clone(),
+            resource: Box::new(source_resource.clone()),
+        };
+        self.apply_instance_rewrite(&binding, &named, true, Some(instance), witness_names)
+            .map(Some)
+    }
+
     pub(super) fn apply_execution_resource_unfold(
         &self,
         resource: &ResourceClause,

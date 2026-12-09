@@ -3397,11 +3397,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 return Err(ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
                     describe_resource_clause(resource),
-                    describe_missing_unfold_target(
+                    describe_missing_resource_fact(
                         &abstract_resource,
-                        available_pure_facts,
+                        &available_pure_facts.materialize(),
                         state.resources().facts(),
                         parameter_binding,
+                        &[]
                     )
                 )));
             };
@@ -3415,11 +3416,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
             describe_resource_clause(resource),
-            describe_missing_unfold_target(
+            describe_missing_resource_fact(
                 &abstract_resource,
-                available_pure_facts,
+                &available_pure_facts.materialize(),
                 state.resources().facts(),
                 parameter_binding,
+                &[]
             )
         )));
     }
@@ -3835,50 +3837,6 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         selected: abstract_resource,
         body_was_already_exposed,
     })
-}
-
-fn describe_missing_unfold_target(
-    required: &ResourceFact,
-    pure_facts: &impl ResourcePureFacts,
-    resources: &[ResourceFact],
-    parameters: ParameterBinding<'_>,
-) -> String {
-    if let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = required
-        && quantity.as_const() == Some(1)
-    {
-        let names = resources
-            .iter()
-            .filter_map(|fact| match fact {
-                ResourceFact::Own(Resource::Instance(instance), _)
-                    if instance.name() == name && instance.arguments() == arguments =>
-                {
-                    instance.source_name().filter(|name| {
-                        name.split('.').all(|part| {
-                            let mut chars = part.chars();
-                            chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
-                                && chars.all(|c| c == '_' || c.is_alphanumeric())
-                        })
-                    })
-                }
-                _ => None,
-            })
-            .collect::<BTreeSet<_>>();
-        if !names.is_empty() {
-            let suggestions = names
-                .into_iter()
-                .map(|name| format!("`unfold({name})`"))
-                .collect::<Vec<_>>()
-                .join(" or ");
-            return format!("this resource is held under an instance name; use {suggestions}");
-        }
-    }
-    describe_missing_resource_fact(
-        required,
-        &pure_facts.materialize(),
-        resources,
-        parameters,
-        &[],
-    )
 }
 
 #[allow(clippy::too_many_arguments)]

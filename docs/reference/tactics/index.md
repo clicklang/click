@@ -3382,10 +3382,11 @@ directly, owned or viewed, in a C function proof (at the execution frontier
 before exit, or at a function outcome after the C has returned) or in a `tactic`'s
 `by` block:
 
-- The arguments name the held instance up to equality by current facts:
+- The arguments select a held resource up to equality by current facts:
   under `requires p == q;`, `unfold(cell(q))` opens a held `cell(p)`.
-  `unfold(name)` opens that exact instance. For named ownership, use the
-  instance name in the unfold.
+  The selected resource may be owned under an instance name. If several
+  resources match, use `unfold(name)` to open the intended instance.
+  Use the instance name to restore it with `fold(name)`.
 - The body's `if` guard, or its `match` arm, must be decided by current facts;
   a decided false guard opens an empty body.
 - It consumes the folded fact and adds each clause of the selected body as a

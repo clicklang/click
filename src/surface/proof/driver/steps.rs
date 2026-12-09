@@ -556,7 +556,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 // outcome path interprets ordinary resource arguments.
                 let source_resource = resource;
                 let resource = &driver_proof.resolve_proof_resource_arguments(resource)?;
-                if driver_proof.focused_outcome_data().is_some() {
+                if let Some(transition) = driver_proof.try_unfold_instance_by_arguments(
+                    resource,
+                    source_resource,
+                    names,
+                )? {
+                    Ok(transition)
+                } else if driver_proof.focused_outcome_data().is_some() {
                     driver_proof.apply_outcome_resource_unfold(resource, source_resource, names)
                 } else {
                     driver_proof.apply_execution_resource_unfold(resource, source_resource, names)
