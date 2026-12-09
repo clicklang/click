@@ -520,10 +520,17 @@ impl SharedAddress {
 
     /// Borrow an address whose block already has its written identity.
     pub(in crate::kernel) fn borrow_written_address(&self) -> Option<&Address> {
-        if matches!(self.0.identity, BlockIdentity::Inline) && !is_inline_block(self.atom()) {
+        if !self.export_keeps_handle() {
             return None;
         }
         self.written().ok()
+    }
+
+    /// Whether [`Self::export`] returns this handle itself rather than
+    /// interning its block again: every block except an observation key's
+    /// inline call block already has a written address's identity.
+    pub(in crate::kernel) fn export_keeps_handle(&self) -> bool {
+        !matches!(self.0.identity, BlockIdentity::Inline) || is_inline_block(self.atom())
     }
 
     /// The written view as an owned handle ([`Self::written`]), whose block
@@ -531,11 +538,10 @@ impl SharedAddress {
     /// block is interned again.
     pub(crate) fn export(&self) -> Result<Address, &'static str> {
         let written = self.written()?;
-        Ok(match &self.0.identity {
-            BlockIdentity::Inline if !is_inline_block(self.atom()) => {
-                written.with_offset(written.offset.clone())
-            }
-            _ => written.clone(),
+        Ok(if self.export_keeps_handle() {
+            written.clone()
+        } else {
+            written.with_offset(written.offset.clone())
         })
     }
 }

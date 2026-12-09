@@ -9672,9 +9672,7 @@ fn synthesize_population_entry_count(
         ))));
     }
     let population = state.population_with_entry_count(*variable)?;
-    let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))]) =
-        (population.arguments()).fixed_values::<1>()
-    else {
+    let Some(anchor) = population.arguments().only_pointer() else {
         return None;
     };
     let anchor = synthesize_surface_pointer_expression(

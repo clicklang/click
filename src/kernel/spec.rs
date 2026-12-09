@@ -7193,10 +7193,7 @@ fn evaluate_resource_count_paths(
                 let canonical = owned_description(&description);
                 let description =
                     canonical.unwrap_or_else(|| creation.population_type_description(&description));
-                let Some(
-                    [crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))],
-                ) = (description.arguments()).fixed_values::<1>()
-                else {
+                let Some(pointer) = description.arguments().only_pointer() else {
                     return Err(ExecutionLimit::AuthorityCountNeedsExactPointer);
                 };
                 let anchor = pointer.address();
