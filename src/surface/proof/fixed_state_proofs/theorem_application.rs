@@ -101,9 +101,12 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
                 }
                 Proposition::ConditionIs(condition, expected)
                     if let Some((format, _, [left, right])) =
-                        condition.written_comparison_operands()
-                        && format.constant_from_term(left).is_some()
-                        && format.constant_from_term(right).is_some()
+                        condition.producer_view().comparison()
+                        && [left, right].into_iter().all(|operand| {
+                            operand
+                                .written_literal()
+                                .is_some_and(|literal| literal.constant_at(format).is_some())
+                        })
                         && PureFactContext::new()
                             .decide_boolean_operand(condition.producer_view())
                             == Some(!expected) =>
