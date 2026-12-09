@@ -71,3 +71,66 @@ fn common_algebraic_equality_visits_shared_constructor_pairs_once() {
         );
     }
 }
+
+#[test]
+fn exact_call_carrier_comparison_is_constant_in_carrier_depth_once_keyed() {
+    let format = MachineIntegerType::Int32;
+    let mut repeated = Vec::new();
+    for size in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
+        // Exact carriers differing only in a pointer's declared object
+        // class, at the bottom of `size` nested exact calls.
+        let roots = [false, true].map(|qualified| {
+            let pointer = Pointer::new(
+                Address::symbolic(Variable(999750)),
+                ProgramType::Int32Pointer,
+            )
+            .with_declared_object_class(qualified.then_some(
+                crate::kernel::effective_type::CAccessClass::Scalar(
+                    crate::kernel::effective_type::CScalarClass::Int,
+                ),
+            ));
+            let exact = |application: SharedPureApplication| {
+                SharedMachineIntegerTerm::from_shared(
+                    format,
+                    KernelTermImport::default().machine_call(format, &application),
+                )
+                .unwrap()
+            };
+            let mut carrier = exact(SharedPureApplication::intern(
+                "carrier_pointer".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
+            ));
+            for _ in 0..size {
+                carrier = exact(SharedPureApplication::intern(
+                    "step".into(),
+                    vec![PureFunctionArgument::SharedMachine(carrier)],
+                ));
+            }
+            KernelTermImport::default().algebraic(&AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::PureFunctionApplication {
+                    name: "wrap_word".into(),
+                    arguments: vec![PureFunctionArgument::SharedMachine(carrier)],
+                },
+            })
+        });
+        assert_ne!(roots[0], roots[1]);
+        let (equal, first) = crate::instrumentation::measure_deterministic_work(|| {
+            roots[0].algebraic_syntax_equal(&roots[1])
+        });
+        assert!(equal);
+        // Keying each carrier is linear in its depth, once per session.
+        assert!(first <= 20 * size + 50, "size={size} first={first}");
+        let (equal, again) = crate::instrumentation::measure_deterministic_work(|| {
+            roots[0].algebraic_syntax_equal(&roots[1])
+        });
+        assert!(equal);
+        repeated.push(again);
+    }
+    assert!(
+        repeated.iter().all(|work| *work == repeated[0]),
+        "repeated comparison grows with carrier depth: {repeated:?}"
+    );
+}
