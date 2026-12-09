@@ -2183,19 +2183,8 @@ fn collect_instance_bitvector_variables(
     instance: &ResourceInstance,
     variables: &mut BTreeSet<Variable>,
 ) {
-    for value in instance.arguments.iter() {
-        collect_algebraic_value_bitvector_variables(value, variables);
-    }
-    for index in 0..instance.fields.len() {
-        if let Some(value) = instance.fields.retained_program(index) {
-            collect_expression_value_bitvector_variables(value, variables);
-        } else {
-            collect_algebraic_value_bitvector_variables(
-                instance.fields.get(index).expect("field index"),
-                variables,
-            );
-        }
-    }
+    collect_resource_field_bitvector_variables(&instance.arguments, variables);
+    collect_resource_field_bitvector_variables(&instance.fields, variables);
     crate::kernel::ResourceReference::visit_captured_values(
         instance.resource_arguments(),
         |value| {
@@ -2256,9 +2245,7 @@ pub(in crate::kernel) fn collect_resource_bitvector_variables(
             }
         }
         Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
-            for argument in arguments.iter() {
-                collect_algebraic_value_bitvector_variables(argument, variables);
-            }
+            collect_resource_field_bitvector_variables(arguments, variables);
         }
     }
 }
@@ -8030,6 +8017,27 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
     for ((pointer, _), value) in memory.union_cells.iter() {
         collect_pointer_bitvector_variables(pointer, variables);
         collect_expression_value_bitvector_variables(value.value(), variables);
+    }
+}
+
+/// Resource fields read a retained machine word through its operand, as
+/// [`ExecutionValue::machine`] gives it, without exporting the field; other
+/// fields walk their stored value.
+fn collect_resource_field_bitvector_variables(
+    fields: &crate::kernel::ResourceFieldValues,
+    variables: &mut BTreeSet<Variable>,
+) {
+    for index in 0..fields.len() {
+        match fields
+            .retained_program(index)
+            .and_then(ExecutionValue::machine)
+        {
+            Some((_, operand)) => collect_machine_term_variables(operand, false, variables),
+            None => collect_algebraic_value_bitvector_variables(
+                fields.get(index).expect("field index"),
+                variables,
+            ),
+        }
     }
 }
 
