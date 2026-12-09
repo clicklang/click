@@ -278,6 +278,62 @@ fn value_or_match(scrutinee: SpecAlgebraicExpression) -> SpecExpression {
 }
 
 #[test]
+fn match_retention_reads_cast_types_from_their_own_arm() {
+    use crate::kernel::functions::spec_algebraic_match_can_retain_arms;
+
+    let ty = maybe_type();
+    let empty = SpecAlgebraicExpression {
+        algebraic_type: ty.clone(),
+        node: SpecAlgebraicExpressionNode::Constructor {
+            variant: "None".into(),
+            fields: vec![],
+        },
+    };
+    let with_cast = SpecAlgebraicExpression {
+        algebraic_type: ty.clone(),
+        node: SpecAlgebraicExpressionNode::Constructor {
+            variant: "Some".into(),
+            fields: vec![SpecAlgebraicValue::Program(SpecExpression::Cast(
+                Box::new(SpecExpression::ProgramExpression(
+                    ProgramExpression::Variable("value".into()),
+                )),
+                ProgramType::Int32,
+            ))],
+        },
+    };
+    let matched = |none, some| SpecAlgebraicExpression {
+        algebraic_type: ty.clone(),
+        node: SpecAlgebraicExpressionNode::Match {
+            scrutinee: Box::new(empty.clone()),
+            arms: vec![
+                SpecAlgebraicResultMatchArm {
+                    variant: "Some".into(),
+                    bindings: vec!["value".into()],
+                    binding_types: vec![AlgebraicValueType::Program(ProgramType::Int32)],
+                    binding_variables: vec![None],
+                    body: Box::new(some),
+                },
+                SpecAlgebraicResultMatchArm {
+                    variant: "None".into(),
+                    bindings: vec![],
+                    binding_types: vec![],
+                    binding_variables: vec![],
+                    body: Box::new(none),
+                },
+            ],
+        },
+    };
+    assert!(spec_algebraic_match_can_retain_arms(&matched(
+        empty.clone(),
+        with_cast.clone(),
+    )));
+    assert!(!spec_algebraic_match_can_retain_arms(&matched(
+        with_cast,
+        empty.clone(),
+    )));
+}
+
+#[test]
 fn boolean_match_casts_and_conditionals_keep_typed_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut matched = value_or_match(SpecAlgebraicExpression {

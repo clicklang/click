@@ -482,50 +482,87 @@ pub(in crate::kernel) fn spec_algebraic_match_can_retain_arms(
                 if direct_operand(value))
     }
 
-    // Generated binders are lexically unique, so the binders of every arm the
-    // walk has entered identify their own payload types without scoping.
-    // A match is visited before its arms' bodies.
-    let mut arm_binders = BTreeSet::new();
-    spec_tree_all(SpecNode::Algebraic(expression), |node| match node {
-        SpecNode::Algebraic(SpecAlgebraicExpression {
-            node: SpecAlgebraicExpressionNode::If { .. },
-            ..
-        }) => Visit::Descend,
-        SpecNode::Algebraic(
-            matched @ SpecAlgebraicExpression {
-                node: SpecAlgebraicExpressionNode::Match { arms, .. },
-                ..
-            },
-        ) => {
-            for arm in arms {
-                for (binding, binding_type) in arm.bindings.iter().zip(&arm.binding_types) {
-                    if let (
-                        BindingName::Generated(_),
-                        AlgebraicValueType::Program(program_type)
-                        | AlgebraicValueType::ObjectPointer(program_type, _),
-                    ) = (binding, binding_type)
-                    {
-                        arm_binders.insert((binding, program_type));
+    enum Pending<'a> {
+        Node(SpecNode<'a>),
+        EnterArm(&'a SpecAlgebraicResultMatchArm),
+        LeaveArm(&'a SpecAlgebraicResultMatchArm),
+    }
+
+    let mut arm_binders: BTreeMap<&BindingName, Vec<&AlgebraicValueType>> = BTreeMap::new();
+    let mut pending = vec![Pending::Node(SpecNode::Algebraic(expression))];
+    while let Some(next) = pending.pop() {
+        let node = match next {
+            Pending::EnterArm(arm) => {
+                if arm.bindings.len() != arm.binding_types.len() {
+                    return false;
+                }
+                for (binding, ty) in arm.bindings.iter().zip(&arm.binding_types) {
+                    arm_binders.entry(binding).or_default().push(ty);
+                }
+                pending.push(Pending::LeaveArm(arm));
+                pending.push(Pending::Node(SpecNode::Algebraic(&arm.body)));
+                continue;
+            }
+            Pending::LeaveArm(arm) => {
+                for binding in arm.bindings.iter().rev() {
+                    let stack = arm_binders.get_mut(binding).expect("active match binder");
+                    stack.pop();
+                    if stack.is_empty() {
+                        arm_binders.remove(binding);
                     }
                 }
+                continue;
             }
-            obligation_free_node(SpecNode::Algebraic(matched))
+            Pending::Node(node) => node,
+        };
+        let visit = match node {
+            SpecNode::Algebraic(SpecAlgebraicExpression {
+                node: SpecAlgebraicExpressionNode::If { .. },
+                ..
+            }) => Visit::Descend,
+            SpecNode::Algebraic(SpecAlgebraicExpression {
+                node: SpecAlgebraicExpressionNode::Match { scrutinee, arms },
+                ..
+            }) => {
+                if !algebraic_match_covers_each_variant_once(scrutinee, arms) {
+                    return false;
+                }
+                // The scrutinee sees the enclosing scope. Only an arm body
+                // sees that arm's declarations, including shadowing binders.
+                pending.extend(arms.iter().rev().map(Pending::EnterArm));
+                pending.push(Pending::Node(SpecNode::Algebraic(scrutinee)));
+                continue;
+            }
+            SpecNode::Expression(SpecExpression::Cast(value, program_type))
+                if matches!(&**value, SpecExpression::ProgramExpression(
+                    ProgramExpression::Variable(binding),
+                ) if matches!(
+                    arm_binders.get(binding).and_then(|types| types.last()),
+                    Some(AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _))
+                        if ty == program_type
+                )) =>
+            {
+                Visit::Skip
+            }
+            SpecNode::Proposition(SpecProposition::Truth(_)) => Visit::Skip,
+            SpecNode::Proposition(SpecProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal | ComparisonOperator::NotEqual,
+                right,
+            }) if guard_operand(left) && guard_operand(right) => Visit::Skip,
+            node => obligation_free_node(node),
+        };
+        match visit {
+            Visit::Descend => {
+                let start = pending.len();
+                node.for_each_child(|child| pending.push(Pending::Node(child)));
+                pending[start..].reverse();
+            }
+            Visit::Skip => {}
+            Visit::Stop(()) => return false,
         }
-        SpecNode::Expression(SpecExpression::Cast(value, program_type))
-            if matches!(&**value, SpecExpression::ProgramExpression(
-                ProgramExpression::Variable(binding),
-            ) if arm_binders.contains(&(binding, program_type))) =>
-        {
-            Visit::Skip
-        }
-        SpecNode::Proposition(SpecProposition::Truth(_)) => Visit::Skip,
-        SpecNode::Proposition(SpecProposition::Comparison {
-            left,
-            operator: ComparisonOperator::Equal | ComparisonOperator::NotEqual,
-            right,
-        }) if guard_operand(left) && guard_operand(right) => Visit::Skip,
-        node => obligation_free_node(node),
-    })
+    }
+    true
 }
 
 pub(super) fn obligation_free_node(node: SpecNode<'_>) -> Visit<()> {

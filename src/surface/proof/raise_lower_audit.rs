@@ -1819,6 +1819,35 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn implicit_return_model_match_names_the_folded_field() {
+        for (name, text, expected) in [
+            (
+                "open_scope_model_match_terminal.md",
+                include_str!("../../../mdtests/open_scope_model_match_terminal.md"),
+                2,
+            ),
+            (
+                "open_scope_model_match_rejects_bad_arm.md",
+                include_str!("../../../mdtests/open_scope_model_match_rejects_bad_arm.md"),
+                1,
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            let outcomes = records
+                .iter()
+                .filter(|fields| {
+                    fields[2] == "equal:algebraic" && fields[4] == "have" && fields[5] == "smart"
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(outcomes.len(), expected, "{name}: {records:?}");
+            for outcome in outcomes {
+                assert_eq!(outcome[0], "same", "{name}: {outcome:?}");
+                assert_eq!(outcome[7], "c.model == old(c.model)", "{name}: {outcome:?}");
+            }
+        }
+    }
+
+    #[test]
     fn revealed_predicates_round_trip_the_captured_population() {
         let records = round_trip_records(
             "authority_predicate_precondition_preserves_count.md",
@@ -2281,6 +2310,24 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn a_boolean_match_argument_round_trips_after_rewrite() {
+        let name = "a_boolean_match_argument_round_trips_after_rewrite.md";
+        let lines = round_trips(
+            name,
+            include_str!("../../../mdtests/a_boolean_match_argument_round_trips_after_rewrite.md"),
+        );
+        let matches = lines
+            .iter()
+            .filter(|(_, original)| original.starts_with("match T::Node(flag, T::Empty)"))
+            .collect::<Vec<_>>();
+        assert!(!matches.is_empty(), "{lines:#?}");
+        assert!(
+            matches.iter().all(|(outcome, _)| outcome == "same"),
+            "{matches:#?}"
+        );
+    }
+
+    #[test]
     fn a_non_int32_machine_constructor_field_round_trips() {
         // An `int32` widened to an `int64` field raised to nothing, with no
         // reason noted; so did a `uint8` byte read as a `List<uint8>` field.
@@ -2438,28 +2485,25 @@ int32 keep(int32* p) {
     }
 
     #[test]
-    fn a_loop_head_value_stored_in_a_field_round_trips_at_the_head() {
+    fn a_loop_head_value_stored_in_a_field_round_trips() {
         // After the loop, `out->end = i` stores the head's `i`, and the
-        // fold carries it in `outcome.model`. At the return no local holds
-        // it. Spelling it by the field that holds it, `out->end`, lowered to
-        // a read of that cell at the return, a different term.
-        let lines = raised_round_trips(
+        // fold carries it in `outcome.model`. That model names the exact
+        // constructor with the loop-head value. The C field on the other
+        // side names the read at return.
+        let lines = round_trip_records(
             "a_loop_head_value_stored_in_a_field_raises_at_the_head.md",
             include_str!(
                 "../../../mdtests/a_loop_head_value_stored_in_a_field_raises_at_the_head.md"
             ),
         );
-        let reached = lines
-            .iter()
-            .filter(|(_, raised)| {
-                raised.starts_with("ScanOutcome::Reached(at(loop(0).head, i)) ==")
-            })
-            .collect::<Vec<_>>();
-        assert!(!reached.is_empty(), "{lines:#?}");
         assert!(
-            lines.iter().all(|(outcome, _)| outcome == "same"),
+            lines.iter().any(|line| {
+                line[6].starts_with("ScanOutcome::Reached(at(loop(0).head, i)) ==")
+                    && line[7] == "outcome.model == ScanOutcome::Reached(out->end)"
+            }),
             "{lines:#?}"
         );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
     }
 
     #[test]
