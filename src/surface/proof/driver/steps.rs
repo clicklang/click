@@ -547,20 +547,20 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
             ProofStep::Reveal(target) => driver_proof.apply_definition(target),
-            ProofStep::UnfoldResource(resource) => {
+            ProofStep::UnfoldResource(resource) | ProofStep::UnfoldWitnesses { resource, .. } => {
+                let names = match &step {
+                    ProofStep::UnfoldWitnesses { names, .. } => names.as_slice(),
+                    _ => &[],
+                };
                 // Resolve proof bindings before either the execution or
                 // outcome path interprets ordinary resource arguments.
                 let source_resource = resource;
                 let resource = &driver_proof.resolve_proof_resource_arguments(resource)?;
                 if driver_proof.focused_outcome_data().is_some() {
-                    driver_proof.apply_outcome_resource_unfold(resource, source_resource)
+                    driver_proof.apply_outcome_resource_unfold(resource, source_resource, names)
                 } else {
-                    driver_proof.apply_execution_resource_unfold(resource, source_resource)
+                    driver_proof.apply_execution_resource_unfold(resource, source_resource, names)
                 }
-            }
-            ProofStep::UnfoldWitnesses { resource, names } => {
-                let resource = &driver_proof.resolve_proof_resource_arguments(resource)?;
-                driver_proof.apply_execution_resource_unfold_naming_witnesses(resource, names)
             }
             ProofStep::ReleaseView(resource) => {
                 let resource = driver_proof.resolve_proof_resource_arguments(resource)?;

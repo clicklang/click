@@ -3384,7 +3384,8 @@ before exit, or at a function outcome after the C has returned) or in a `tactic`
 
 - The arguments name the held instance up to equality by current facts:
   under `requires p == q;`, `unfold(cell(q))` opens a held `cell(p)`.
-  `unfold(name)` on an instance binding opens that exact instance.
+  `unfold(name)` opens that exact instance. For named ownership, use the
+  instance name in the unfold.
 - The body's `if` guard, or its `match` arm, must be decided by current facts;
   a decided false guard opens an empty body.
 - It consumes the folded fact and adds each clause of the selected body as a

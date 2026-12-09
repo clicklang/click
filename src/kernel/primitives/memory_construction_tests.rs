@@ -132,15 +132,18 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
     let _session = crate::kernel::VerificationSession::enter();
     let freed = Address::symbolic(Variable(990_901));
     let live = Address::symbolic(Variable(990_902));
-    let size = OldMachineTerm::constant(8);
+    let size = crate::kernel::test_terms::int32_literal(8);
     let mut head = HeapMemory::default();
-    head.live_allocations
-        .insert(live.clone(), AllocationSize::int32(size.clone()));
+    head.live_allocations.insert(
+        live.clone(),
+        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+    );
 
     let mut ended_elsewhere = head.clone();
-    ended_elsewhere
-        .deallocated_allocations
-        .insert(freed.clone(), AllocationSize::int32(size.clone()));
+    ended_elsewhere.deallocated_allocations.insert(
+        freed.clone(),
+        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+    );
     assert!(head.has_same_allocation_lifetimes_up_to_ended(&ended_elsewhere));
     assert!(!head.have_same_allocation_lifetimes(&ended_elsewhere));
     // The relation is not symmetric: a back edge cannot drop a tombstone
@@ -149,21 +152,24 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
 
     let mut ended_live = head.clone();
     ended_live.live_allocations.remove(&live);
-    ended_live
-        .deallocated_allocations
-        .insert(live.clone(), AllocationSize::int32(size.clone()));
+    ended_live.deallocated_allocations.insert(
+        live.clone(),
+        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+    );
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&ended_live));
 
     let mut tombstone_for_live = head.clone();
-    tombstone_for_live
-        .deallocated_allocations
-        .insert(live.clone(), AllocationSize::int32(size.clone()));
+    tombstone_for_live.deallocated_allocations.insert(
+        live.clone(),
+        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+    );
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&tombstone_for_live));
 
     let mut allocated = head.clone();
-    allocated
-        .live_allocations
-        .insert(freed, AllocationSize::int32(size));
+    allocated.live_allocations.insert(
+        freed,
+        crate::kernel::test_terms::int32_allocation_size(size),
+    );
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&allocated));
 }
 

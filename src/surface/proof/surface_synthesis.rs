@@ -5174,7 +5174,13 @@ fn surface_float_comparison(
         return if operator == C::Equal {
             equal
         } else {
-            SyntaxProposition::Not(Box::new(equal))
+            // A negated proposition flips the truth of the equality. The
+            // Boolean conditional instead lowers to the inequality term.
+            bool_truth(SyntaxTerm::If {
+                condition: Box::new(equal),
+                then_branch: Box::new(crate::surface::bool_literal(false)),
+                else_branch: Box::new(crate::surface::bool_literal(true)),
+            })
         };
     }
     SyntaxProposition::Comparison {

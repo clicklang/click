@@ -340,9 +340,9 @@ impl MemoryStateLabels {
                 Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
                 Some(_) => continue,
                 None if let Some(float) = float => float_label_operand(float),
-                None => match numeric.old_form() {
-                    crate::kernel::ProgramValue::Bool(term) => term.operand_view(),
-                    _ => continue,
+                None => match stored_bool_operand(&numeric) {
+                    Some(word) => word,
+                    None => continue,
                 },
             };
             let word = word

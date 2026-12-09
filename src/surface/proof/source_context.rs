@@ -83,10 +83,7 @@ impl SourceContext {
                     | ProofTactic::Iterated(_)
                     | ProofTactic::FoldResource(_)
                     | ProofTactic::UnfoldResource(_)
-                    | ProofTactic::UnfoldWitnesses {
-                        resource: ResourceClause::Named { .. },
-                        ..
-                    }
+                    | ProofTactic::UnfoldWitnesses { .. }
                     | ProofTactic::Reveal(_)
                     | ProofTactic::ApplyFactUsing { .. }
                     | ProofTactic::ApplyTheoremUsing { .. }
