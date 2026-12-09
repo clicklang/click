@@ -395,8 +395,7 @@ impl KernelTerm {
     /// `operand`, folded exactly as the old cast constructor of that spelling
     /// folds it (`BitvectorUnaryOp::Cast::build`): a typed spelling takes its
     /// own formats.
-    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
-    pub(in crate::kernel) fn machine_cast_folded(
+    pub(crate) fn machine_cast_folded(
         encoding: MachineCastSpelling,
         source: MachineIntegerType,
         destination: MachineIntegerType,
