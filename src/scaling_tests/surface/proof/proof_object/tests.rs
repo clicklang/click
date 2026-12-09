@@ -2787,10 +2787,9 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     }
 }
 
-// A generated `using` application is presented bare when a bare replay
-// would reconstruct it. The checked application notes what that replay owes,
-// so the presentation costs no second preparation of the application: the
-// generated step does the work of the same written step.
+// A planned application records a bare apply after checking its selected
+// premises and confirming that ambient facts cover every replay obligation.
+// Generated and authoritative script checking take the same path.
 #[test]
 fn generated_application_presents_bare_without_preparing_it_again() {
     let file = crate::surface::parse(
@@ -2827,13 +2826,14 @@ fn generated_application_presents_bare_without_preparing_it_again() {
     let mut forms = SurfacePropositionMap::default();
     forms.record_lowering(&premise, &premise_kernel).unwrap();
     let tactics = [
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "nonnegative".into(),
                 arguments: vec![SyntaxTerm::Binding("x".into())],
             },
             premises: vec![premise.clone()],
-        },
+        }
+        .to_proof_tactic(),
         ProofTactic::CloseByFact,
     ];
     for size in [4u32, 16, 64] {
@@ -2861,7 +2861,7 @@ fn generated_application_presents_bare_without_preparing_it_again() {
         let written = written.unwrap().unwrap();
         assert!(matches!(
             written.certificate().steps(),
-            [ProofStep::ApplyTheoremUsing { .. }, ..]
+            [ProofStep::ApplyTheorem(_), ..]
         ));
         let (generated, generated_work) =
             crate::instrumentation::measure_deterministic_work(|| {
@@ -2956,18 +2956,18 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
             arguments: vec![SyntaxTerm::Binding("x".into())],
         };
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            root.apply_theorem_using(
+            root.check_theorem_with_selected_premises(
                 &application,
-                crate::surface::proof::smart_closures::UsingPremises::Written(
+                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(
                     std::slice::from_ref(&premise),
                 ),
             )
         });
         result.unwrap();
         let (repeated, repeated_work) = crate::instrumentation::measure_deterministic_work(|| {
-            root.apply_theorem_using(
+            root.check_theorem_with_selected_premises(
                 &application,
-                crate::surface::proof::smart_closures::UsingPremises::Written(
+                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(
                     std::slice::from_ref(&premise),
                 ),
             )

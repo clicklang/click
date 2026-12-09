@@ -3983,6 +3983,24 @@ pub(crate) fn execution_state_with_assumed_mutex_inputs(
     state
 }
 
+pub(crate) fn program_iterated_projection(
+    state: &ExecutionState,
+    projection: &crate::kernel::IteratedProjection,
+    arguments: &crate::kernel::ResourceArguments,
+) -> Option<Resource> {
+    let arguments = (0..arguments.len())
+        .map(|index| arguments.program_value(index))
+        .collect::<Option<Vec<_>>>()?;
+    super::functions::evaluate_iterated_projection(
+        state,
+        projection,
+        arguments,
+        &mut ExecutionBudget::beside_live_state(),
+    )
+    .ok()
+    .flatten()
+}
+
 pub(crate) fn program_mutex_guard_resource(
     state: &ExecutionState,
     mutex: &Address,

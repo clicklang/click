@@ -286,14 +286,9 @@ fn unsigned_order_names_a_variable(goal: &crate::kernel::Proposition) -> bool {
         relation != CompareRelation::Equal && operands.iter().any(|operand| matches!(operand, OldMachineTerm::RetainedVariable(_))))
 }
 
-/// The step as `click expand` writes it, for a step with a `using` list,
-/// which a search chose when the step came from a smart tactic or an elided
-/// form.
+/// The bare application that a planned theorem step proposes for expansion.
 fn chosen_step_text(step: &ProofStep) -> Option<String> {
-    if !matches!(
-        step,
-        ProofStep::ApplyTheoremUsing { .. } | ProofStep::ApplyPlannedTheorem { .. }
-    ) {
+    if !matches!(step, ProofStep::ApplyPlannedTheorem { .. }) {
         return None;
     }
     let certificate = ProofCertificate::from_steps(vec![step.clone()]).ok()?;

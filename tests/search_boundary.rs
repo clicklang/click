@@ -1478,7 +1478,7 @@ fn search_entries_cannot_omit_or_delay_runtime_discovery_recording() {
 #[test]
 fn migrated_operations_cannot_drop_their_discovery_guard() {
     for name in [
-        "apply_theorem_using",
+        "check_theorem_with_selected_premises",
         "prepare_theorem_application",
         "finish_prepared_theorem_application",
         "finish_prepared_step",

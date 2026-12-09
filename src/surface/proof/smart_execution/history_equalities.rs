@@ -604,7 +604,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
         let distinct = compare(read_index, ComparisonOperator::NotEqual, &write_index);
         let separate_elements = ProofCertificate::from_steps(vec![
-            ProofStep::ApplyTheoremUsing {
+            ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
                     name: "click::separation::separate_elements".into(),
                     arguments: vec![base.clone(), write_index.clone(), read_index.clone()],
@@ -906,7 +906,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             } => (start, end),
             _ => return None,
         };
-        Some(ProofStep::ApplyTheoremUsing {
+        Some(ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::separation::contains_element".into(),
                 arguments: vec![base.clone(), lo.clone(), hi.clone(), index.clone()],

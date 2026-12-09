@@ -468,6 +468,13 @@ fn validate_scoped_integer_proposition_one(
                 && (!has_range_fold || has_algebraic_match)
                 && (!check_operands || has_algebraic_match)
             {
+                // The kind scan reads every match arm binding as an Integer,
+                // having no schema; algebraic validation has typed each one
+                // from its variant's field, so a match leaves the carrier
+                // verdict to it and to typed elaboration.
+                if has_algebraic_match {
+                    return Ok(());
+                }
                 if left_kind == Some(true) || right_kind == Some(true) {
                     if left_kind.is_none() || right_kind.is_none() {
                         return Err(ClickError::new(format!(
@@ -3376,7 +3383,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::ApplyFact(_)
             | ProofTactic::ApplyFactUsing { .. }
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::CheckTerminationLocal(_)
             | ProofTactic::CheckTerminationComponent { .. }
             | ProofTactic::CheckTerminationCallbacks
@@ -3487,7 +3494,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Induct { .. } => "induct",
         ProofTactic::Match(_) => "match",
         ProofTactic::ApplyInduction { .. } => "apply",
-        ProofTactic::ApplyTheorem(_) | ProofTactic::ApplyTheoremUsing { .. } => "apply",
+        ProofTactic::ApplyTheorem(_) | ProofTactic::PlannedStep(_) => "apply",
         ProofTactic::Have(_) => "have",
         ProofTactic::Open(_) => "with",
         ProofTactic::If(_) => "if",

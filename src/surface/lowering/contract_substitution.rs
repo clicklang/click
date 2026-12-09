@@ -1084,6 +1084,7 @@ fn rewrite_resource_subject_exact(
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => {
             let mut changed = false;
             let arguments = arguments
@@ -1105,6 +1106,7 @@ fn rewrite_resource_subject_exact(
                     name: name.clone(),
                     arguments,
                     parameter_types: parameter_types.clone(),
+                    whole_iterated: *whole_iterated,
                 },
                 changed,
             )
@@ -1821,6 +1823,7 @@ fn substitute_resource_subject(
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => Ok(ResourceSubject::Declared {
             kind: *kind,
             name: name.clone(),
@@ -1829,6 +1832,7 @@ fn substitute_resource_subject(
                 .map(|argument| substitute_contract_expression_in(argument, substitutions))
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types: parameter_types.clone(),
+            whole_iterated: *whole_iterated,
         }),
         ResourceSubject::Authority(protected) => {
             crate::surface::map_authority_subject(protected, |argument| {
@@ -2002,6 +2006,7 @@ fn apply_contract_lets_to_resource_subject(
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } => Ok(ResourceSubject::Declared {
             kind,
             name,
@@ -2010,6 +2015,7 @@ fn apply_contract_lets_to_resource_subject(
                 .map(|argument| apply_contract_lets_to_expression(argument, bindings))
                 .collect::<Result<Vec<_>, _>>()?,
             parameter_types,
+            whole_iterated,
         }),
         ResourceSubject::Authority(protected) => Ok(ResourceSubject::Authority(Box::new(
             apply_contract_lets_to_resource_clause(*protected, bindings)?,

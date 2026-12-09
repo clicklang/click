@@ -1819,6 +1819,27 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn declared_iterated_clause_containment_round_trips() {
+        let name = "iterated_ownership_released_cells_feed_an_external_claim.md";
+        let records = round_trip_records(
+            name,
+            include_str!(
+                "../../../mdtests/iterated_ownership_released_cells_feed_an_external_claim.md"
+            ),
+        );
+        let outcome = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[6].starts_with("contains(arena_cells(data, occupied, capacity), forall ")
+        });
+        let outcome = outcome.expect("call should publish containment of the iterated clause");
+        assert_eq!(outcome[0], "same", "{outcome:?}");
+        assert!(
+            outcome[7].contains("arena_cells(data, occupied, capacity)[..]"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
     fn mutex_guard_containment_round_trips() {
         for (name, text) in [
             (

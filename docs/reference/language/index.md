@@ -3148,6 +3148,12 @@ The `[..]` selector converts the whole iterated clause.
   with all slots restored and returns the covering range when every guard
   is true.
 
+In a proof resource expression, `arena_cells(data, occupied, capacity)[..]`
+denotes the complete guarded clause with no elements taken out. For example,
+`contains(arena_cells(data, occupied, capacity), arena_cells(data, occupied, capacity)[..])`
+states that the resource contains its iterated clause. The expression
+describes the clause and confers no ownership.
+
 The guard is read against the current cells, so a C store to a guard cell
 changes which elements the fact claims. Such a store is allowed only at an
 index where the fact claims nothing: an index out of range, an index taken

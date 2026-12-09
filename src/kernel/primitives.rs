@@ -5970,6 +5970,11 @@ pub enum SpecResource {
         name: String,
         arguments: Vec<SpecExpression>,
     },
+    Iterated {
+        projection: std::sync::Arc<IteratedProjection>,
+        arguments: Vec<SpecExpression>,
+        point: SpecPoint,
+    },
     MutexGuard {
         mutex: Box<SpecExpression>,
         at_entry: bool,
@@ -5982,6 +5987,12 @@ pub enum SpecResource {
         schema: ResourceFieldSchema,
         population_arity: Option<usize>,
     },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct IteratedProjection {
+    pub(crate) spec: IteratedSpec,
+    pub(crate) parameters: Vec<BindingName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]

@@ -3499,6 +3499,12 @@ impl<'a> Proof<'a> {
     ) -> Option<SyntaxProposition> {
         let _binder_names = self.induction_binder_name_scope();
         use super::surface_synthesis as synthesis;
+        let resources = match self.context.as_ref() {
+            ProofContext::Pure(context) => context.spec_definitions.resources,
+            ProofContext::FixedState(context) => context.spec_definitions.resources,
+            ProofContext::Execution(context) => context.spec_definitions.resources,
+        };
+        let _iterated = synthesis::IteratedProjectionScope::enter(resources);
         let _qualified = (self)
             .premise_surface_facts()
             .map(synthesis::QualifiedSynthesisScope::enter);
@@ -4398,7 +4404,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::ApplyFact(_)
         | ProofStep::ApplyFactUsing { .. }
         | ProofStep::ApplyTheorem(_)
-        | ProofStep::ApplyTheoremUsing { .. }
         | ProofStep::ApplyPlannedTheorem { .. } => "apply",
         ProofStep::ApplyInduction { .. } => "apply",
         ProofStep::Induct { .. } => "induct",

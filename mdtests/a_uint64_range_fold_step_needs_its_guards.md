@@ -19,5 +19,5 @@ theorem step(lo: uint64, hi: uint64) {
 ```
 
 ```expect
-fail: range-fold law has an unproved guard
+fail: theorem `integer_range_fold_append` has an unproved obligation
 ```

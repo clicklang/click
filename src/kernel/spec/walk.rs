@@ -303,7 +303,8 @@ impl<'a> SpecNode<'a> {
                     visit(N::Expression(end));
                 }
                 SpecResource::Composite { arguments, .. }
-                | SpecResource::Token { arguments, .. } => {
+                | SpecResource::Token { arguments, .. }
+                | SpecResource::Iterated { arguments, .. } => {
                     arguments
                         .iter()
                         .for_each(|argument| visit(N::Expression(argument)));

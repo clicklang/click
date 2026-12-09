@@ -110,7 +110,7 @@ impl<'ast> Visit<'ast> for Inventory {
             || self.owner == "Proof"
                 && matches!(
                     name.as_str(),
-                    "apply_theorem_using"
+                    "check_theorem_with_selected_premises"
                         | "prepare_theorem_application"
                         | "finish_prepared_theorem_application"
                         | "finish_prepared_step"

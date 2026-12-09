@@ -621,7 +621,9 @@ fn old_collect_spec_resource_bound_identities(
             old_collect_spec_integer_bound_expression(start, variables, integer_seen);
             old_collect_spec_integer_bound_expression(end, variables, integer_seen);
         }
-        SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+        SpecResource::Composite { arguments, .. }
+        | SpecResource::Token { arguments, .. }
+        | SpecResource::Iterated { arguments, .. } => {
             for argument in arguments {
                 old_collect_spec_integer_bound_expression(argument, variables, integer_seen);
             }
@@ -851,7 +853,9 @@ fn old_collect_spec_resource_bitvector_variables(
             old_collect_spec_expression_bitvector_variables(start, variables);
             old_collect_spec_expression_bitvector_variables(end, variables);
         }
-        SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+        SpecResource::Composite { arguments, .. }
+        | SpecResource::Token { arguments, .. }
+        | SpecResource::Iterated { arguments, .. } => {
             for argument in arguments {
                 old_collect_spec_expression_bitvector_variables(argument, variables);
             }

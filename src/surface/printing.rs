@@ -1232,12 +1232,23 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 describe_induction_arguments(arguments)
             ),
         ),
-        ProofTactic::ApplyTheorem(application)
-        | ProofTactic::ApplyTheoremUsing { application, .. } => line(
+        ProofTactic::ApplyTheorem(application) => line(
             output,
             &prefix,
             &format!("apply({});", format_theorem_application(application)),
         ),
+        ProofTactic::PlannedStep(step) => {
+            let super::proof_certificate::ProofStep::ApplyPlannedTheorem { application, .. } =
+                step.as_ref()
+            else {
+                unreachable!("only planned theorem applications appear in generated scripts");
+            };
+            line(
+                output,
+                &prefix,
+                &format!("apply({});", format_theorem_application(application)),
+            );
+        }
         ProofTactic::Have(have) => {
             output.push_str(&prefix);
             output.push_str("have ");

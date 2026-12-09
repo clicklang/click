@@ -3213,6 +3213,15 @@ fn collect_scoped_leaf_memory_load_keys(
         return;
     }
     if let MachineOperandView::Shared(root) = leaf
+        && let Some(leaf) = crate::kernel::reasoning::conversion_leaf(root)
+    {
+        // Slice counts and typed calls name no memory load key.
+        if let crate::kernel::reasoning::ConversionLeaf::Address(pointer) = leaf {
+            collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
+        }
+        return;
+    }
+    if let MachineOperandView::Shared(root) = leaf
         && let KernelTermNode::Fold(fold) = root.node()
     {
         for child in &fold.arguments {

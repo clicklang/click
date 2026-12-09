@@ -2057,10 +2057,14 @@ fn collect_script_referenced_names(tactics: &[ProofTactic], names: &mut BTreeSet
                     .for_each(|argument| term(argument, names));
                 true
             }
-            ProofTactic::ApplyTheoremUsing {
-                application,
-                premises,
-            } => {
+            ProofTactic::PlannedStep(step) => {
+                let super::super::proof_certificate::ProofStep::ApplyPlannedTheorem {
+                    application,
+                    premises,
+                } = step.as_ref()
+                else {
+                    return false;
+                };
                 application
                     .arguments
                     .iter()

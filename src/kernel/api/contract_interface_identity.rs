@@ -463,7 +463,9 @@ impl<'a> Names<'a> {
                 self.expression(start);
                 self.expression(end);
             }
-            SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
+            SpecResource::Composite { arguments, .. }
+            | SpecResource::Token { arguments, .. }
+            | SpecResource::Iterated { arguments, .. } => {
                 for e in arguments {
                     self.expression(e);
                 }

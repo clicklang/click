@@ -2575,6 +2575,7 @@ pub enum ResourceSubject {
         name: String,
         arguments: Vec<SyntaxTerm>,
         parameter_types: Vec<InterfaceType>,
+        whole_iterated: bool,
     },
     /// `authority(R(anchor, _, ...))`: the population authority over a
     /// family scope, spelled and checked as the contract clause is.
@@ -7853,10 +7854,9 @@ pub enum ProofTactic {
         premises: Vec<SyntaxProposition>,
     },
     ApplyTheorem(TheoremApplication),
-    ApplyTheoremUsing {
-        application: TheoremApplication,
-        premises: Vec<SyntaxProposition>,
-    },
+    /// A candidate step embedded in a generated script before checking.
+    #[doc(hidden)]
+    PlannedStep(std::sync::Arc<proof_certificate::ProofStep>),
     Have(ProofHave),
     Open(ProofOpen),
     If(ProofIf),
@@ -8468,10 +8468,10 @@ impl ProofTactic {
             Self::Iterated(_) => TacticClass::Simple(SimpleTactic::IteratedOwnership),
             Self::Induct { .. } => TacticClass::Simple(SimpleTactic::Induct),
             Self::ApplyInduction { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
-            Self::ApplyFact(_)
-            | Self::ApplyFactUsing { .. }
-            | Self::ApplyTheorem(_)
-            | Self::ApplyTheoremUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
+            Self::ApplyFact(_) | Self::ApplyFactUsing { .. } | Self::ApplyTheorem(_) => {
+                TacticClass::Simple(SimpleTactic::ApplyTheorem)
+            }
+            Self::PlannedStep(step) => proof_certificate::certificate_step_class(step),
             Self::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
             Self::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
             Self::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),
@@ -10028,6 +10028,7 @@ impl PointerElement {
 /// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
+    resources: Option<&'a ResourceEnvironment>,
     struct_sizes: &'a BTreeMap<String, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
     termination_tactics: Option<&'a BTreeSet<String>>,
@@ -10053,6 +10054,7 @@ impl<'a> SpecDefinitions<'a> {
             predicates,
             functions,
             struct_sizes,
+            resources: None,
             termination_scope: None,
             termination_tactics: None,
             termination_source_names: None,
@@ -10074,10 +10076,16 @@ impl<'a> SpecDefinitions<'a> {
             predicates,
             functions,
             struct_sizes: &NO_STRUCT_SIZES,
+            resources: None,
             termination_scope: None,
             termination_tactics: None,
             termination_source_names: None,
         }
+    }
+
+    fn with_resources(mut self, resources: &'a ResourceEnvironment) -> Self {
+        self.resources = Some(resources);
+        self
     }
 
     fn with_termination_scope(
@@ -10101,7 +10109,12 @@ impl<'a> SpecDefinitions<'a> {
     /// checks no calls. Struct layouts stay: C pointer arithmetic steps a
     /// struct pointer by its struct's size wherever it lowers.
     fn without_termination(self) -> Self {
-        Self::of_file(self.predicates, self.functions, self.struct_sizes)
+        Self {
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+            ..self
+        }
     }
 
     fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
@@ -10566,6 +10579,8 @@ fn click_proposition_reads_memory(
 #[derive(Clone, Debug)]
 pub(super) struct ResourceEnvironment {
     definitions: BTreeMap<String, ResourceDefinition>,
+    iterated_projections:
+        std::sync::Arc<BTreeMap<String, std::sync::Arc<crate::kernel::IteratedProjection>>>,
     fold_sources: std::sync::Arc<std::sync::OnceLock<BTreeMap<String, ResourceFoldSource>>>,
     /// C layouts are file-local, but resource bodies are shared by every
     /// function in that file. Retain them so struct-pointer arithmetic in a
@@ -10597,6 +10612,31 @@ impl ResourceEnvironment {
     ) -> Self {
         Self {
             fold_sources: Default::default(),
+            iterated_projections: std::sync::Arc::new(
+                definitions
+                    .iter()
+                    .filter_map(|definition| {
+                        let body = definition.composite_body()?;
+                        let clause = body.contains().iter().find_map(|clause| match clause {
+                            ResourceClause::Iterated(clause) => Some(clause),
+                            _ => None,
+                        })?;
+                        let spec = lowering::iterated_clause_to_spec(clause).ok()?;
+                        let parameters = definition
+                            .parameters()
+                            .iter()
+                            .map(FunctionParameter::binding_name)
+                            .collect();
+                        Some((
+                            definition.name().to_string(),
+                            std::sync::Arc::new(crate::kernel::IteratedProjection {
+                                spec,
+                                parameters,
+                            }),
+                        ))
+                    })
+                    .collect(),
+            ),
             definitions: definitions
                 .iter()
                 .map(|definition| (definition.name().to_string(), definition.clone()))

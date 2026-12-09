@@ -39,7 +39,7 @@ impl SourceContext {
             Self::PureGoal => matches!(
                 tactic,
                 ProofTactic::ApplyFactUsing { .. }
-                    | ProofTactic::ApplyTheoremUsing { .. }
+                    | ProofTactic::PlannedStep(_)
                     | ProofTactic::ApplyInduction { .. }
                     | ProofTactic::Induct { .. }
                     | ProofTactic::Reveal(_)
@@ -74,7 +74,7 @@ impl SourceContext {
                     | ProofTactic::Iterated(_)
                     | ProofTactic::Instantiate { .. }
                     | ProofTactic::ApplyFactUsing { .. }
-                    | ProofTactic::ApplyTheoremUsing { .. }
+                    | ProofTactic::PlannedStep(_)
             ),
             Self::PostExecution => matches!(
                 tactic,
@@ -86,7 +86,7 @@ impl SourceContext {
                     | ProofTactic::UnfoldWitnesses { .. }
                     | ProofTactic::Reveal(_)
                     | ProofTactic::ApplyFactUsing { .. }
-                    | ProofTactic::ApplyTheoremUsing { .. }
+                    | ProofTactic::PlannedStep(_)
                     | ProofTactic::Choose(_)
                     | ProofTactic::LetSatisfy(_)
                     | ProofTactic::Instantiate { .. }

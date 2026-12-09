@@ -3646,10 +3646,10 @@ fn an_is_a_fact_raises_from_the_class_its_predicate_names() {
     }
 }
 
-/// A field of a call's prepared parameter object, a constant number of bytes
-/// in, raises from the object's introduction: after `first(q)` the fact about
-/// `p.b` is `load<uint32>(byte_offset(region(5).parameter(p), 4)) == 2`, which
-/// reads no state and lowers back to itself. The raiser used to spell only the
+/// A field of a call's prepared parameter object raises from the object's
+/// introduction: after `first(q)` the fact about `p.b` is
+/// `statement(3).call(first, 0).parameter(p).b == 2`, which reads no state
+/// and lowers back to itself. The raiser used to spell only the
 /// object's first byte this way and wrapped any other field in `old(...)`,
 /// which reads the parameter object at function entry, before it exists.
 #[test]
@@ -3666,7 +3666,7 @@ fn a_prepared_parameter_field_raises_without_old() {
     });
     let fields = lines
         .iter()
-        .filter(|line| line.contains("byte_offset(region(5).parameter(p), 4)"))
+        .filter(|line| line.contains("statement(3).call(first, 0).parameter(p).b"))
         .collect::<Vec<_>>();
     assert!(
         !fields.is_empty(),

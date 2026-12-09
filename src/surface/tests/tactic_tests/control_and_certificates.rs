@@ -754,12 +754,13 @@ fn parses_and_classifies_simple_and_smart_tactics() {
         TacticClass::Simple(SimpleTactic::ApplyTheorem)
     ));
     assert!(matches!(
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application,
             premises: vec![SyntaxProposition::Defined {
                 expression: current_int(0),
             }],
         }
+        .to_proof_tactic()
         .class(),
         TacticClass::Simple(SimpleTactic::ApplyTheorem)
     ));

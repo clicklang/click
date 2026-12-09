@@ -28,6 +28,30 @@ struct SurfaceSynthesisBudget {
     exhausted_category: Option<&'static str>,
 }
 
+type IteratedProjections =
+    std::sync::Arc<BTreeMap<String, std::sync::Arc<crate::kernel::IteratedProjection>>>;
+
+thread_local! {
+    static SYNTHESIS_ITERATED_PROJECTIONS: std::cell::RefCell<Option<IteratedProjections>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) struct IteratedProjectionScope(Option<IteratedProjections>);
+
+impl IteratedProjectionScope {
+    pub(super) fn enter(resources: Option<&ResourceEnvironment>) -> Self {
+        Self(SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| {
+            slot.replace(resources.map(|resources| resources.iterated_projections.clone()))
+        }))
+    }
+}
+
+impl Drop for IteratedProjectionScope {
+    fn drop(&mut self) {
+        SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
 thread_local! {
     static STRUCTURAL_GOAL_SYNTHESIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
@@ -4027,6 +4051,35 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Proposition::ResourceContains { parent, child } = proposition {
+        if let (Resource::Composite { name, arguments }, Resource::Iterated(clause)) =
+            (parent.as_ref(), child.as_ref())
+            && name == clause.owner()
+            && clause.holes().is_empty()
+            && SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| {
+                let projections = slot.borrow();
+                projections
+                    .as_ref()
+                    .and_then(|projections| projections.get(name))
+                    .and_then(|projection| {
+                        crate::kernel::program_iterated_projection(state, projection, arguments)
+                    })
+                    .as_ref()
+                    == Some(child.as_ref())
+            })
+        {
+            let parent = synthesize_surface_resource_subject(
+                parent,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
+            let mut child = parent.clone();
+            let ResourceSubject::Declared { whole_iterated, .. } = &mut child else {
+                return None;
+            };
+            *whole_iterated = true;
+            return Some(SyntaxProposition::Contains { parent, child });
+        }
         // The other side of a region's footprint is spelled against that
         // region's entry, which the footprint term names.
         let footprint_entry = |side: &Resource| {
@@ -7800,6 +7853,7 @@ pub(super) fn synthesize_surface_resource_subject(
                     bound_variables,
                 )?],
                 parameter_types: Vec::new(),
+                whole_iterated: false,
             })
         };
         if names_guard(state) {
@@ -7864,6 +7918,7 @@ pub(super) fn synthesize_surface_resource_subject(
             name: name.clone(),
             arguments,
             parameter_types: Vec::new(),
+            whole_iterated: false,
         });
     }
     // Population authority is `authority(R(anchor))`, or
@@ -11334,6 +11389,7 @@ fn synthesize_struct_field_load(
 ) -> Option<SyntaxTerm> {
     synthesize_parameter_field_load(pointer, value_type, parameter_binding, state)
         .or_else(|| synthesize_local_field_load(pointer, value_type, parameter_binding, state))
+        .or_else(|| synthesize_prepared_parameter_field_load(pointer, value_type))
 }
 
 /// The call result naming `pointer`, or an address displaced from one: the
@@ -13252,20 +13308,7 @@ fn synthesize_copied_parameter_pointer(
                 && object.offset_by_layout(field.offset()) == read.defining_address
         })?;
         let value_type = field.program_type();
-        let term = SyntaxTerm::Field {
-            pointee_struct: None,
-            base: Box::new(SyntaxTerm::RegionParameter {
-                region,
-                name: parameter,
-            }),
-            field: field.name().to_owned(),
-            field_type: None,
-            lowered: typed_load_expression(
-                owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
-                value_type,
-            ),
-            offset_bytes: field.offset(),
-        };
+        let term = prepared_parameter_field(region, parameter, &name, field);
         if crate::kernel::interned_storage_of(state.memory())?.read_identity()
             == read.point.seen_memory().read_identity()
         {
@@ -13279,6 +13322,50 @@ fn synthesize_copied_parameter_pointer(
             },
             value_type,
         ))
+    })
+}
+
+/// The field `field` of a call's prepared parameter object, the local
+/// `name`, spelled `R.parameter(name).field`.
+fn prepared_parameter_field(
+    region: CodeRegionRef,
+    parameter: String,
+    name: &crate::kernel::BindingName,
+    field: &crate::kernel::AggregateField,
+) -> SyntaxTerm {
+    SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(SyntaxTerm::RegionParameter {
+            region,
+            name: parameter,
+        }),
+        field: field.name().to_owned(),
+        field_type: None,
+        lowered: typed_load_expression(
+            owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
+            field.program_type(),
+        ),
+        offset_bytes: field.offset(),
+    }
+}
+
+/// A read of a field of a call's prepared parameter object, the object a
+/// by-value struct argument is copied into: `R.parameter(name).field`, named
+/// by the call that introduced the object.
+fn synthesize_prepared_parameter_field_load(
+    pointer: &Address,
+    value_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    let name = crate::kernel::BindingName::from(pointer.base.prepared_argument_binding()?.clone());
+    let object = pointer.with_offset(AddressOffset::constant(0));
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let (region, parameter, layout) = points.as_ref()?.prepared_parameter(&name)?;
+        let field = layout.fields().iter().find(|field| {
+            field.program_type() == value_type
+                && object.offset_by_layout(field.offset()) == *pointer
+        })?;
+        Some(prepared_parameter_field(region, parameter, &name, field))
     })
 }
 

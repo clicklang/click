@@ -1958,7 +1958,7 @@ fn condition_value_is_proven(
 
 fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
     let (MachineIntegerType::Int32, relation, [left, right]) =
-        condition.written_comparison_operands()?
+        condition.producer_view().comparison()?
     else {
         return None;
     };
@@ -1969,11 +1969,10 @@ fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditi
         CompareRelation::GreaterEqual => CompareRelation::LessThan,
         CompareRelation::Equal => return None,
     };
-    Some(StoredConditionTerm::machine_compare(
+    Some(StoredConditionTerm::word32_compare_views(
         MachineIntegerType::Int32,
         complement,
-        left.clone(),
-        right.clone(),
+        [left, right],
     ))
 }
 

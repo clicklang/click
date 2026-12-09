@@ -435,8 +435,7 @@ impl<'a> ProgramSourceContext<'a> {
 fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
     for tactic in tactics {
         match tactic {
-            ProofTactic::ApplyTheorem(application)
-            | ProofTactic::ApplyTheoremUsing { application, .. } => {
+            ProofTactic::ApplyTheorem(application) => {
                 names.insert(application.name.clone());
             }
             ProofTactic::Have(proof_have) => {
@@ -598,6 +597,7 @@ fn verify_click_file_theorems_with_environment(
         FunctionSourceRegistry::from_function_blocks(&combined_external_function_blocks(file)?)?
             .with_reference_bindings(&file.binding_contracts.written),
     );
+    let resource_environment = ResourceEnvironment::new(&combined_resource_definitions(file)?);
     verify_theorem_definitions(
         TheoremEnvironment::with_standard_library(&[])?.with_discovery_library(file)?,
         file.theorem_definitions(),
@@ -605,9 +605,10 @@ fn verify_click_file_theorems_with_environment(
             &predicate_environment,
             &click_function_environment,
             &file.struct_sizes,
-        ),
+        )
+        .with_resources(&resource_environment),
         function_environment,
-        &ResourceEnvironment::new(&combined_resource_definitions(file)?),
+        &resource_environment,
         function_source_registry,
     )
 }
@@ -713,13 +714,15 @@ fn verify_click_file_theorem_context(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
     );
+    let resource_environment =
+        ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let spec_definitions = SpecDefinitions::of_file(
         &predicate_environment,
         &click_function_environment,
         &file.struct_sizes,
-    );
-    let resource_environment =
-        ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
+    )
+    .with_resources(&resource_environment);
+
     let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
     let mut function_environment = build_function_environment(
         &parsed_sources,
@@ -2322,15 +2325,17 @@ fn verify_program_in_context(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
         );
-        let spec_definitions = SpecDefinitions::of_file(
-            &predicate_environment,
-            &click_function_environment,
-            &file.struct_sizes,
-        );
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
         );
+        let spec_definitions = SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        )
+        .with_resources(&resource_environment);
+
         // Arm refutation asks what a declared predicate returns at one
         // constructor, at contract lowering, loop heads, back edges and guard
         // prefixes. None of those has a proof script to place an `unfold` in,
@@ -2471,7 +2476,8 @@ fn verify_program_in_context(
         &predicate_environment,
         &click_function_environment,
         &file.struct_sizes,
-    );
+    )
+    .with_resources(&resource_environment);
 
     // Frame evidence may look through composite definitions to decide that a
     // call's mutable ranges or a store's written cell cannot touch a loaded
@@ -7962,7 +7968,7 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
             }
             ProofTactic::Reveal(_)
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::Have(_)
             | ProofTactic::CloseByFact
             | ProofTactic::Close

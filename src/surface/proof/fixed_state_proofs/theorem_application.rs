@@ -13,10 +13,10 @@ pub(in crate::surface::proof) struct CheckedFixedStateTheoremApplication {
 /// and observable resource facts may only lower those premises and theorem
 /// arguments; they cannot discharge an omitted theorem requirement.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_facts(
+pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
     theorem_environment: &TheoremEnvironment,
     application: &TheoremApplication,
-    premises: crate::surface::proof::smart_closures::UsingPremises<'_>,
+    premises: crate::surface::proof::smart_closures::SelectedTheoremPremises<'_>,
     claim_label: &str,
     tactic_index: usize,
     available: &PureFactStore,
@@ -44,11 +44,11 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
     // A cited premise is the held fact itself; only a written one is
     // lowered here.
     let resolved = match premises {
-        crate::surface::proof::smart_closures::UsingPremises::Cited(cited) => cited
+        crate::surface::proof::smart_closures::SelectedTheoremPremises::Cited(cited) => cited
             .iter()
             .map(|premise| (premise.kernel.clone(), &premise.spelling))
             .collect::<Vec<_>>(),
-        crate::surface::proof::smart_closures::UsingPremises::Written(written) => {
+        crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(written) => {
             let mut resolved = Vec::with_capacity(written.len());
             for surface_premise in written {
                 let freshly_lowered = lower_fixed_state_proposition_with_integer_values(
@@ -76,7 +76,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
             Ok(fresh) => recorded().unwrap_or(fresh),
             Err(message) => recorded().ok_or_else(|| {
                 ClickError::new(format!(
-                    "`{claim_label}` tactic {tactic_index}: could not lower `apply using` premise: {message}"
+                    "`{claim_label}` tactic {tactic_index}: could not lower the selected theorem premise: {message}"
                 ))
             })?,
         };
@@ -88,15 +88,13 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
     let mut explicit_premises = Vec::new();
     for (premise, surface_premise) in resolved {
         // A true ground premise needs no ambient fact. The availability check
-        // below evaluates retained literal comparisons by the rule every
-        // `using` list shares
-        // (`listed_premise_holds`), which also accepts an equality listed in
-        // the other orientation from the fact held.
+        // also accepts an equality listed in the other orientation from
+        // the held fact.
         if !available.listed_premise_available(&premise, &[], true) {
             let available_facts = available.to_vec();
             // Name the listed premise in the reader's own spelling: a
             // premise lowered to a constant or to an internal term says
-            // neither which `using` entry was refused nor why.
+            // neither which premise was refused nor why.
             let constant_note = match &premise {
                 premise if premise.literal_condition().is_some() => {
                     " (it is false at this instance)"
@@ -115,7 +113,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application_using_fac
                 _ => "",
             };
             return Err(ClickError::new(format!(
-                "`{claim_label}` tactic {tactic_index}: `apply using` requires an exact premise: listed premise `{}`{constant_note} is not an available fact: {}",
+                "`{claim_label}` tactic {tactic_index}: the selected theorem premise `{}`{constant_note} is not an available fact: {}",
                 crate::surface::diagnostics::describe_click_proposition(surface_premise),
                 describe_missing_pure_fact(
                     &premise,
