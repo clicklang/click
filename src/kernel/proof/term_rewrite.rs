@@ -14017,9 +14017,14 @@ mod comparison_read_batch_tests {
     }
 
     fn atom(value: OldMachineTerm) -> Proposition {
+        // Facts hold their operands as shared roots; import the written word.
+        let root =
+            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &value);
         Proposition::Predicate {
             name: "selected_read".into(),
-            arguments: vec![Term::Bitvector32(value.into())],
+            arguments: vec![Term::Bitvector32(
+                StoredMachineTerm::from_root(root).expect("int32 operand"),
+            )],
         }
     }
 

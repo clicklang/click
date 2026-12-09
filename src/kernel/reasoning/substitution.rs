@@ -311,9 +311,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             )
             .expect("machine replacement");
         }
-        let Some(root) = word.root() else {
-            return word.map_native(|term| self.bitvector(term));
-        };
+        let root = word
+            .root()
+            .expect("a substituted stored word carries its root");
         let format = MachineIntegerType::from_program_type(word.value().program_type())
             .expect("stored word format");
         let rewritten = match root.node() {
@@ -372,10 +372,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
                     MachineOperandView::Old(&source),
                     self.operand(),
                 );
-                let Some(rewritten) = rewrite.shared_machine_operand(root) else {
-                    return word.map_native(|term| self.bitvector(term));
-                };
-                rewritten
+                rewrite
+                    .shared_machine_operand(root)
+                    .expect("substitution rewrites a stored word's root")
             }
         };
         StoredMachineTerm::from_root(rewritten.with_machine_observation_type(format))
@@ -1881,11 +1880,8 @@ fn walk_proposition<S: VariableSubstitution + ?Sized>(
             point: point.clone(),
             memory: s.memory(memory),
             base: s.pointer(base),
-            bytes: match bytes.value() {
-                ExecutionValue::Native(_) => bytes.map_native(|term| s.bitvector(term)),
-                value => crate::kernel::StoredMachineTerm::from_value(s.expression_value(value))
-                    .expect("substitution preserves count type"),
-            },
+            bytes: crate::kernel::StoredMachineTerm::from_value(s.expression_value(bytes.value()))
+                .expect("substitution preserves count type"),
             wide: *wide,
         },
         Proposition::ResourceSeparate { left, right } => Proposition::ResourceSeparate {
@@ -2008,11 +2004,8 @@ fn walk_resource_fact<S: VariableSubstitution + ?Sized>(
     match resource {
         ResourceFact::Own(resource, quantity) => ResourceFact::own_quantity_stored(
             walk_resource(resource, s),
-            match quantity.value() {
-                ExecutionValue::Native(_) => quantity.map_native(|term| s.bitvector(term)),
-                value => crate::kernel::StoredMachineTerm::from_value(s.expression_value(value))
-                    .expect("substitution preserves quantity type"),
-            },
+            crate::kernel::StoredMachineTerm::from_value(s.expression_value(quantity.value()))
+                .expect("substitution preserves quantity type"),
         ),
         ResourceFact::View(resource) => ResourceFact::View(walk_resource(resource, s)),
     }
@@ -2859,18 +2852,28 @@ mod resource_frame_substitution_tests {
     #[test]
     fn bitvector_substitution_rewrites_validated_inherited_ranges() {
         let from = Variable(71_001);
-        let range = MemoryRange::new(
+        // Range bounds are held as shared roots; import the written words.
+        let bound = |word: OldMachineTerm| {
+            StoredMachineTerm::from_root(
+                crate::kernel::KernelTermImport::default()
+                    .machine(MachineIntegerType::Int32, &word),
+            )
+            .expect("int32 bound")
+        };
+        let range = MemoryRange::from_bound_operands(
             Address::new(
                 AddressBase::Concrete("substitution:range".into()),
                 AddressOffset::scaled_int32_node(OldMachineTerm::var(from), 4),
             ),
-            OldMachineTerm::var(from),
-            binary_node!(
+            bound(OldMachineTerm::var(from)),
+            bound(binary_node!(
                 Int32,
                 Add,
                 OldMachineTerm::var(from),
                 OldMachineTerm::constant(1),
-            ),
+            )),
+            4,
+            crate::kernel::RangeIndexKind::Int32,
         );
         let statement = ProgramStatement::Loop {
             test: crate::kernel::LoopTestRegion::expression(
