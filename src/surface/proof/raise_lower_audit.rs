@@ -1818,6 +1818,27 @@ void caller(struct node* child, int32* slot) {
         .collect()
     }
 
+    #[test]
+    fn rewritten_ieee_inequalities_round_trip_in_both_polarities() {
+        let records = round_trip_records(
+            "float_inequality_keeps_polarity.md",
+            include_str!("../../../mdtests/float_inequality_keeps_polarity.md"),
+        );
+        let outcomes = records
+            .iter()
+            .filter(|fields| {
+                fields[1] == "goal"
+                    && matches!(
+                        fields[2].as_str(),
+                        "condition:Float32" | "condition:Float64"
+                    )
+                    && fields[4] == "rewrite"
+            })
+            .map(|fields| fields[0].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(outcomes, ["same"; 6], "{records:#?}");
+    }
+
     /// A null pointer in a constructor's pointer field raises as the literal
     /// `0` source writes there, which lowers to the field type's null. It
     /// raised as an `int32` zero value, which also prints `0` but does not
