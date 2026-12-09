@@ -4,10 +4,7 @@ use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{
-        ComparisonOperand, NativeComparisonView, machine_comparison_view, native_comparison_view,
-        retained_operand_comparison,
-    },
+    comparison::{NativeComparisonView, native_comparison_view, retained_operand_comparison},
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -417,7 +414,7 @@ impl ObservationComparisons {
         let Some((format, CompareRelation::Equal, operands)) = producer.comparison() else {
             return;
         };
-        let view = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
+        let key = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
             .is_some()
         {
             let Some(view) =
@@ -425,19 +422,16 @@ impl ObservationComparisons {
             else {
                 return;
             };
-            view
+            key(&view)
         } else {
-            let Some((format, relation, operands)) = condition.written_comparison_operands() else {
-                return;
-            };
-            machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                truth,
-            )
+            let (relation, operands) =
+                crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                    CompareRelation::Equal,
+                    operands,
+                    truth,
+                );
+            operand_key(format, relation, operands)
         };
-        let key = key(&view);
         let sources = self
             .selected_native_equalities
             .get(&key)

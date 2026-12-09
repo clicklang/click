@@ -3,10 +3,7 @@
 use super::*;
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
-use crate::kernel::machine_integer::{
-    Relation,
-    comparison::{ComparisonOperand, comparison_field_view, machine_comparison_view},
-};
+use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
 use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::{MachineOperandView, equality_graph::MachineAtom};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -251,6 +248,8 @@ impl CheckedScalarFacts {
                     .insert(key, sources.with_value(condition.clone()));
             }
         }
+        // A native word equality keeps its typed endpoints; other
+        // comparisons use the selected comparison reading.
         let equality = match producer.comparison() {
             Some((
                 format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
@@ -263,38 +262,36 @@ impl CheckedScalarFacts {
             )
             .is_none() =>
             {
-                condition.written_comparison_operands()
+                Some(operands)
             }
             _ => None,
         };
-        let view = if let Some((format, relation, operands)) = equality {
-            Some(machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                value,
-            ))
+        let view;
+        let (equal, [left, right]) = if let Some(operands) = equality {
+            (value, operands)
         } else {
-            comparison_field_view(producer, value)
+            let Some(selected) = comparison_field_view(producer, value) else {
+                return;
+            };
+            view = selected;
+            if !matches!(
+                view.format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ) {
+                return;
+            }
+            let equal = match view.relation {
+                Relation::Equal => true,
+                Relation::NotEqual => false,
+                _ => return,
+            };
+            (
+                equal,
+                view.operands
+                    .each_ref()
+                    .map(|operand| operand.operand_view()),
+            )
         };
-        let Some(view) = view else {
-            return;
-        };
-        if !matches!(
-            view.format,
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32
-        ) {
-            return;
-        }
-        let equal = match view.relation {
-            Relation::Equal => true,
-            Relation::NotEqual => false,
-            _ => return,
-        };
-        let [left, right] = view
-            .operands
-            .each_ref()
-            .map(|operand| operand.operand_view());
         for (endpoint, other) in [(left, right), (right, left)] {
             crate::instrumentation::record_deterministic_work(1);
             let number = other.word32_constant().map(|bits| i64::from(bits as i32));
