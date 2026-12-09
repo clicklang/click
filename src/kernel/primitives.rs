@@ -5975,6 +5975,10 @@ pub enum SpecResource {
         name: String,
         arguments: Vec<SpecExpression>,
     },
+    MutexGuard {
+        mutex: Box<SpecExpression>,
+        at_entry: bool,
+    },
     /// `authority(family(anchor, _, ...))`, built at evaluation by
     /// `ResourceDescription::population_authority` from the evaluated anchor.
     PopulationAuthority {

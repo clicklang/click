@@ -666,7 +666,8 @@ fn collect_spec_resource_carriers(
         SpecResource::Composite { arguments, .. } | SpecResource::Token { arguments, .. } => {
             arguments.as_slice()
         }
-        SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
+        SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
     for argument in arguments {
         if variables.exhausted() {
@@ -1777,6 +1778,10 @@ impl<'a> TermRewrite<'a> {
                     .iter()
                     .map(|argument| self.rewrite_spec_expression(argument))
                     .collect::<Result<Vec<_>, _>>()?,
+            },
+            SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
+                mutex: Box::new(self.rewrite_spec_expression(mutex)?),
+                at_entry: *at_entry,
             },
             SpecResource::PopulationAuthority {
                 family,
