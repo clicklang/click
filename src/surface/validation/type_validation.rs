@@ -3376,7 +3376,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::ApplyFact(_)
             | ProofTactic::ApplyFactUsing { .. }
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::CheckTerminationLocal(_)
             | ProofTactic::CheckTerminationComponent { .. }
             | ProofTactic::CheckTerminationCallbacks
@@ -3487,7 +3487,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Induct { .. } => "induct",
         ProofTactic::Match(_) => "match",
         ProofTactic::ApplyInduction { .. } => "apply",
-        ProofTactic::ApplyTheorem(_) | ProofTactic::ApplyTheoremUsing { .. } => "apply",
+        ProofTactic::ApplyTheorem(_) | ProofTactic::PlannedStep(_) => "apply",
         ProofTactic::Have(_) => "have",
         ProofTactic::Open(_) => "with",
         ProofTactic::If(_) => "if",

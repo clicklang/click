@@ -435,8 +435,7 @@ impl<'a> ProgramSourceContext<'a> {
 fn collect_applied_theorems(tactics: &[ProofTactic], names: &mut BTreeSet<String>) {
     for tactic in tactics {
         match tactic {
-            ProofTactic::ApplyTheorem(application)
-            | ProofTactic::ApplyTheoremUsing { application, .. } => {
+            ProofTactic::ApplyTheorem(application) => {
                 names.insert(application.name.clone());
             }
             ProofTactic::Have(proof_have) => {
@@ -7969,7 +7968,7 @@ pub(in crate::surface) fn validate_loop_initialization_tactics(
             }
             ProofTactic::Reveal(_)
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::Have(_)
             | ProofTactic::CloseByFact
             | ProofTactic::Close

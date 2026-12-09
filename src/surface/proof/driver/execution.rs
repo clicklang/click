@@ -92,7 +92,7 @@ fn bridges_without_executing(tactic: &ProofTactic) -> bool {
             | ProofTactic::ApplyFactUsing { .. }
             | ProofTactic::ObserveSubject(_)
             | ProofTactic::ApplyTheorem(_)
-            | ProofTactic::ApplyTheoremUsing { .. }
+            | ProofTactic::PlannedStep(_)
             | ProofTactic::UserTactic(_)
     )
 }

@@ -462,14 +462,6 @@ fn ordinary_arithmetic_work_size(steps: &[ProofStep]) -> Option<usize> {
                 pending.extend(else_proof.steps());
             }
             ProofStep::ApplyTheorem(application) => count += application.arguments.len(),
-            ProofStep::ApplyTheoremUsing {
-                application,
-                premises,
-            }
-            | ProofStep::ApplyPlannedTheorem {
-                application,
-                premises,
-            } => count += application.arguments.len() + premises.len(),
             ProofStep::CloseByFact
             | ProofStep::Rewrite(_)
             | ProofStep::Intro
@@ -4981,16 +4973,17 @@ fn execution_apply_uses_only_named_evidence_and_forks_persistently() {
         );
         let retained_root = root.clone();
         assert!(
-            apply_using(&root, &missing_application, vec![premise.clone()]).is_none(),
+            apply_with_selected_premises(&root, &missing_application, vec![premise.clone()])
+                .is_none(),
             "an unavailable execution theorem premise must not manufacture a descendant"
         );
-        let selected = ProofStep::ApplyTheoremUsing {
+        let selected = ProofStep::ApplyPlannedTheorem {
             application: application.clone(),
             premises: vec![premise.clone()],
         };
         let omitted = root
             .driver()
-            .apply_step(ProofStep::ApplyTheoremUsing {
+            .apply_step(ProofStep::ApplyPlannedTheorem {
                 application: application.clone(),
                 premises: Vec::new(),
             })
@@ -5016,7 +5009,10 @@ fn execution_apply_uses_only_named_evidence_and_forks_persistently() {
             allocations <= allocation_bound,
             "size {size} theorem application allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
-        assert_eq!(applied.certificate().steps(), std::slice::from_ref(&step));
+        assert_eq!(
+            applied.certificate().steps(),
+            &[ProofStep::ApplyTheorem(application.clone())]
+        );
         assert_eq!(
             applied.added_facts(),
             std::slice::from_ref(&kernel_conclusion)
@@ -5838,10 +5834,11 @@ fn nested_have_closes_with_known_after_apply() {
     );
 
     let script = [
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application,
             premises: vec![premise.clone()],
-        },
+        }
+        .to_proof_tactic(),
         ProofTactic::Have(ProofHave {
             proposition: conclusion.clone(),
             proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
@@ -5862,7 +5859,7 @@ fn nested_have_closes_with_known_after_apply() {
     assert!(matches!(
         completed.body().certificate().steps(),
         [
-            ProofStep::ApplyTheoremUsing { .. },
+            ProofStep::ApplyTheorem(_),
             ProofStep::Have { .. },
             ProofStep::CloseByFact
         ]
@@ -5870,10 +5867,11 @@ fn nested_have_closes_with_known_after_apply() {
     let error = scope
         .driver()
         .try_authoritative_linear_script(&[
-            ProofTactic::ApplyTheoremUsing {
+            ProofStep::ApplyPlannedTheorem {
                 application: missing_application,
                 premises: vec![premise],
-            },
+            }
+            .to_proof_tactic(),
             ProofTactic::CloseByFact,
         ])
         .err()
@@ -5991,13 +5989,14 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
             .focus_split_arm(&record, true)
             .expect("the then sibling is open");
         assert!(
-            apply_using(&then_arm, &missing_application, vec![premise.clone()]).is_none(),
+            apply_with_selected_premises(&then_arm, &missing_application, vec![premise.clone()])
+                .is_none(),
             "an unavailable theorem premise must not manufacture an arm descendant"
         );
 
         let before = fact_node_allocations();
-        let branches = apply_using(
-            &apply_using(&then_arm, &application, vec![premise.clone()])
+        let branches = apply_with_selected_premises(
+            &apply_with_selected_premises(&then_arm, &application, vec![premise.clone()])
                 .expect("then arm theorem application should retain its checked step")
                 .focus_split_arm(&record, false)
                 .expect("the else sibling is open"),
@@ -6016,10 +6015,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
         for steps in &arm_steps {
             assert!(matches!(
                 steps.as_slice(),
-                [ProofStep::ApplyTheoremUsing {
-                    application: retained,
-                    premises,
-                }] if retained == &application && premises == std::slice::from_ref(&premise)
+                [ProofStep::ApplyTheorem(retained)] if retained == &application
             ));
         }
 
@@ -6297,7 +6293,8 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
             .apply_step(known_have_step(premise.clone()))
             .expect("a checked predecessor should promote the indexed conjunct");
         assert!(
-            apply_using(&extracted, &missing_application, vec![premise.clone()]).is_none(),
+            apply_with_selected_premises(&extracted, &missing_application, vec![premise.clone()])
+                .is_none(),
             "an unavailable fixed-state theorem premise must not manufacture a descendant"
         );
         let tactics = [
@@ -6518,7 +6515,7 @@ fn result_aware_fixed_state_context_apply_is_indexed_and_transactional() {
         let retained_root = root.clone();
         let missing = root
             .driver()
-            .apply_step(ProofStep::ApplyTheoremUsing {
+            .apply_step(ProofStep::ApplyPlannedTheorem {
                 application: application.clone(),
                 premises: Vec::new(),
             })
@@ -6528,7 +6525,7 @@ fn result_aware_fixed_state_context_apply_is_indexed_and_transactional() {
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
 
-        let step = ProofStep::ApplyTheoremUsing {
+        let step = ProofStep::ApplyPlannedTheorem {
             application: application.clone(),
             premises: vec![surface_premise.clone()],
         };
@@ -6545,7 +6542,10 @@ fn result_aware_fixed_state_context_apply_is_indexed_and_transactional() {
             "size {size} result-aware frontier apply allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(!applied.is_complete());
-        assert_eq!(applied.certificate().steps(), &[step]);
+        assert_eq!(
+            applied.certificate().steps(),
+            &[ProofStep::ApplyTheorem(application)]
+        );
         assert_eq!(applied.added_facts().len(), 1);
         assert!(root.certificate().steps().is_empty());
     }
@@ -9705,7 +9705,7 @@ fn pure_apply_search_instantiates_requirements_and_retains_its_successor() {
         let retained_root = root.clone();
         let missing = root
             .driver()
-            .apply_step(ProofStep::ApplyTheoremUsing {
+            .apply_step(ProofStep::ApplyPlannedTheorem {
                 application: missing_application.clone(),
                 premises: vec![premise.clone()],
             })
@@ -9744,7 +9744,7 @@ fn pure_apply_search_instantiates_requirements_and_retains_its_successor() {
 }
 
 #[test]
-fn pure_apply_using_selects_a_checked_conjunct_without_accepting_disjunctions() {
+fn planned_apply_selects_a_checked_conjunct_without_accepting_disjunctions() {
     let click_file = crate::surface::parse(LESS_THAN_IMPLIES_LESS_EQUAL)
         .expect("the fixture theorem should parse beside the standard theorem prelude");
     let predicate_environment = PredicateEnvironment::new(&[]);
@@ -9869,7 +9869,7 @@ fn pure_apply_using_selects_a_checked_conjunct_without_accepting_disjunctions() 
     };
     let closed = root
         .driver()
-        .apply_step(ProofStep::ApplyTheoremUsing {
+        .apply_step(ProofStep::ApplyPlannedTheorem {
             application,
             premises: vec![selected],
         })
@@ -12704,7 +12704,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
         ));
         if size == 16 {
             assert!(
-                apply_using(&joined, &missing_application, Vec::new()).is_none(),
+                apply_with_selected_premises(&joined, &missing_application, Vec::new()).is_none(),
                 "a missing theorem must not manufacture a descendant"
             );
             assert!(matches!(
@@ -12712,17 +12712,14 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
                 [ProofStep::Branch { .. }]
             ));
         }
-        let applied = apply_using(&joined, &application, Vec::new())
+        let applied = apply_with_selected_premises(&joined, &application, Vec::new())
             .expect("the reflexive theorem should produce a checked descendant");
         assert!(matches!(
             applied.certificate().steps(),
             [
                 ProofStep::Branch { .. },
-                ProofStep::ApplyTheoremUsing {
-                    application: retained,
-                    premises,
-                },
-            ] if retained == &application && premises.is_empty()
+                ProofStep::ApplyTheorem(retained),
+            ] if retained == &application
         ));
         let scope = applied
             .driver()
@@ -12750,7 +12747,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
             refined.certificate().steps(),
             [
                 ProofStep::Branch { .. },
-                ProofStep::ApplyTheoremUsing { .. },
+                ProofStep::ApplyTheorem(_),
                 ProofStep::Have {
                     proposition,
                     proof,
@@ -12779,7 +12776,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
             completed.certificate().steps(),
             [
                 ProofStep::Branch { .. },
-                ProofStep::ApplyTheoremUsing { .. },
+                ProofStep::ApplyTheorem(_),
                 ProofStep::Have { .. },
                 ProofStep::Step,
             ]
@@ -15859,16 +15856,15 @@ fn loop_exit_eligibility_comes_from_the_guard_not_an_ownership_failure() {
     }
 }
 
-/// `application` checked with exactly `premises`, as a written
-/// `apply(...) using { ... }` is; `None` when the checker refuses it.
-fn apply_using<'a>(
+/// Check the planner’s application with exactly the selected premises.
+fn apply_with_selected_premises<'a>(
     proof: &Proof<'a>,
     application: &TheoremApplication,
     premises: Vec<SyntaxProposition>,
 ) -> Option<Proof<'a>> {
     proof
         .driver()
-        .apply_step(ProofStep::ApplyTheoremUsing {
+        .apply_step(ProofStep::ApplyPlannedTheorem {
             application: application.clone(),
             premises,
         })

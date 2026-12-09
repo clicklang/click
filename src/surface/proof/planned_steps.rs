@@ -57,7 +57,6 @@ impl PlannedStep {
         let written = matches!(
             step,
             ProofStep::ApplyTheorem(_)
-                | ProofStep::ApplyTheoremUsing { .. }
                 | ProofStep::ApplyPlannedTheorem { .. }
                 | ProofStep::ApplyFact(_)
                 | ProofStep::CloseByFact

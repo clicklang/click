@@ -1035,7 +1035,7 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	dr
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_theorem_using_step	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_planned_theorem_step	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rewrite_revealed_equation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	try_rewrite_revealed_equation	2

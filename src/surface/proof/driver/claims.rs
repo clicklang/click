@@ -5961,15 +5961,8 @@ pub(super) fn finish_ordered_proof<'a>(
                                     outcome = applied.focused_outcome_state()?;
                                 }
 
-                                // `apply using` keeps its written spelling in
-                                // the expansion; every other leaf records its
-                                // checked certificate.
                                 let surface_tactics =
-                                    if matches!(tactic, ProofTactic::ApplyTheoremUsing { .. }) {
-                                        vec![tactic.clone()]
-                                    } else {
-                                        applied.certificate_since(&before)?.to_proof_tactics()
-                                    };
+                                    applied.certificate_since(&before)?.to_proof_tactics();
                                 let mut names = deferred_value_binders(tactic).peekable();
                                 if names.peek().is_some() {
                                     let end = binding_ends
