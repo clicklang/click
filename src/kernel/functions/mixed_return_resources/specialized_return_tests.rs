@@ -15,7 +15,7 @@ pub(super) fn named(
         "named_box".into(),
         vec![ProgramValue::pointer(pointer).into()].into(),
         schema.clone(),
-        vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
+        vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
     )
     .unwrap();
     let definition = CompositeResourceDefinition::new(

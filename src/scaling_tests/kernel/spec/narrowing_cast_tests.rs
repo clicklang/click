@@ -10,8 +10,8 @@ fn narrowing_casts_retain_growing_arithmetic_prefixes_without_exports() {
             let mut previous = None;
             for size in [16, 64, 256] {
                 let _session = VerificationSession::enter();
-                let mut root = KernelTermImport::default()
-                    .machine(source, &OldMachineTerm::var(Variable(995442)));
+                let mut root =
+                    crate::kernel::test_terms::machine_variable(source, Variable(995442));
                 let one = crate::kernel::machine_integer::range::constant_word(source, &1.into())
                     .unwrap();
                 let one = KernelTermImport::default().machine(source, &one);
