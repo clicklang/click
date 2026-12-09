@@ -6543,10 +6543,65 @@ fn raise_kernel_term_dispatch(
         Node::IntegerToMachine {
             destination,
             operand,
-        } => SyntaxTerm::Call {
-            name: integer_conversion_name(*destination).into(),
-            arguments: vec![recurse(operand)?],
-        },
+        } => {
+            if let Some(named) = synthesize_named_integer_local(
+                state,
+                state.locals().names_holding_kernel_integer(term),
+            ) {
+                named
+            } else if matches!(
+                destination,
+                MachineIntegerType::Int128 | MachineIntegerType::UInt128
+            ) && let Node::IntegerOperation {
+                operator:
+                    operator @ (crate::kernel::KernelIntegerOperator::TruncatingQuotient
+                    | crate::kernel::KernelIntegerOperator::TruncatingRemainder),
+                arguments,
+            } = operand.node()
+                && let [left, right] = arguments.as_slice()
+                && let (
+                    Node::MachineObservation {
+                        format: left_format,
+                        operand: left_operand,
+                    },
+                    Node::MachineObservation {
+                        format: right_format,
+                        operand: right_operand,
+                    },
+                ) = (left.node(), right.node())
+                && *left_format == *destination
+                && *right_format == *destination
+            {
+                let left = recurse(left_operand)?;
+                let right = recurse(right_operand)?;
+                let left = if left_operand.ty() == &KernelType::Program(destination.program_type())
+                {
+                    left
+                } else {
+                    synthesize_observation_operand(left, destination.program_type())?
+                };
+                let right =
+                    if right_operand.ty() == &KernelType::Program(destination.program_type()) {
+                        right
+                    } else {
+                        synthesize_observation_operand(right, destination.program_type())?
+                    };
+                match operator {
+                    crate::kernel::KernelIntegerOperator::TruncatingQuotient => {
+                        SyntaxTerm::Divide(Box::new(left), Box::new(right))
+                    }
+                    crate::kernel::KernelIntegerOperator::TruncatingRemainder => {
+                        SyntaxTerm::Remainder(Box::new(left), Box::new(right))
+                    }
+                    _ => unreachable!(),
+                }
+            } else {
+                SyntaxTerm::Call {
+                    name: integer_conversion_name(*destination).into(),
+                    arguments: vec![recurse(operand)?],
+                }
+            }
+        }
         Node::MachineObservation { format, operand } => {
             let expression = recurse(operand)?;
             // A narrow arithmetic expression reparses with C's integer
@@ -6878,6 +6933,12 @@ fn raise_kernel_term_dispatch(
             destination,
             operand,
         } => {
+            if let Some(named) = synthesize_named_integer_local(
+                state,
+                state.locals().names_holding_kernel_integer(term),
+            ) {
+                return Some(named);
+            }
             let mut expression = recurse(operand)?;
             if *encoding == MachineCastSpelling::Generic
                 && crate::kernel::is_narrow_widening32(*source, *destination)
@@ -7018,21 +7079,53 @@ fn declared_cell_type(
             .iter()
             .find(|(_, field)| field.offset_bytes() == offset_bytes)
         {
+            if field.struct_name().is_some()
+                && let Some((_, _, nested_type, _)) =
+                    layout.scalar_field_at_byte_offset(offset_bytes)
+            {
+                return Some(nested_type.to_kernel_type());
+            }
             return Some(field.interface_type().to_kernel_type());
+        }
+        if let Some((_, _, nested_type, _)) = layout.scalar_field_at_byte_offset(offset_bytes) {
+            return Some(nested_type.to_kernel_type());
         }
     }
     struct_owners(parameter_binding, state)
         .into_iter()
         .find_map(|owner| {
-            owner.layout.fields().iter().find_map(|(_, field)| {
-                let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
-                (field_pointer.base == pointer.base
-                    && crate::kernel::offsets_have_same_canonical_form(
-                        &field_pointer.offset,
-                        &pointer.offset,
-                    ))
-                .then(|| field.interface_type().to_kernel_type())
-            })
+            owner
+                .layout
+                .fields()
+                .iter()
+                .find_map(|(_, field)| {
+                    let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+                    (field_pointer.base == pointer.base
+                        && crate::kernel::offsets_have_same_canonical_form(
+                            &field_pointer.offset,
+                            &pointer.offset,
+                        ))
+                    .then(|| {
+                        if field.struct_name().is_some()
+                            && let Some((_, _, nested_type, _)) = owner
+                                .layout
+                                .scalar_field_at_byte_offset(field.offset_bytes())
+                        {
+                            nested_type.to_kernel_type()
+                        } else {
+                            field.interface_type().to_kernel_type()
+                        }
+                    })
+                })
+                .or_else(|| {
+                    let offset_bytes = pointer
+                        .element_index_from_base_with_width(&owner.pointer, 1)?
+                        .as_const()?;
+                    owner
+                        .layout
+                        .scalar_field_at_byte_offset(offset_bytes)
+                        .map(|(_, _, ty, _)| ty.to_kernel_type())
+                })
         })
 }
 
@@ -8970,38 +9063,62 @@ fn by_value_parameter_input_field(
     let offset = pointer
         .element_index_from_base_with_width(input, 1)?
         .as_const()?;
-    let (name, field) = parameter
-        .struct_layout()?
-        .fields()
-        .iter()
-        .find(|(_, field)| field.offset_bytes() == offset)?;
-    let declared = field.interface_type().to_kernel_type();
-    // An embedded aggregate or array field has no value of its own to read.
-    if field.struct_name().is_some()
-        || field.union_name().is_some()
-        || field.array_element_width().is_some()
-        || !place_names_read_at(value_type, declared)
-    {
-        return None;
-    }
+    let layout = parameter.struct_layout()?;
     let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
         parameter.binding_name(),
     ));
+    if let Some((name, field)) = layout
+        .fields()
+        .iter()
+        .find(|(_, field)| field.offset_bytes() == offset)
+        && field.struct_name().is_none()
+        && field.union_name().is_none()
+        && field.array_element_width().is_none()
+    {
+        let declared = field.interface_type().to_kernel_type();
+        if !place_names_read_at(value_type, declared) {
+            return None;
+        }
+        return Some((
+            SyntaxTerm::Field {
+                pointee_struct: None,
+                base: Box::new(program_operand(base.clone())),
+                field: name.clone(),
+                field_type: Some(field.interface_type()),
+                lowered: ProgramExpression::TypedLoad {
+                    pointer: Box::new(owner_member_pointer(&base, field)),
+                    value_type: declared,
+                    volatile: false,
+                    pointee_constant: field.pointee_is_constant(),
+                    access_class: None,
+                    source: Default::default(),
+                },
+                offset_bytes: field.offset(),
+            },
+            declared,
+        ));
+    }
+    let (name, field_offset, interface_type, pointee_constant) =
+        layout.scalar_field_at_byte_offset(offset)?;
+    let declared = interface_type.to_kernel_type();
+    if !place_names_read_at(value_type, declared) {
+        return None;
+    }
     Some((
         SyntaxTerm::Field {
             pointee_struct: None,
             base: Box::new(program_operand(base.clone())),
-            field: name.clone(),
-            field_type: Some(field.interface_type()),
+            field: name.to_string(),
+            field_type: Some(interface_type.clone()),
             lowered: ProgramExpression::TypedLoad {
-                pointer: Box::new(owner_member_pointer(&base, field)),
+                pointer: Box::new(owner_field_pointer(&base, field_offset)),
                 value_type: declared,
                 volatile: false,
-                pointee_constant: field.pointee_is_constant(),
+                pointee_constant,
                 access_class: None,
                 source: Default::default(),
             },
-            offset_bytes: field.offset(),
+            offset_bytes: field_offset,
         },
         declared,
     ))
@@ -12075,15 +12192,17 @@ fn synthesize_surface_pointer_in_frame(
     {
         return Some(expression);
     }
-    // Static scalar and aggregate storage has an indexed source slot too.
-    // Name a displaced address from that slot, without scanning objects or
-    // pretending the aggregate itself is an array pointer.
-    if pointer.base.is_static_storage_block()
+    // Static and concrete local scalar/aggregate storage has an indexed source
+    // slot too. Name a displaced address from that slot, without scanning
+    // objects or pretending the aggregate itself is an array pointer.
+    if (pointer.base.is_static_storage_block()
+        || (matches!(pointer.base, AddressBase::Concrete(_)) && pointer.base.is_local_block()))
         && let OffsetView::Constant(bytes) = pointer.offset.view()
         && let Ok(bytes) = u32::try_from(bytes)
         && let Some(name) = state
             .locals()
             .name_for_slot(&pointer.with_offset(AddressOffset::constant(0)))
+        && name.local_id().is_none_or(|id| !id.is_temporary())
         && (state.locals().aggregate_layout(name).is_some()
             || state.locals().scalar_object_type(name).is_some())
     {

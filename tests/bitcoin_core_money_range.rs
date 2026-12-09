@@ -4007,7 +4007,8 @@ uint8 probe(const std::vector<unsigned char>& bytes) {
             .unwrap_err()
             .report();
         assert!(
-            report.contains("read_first") && report.contains("cannot supply `views view[0]`"),
+            report.contains("read_first")
+                && report.contains("cannot supply `views view._M_ptr[0]`"),
             "{report}"
         );
     }
@@ -5662,9 +5663,18 @@ fn check_bitcoin_read32_retained(name: &str, qualified: &str) {
             .unwrap_or_else(|error| panic!("{qualified}: {}", error.report()))
             .unwrap();
     let rewritten = project.with_entry_source(expanded.clone());
-    let position =
-        project_tactic_source_position(&rewritten, &ProgramInputs::program(&import), &label, 0)
-            .unwrap();
+    let rewritten_label = claims::claim_in_project(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        bitcoin_read32_first_clause(qualified),
+    );
+    let position = project_tactic_source_position(
+        &rewritten,
+        &ProgramInputs::program(&import),
+        &rewritten_label,
+        0,
+    )
+    .unwrap();
     click::surface::without_implicit_solve(|| {
         session.verify_at_project(&expanded, position.line, position.column)
     })

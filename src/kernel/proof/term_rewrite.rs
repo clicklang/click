@@ -9220,7 +9220,10 @@ impl<'a> TermRewrite<'a> {
                 || self.pointer_exact.is_some()
                 || self.pointer_offset_exact.is_some())
             && let Some(origin) = observation.as_ref().and_then(|read| read.origin.as_ref())
-            && let Some(version) = origin.unchanged_since(&rewritten, bytes)
+            && let Some(version) = (bytes == kind.byte_width())
+                .then(|| origin.point_for_read(&rewritten, kind))
+                .flatten()
+                .or_else(|| origin.unchanged_since(&rewritten, bytes))
         {
             return Some(exact(&version, &rewritten, kind, bytes));
         }

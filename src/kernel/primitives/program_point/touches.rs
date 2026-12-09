@@ -198,6 +198,11 @@ pub(super) struct TouchIndex {
     barrier: Touch,
     /// The newest point at which anything may have changed.
     latest: Touch,
+    /// The newest point at which any non-local object (caller storage, global,
+    /// static, heap, or unplaced effect) may have changed. A pointer loaded at
+    /// function entry cannot designate a local created inside this function,
+    /// so its reads use this clock instead of `latest`.
+    nonlocal_latest: Touch,
     /// The newest point at which a named object a caller's pointer may
     /// reach (a global or a `static`) may have changed.
     visible_latest: Touch,
@@ -241,12 +246,30 @@ fn caller_storage(block: &AddressBase) -> bool {
     matches!(read_bucket(block), Some(AddressBase::ExternalArgument))
 }
 
+fn local_only_bucket(block: &AddressBase) -> bool {
+    indexed_local(block)
+        || matches!(
+            block,
+            AddressBase::Temporary(_) | AddressBase::ReferenceCarrier { .. }
+        )
+}
+
+fn is_function_entry_load(base: &AddressBase) -> bool {
+    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = base else {
+        return false;
+    };
+    load.point()
+        .memory_node()
+        .is_some_and(|node| node.function_entry)
+}
+
 impl TouchIndex {
     /// An index whose history starts at `touch`.
     pub(super) fn starting(touch: &Touch) -> Self {
         Self {
             barrier: touch.clone(),
             latest: touch.clone(),
+            nonlocal_latest: touch.clone(),
             visible_latest: touch.clone(),
             blocks: PersistentMap::default(),
         }
@@ -272,6 +295,7 @@ impl TouchIndex {
     /// [`Self::last_change`] for every byte of the object `base` names.
     pub(super) fn last_block_change(&self, base: &AddressBase) -> Touch {
         let own = match touch_bucket(base) {
+            None if is_function_entry_load(base) => self.nonlocal_latest.clone(),
             None => self.latest.clone(),
             Some(bucket) => self
                 .blocks
@@ -295,7 +319,11 @@ impl TouchIndex {
     /// own bucket.
     fn object_change(&self, pointer: &Address, bytes: u32) -> Touch {
         let Some(bucket) = touch_bucket(&pointer.base) else {
-            return self.latest.clone();
+            return if is_function_entry_load(&pointer.base) {
+                self.nonlocal_latest.clone()
+            } else {
+                self.latest.clone()
+            };
         };
         let Some(block) = self.blocks.get(bucket) else {
             return self.barrier.clone();
@@ -326,6 +354,9 @@ impl TouchIndex {
             return;
         }
         self.latest = touch.clone();
+        if !local_only_bucket(bucket) {
+            self.nonlocal_latest = touch.clone();
+        }
         if caller_visible(bucket) {
             self.visible_latest = touch.clone();
         }
@@ -387,6 +418,16 @@ impl TouchIndex {
                 block.write(start, end, touch);
                 self.blocks.insert(bucket.clone(), block);
             }
+            // A fresh C++ materialized temporary local begins here: reads of
+            // it are named at or after its declaration, never at an earlier
+            // state before it existed, while leaving unrelated objects untouched.
+            MemoryDerivation::BlockDeclared {
+                block: block @ AddressBase::AutomaticLocal { binding, .. },
+                ..
+            } if binding.is_temporary() => {
+                self.blocks
+                    .insert(block.clone(), TouchObject::stamped(touch));
+            }
             MemoryDerivation::CellsForgotten { .. }
             | MemoryDerivation::CellObserved { .. }
             | MemoryDerivation::BlockDeclared { .. }
@@ -416,7 +457,10 @@ impl TouchIndex {
             // is refused by liveness, not by this index.
             MemoryDerivation::LocalLifetimeEnded { block, .. } => match touch_bucket(block) {
                 Some(bucket) => self.stamp(bucket, touch),
-                None => self.latest = touch.clone(),
+                None => {
+                    self.latest = touch.clone();
+                    self.nonlocal_latest = touch.clone();
+                }
             },
             MemoryDerivation::HeapFreed {
                 allocation_base, ..
@@ -430,7 +474,10 @@ impl TouchIndex {
                 // pointer names, is among the unbucketed objects, so only
                 // their history moves; a later read of the freed block itself
                 // is refused by ownership, not by this index.
-                None => self.latest = touch.clone(),
+                None => {
+                    self.latest = touch.clone();
+                    self.nonlocal_latest = touch.clone();
+                }
             },
             _ => self.reset(touch),
         }
@@ -493,6 +540,9 @@ impl TouchIndex {
             }
             if !other.latest.same(&first.latest) {
                 result.latest = touch.clone();
+            }
+            if !other.nonlocal_latest.same(&first.nonlocal_latest) {
+                result.nonlocal_latest = touch.clone();
             }
             if !other.visible_latest.same(&first.visible_latest) {
                 result.visible_latest = touch.clone();

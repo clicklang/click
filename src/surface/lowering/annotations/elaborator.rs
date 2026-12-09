@@ -595,11 +595,22 @@ impl Elaborator<'_> {
                 lowered: expression,
                 ..
             }
-            | SyntaxTerm::ProgramExpression(expression)
-            | SyntaxTerm::Field {
-                lowered: expression,
-                ..
-            } => self.program_expression_array_element_type(expression, typing),
+            | SyntaxTerm::ProgramExpression(expression) => {
+                self.program_expression_array_element_type(expression, typing)
+            }
+            SyntaxTerm::Field { lowered, .. } => self
+                .program_expression_array_element_type(lowered, typing)
+                .or_else(|| {
+                    let (region, name, accesses) = region_parameter_read(expression)?;
+                    let read = resolve_region_parameter_read(
+                        self.retained_states,
+                        region,
+                        name,
+                        &accesses,
+                    )
+                    .ok()?;
+                    self.program_expression_array_element_type(&read, typing)
+                }),
             SyntaxTerm::Old(expression)
             | SyntaxTerm::Exact(expression)
             | SyntaxTerm::At { expression, .. } => {
