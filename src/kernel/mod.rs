@@ -169,6 +169,7 @@ pub(crate) use eval::canonical_condition_fact;
 #[cfg(test)]
 pub(crate) use eval::canonical_form_of_load;
 pub(crate) use eval::canonical_term;
+pub(crate) use eval::recorded_local_address;
 pub(crate) use eval::canonicalized_offset_index_term;
 #[cfg(test)]
 pub(crate) use eval::count_canonical_at_creation_violations;
