@@ -1376,7 +1376,11 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
     );
     let (reader, termination) = certify_worker(function);
     let local = Address::new("local:shared-reader".into(), AddressOffset::constant(0));
-    let view = ResourceFact::view_memory(MemoryRange::new(local.clone(), 0.into(), 1.into()));
+    let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        local.clone(),
+        0,
+        1,
+    ));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
@@ -1757,7 +1761,11 @@ fn thread_parent_c_access_requires_join_and_implicit_storage_transfers_refuse() 
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(local.base.clone(), 8))
             .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(local.clone(), 0.into(), 2.into())),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    local.clone(),
+                    0,
+                    2,
+                )),
             ));
         let context = ThreadContext::new(state).unwrap();
         assert!(

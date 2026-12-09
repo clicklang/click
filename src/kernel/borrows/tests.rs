@@ -63,13 +63,8 @@ fn concrete_view_recovery_retains_the_callers_opaque_carrier() {
     let requested = requested.fact.memory_own_range().unwrap();
     let first = checked(ResourceFact::view_memory(requested.clone()));
     let second = checked(ResourceFact::view_memory(
-        crate::kernel::MemoryRange::new_with_element_width(
-            requested.base().clone(),
-            2u32.into(),
-            3u32.into(),
-            4,
-        )
-        .with_carrier_of(requested),
+        crate::kernel::test_terms::int32_literal_range(requested.base().clone(), 2, 3)
+            .with_carrier_of(requested),
     ));
     for views in [vec![first.clone()], vec![first.clone(), second]] {
         let resources = ResourceContext::new().unchecked_with_fact(owner.clone());
@@ -197,10 +192,9 @@ fn parameter_range(variable: u64, start: u32, end: u32, width: u32) -> MemoryRan
 }
 
 fn local_job_range() -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    crate::kernel::test_terms::int32_literal_range(
         Address::new("local:job".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
+        0,
         4,
     )
 }
@@ -2841,10 +2835,10 @@ pub(super) fn checked(fact: ResourceFact) -> CheckedResourceFact {
 }
 
 pub(super) fn memory(start: u32, end: u32, own: bool) -> ResourceFact {
-    let range = crate::kernel::MemoryRange::new(
+    let range = crate::kernel::test_terms::int32_literal_range(
         Address::new("buffer".into(), AddressOffset::constant(0)),
-        crate::kernel::OldMachineTerm::constant(start),
-        crate::kernel::OldMachineTerm::constant(end),
+        start,
+        end,
     );
     if own {
         ResourceFact::own_memory(range)
@@ -4551,8 +4545,7 @@ fn contract_entry_overlap_does_not_walk_pointer_aliases() {
         };
         let owned_base = pointer(10_001);
         let viewed_base = pointer(10_002);
-        let owned =
-            MemoryRange::new_with_element_width(owned_base.clone(), 0u32.into(), 3u32.into(), 4);
+        let owned = crate::kernel::test_terms::int32_literal_range(owned_base.clone(), 0, 3);
         let viewed =
             |start, end| MemoryRange::new_with_element_width(viewed_base.clone(), start, end, 1);
         let overlap = viewed(0u32.into(), 4u32.into());
@@ -4614,10 +4607,10 @@ fn indexed_borrow_blocks_write_through_exact_pointer_alias() {
         AddressBase::Symbolic(Variable(702)),
         AddressOffset::constant(0),
     );
-    let protected = ResourceFact::own_memory(MemoryRange::new(
+    let protected = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         protected_base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
+        0,
+        4,
     ));
     let opening = lend_test(&ledger, owner, reader, protected);
     let ledger = ledger.apply(&opening.transition).unwrap();
@@ -4635,11 +4628,7 @@ fn indexed_borrow_blocks_write_through_exact_pointer_alias() {
             .exact_pointer_aliases(&query_base)
             .any(|alias| alias == &protected_base)
     );
-    let query = MemoryRange::new(
-        query_base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let query = crate::kernel::test_terms::int32_literal_range(query_base, 0, 1);
 
     assert_eq!(
         ledger.permits_memory_access_with_assumptions(&query, &assumptions),
@@ -4661,12 +4650,7 @@ fn symbolic_borrow_fallback_checks_equal_pointer_alias_buckets() {
         AddressBase::Symbolic(Variable(704)),
         AddressOffset::variable(Variable(700)),
     );
-    let protected = MemoryRange::new_with_element_width(
-        protected_base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
-        4,
-    );
+    let protected = crate::kernel::test_terms::int32_literal_range(protected_base.clone(), 0, 4);
     let opening = lend_test(&ledger, owner, reader, ResourceFact::own_memory(protected));
     let ledger = ledger.apply(&opening.transition).unwrap();
 
@@ -4683,12 +4667,7 @@ fn symbolic_borrow_fallback_checks_equal_pointer_alias_buckets() {
             .exact_pointer_aliases(&query_base)
             .any(|alias| alias == &protected_base)
     );
-    let query = MemoryRange::new_with_element_width(
-        query_base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
-    );
+    let query = crate::kernel::test_terms::int32_literal_range(query_base, 0, 1);
 
     assert_eq!(
         ledger.permits_memory_access_with_assumptions(&query, &assumptions),
@@ -4964,7 +4943,11 @@ fn a_failed_selected_return_permission_does_not_retry_a_wider_description() {
         &ledger,
         owner,
         reader,
-        ResourceFact::own_memory(MemoryRange::new(p.clone(), 0u32.into(), 2u32.into())),
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            p.clone(),
+            0,
+            2,
+        )),
     );
     let ledger = ledger.apply(&opening.transition).unwrap();
     let facts = PureFactContext::new();

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn section_read_supply_preserves_zero_and_unknown_owned_quantities() {
     let base = Address::new(AddressBase::Heap(8_991_700), AddressOffset::constant(0));
-    let range = MemoryRange::new(base.clone(), 0u32.into(), 1u32.into());
+    let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let facts = PureFactContext::new();
     for (quantity, readable) in [
         (OldMachineTerm::constant(0), false),
@@ -26,21 +26,18 @@ fn memory_waiter_requires_a_whole_range_supplier() {
         AddressBase::Concrete("resource-clause-adjacent".to_string()),
         AddressOffset::constant(0),
     );
-    let wide = ResourceFact::view_memory(MemoryRange::new(
+    let wide = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
-    let left = ResourceFact::view_memory(MemoryRange::new(
+    let left = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
-    let right = ResourceFact::view_memory(MemoryRange::new(
-        base,
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
-    ));
+    let right =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base, 1, 2));
     let assumptions = PureFactContext::new();
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();
@@ -110,11 +107,7 @@ fn same_block_disjoint_waiters_use_interval_candidates() {
                 let mut waiters = ResourceClauseWaiterIndex::default();
                 for index in 0..size {
                     let start = (index * 2) as u32;
-                    let dependency = ResourceFact::view_memory(MemoryRange::new(
-                        base.clone(),
-                        OldMachineTerm::constant(start),
-                        OldMachineTerm::constant(start + 1),
-                    ));
+                    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base.clone(), start, start + 1));
                     resource_clause_register_waiters(
                         index,
                         vec![dependency],
@@ -125,11 +118,7 @@ fn same_block_disjoint_waiters_use_interval_candidates() {
                 let mut candidate_visits = 0;
                 for index in 0..size {
                     let start = (index * 2) as u32;
-                    let supplied = ResourceFact::view_memory(MemoryRange::new(
-                        base.clone(),
-                        OldMachineTerm::constant(start),
-                        OldMachineTerm::constant(start + 1),
-                    ));
+                    let supplied = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base.clone(), start, start + 1));
                     let candidates = waiters.candidates_for_supplied(&supplied);
                     candidate_visits += candidates.len();
                     assert_eq!(
@@ -153,15 +142,15 @@ fn comparable_constant_bases_share_interval_space() {
     let block = AddressBase::Concrete("resource-clause-base-aware".to_string());
     let dependency_base = Address::new(block.clone(), AddressOffset::constant(0));
     let supplied_base = Address::new(block, AddressOffset::constant(8));
-    let dependency = ResourceFact::view_memory(MemoryRange::new(
+    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         dependency_base,
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(3),
+        2,
+        3,
     ));
-    let supplied = ResourceFact::view_memory(MemoryRange::new(
+    let supplied = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         supplied_base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();
@@ -184,12 +173,8 @@ fn concrete_memory_waiters_share_physical_byte_space_across_widths() {
         OldMachineTerm::constant(12),
         1,
     ));
-    let supplied = ResourceFact::view_memory(MemoryRange::new_with_element_width(
-        base,
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(3),
-        4,
-    ));
+    let supplied =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base, 2, 3));
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();
     resource_clause_register_waiters(0, vec![dependency], &mut dependencies, &mut waiters);
@@ -205,16 +190,13 @@ fn symbolic_memory_waiters_keep_conservative_block_fallback() {
         AddressBase::Concrete("resource-clause-symbolic".to_string()),
         AddressOffset::constant(0),
     );
-    let dependency = ResourceFact::view_memory(MemoryRange::new(
+    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::var(Variable(9_901)),
+        crate::kernel::test_terms::int32_literal(0),
+        crate::kernel::test_terms::int32_variable(9_901),
     ));
-    let supplied = ResourceFact::view_memory(MemoryRange::new(
-        base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    ));
+    let supplied =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 1));
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();
     resource_clause_register_waiters(0, vec![dependency], &mut dependencies, &mut waiters);
@@ -230,15 +212,15 @@ fn concrete_waiter_block_fallback_registers_and_unregisters_symmetrically() {
         AddressBase::Concrete("resource-clause-fallback-lifetime".to_string()),
         AddressOffset::constant(0),
     );
-    let dependency = ResourceFact::view_memory(MemoryRange::new(
+    let dependency = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
-    let symbolic_supplied = ResourceFact::view_memory(MemoryRange::new(
+    let symbolic_supplied = ResourceFact::view_memory(crate::kernel::test_terms::int32_range(
         base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::var(Variable(9_902)),
+        crate::kernel::test_terms::int32_literal(0),
+        crate::kernel::test_terms::int32_variable(9_902),
     ));
     let mut dependencies = vec![Vec::new()];
     let mut waiters = ResourceClauseWaiterIndex::default();

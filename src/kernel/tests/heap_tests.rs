@@ -222,12 +222,7 @@ fn call_havoc_preserves_initialization_of_a_heap_scalar() {
             .clone()
             .store(pointer.address().clone(), int32(7)),
     );
-    let range = MemoryRange::new_with_element_width(
-        pointer.address().clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(pointer.address().clone(), 0, 1);
     let after_call =
         initialized
             .clone()
@@ -307,12 +302,7 @@ fn naming_an_initialized_heap_cell_preserves_its_initialization() {
     };
     let address = pointer.address().clone();
     let stored = allocated.memory().clone().store(address.clone(), int32(7));
-    let range = MemoryRange::new_with_element_width(
-        address.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1);
     let havoc =
         stored.with_call_memory_havoc(Variable(902), &[range], &PureFactContext::new(), None);
     assert!(!havoc.has_known_cell_at(&address));
@@ -1037,11 +1027,7 @@ fn standalone_view_cannot_authorize_free() {
         panic!("successful allocation should expose its pointer")
     };
     let pointer = pointer.address().clone();
-    let complete_access = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
-    );
+    let complete_access = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 4);
     let resources = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_allocation(pointer, 16))
         .unchecked_with_fact(ResourceFact::view_memory(complete_access.clone()));
@@ -1123,11 +1109,8 @@ fn persistent_composite_view_blocks_free_and_realloc_locally() {
 fn separated_persistent_view_survives_free() {
     let state = successful_heap_allocation_state();
     let other = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let view = ResourceFact::view_memory(MemoryRange::new(
-        other,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    ));
+    let view =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(other, 0, 1));
     let state = state
         .clone()
         .with_resource_context(state.resources().clone().unchecked_with_fact(view.clone()));
@@ -1165,11 +1148,9 @@ fn free_of_external_allocation_forgets_cells_without_separation() {
         .expect("external allocation claim should be fresh");
     let resources = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_allocation(allocation_base.clone(), 16))
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            allocation_base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
-        )));
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(allocation_base.clone(), 0, 4),
+        ));
     let state = ExecutionState::new()
         .with_memory(memory)
         .with_resource_context(resources)
@@ -1344,7 +1325,7 @@ fn heap_free_requires_separation_from_an_interior_borrow_until_it_ends() {
         panic!("allocation should assign a pointer");
     };
     let base = pointer.address().clone();
-    let interior = MemoryRange::new(base.offset_by_bytes(4), 0.into(), 1.into());
+    let interior = crate::kernel::test_terms::int32_literal_range(base.offset_by_bytes(4), 0, 1);
     let backing = ResourceFact::own_memory(interior.clone());
     let occurrence = ResourceContext::new()
         .unchecked_with_fact(backing.clone())
@@ -1448,7 +1429,7 @@ fn realloc_failure_preserves_a_borrow_and_success_requires_call_entry_separation
     };
     let base = pointer.address().clone();
     // This field is in the part that the successful shrink would cut off.
-    let interior = MemoryRange::new(base.offset_by_bytes(12), 0.into(), 1.into());
+    let interior = crate::kernel::test_terms::int32_literal_range(base.offset_by_bytes(12), 0, 1);
     let ledger = active_heap_memory_borrow(interior.clone());
     let state = state.with_borrow_ledger(Some(ledger.clone()));
     let pending = start_test_realloc(&state, &PureFactContext::new());
@@ -1664,11 +1645,9 @@ fn free_preserves_a_separate_recursive_tail_with_the_same_symbolic_block() {
     );
     let resources = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 16))
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
-        )))
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4),
+        ))
         .unchecked_with_fact(tail_resource.clone());
     let memory = SymbolicMemory::new()
         .with_heap_allocation_claim(base.clone(), AllocationSize::int32(16))
@@ -1893,11 +1872,9 @@ fn free_resolves_an_owned_return_alias_without_losing_its_offset() {
                 alias.clone(),
                 bytes.bytes().clone(),
             ))
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                alias.clone(),
-                0u32.into(),
-                4u32.into(),
-            )));
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(alias.clone(), 0, 4),
+            ));
         let state = success
             .clone()
             .with_resource_context(resources)
@@ -2336,11 +2313,7 @@ fn explicit_read_validity_is_typed_and_does_not_cross_havoc() {
         &address,
         ProgramType::Int64
     ));
-    let range = MemoryRange::new(
-        address.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1);
     let changed = state.memory().clone().with_call_memory_havoc(
         Variable(903),
         &[range],
@@ -2424,7 +2397,7 @@ fn read_validity_transports_checked_aliases_without_crossing_writes_or_retiremen
         &alias,
         ProgramType::Int32
     ));
-    let range = MemoryRange::new(alias.clone(), 0u32.into(), 1u32.into());
+    let range = crate::kernel::test_terms::int32_literal_range(alias.clone(), 0, 1);
     let havoc =
         changed
             .clone()
@@ -2495,10 +2468,10 @@ fn read_validity_transports_field_offsets_through_equal_base_pointers() {
     ));
     let havoc = changed.clone().with_call_memory_havoc(
         Variable(943_003),
-        &[MemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             alias_field.clone(),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         )],
         &assumptions,
         None,

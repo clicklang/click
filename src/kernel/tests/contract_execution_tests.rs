@@ -431,15 +431,15 @@ fn borrowed_contract_input_roots_are_shared_across_proof_units_of_one_function()
 #[test]
 fn borrowed_contract_input_refuses_an_owned_clause_inside_a_viewed_range() {
     let pointer = Address::new("buffer".into(), AddressOffset::constant(0));
-    let viewed = ResourceFact::view_memory(MemoryRange::new(
+    let viewed = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
-    let owned = ResourceFact::own_memory(MemoryRange::new(
+    let owned = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
+        1,
+        2,
     ));
     let state = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 8))

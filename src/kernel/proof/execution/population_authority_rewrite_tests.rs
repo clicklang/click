@@ -5,7 +5,7 @@ use crate::kernel::{ProgramType, program_function};
 fn exact_composition_observation_accepts_retained_views_but_not_foreign_ownership() {
     let (state, _) = source_state();
     let pointer = state.locals.slot("anchor").unwrap().clone();
-    let range = MemoryRange::new(pointer, 0.into(), 1.into());
+    let range = crate::kernel::test_terms::int32_literal_range(pointer, 0, 1);
     let context = ResourceContext::new().unchecked_with_facts([
         ResourceFact::own_memory(range.clone()),
         ResourceFact::view_memory(range),
@@ -18,11 +18,13 @@ fn exact_composition_observation_accepts_retained_views_but_not_foreign_ownershi
     ));
     let framed = context
         .clone()
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            SymbolicMemory::local_pointer("framed_scalar"),
-            0.into(),
-            1.into(),
-        )));
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(
+                SymbolicMemory::local_pointer("framed_scalar"),
+                0,
+                1,
+            ),
+        ));
     assert!(resource_composition_is_supported_by(
         &Proposition::ResourceComposition(context.clone()),
         &framed,
@@ -36,15 +38,16 @@ fn exact_composition_observation_accepts_retained_views_but_not_foreign_ownershi
         &framed,
         &assumptions,
     ));
-    let foreign =
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+    let foreign = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 "local:foreign".into(),
                 crate::kernel::AddressOffset::constant(0),
             ),
-            0.into(),
-            1.into(),
-        )));
+            0,
+            1,
+        ),
+    ));
     assert!(!resource_composition_is_supported_by(
         &Proposition::ResourceComposition(foreign),
         &context,
@@ -270,7 +273,11 @@ fn member_exchange_requires_both_external_body_ownership_and_checked_span() {
     let owned = empty
         .clone()
         .with_resource_context(empty.resources().clone().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(external.clone(), 0.into(), 1.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                external.clone(),
+                0,
+                1,
+            )),
         ));
     assert!(
         owned
@@ -318,7 +325,11 @@ fn member_exchange_requires_both_external_body_ownership_and_checked_span() {
         .checked_population_member_exchange(&member, false, &definition, &no_facts)
         .expect("owned membership carries its checked private body");
     assert!(returned.resources().satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new(external.clone(), 0.into(), 1.into())),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            external.clone(),
+            0,
+            1
+        )),
         &no_facts,
     ));
     for absent in [&empty, &returned] {
@@ -570,7 +581,11 @@ fn consuming_private_member_publishes_definedness_at_the_current_point() {
     });
     let pointer = before.locals.slot("anchor").unwrap().clone();
     let memory = before.memory().clone().store(pointer.clone(), int32(7));
-    let owned = ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0.into(), 1.into()));
+    let owned = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
     let before = before
         .with_memory(memory)
         .with_resource_context(ResourceContext::new().unchecked_with_fact(owned));
@@ -663,10 +678,10 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
     else {
         unreachable!()
     };
-    let memory = ResourceFact::own_memory(MemoryRange::new(
+    let memory = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.address().clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let definition = CompositeResourceDefinition::new(
         "reference",
