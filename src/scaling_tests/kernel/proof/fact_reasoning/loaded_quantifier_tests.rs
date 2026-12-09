@@ -18,7 +18,7 @@ fn loaded_quantifier_matching_ignores_ambient_facts_and_retained_memory_size() {
                 let block = format!("unrelated-{index}");
                 memory = memory.with_block(block.clone(), 8).store(
                     Address::new(block.into(), AddressOffset::constant(0)),
-                    crate::kernel::int32(OldMachineTerm::constant(index as u32)),
+                    crate::kernel::test_terms::int32_literal_value(index as u32),
                 );
             }
             let memory = intern_memory(memory);
@@ -40,7 +40,7 @@ fn loaded_quantifier_matching_ignores_ambient_facts_and_retained_memory_size() {
             assert!(found.is_some());
             let changed = intern_memory(memory.as_ref().clone().store(
                 Address::new("loaded-quantifier".into(), AddressOffset::constant(0)),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             ));
             let missing = loaded_fact_of_format(&changed, Variable(920_002), true, format);
             let (refused, miss_work) = crate::instrumentation::measure_deterministic_work(|| {

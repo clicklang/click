@@ -31,7 +31,7 @@ For contributor builds, install pinned Charon and its compiler once:
 ```sh
 scripts/setup-environment.sh
 export CLICK_CHARON="$(scripts/build-charon.sh --install-toolchain)"
-cargo run --bin click -- import lock examples/basic-rust/borrow.click
+cargo run --bin click -- capture examples/basic-rust/borrow.click
 cargo run --bin click -- verify examples/basic-rust/borrow.click
 ```
 

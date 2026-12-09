@@ -1893,6 +1893,10 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::SliceTypeMismatch { operation } => {
             crate::kernel::RuntimeError::slice_type_mismatch_message(operation)
         }
+        crate::kernel::RuntimeError::InternalRefusal { operation, reason } => format!(
+            "internal error: {}",
+            crate::kernel::RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         crate::kernel::RuntimeError::UnsupportedPointerSubtractionOffsets
         | crate::kernel::RuntimeError::UnsupportedPointerComparisonOffsets
         | crate::kernel::RuntimeError::UnsupportedFunctionPointerOffset => error.kernel_summary(),
@@ -2141,7 +2145,8 @@ pub(super) fn runtime_refusal_kind(error: &crate::kernel::RuntimeError) -> Click
         | crate::kernel::RuntimeError::MutexStorageScopeEnd {
             may_alias: true, ..
         } => ClickErrorKind::Internal,
-        crate::kernel::RuntimeError::ContractEntryInvariant(_) => ClickErrorKind::Internal,
+        crate::kernel::RuntimeError::ContractEntryInvariant(_)
+        | crate::kernel::RuntimeError::InternalRefusal { .. } => ClickErrorKind::Internal,
         crate::kernel::RuntimeError::UnsupportedOpaqueFunctionContract(_)
         | crate::kernel::RuntimeError::UnsupportedContractEntry(_) => ClickErrorKind::Unsupported,
         _ => ClickErrorKind::Proof,

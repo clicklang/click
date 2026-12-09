@@ -115,8 +115,10 @@ fn verified_loop_rule_selection_is_flat_in_unrelated_ambient_facts() {
 // rather than rebuilding the growing guard prefix for every declaration.
 #[test]
 fn invariant_back_edge_context_extension_scales_with_members_not_ambient_facts() {
-    let state =
-        ExecutionState::new().with_local("i", int32(OldMachineTerm::var(Variable(912_346))));
+    let state = ExecutionState::new().with_local(
+        "i",
+        crate::kernel::test_terms::int32_variable_value(912_346),
+    );
     let mut samples = Vec::new();
     for size in [8usize, 16, 32] {
         let checks = (0..size)
@@ -410,7 +412,7 @@ fn loop_freshness_ignores_unrelated_live_state() {
                 for index in 0..size {
                     state = state.with_local(
                         format!("unrelated_{index}"),
-                        int32(OldMachineTerm::var(Variable(base + index))),
+                        crate::kernel::test_terms::int32_variable_value(base + index),
                     );
                 }
             }

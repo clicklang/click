@@ -58,8 +58,16 @@ impl<'a> Elaborator<'a> {
         function: &'a crate::languages::interface::ImportedFunction,
         definitions: SpecDefinitions<'a>,
     ) -> Self {
+        Self::of_function_with_layout(function, definitions, None)
+    }
+
+    pub(super) fn of_function_with_layout(
+        function: &'a crate::languages::interface::ImportedFunction,
+        definitions: SpecDefinitions<'a>,
+        source_layout: Option<&crate::surface::lowering::SourceExecutionLayout>,
+    ) -> Self {
         Elaborator {
-            declarations: Declarations::of_function(function),
+            declarations: Declarations::of_function_with_layout(function, source_layout),
             definitions,
             retained_states: None,
             capture_referenced_names: None,

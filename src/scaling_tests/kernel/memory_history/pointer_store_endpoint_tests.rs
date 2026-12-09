@@ -112,7 +112,7 @@ fn version_pointer_store_preserves_width_history_and_scales() {
             let changed = step(
                 &state,
                 written.offset_by_bytes(offset),
-                crate::kernel::int32(OldMachineTerm::constant(1)),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
             assert!(read(&changed, &address, LoadKind::Int32, 8, &context).is_none());
         }

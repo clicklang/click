@@ -1992,7 +1992,7 @@ fn restricted_condition_rebuild_keeps_only_the_checked_pointer_read() {
         .clone()
         .with_memory(state.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(17)),
+            crate::kernel::test_terms::int32_literal_value(17),
         ))
         .program_point()
         .for_exact_read();
@@ -3210,6 +3210,15 @@ fn collect_scoped_leaf_memory_load_keys(
         && matches!(root.node(), KernelTermNode::FloatConvert { .. })
     {
         float_conversions::collect_load_keys(root, keys);
+        return;
+    }
+    if let MachineOperandView::Shared(root) = leaf
+        && let Some(leaf) = crate::kernel::reasoning::conversion_leaf(root)
+    {
+        // Slice counts and typed calls name no memory load key.
+        if let crate::kernel::reasoning::ConversionLeaf::Address(pointer) = leaf {
+            collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
+        }
         return;
     }
     if let MachineOperandView::Shared(root) = leaf
@@ -16427,7 +16436,7 @@ mod shared_read_memory_collection_tests {
         };
         let changed = memory
             .clone()
-            .store(pointer, crate::kernel::int32(OldMachineTerm::constant(9)));
+            .store(pointer, crate::kernel::test_terms::int32_literal_value(9));
         let opaque = OldMachineTerm::PureFunctionApplication {
             name: "opaque".into(),
             arguments: vec![],
@@ -16620,7 +16629,7 @@ mod pointer_index_walk_tests {
             let old = intern_memory(memory.clone());
             let changed = memory.clone().store(
                 address.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
             let mut fingerprints = Vec::new();
             let mut previous = None;

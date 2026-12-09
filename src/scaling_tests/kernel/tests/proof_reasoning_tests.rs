@@ -2324,9 +2324,9 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                             maybe_constructor(
                                 &ty,
                                 "Some",
-                                vec![crate::kernel::int32(OldMachineTerm::var(Variable(
+                                vec![crate::kernel::test_terms::int32_variable_value(
                                     100_000 + index,
-                                )))],
+                                )],
                             )
                             .into(),
                         ),
@@ -2346,9 +2346,9 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                     crate::kernel::AlgebraicIntegerMatchArm {
                         binding_names: Default::default(),
                         variant: "Some".into(),
-                        bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                            OldMachineTerm::var(Variable(200_000)),
-                        ))],
+                        bindings: vec![AlgebraicValue::Program(
+                            crate::kernel::test_terms::int32_variable_value(200_000),
+                        )],
                         body: crate::kernel::IntegerTerm::constant_i64(1).into(),
                     },
                 ],

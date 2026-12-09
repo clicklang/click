@@ -15,9 +15,9 @@ fn indexed_integer_reads_keep_symbolic_payloads_cold() {
             "indexed_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(
+                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
                         index,
-                    )))
+                    ))
                 })
                 .collect(),
         );
@@ -120,7 +120,7 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
         for index in 0..count {
             memory = memory.store(
                 element(&block, index),
-                crate::kernel::int32(OldMachineTerm::constant(1)),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
         }
         let index = OldMachineTerm::var(Variable(924_008));
@@ -159,7 +159,7 @@ fn forgotten_external_initialization_does_not_scan_unrelated_cached_cells() {
         for index in 0..count {
             before = before.store(
                 background(index),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
         }
         let before = before.with_uninitialized_object(output.clone(), 4);

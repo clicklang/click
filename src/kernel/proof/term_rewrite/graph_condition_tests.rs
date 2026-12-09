@@ -265,7 +265,7 @@ fn check_binder_bodies(scalar: bool) {
         algebraic_type,
         node: AlgebraicTermNode::Variable(Variable(70)),
     };
-    let binding = AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(51))));
+    let binding = AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(51));
     let machine_match = OldMachineTerm::AlgebraicMatch {
         scrutinee: Box::new(scrutinee.clone()),
         arms: vec![AlgebraicBitvectorMatchArm {

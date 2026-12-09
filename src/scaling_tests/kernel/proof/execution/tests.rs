@@ -1279,9 +1279,9 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
                     name: "opaque_payload".into(),
                     arguments: (0..count)
                         .map(|i| {
-                            crate::kernel::PureFunctionArgument::Value(crate::kernel::int32(
-                                OldMachineTerm::var(Variable(8_100_000 + i)),
-                            ))
+                            crate::kernel::PureFunctionArgument::Value(
+                                crate::kernel::test_terms::int32_variable_value(8_100_000 + i),
+                            )
                         })
                         .collect(),
                 }),

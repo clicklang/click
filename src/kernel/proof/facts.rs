@@ -3188,6 +3188,58 @@ fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey 
     }
 }
 
+/// The atom of a typed call, keyed by its name and argument identities.
+fn click_function_atom_key(
+    name: &str,
+    arguments: &[PureFunctionArgument],
+) -> BitvectorEqualityAtomKey {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut machine_identities = Vec::new();
+    for argument in arguments {
+        if let Some(value) = argument.machine_identity() {
+            4u8.hash(&mut hasher);
+            value.hash(&mut hasher);
+            machine_identities.push(value);
+            continue;
+        }
+        match argument {
+            PureFunctionArgument::SharedMachine(_) => {
+                unreachable!("machine argument identity")
+            }
+            PureFunctionArgument::Value(value) => {
+                0u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::Algebraic(value) => {
+                1u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::Integer(value) => {
+                3u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::ArrayRef {
+                point: memory,
+                pointer,
+                element_type,
+            } => {
+                2u8.hash(&mut hasher);
+                memory
+                    .as_ref()
+                    .map(ProgramPoint::read_key)
+                    .hash(&mut hasher);
+                pointer.hash(&mut hasher);
+                element_type.hash(&mut hasher);
+            }
+        }
+    }
+    BitvectorEqualityAtomKey::ClickFunctionApplication {
+        name: name.into(),
+        arguments_hash: hasher.finish(),
+        machine_identities,
+    }
+}
+
 fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
     match term {
         // A `uint32` constant is its word's `Constant` (rule K1).
@@ -3198,51 +3250,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             Some(bitvector_variable_atom_key(variable.variable()))
         }
         OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            let mut machine_identities = Vec::new();
-            for argument in arguments {
-                if let Some(value) = argument.machine_identity() {
-                    4u8.hash(&mut hasher);
-                    value.hash(&mut hasher);
-                    machine_identities.push(value);
-                    continue;
-                }
-                match argument {
-                    PureFunctionArgument::SharedMachine(_) => {
-                        unreachable!("machine argument identity")
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        0u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::Algebraic(value) => {
-                        1u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::Integer(value) => {
-                        3u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::ArrayRef {
-                        point: memory,
-                        pointer,
-                        element_type,
-                    } => {
-                        2u8.hash(&mut hasher);
-                        memory
-                            .as_ref()
-                            .map(ProgramPoint::read_key)
-                            .hash(&mut hasher);
-                        pointer.hash(&mut hasher);
-                        element_type.hash(&mut hasher);
-                    }
-                }
-            }
-            Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
-                name: name.clone(),
-                arguments_hash: hasher.finish(),
-                machine_identities,
-            })
+            Some(click_function_atom_key(name, arguments))
         }
         OldMachineTerm::MemoryLoad(point, pointer, kind) => Some(bitvector_read_atom_key(
             point.point(),
@@ -3339,39 +3347,12 @@ fn collect_predicate_word_atoms(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
     seen: &mut BTreeSet<u64>,
 ) {
-    let mut pending = vec![operand];
-    while let Some(operand) = pending.pop() {
-        let MachineOperandView::Shared(root) = operand else {
+    match operand {
+        MachineOperandView::Shared(root) => {
+            selected_atoms::collect_predicate_word(root, atoms, seen);
+        }
+        MachineOperandView::Old(_) => {
             collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
-            continue;
-        };
-        if !seen.insert(root.id()) {
-            continue;
-        }
-        if crate::instrumentation::deadline_exceeded_with_work(1) {
-            return;
-        }
-        match root.node() {
-            KernelTermNode::MachineIf {
-                arguments: [guard, yes, no],
-            } => {
-                collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);
-                pending.extend([no, yes].map(MachineOperandView::Shared));
-            }
-            KernelTermNode::BoolCast { operand, .. } => {
-                collect_condition_atoms(BooleanOperandView::Shared(operand), atoms, seen);
-            }
-            KernelTermNode::IntegerToMachine { .. } => {
-                // A mathematical conversion is opaque to the word atom index.
-            }
-            KernelTermNode::MachineUnary { operand, .. }
-            | KernelTermNode::MachineCast { operand, .. } => {
-                pending.push(MachineOperandView::Shared(operand));
-            }
-            KernelTermNode::MachineBinary { arguments, .. } => {
-                pending.extend(arguments.iter().rev().map(MachineOperandView::Shared));
-            }
-            _ => collect_bitvector_atoms(&operand.written_predicate_operand(), atoms),
         }
     }
 }
@@ -4310,7 +4291,7 @@ mod integer_equality_fact_index_tests {
                 "retained_state-alpha-facts".into(),
                 AddressOffset::constant(0),
             ),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let source_fact = less_equal(
             IntegerTerm::constant_i64(9),
@@ -4345,11 +4326,11 @@ mod integer_equality_fact_index_tests {
                 Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
                 // A value the binder does not name: an occurrence of the
                 // binder inside the body's state would be bound too.
-                crate::kernel::int32(OldMachineTerm::var(Variable(207_900))),
+                crate::kernel::test_terms::int32_variable_value(207_900),
             );
         let changed_memory = memory.clone().store(
             Address::new("quantified-viewable".into(), AddressOffset::constant(0)),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let source = loadable_forall(
             &memory,
@@ -4466,7 +4447,7 @@ mod integer_equality_fact_index_tests {
             )
         };
         let state = ExecutionState::new()
-            .with_local("x", crate::kernel::int32(OldMachineTerm::constant(7)));
+            .with_local("x", crate::kernel::test_terms::int32_literal_value(7));
         let available = predicate("first", Variable(300_001), state.clone());
         let renamed = predicate("second", Variable(300_002), state.clone());
         let independently_empty = predicate("second", Variable(300_002), ExecutionState::new());
@@ -4474,7 +4455,7 @@ mod integer_equality_fact_index_tests {
         let changed_state = predicate(
             "second",
             Variable(300_002),
-            state.with_local("x", crate::kernel::int32(OldMachineTerm::constant(8))),
+            state.with_local("x", crate::kernel::test_terms::int32_literal_value(8)),
         );
         assert_eq!(
             quantified_equivalence_index_key(&available),
@@ -4499,7 +4480,7 @@ mod integer_equality_fact_index_tests {
         let memory = SymbolicMemory::new().with_block(block, 32);
         let changed_memory = memory.clone().store(
             Address::new(block.into(), AddressOffset::constant(0)),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let consequent = loadable_exists(&memory, "callee", Variable(207_700), block, None, 4);
         let renamed = loadable_exists(&memory, "caller", Variable(207_800), block, None, 4);
@@ -4810,7 +4791,7 @@ mod integer_equality_fact_index_tests {
                 "retained_state-alpha-facts".into(),
                 AddressOffset::constant(0),
             ),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let source_fact = equality(
             IntegerTerm::constant_i64(9),

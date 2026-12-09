@@ -3597,6 +3597,10 @@ fn no_single_path_message<T>(what: &str, paths: &[T], budget: &ExecutionBudget) 
         };
     }
     match (paths.len(), budget.dropped_runtime_error()) {
+        (0, Some(RuntimeError::InternalRefusal { operation, reason })) => format!(
+            "internal error during kernel {what}: {}",
+            RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         (0, Some(error)) => format!(
             "the kernel {what} produced no path: every evaluation path ended in a runtime error: {}",
             error.kernel_summary()
@@ -9313,12 +9317,12 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(999992)),
-                ))),
-                Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int32_variable_value(999992),
+                )),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
             ),
             SpecExpression::IntegerToMachine {
                 value: Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(

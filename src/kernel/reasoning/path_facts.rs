@@ -3012,7 +3012,7 @@ mod mandatory_integer_obligation_tests {
         let prepared = assumptions_with_path_context(&base, &[], &left);
         let memory = SymbolicMemory::new();
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let value = crate::kernel::int32(OldMachineTerm::constant(1));
+        let value = crate::kernel::test_terms::int32_literal_value(1);
         let after = memory.clone().store(pointer.clone(), value.clone());
         let right = ExecutionFacts::from(vec![
             ExecutionPureFact::certified_store(
@@ -3224,7 +3224,7 @@ mod native_observation_guard_tests {
         let [left, right] = [912_814, 912_815].map(pointer);
         let later = intern_memory(memory.memory().clone().store(
             right.clone(),
-            crate::kernel::int32(OldMachineTerm::var(Variable(912_816))),
+            crate::kernel::test_terms::int32_variable_value(912_816),
         ));
         let named = |memory: &crate::kernel::ProgramPoint, pointer: &Address| {
             OldMachineTerm::var(crate::kernel::eval::load_variable_for_cell_with_origin(

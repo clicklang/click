@@ -550,7 +550,7 @@ fn atomic_canonicalization_reaches_loads_in_every_condition_region() {
         .with_block("condition-cells", 4)
         .store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
     let load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -900,7 +900,7 @@ fn load_variable_free_variables_exclude_its_state_cells() {
             "p".into(),
             AddressOffset::scaled_int32_node(OldMachineTerm::var(counter), 4),
         ),
-        crate::kernel::int32(OldMachineTerm::constant(5)),
+        crate::kernel::test_terms::int32_literal_value(5),
     );
     let load_variable = crate::kernel::eval::canonical_term(&OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(written))),
@@ -1019,7 +1019,7 @@ fn a_live_memorys_counted_variables_are_its_walked_variables() {
             ),
         )
     };
-    let value = |variable: u64| crate::kernel::int32(OldMachineTerm::var(Variable(variable)));
+    let value = |variable: u64| crate::kernel::test_terms::int32_variable_value(variable);
     let source =
         crate::kernel::intern_memory(SymbolicMemory::new().with_block("counted-source", 64));
     let mut memory = SymbolicMemory::new();

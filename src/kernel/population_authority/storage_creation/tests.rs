@@ -1713,7 +1713,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
             .value
             .clone()
             .into_native(),
-        crate::kernel::int32(OldMachineTerm::constant(0))
+        crate::kernel::test_terms::int32_literal_value(0)
     );
     let mut nested_control = folded.clone();
     Arc::make_mut(&mut nested_control.population_effects).creation = Some(imported.enter_call());
@@ -1775,7 +1775,7 @@ fn checked_control_import_observes_only_its_exact_entry_population() {
             .value
             .clone()
             .into_native(),
-        crate::kernel::int32(OldMachineTerm::constant(0))
+        crate::kernel::test_terms::int32_literal_value(0)
     );
     assert!(
         evaluate_count(&state).is_err(),
@@ -2668,11 +2668,11 @@ fn opaque_numeric_count_observation_uses_exact_magnitude_and_overflow_guard() {
     }
     assert_eq!(
         evaluate(born)[0].value.clone().into_native(),
-        crate::kernel::int32(OldMachineTerm::constant(9))
+        crate::kernel::test_terms::int32_literal_value(9)
     );
     assert_eq!(
         evaluate(spent)[0].value.clone().into_native(),
-        crate::kernel::int32(OldMachineTerm::constant(5))
+        crate::kernel::test_terms::int32_literal_value(5)
     );
     let mut overflow = import((i32::MAX - 1) as u32);
     for _ in 0..2 {
@@ -2746,7 +2746,7 @@ fn count_uses_its_written_anchor_not_a_proven_alias() {
             .value
             .clone()
             .into_native(),
-        crate::kernel::int32(OldMachineTerm::constant(7))
+        crate::kernel::test_terms::int32_literal_value(7)
     );
     assert!(
         evaluate(&state, &alias_count, &equal).is_err(),
@@ -4346,7 +4346,7 @@ fn imported_named_exact_counts_refuse_unresolved_neighbor_effects() {
             "ticket".into(),
             vec![
                 anchor.clone().into(),
-                crate::kernel::int32(OldMachineTerm::var(Variable(tag))).into(),
+                crate::kernel::test_terms::int32_variable_value(tag).into(),
             ]
             .into(),
             schema.clone(),

@@ -2956,6 +2956,15 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::Unbound { name }
             }
+            // A C value where an Integer is expected, such as `x + 1u32` for
+            // an Integer `x`: Integer arithmetic does not mix with C values.
+            term if self.native_operand(&term, typing).is_some() => SurfaceTerm::Refused {
+                message: format!(
+                    "`{}` is a C value in a mathematical Integer expression; \
+                     convert it with `to_integer(...)`",
+                    crate::surface::diagnostics::describe_contract_expression(&term)
+                ),
+            },
             _ => unelaborated("Integer term"),
         }
     }
@@ -6349,6 +6358,16 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if !AnnotationLowerer::is_slice_operation(name)
+            && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
+            && arguments.len() != definition.parameters().len()
+        {
+            return Some(format!(
+                "function `{name}` expects {} argument(s), got {}",
+                definition.parameters().len(),
+                arguments.len()
+            ));
+        }
         (definition.type_parameters().is_empty()
             && !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))

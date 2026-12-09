@@ -136,7 +136,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(220_000 + i)),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
             facts = facts.with_fact(equality(
                 OldMachineTerm::var(Variable(230_000 + i)),
@@ -470,7 +470,7 @@ fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
         &after,
         after.memory().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(43)),
+            crate::kernel::test_terms::int32_literal_value(43),
         ),
     );
     let load = |state: &crate::kernel::ExecutionState| {
@@ -773,7 +773,7 @@ fn rewrite_capture_collection_does_not_visit_state_contents() {
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(100_000 + i)),
-                crate::kernel::int32(OldMachineTerm::var(Variable(200_000 + i))),
+                crate::kernel::test_terms::int32_variable_value(200_000 + i),
             );
         }
         let equality = Proposition::condition_is(
@@ -815,7 +815,7 @@ fn rewrite_integer_application_endpoint_keeps_byte_state_and_ignores_its_content
         for i in 0..size {
             memory = memory.store(
                 Address::symbolic(Variable(300000 + i)),
-                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::test_terms::int32_literal_value(i as u32),
             );
         }
         let array = PureFunctionArgument::ArrayRef {

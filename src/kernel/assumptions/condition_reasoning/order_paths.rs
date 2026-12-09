@@ -788,15 +788,22 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+        let skip_empty_const_mismatch = !self.equality_graph.has_any_inputs()
+            && match (left.word32_constant(), right.word32_constant()) {
+                (Some(_), None) => right.cast().is_none(),
+                (None, Some(_)) => left.cast().is_none(),
+                _ => false,
+            };
         let same = match (left, right) {
             (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
             _ => {
                 Key::for_format(MachineIntegerType::Int32, left)
                     == Key::for_format(MachineIntegerType::Int32, right)
-                    || self.equality_graph.are_integer_equal(
-                        &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
-                        &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
-                    )
+                    || (!skip_empty_const_mismatch
+                        && self.equality_graph.are_integer_equal(
+                            &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
+                            &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
+                        ))
             }
         };
         if same {
@@ -4460,7 +4467,7 @@ mod shared_read_equality_rule_tests {
         let before = SymbolicMemory::new().with_block("selected-word", 64);
         let after = before.clone().store_with_context(
             written,
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
             &context,
         );
         let read = |memory: SymbolicMemory, at: &Address| {
@@ -4479,7 +4486,7 @@ mod shared_read_equality_rule_tests {
         let wrong_state = read(
             after.clone().store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(31)),
+                crate::kernel::test_terms::int32_literal_value(31),
             ),
             &pointer,
         );
@@ -4638,7 +4645,7 @@ mod shared_read_order_bridge_tests {
         let before = SymbolicMemory::new().with_block("order-read-bridge", 64);
         let after = before.clone().store_with_context(
             write,
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
             &separated,
         );
         let read = |memory| {

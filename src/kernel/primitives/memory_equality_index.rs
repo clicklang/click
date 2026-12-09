@@ -2233,7 +2233,10 @@ impl ResourceContext {
     /// Delta-only composition must not attach an unrelated ambient input.
     /// Advance a prepared lineage; first attachment belongs to fresh construction
     /// or an explicit whole-input validation/publication boundary.
-    pub(super) fn advance_prepared_memory_equalities(&self, assumptions: &PureFactContext) {
+    pub(in crate::kernel) fn advance_prepared_memory_equalities(
+        &self,
+        assumptions: &PureFactContext,
+    ) {
         let root = assumptions.equality_graph.input_key().root();
         let prepared = self
             .memory_equalities

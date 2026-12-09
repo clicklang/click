@@ -1846,7 +1846,7 @@ fn memory_resolution_graph_offsets_keep_load_states_distinct() {
     };
     let after = crate::kernel::intern_memory(before.memory().clone().store(
         address(scalar(1)),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let left = AddressOffset::scale_int32(loaded(&before, scalar(1)), 4);
     let right = AddressOffset::scale_int32(loaded(&before, scalar(2)), 4);
@@ -3562,11 +3562,11 @@ fn unrelated_forgotten_states_do_not_prove_their_loads_equal() {
     let shell = SymbolicMemory::new().with_block("unrelated-forgotten", 4);
     let left_source = crate::kernel::intern_memory_ref(&shell.clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(1)),
+        crate::kernel::test_terms::int32_literal_value(1),
     ));
     let right_source = crate::kernel::intern_memory_ref(&shell.clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(2)),
+        crate::kernel::test_terms::int32_literal_value(2),
     ));
     let mut left = shell.clone();
     left.mark_forgotten_from(&left_source);

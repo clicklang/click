@@ -329,14 +329,14 @@ fn c_int_comparison_values_do_not_split_paths() {
 fn check_local_comparison_scaling(local_type: ProgramType) {
     let mut previous = None;
     for size in [4usize, 8, 16, 32] {
-        let mut state =
-            ExecutionState::new().with_local("limit", int32(OldMachineTerm::var(Variable(50))));
+        let mut state = ExecutionState::new()
+            .with_local("limit", crate::kernel::test_terms::int32_variable_value(50));
         let mut statement = program_skip();
         for index in 0..size {
             state = state
                 .with_local(
                     format!("a_{index}"),
-                    int32(OldMachineTerm::var(Variable(100 + index as u64))),
+                    crate::kernel::test_terms::int32_variable_value(100 + index as u64),
                 )
                 .with_local(
                     format!("c_{index}"),

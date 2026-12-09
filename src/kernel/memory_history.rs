@@ -3541,7 +3541,7 @@ fn borrowed_atomic_loads_preserve_recorded_read_evidence() {
     // An unrecorded word32 read conservatively covers a pointer-width span.
     let adjacent = cell.offset_by_bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
     let overlapping = cell.offset_by_bytes(4);
-    let value = |n| crate::kernel::int32(OldMachineTerm::constant(n));
+    let value = |n| crate::kernel::test_terms::int32_literal_value(n);
     let entry = ExecutionState::new()
         .with_memory(SymbolicMemory::new().with_block("local:borrowed-atomic-reads", 32))
         .begin_function_entry_memory();
@@ -3682,7 +3682,7 @@ fn borrowed_load_address_congruence_replays_only_the_selected_reads() {
     let point = state.program_point().for_exact_read();
     let changed = state.clone().with_memory(state.memory().clone().store(
         left_address.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     ));
     let read =
         |point, address, kind| KernelMemoryRead::at(point, address).scalar_operand(format, kind);
@@ -5755,7 +5755,7 @@ fn selected_wide_canonical_equality_requires_a_complete_recorded_read() {
             .clone()
             .with_memory(stored.memory().clone().store_invalidating_with_context(
                 cell.offset_by_bytes(4),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
                 &PureFactContext::new(),
             ));
     let kind = LoadKind::of_type(ProgramType::UInt64).expect("wide word");
@@ -6679,7 +6679,7 @@ mod condition_fact_graph_equivalence_tests {
         let (a, b) = (var(91), var(92));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             pointer(b.clone()),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         ));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let source = less_than(sum(load(&before, a.clone())), var(93));
@@ -7679,7 +7679,7 @@ fn transport_framed_load_variable(
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
-    // Use the live origin the frame can traverse. A canonical name may
+    // Use the live origin the frame can traverse. A canonical form may
     // have been shared across different selections of the same read.
     let Some(read) = crate::kernel::eval::registered_load_origin_read_for_variable(&variable)
     else {
@@ -8162,7 +8162,7 @@ mod exact_load_normalization_tests {
             .with_block("kind-checked-cell", 4)
             .store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(256)),
+                crate::kernel::test_terms::int32_literal_value(256),
             );
         let signed_byte = SymbolicMemory::new()
             .with_block("kind-checked-cell", 4)
@@ -8247,7 +8247,7 @@ fn effect_pointer_equality_retains_exact_loads_and_explicit_offset_facts() {
     let pointer = Address::new("effect-offset".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
     let loaded = AddressOffset::scaled_int32_node(
         crate::kernel::OldMachineTerm::read_named(
@@ -8854,7 +8854,7 @@ mod opaque_pointer_frame_tests {
                 forgotten
                     .memory()
                     .clone()
-                    .store(address, crate::kernel::int32(OldMachineTerm::constant(7))),
+                    .store(address, crate::kernel::test_terms::int32_literal_value(7)),
             );
             assert!(!pointer_read_has_recorded_value(
                 &changed, &stored, &context
@@ -8974,7 +8974,7 @@ mod opaque_pointer_frame_tests {
                 AddressBase::Concrete("local:wide-unrelated".into()),
                 AddressOffset::constant(0),
             ),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let source = after_store(&unrelated, write.clone(), ProgramValue::uint64_literal(42));
         let read_at = |state: &crate::kernel::ExecutionState| {
@@ -9007,7 +9007,7 @@ mod opaque_pointer_frame_tests {
             let changed = read_at(&after_store(
                 &source,
                 at,
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             ));
             assert!(!wide_read_has_recorded_value(&changed, &value, &context));
         }
@@ -9031,7 +9031,7 @@ mod opaque_pointer_frame_tests {
         let changed = read_at(&after_store(
             &source,
             unknown,
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let (proved, diagnostics) =
             capture_read_resolutions(|| wide_read_has_recorded_value(&changed, &value, &context));
@@ -9266,7 +9266,7 @@ mod canonical_numeric_run_tests {
                 .with_block("canonical-index", 4)
                 .store(
                     index_cell.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(8)),
+                    crate::kernel::test_terms::int32_literal_value(8),
                 ),
         );
         let base = Address::new(
@@ -10006,7 +10006,7 @@ mod common_boolean_transport_tests {
         let cell = SymbolicMemory::global_pointer("typed-call-frame");
         let after = ProgramPoint::of_memory(&before.store(
             SymbolicMemory::global_pointer("other-call-frame"),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let kind = LoadKind::UInt16;
         let read = KernelTermImport::default().machine(
@@ -10065,7 +10065,7 @@ mod common_boolean_transport_tests {
         let address = SymbolicMemory::global_pointer("bool-transport");
         let after = before.store(
             SymbolicMemory::global_pointer("other-transport"),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let point = ProgramPoint::of_memory(&after);
         let read =
@@ -10211,7 +10211,7 @@ mod common_boolean_transport_tests {
         let application = crate::kernel::SharedPureApplication::intern(
             "slice_of".into(),
             vec![crate::kernel::PureFunctionArgument::Value(
-                crate::kernel::int32(OldMachineTerm::var(Variable(972_020))),
+                crate::kernel::test_terms::int32_variable_value(972_020),
             )],
         );
         let slice = crate::kernel::spec::pure_slice_application_value(
@@ -10308,7 +10308,7 @@ mod common_boolean_read_tests {
             .with_block("bool-memory-other", 4);
         let after = before.clone().store(
             SymbolicMemory::global_pointer("bool-memory-other"),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let old = crate::kernel::intern_memory(before);
         let new = crate::kernel::intern_memory(after);

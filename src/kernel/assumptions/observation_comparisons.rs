@@ -1147,7 +1147,6 @@ impl PureFactContext {
 #[cfg(test)]
 mod resource_relation_tests {
     use super::*;
-    use crate::kernel::Variable;
 
     mod scaling_tests {
         include!("../../scaling_tests/kernel/assumptions/observation_resource_relations.rs");

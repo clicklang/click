@@ -1044,7 +1044,7 @@ fn direct_composite_resource_match_checks_pointer_load_across_block_declaration(
     for displacement in [0, 4] {
         let overwritten = later.clone().with_memory(later.memory().clone().store(
             field.clone().offset_by_bytes(displacement),
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(0),
         ));
         assert!(!resources_directly_match(
             &resource_at(&entry),
@@ -1913,7 +1913,7 @@ fn equality_fact_matching_transports_both_pointer_offset_endpoints() {
         .with_block("local:value", 4);
     let after = before
         .clone()
-        .store(local, crate::kernel::int32(OldMachineTerm::constant(7)));
+        .store(local, crate::kernel::test_terms::int32_literal_value(7));
     let load_offset = |memory: &SymbolicMemory, pointer: &Address| {
         AddressOffset::scale_int32(
             OldMachineTerm::read_named(

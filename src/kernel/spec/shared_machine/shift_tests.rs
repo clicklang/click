@@ -191,9 +191,7 @@ fn check_shift_parity(rust: bool) {
 #[test]
 fn program_shift_evaluator_retains_wide_count_refusals() {
     for op in OPS {
-        let left = Box::new(SpecExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(Variable(995475)),
-        )));
+        let left = Box::new(SpecExpression::value(crate::kernel::test_terms::int32_variable_value(995475)));
         let right = Box::new(SpecExpression::value(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::literal(1 << 32),
         )));
@@ -218,7 +216,7 @@ fn program_shift_evaluator_retains_wide_count_refusals() {
         let budget = SpecEvaluation::logical(&mut execution);
         let result = apply_values(
             Some(op),
-            &crate::kernel::int32(OldMachineTerm::constant(1)).into(),
+            &crate::kernel::test_terms::int32_literal_value(1).into(),
             &ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)).into(),
             &budget,
         )
@@ -289,7 +287,7 @@ fn rust_shift_evaluator_retains_narrow_result_and_count_refusals() {
     let wide = crate::kernel::MachineIntegerType::Int128
         .symbolic_value(Variable(995492))
         .into();
-    let word = crate::kernel::int32(OldMachineTerm::constant(1)).into();
+    let word = crate::kernel::test_terms::int32_literal_value(1).into();
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &wide, &word).is_none());
     assert!(shifts::rust(MachineBinaryOp::ShiftLeft, &word, &wide).is_none());
 }

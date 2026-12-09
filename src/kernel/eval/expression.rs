@@ -5510,7 +5510,7 @@ mod packed_word_contract_tests {
         };
         let tagged = value_of(super::super::operators::apply_program_bitwise_binary(
             word,
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
             ExecutionFacts::new(),
             Vec::new(),
             &context,
@@ -5528,7 +5528,7 @@ mod packed_word_contract_tests {
         );
         let cleared = value_of(super::super::operators::apply_program_bitwise_binary(
             tagged,
-            crate::kernel::int32(OldMachineTerm::constant(!1)),
+            crate::kernel::test_terms::int32_literal_value(!1),
             ExecutionFacts::new(),
             Vec::new(),
             &context,
@@ -5749,15 +5749,15 @@ mod integer_to_float_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = |ty, index| KernelTerm::variable(KernelType::Program(ty), Variable(index));
         let values = [
-            int32(OldMachineTerm::constant(0)),
-            int32(OldMachineTerm::constant(7)),
-            int32(OldMachineTerm::constant(-3i32 as u32)),
-            int32(OldMachineTerm::constant(i32::MIN as u32)),
-            int32(OldMachineTerm::constant(16_777_217)),
+            crate::kernel::test_terms::int32_literal_value(0),
+            crate::kernel::test_terms::int32_literal_value(7),
+            crate::kernel::test_terms::int32_literal_value(-3i32 as u32),
+            crate::kernel::test_terms::int32_literal_value(i32::MIN as u32),
+            crate::kernel::test_terms::int32_literal_value(16_777_217),
             uint32(OldMachineTerm::constant(u32::MAX)),
             int64(OldMachineTerm::int64_constant(-(1 << 60) + 1)).unwrap(),
             uint64(OldMachineTerm::uint64_constant(u64::MAX)).unwrap(),
-            int32(OldMachineTerm::var(Variable(996_101))),
+            crate::kernel::test_terms::int32_variable_value(996_101),
             ProgramValue::from_word32_root(&variable(ProgramType::UInt32, 996_102)).unwrap(),
             ProgramValue::from_narrow_root(&variable(ProgramType::Int16, 996_103)).unwrap(),
             ProgramValue::from_narrow_root(&variable(ProgramType::UInt8, 996_104)).unwrap(),

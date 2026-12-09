@@ -628,7 +628,7 @@ mod tests {
             .with_block("complete-other", 4);
         let after = before.clone().store(
             crate::kernel::SymbolicMemory::global_pointer("complete-other"),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let roots = [before, after].map(|memory| {
             let pointer = Address::new(

@@ -1103,7 +1103,7 @@ mod tests {
         );
         let after = crate::kernel::intern_memory(before.as_ref().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let load_fold =
             |memory: &crate::kernel::SharedMemory, accumulator: u64, item: u64| -> IntegerTerm {

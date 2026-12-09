@@ -39,7 +39,7 @@ unrelated allocator body outside the dependency closure.
 integrations/json-c/verify.sh json-c array-index
 ```
 
-The index proofs share an import lock with `array_list_get_idx` as its only
+The index proofs share a capture with `array_list_get_idx` as its only
 function root. Two sidecars cover the cases for the `size_t` index.
 
 - [Out of range](array-index-out-of-range.click). When the index is at least

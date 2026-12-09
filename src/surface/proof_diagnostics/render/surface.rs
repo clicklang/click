@@ -2516,7 +2516,16 @@ impl Printer<'_> {
                 return Some(spelled(format!("&{cell}"), UNARY));
             }
             let address = crate::surface::diagnostics::describe_pointer(pointer, binding);
-            if !address.contains("the pointer value at this program point")
+            // Storage the source never named, such as the object a by-value
+            // struct argument is copied into, has no source address: it is
+            // raised from where it came from instead.
+            let unnamed_storage = matches!(
+                &pointer.base,
+                crate::kernel::AddressBase::AutomaticLocal { binding, .. }
+                    if binding.is_temporary() || binding.is_return_place()
+            );
+            if !unnamed_storage
+                && !address.contains("the pointer value at this program point")
                 && !address.contains('…')
             {
                 let precedence = if address
@@ -4248,8 +4257,8 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 variant: name.clone(),
                 bindings: vec![
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(2)))),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(3)))),
+                    AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(2)),
+                    AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(3)),
                 ],
                 body,
                 binding_names: BindingNames::written(&["_0".into(), "_1".into()]),
@@ -4279,9 +4288,9 @@ mod tests {
         labels.source_name(Variable(7), "r".into());
         let application = crate::kernel::SharedPureApplication::intern(
             "size".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(7)),
-            ))],
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_variable_value(7),
+            )],
         );
         let fact = Proposition::Equal(
             Term::Integer(IntegerTerm::PureFunctionApplication(application).into()),
@@ -4877,7 +4886,7 @@ mod tests {
     fn the_contract_result_local_prints_as_result() {
         let state = ExecutionState::new().with_local(
             crate::kernel::CONTRACT_RESULT,
-            crate::kernel::int32(OldMachineTerm::var(Variable(7))),
+            crate::kernel::test_terms::int32_variable_value(7),
         );
         let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &state);
         assert_eq!(
@@ -4889,10 +4898,10 @@ mod tests {
     #[test]
     fn reassigned_parameters_do_not_rename_their_old_value_as_current() {
         let entry = ExecutionState::new()
-            .with_local("i", crate::kernel::int32(OldMachineTerm::var(Variable(7))));
+            .with_local("i", crate::kernel::test_terms::int32_variable_value(7));
         let current = entry
             .clone()
-            .with_local("i", crate::kernel::int32(OldMachineTerm::var(Variable(8))));
+            .with_local("i", crate::kernel::test_terms::int32_variable_value(8));
         let (names, values) = crate::surface::diagnostics::local_naming_tables(&entry);
         let mut labels =
             MemoryStateLabels::with_state(ParameterBinding::new(&names, &values), &current);

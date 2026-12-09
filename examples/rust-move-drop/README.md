@@ -12,7 +12,7 @@ whole-value liveness transitions.
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-move-drop/guard.click
+cargo run --bin click -- capture examples/rust-move-drop/guard.click
 cargo run --bin click -- verify examples/rust-move-drop/guard.click
 ```
 

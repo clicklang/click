@@ -1902,7 +1902,7 @@ mod tests {
 
     #[test]
     fn execution_outcomes_preserve_native_values_and_refusals() {
-        let value = crate::kernel::int32(OldMachineTerm::constant(7));
+        let value = crate::kernel::test_terms::int32_literal_value(7);
         let outcome = ExpressionOutcome::Value(value.clone()).map_value(ExecutionValue::from);
         assert_eq!(
             outcome.map_value(ExecutionValue::into_native),

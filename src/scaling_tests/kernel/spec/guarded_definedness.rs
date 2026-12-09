@@ -6,9 +6,9 @@ fn guarded_conjunction_chains_scale_with_their_length() {
     fn work(conjuncts: u32) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let value = |id: u32| {
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
+            SpecExpression::value(crate::kernel::test_terms::int32_variable_value(
                 696_000 + u64::from(id),
-            ))))
+            ))
         };
         // `x_k + 1 > 0`: each conjunct owes its addition's domain.
         let conjunct = |k: u32| SpecProposition::Comparison {
@@ -55,7 +55,7 @@ fn operation_definedness_scales_with_expression_depth() {
     fn work(depth: u32) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let mut expression =
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(697_000))));
+            SpecExpression::value(crate::kernel::test_terms::int32_variable_value(697_000));
         for _ in 0..depth {
             expression = SpecExpression::Add(
                 Box::new(expression),
@@ -89,9 +89,9 @@ fn operation_definedness_scales_with_expression_depth() {
 fn guarded_conjunction_chains_past_the_limit_are_refused_by_name() {
     let _session = crate::kernel::VerificationSession::enter();
     let value = |id: usize| {
-        SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
+        SpecExpression::value(crate::kernel::test_terms::int32_variable_value(
             698_500 + id as u64,
-        ))))
+        ))
     };
     let chain = |conjuncts: usize, owes: bool| {
         (0..conjuncts)

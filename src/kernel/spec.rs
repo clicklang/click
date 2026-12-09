@@ -2246,6 +2246,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &context,
                 &mut checked,
             )?;
+            // A path the kernel refused for its own reasons is neither
+            // defined nor undefined C. Lower no proposition, so lowering
+            // reports the internal error instead of `false`.
+            if paths.is_empty()
+                && matches!(
+                    checked.budget.dropped_runtime_error,
+                    Some(RuntimeError::InternalRefusal { .. })
+                )
+            {
+                return Ok(Vec::new());
+            }
             Ok(vec![SpecPropositionPath {
                 conjuncts: None,
                 introductions: Vec::new(),
@@ -12156,8 +12167,8 @@ mod assumed_arithmetic_domain_tests {
         let evaluate = |assumptions: &PureFactContext| {
             apply_spec_arithmetic(
                 crate::kernel::MachineBinaryOp::Multiply,
-                crate::kernel::int32(OldMachineTerm::var(Variable(994_020))),
-                crate::kernel::int32(OldMachineTerm::constant(4)),
+                crate::kernel::test_terms::int32_variable_value(994_020),
+                crate::kernel::test_terms::int32_literal_value(4),
                 ExecutionFacts::default(),
                 vec![inherited.clone()],
                 assumptions,

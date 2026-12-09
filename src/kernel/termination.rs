@@ -5960,9 +5960,9 @@ mod ranking_member_tests {
 
     fn four_minus_x() -> ProgramExpression {
         ProgramExpression::Subtract(
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(4),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(4),
+            )),
             Box::new(ProgramExpression::Variable(("x".to_string()).into())),
         )
     }

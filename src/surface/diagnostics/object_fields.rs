@@ -121,6 +121,12 @@ fn declare_local(
     binding: crate::kernel::BindingName,
     declared: (String, u32, Vec<ObjectField>),
 ) {
+    // A local with no source spelling, such as the object a by-value struct
+    // argument is copied into, is not a name: it is raised from where it
+    // came from, as that call's `R.parameter(name)`.
+    if declared.0.is_empty() {
+        return;
+    }
     objects
         .locals
         .entry(binding)

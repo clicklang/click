@@ -127,7 +127,7 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
     );
     let invalid = SpecExpression::SliceFromRawParts {
         data: project(),
-        count: value(crate::kernel::int32(OldMachineTerm::constant(0))),
+        count: value(crate::kernel::test_terms::int32_literal_value(0)),
     };
     assert_eq!(
         evaluated_value(&invalid),
@@ -220,7 +220,7 @@ fn slice_operations_refuse_operands_of_the_wrong_kind() {
     assert_eq!(
         evaluated(&SpecExpression::PointerOffset {
             pointer: source(),
-            elements: value(crate::kernel::int32(OldMachineTerm::constant(0))),
+            elements: value(crate::kernel::test_terms::int32_literal_value(0)),
             byte_width: 1,
         }),
         Err(RuntimeError::ThinPointerRequired {

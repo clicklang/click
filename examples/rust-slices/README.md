@@ -20,7 +20,7 @@ relates the Rust increment's widened arithmetic to the sidecar's byte sum.
 Build `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-slices/bytes.click
+cargo run --bin click -- capture examples/rust-slices/bytes.click
 cargo run --bin click -- verify examples/rust-slices/bytes.click
 ```
 

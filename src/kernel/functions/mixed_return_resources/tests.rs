@@ -1332,7 +1332,9 @@ fn nonunit_memory_returns_refuse_but_token_counts_keep_their_constructed_body() 
                 name: "many".into(),
                 arguments: vec![].into(),
             },
-            Box::new(OldMachineTerm::constant(2).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(2),
+            )),
         );
         let evaluated = EvaluatedReturnResources::new(&facts)
             .admit(head.clone(), ReturnOwnershipOrigin::Description, &facts)
@@ -1799,10 +1801,10 @@ fn decided_conditional_bodies_and_opaque_guards_are_constructed_once() {
         right: SpecExpression::ProgramExpression(int32_literal(0)),
     });
     for (flag, count) in [
-        (crate::kernel::int32(OldMachineTerm::constant(0)), 2),
-        (crate::kernel::int32(OldMachineTerm::constant(1)), 0),
+        (crate::kernel::test_terms::int32_literal_value(0), 2),
+        (crate::kernel::test_terms::int32_literal_value(1), 0),
         (
-            crate::kernel::int32(OldMachineTerm::var(Variable(8_819_203))),
+            crate::kernel::test_terms::int32_variable_value(8_819_203),
             1,
         ),
     ] {

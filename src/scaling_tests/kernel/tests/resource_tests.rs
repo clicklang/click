@@ -1936,7 +1936,9 @@ fn incremental_quantity_consumption_normalizes_only_the_exact_resource_bucket() 
         };
         let unit = ResourceFact::Own(
             target_resource.clone(),
-            Box::new(OldMachineTerm::constant(1).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(1),
+            )),
         );
         let required =
             ResourceFact::own_quantity(target_resource.clone(), OldMachineTerm::constant(2));
