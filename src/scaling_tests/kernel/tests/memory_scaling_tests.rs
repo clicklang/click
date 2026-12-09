@@ -1660,12 +1660,12 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
             )
         };
         // `data[start..start + 1]`, spelled through the instance's field.
-        let range = MemoryRange::new(
+        let range = crate::kernel::test_terms::int32_range(
             external_object(DATA),
-            OldMachineTerm::var(Variable(START_FIELD)),
-            OldMachineTerm::add(
-                OldMachineTerm::var(Variable(START_FIELD)),
-                OldMachineTerm::constant(1),
+            crate::kernel::test_terms::int32_variable(START_FIELD),
+            crate::kernel::test_terms::int32_add(
+                crate::kernel::test_terms::int32_variable(START_FIELD),
+                crate::kernel::test_terms::int32_literal(1),
             ),
         );
         // The body facts: `region->start == start` and `size` unrelated ones.
