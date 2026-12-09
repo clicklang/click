@@ -24749,18 +24749,22 @@ fn call_outcome_payload_bindings_expand_and_replay() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn selected_deferred_closer_freezes_computed_guards_before_parameter_mutation() {
-    for (c_source, expected) in [
+    for (c_source, expected, params, requires) in [
         (
-            "int32 choose(int32 x) { x = x + 1; int32 flag = x < 7; if (flag) { x = x + 1; return x; } else { return 7; } }",
-            "if old(x) + 1 < 7 { (old(x) + 1) + 1 } else { 7 }",
+            "int32 choose(int32 x) { int32 flag = x < 7; if (flag) { x = x + 1; return x; } else { return 7; } }",
+            "if old(x) < 7 { old(x) + 1 } else { 7 }",
+            "int32 x",
+            "requires 0 <= x; requires x <= 100;",
         ),
         (
-            "int32 choose(int32 x) { x = x + 1; int32 flag = x < 7; if (flag) { int32 inner = x < 4; if (inner) { x = x + 2; return x; } else { x = x + 1; return x; } } else { return 7; } }",
-            "if old(x) + 1 < 7 { if old(x) + 1 < 4 { (old(x) + 1) + 2 } else { (old(x) + 1) + 1 } } else { 7 }",
+            "int32 choose(int32 x, int32 y) { int32 flag = x < 7; if (flag) { x = x + 1; int32 inner = y < 4; if (inner) { y = y + 2; return x + y; } else { y = y + 1; return x + y; } } else { return 7; } }",
+            "if old(x) < 7 { if old(y) < 4 { (old(x) + 1) + (old(y) + 2) } else { (old(x) + 1) + (old(y) + 1) } } else { 7 }",
+            "int32 x, int32 y",
+            "requires 0 <= x; requires x <= 100; requires 0 <= y; requires y <= 100;",
         ),
     ] {
         let source = format!(
-            "verifying \"choose.c\";\nint32 choose(int32 x) {{ requires 0 <= x; requires x <= 100; ensures result == ({expected}); }}"
+            "verifying \"choose.c\";\nint32 choose({params}) {{ {requires} ensures result == ({expected}); }}"
         );
         let sources = [("choose.c", c_source)];
         verify_c_sources(&source, &sources).unwrap();
@@ -31753,14 +31757,20 @@ fn local_byte_predicate_unfolds_expand_and_replay() {
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
         .collect::<Vec<_>>();
-    let expanded = expand_function_proof_source(&source, &sources, "copy_u")
+    let selected_claim = crate::surface::claim_labels::claim(
+        &source,
+        &sources,
+        "have forall (k: uint64) { k < 4u64 implies src[k] == old(src[k]) } by {",
+    );
+    let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
         .expect("the copy should have an explicit local predicate proof");
     assert!(expanded.contains("old(src)"), "{expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "have forall (k: uint64) { k < 4u64 implies src[k] == old(src[k]) } by {",
+            &selected_claim,
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )

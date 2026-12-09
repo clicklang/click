@@ -56,14 +56,45 @@ struct Chain {
     base: E,
     indices: Vec<E>,
 }
-fn chain(expression: &E) -> Option<Chain> {
+fn same_scalar_pointee(input: &Proof<'_>, outer: &E, inner: &E) -> bool {
+    let (Ok(outer_value), Ok(inner_value)) = (
+        input.capture_program_argument(outer),
+        input.capture_program_argument(inner),
+    ) else {
+        return false;
+    };
+    scalar_pointer(&outer_value)
+        && scalar_pointer(&inner_value)
+        && pointee_name(&outer_value) == pointee_name(&inner_value)
+}
+fn chain(input: &Proof<'_>, expression: &E) -> Option<Chain> {
     let mut base = expression.clone();
     let mut indices = Vec::new();
+    let mut steps = 0usize;
     loop {
-        if indices.len() >= 64 || crate::instrumentation::deadline_exceeded_with_work(1) {
+        if steps >= 64 || crate::instrumentation::deadline_exceeded_with_work(1) {
             return None;
         }
+        steps += 1;
         match base {
+            E::CUnary {
+                op: CUnaryOp::Cast(_),
+                ref operand,
+            } if same_scalar_pointee(input, &base, operand) => {
+                let E::CUnary { operand, .. } = base else {
+                    unreachable!();
+                };
+                base = *operand;
+            }
+            E::ProgramExpression(ProgramExpression::Cast {
+                expression: ref operand,
+                ..
+            }) if same_scalar_pointee(input, &base, &E::ProgramExpression((**operand).clone())) => {
+                let E::ProgramExpression(ProgramExpression::Cast { expression, .. }) = base else {
+                    unreachable!();
+                };
+                base = E::ProgramExpression(*expression);
+            }
             E::Add(a, b) => {
                 indices.push(*b);
                 base = *a;
@@ -71,6 +102,35 @@ fn chain(expression: &E) -> Option<Chain> {
             E::ProgramExpression(ProgramExpression::Add(a, b)) => {
                 indices.push(E::ProgramExpression(*b));
                 base = E::ProgramExpression(*a);
+            }
+            E::ProgramExpression(ProgramExpression::AddressOf(target))
+                if matches!(target.as_ref(), ProgramExpression::Index(_, _)) =>
+            {
+                let ProgramExpression::Index(a, b) = *target else {
+                    unreachable!();
+                };
+                indices.push(E::ProgramExpression(*b));
+                base = E::ProgramExpression(*a);
+            }
+            E::CUnary {
+                op: CUnaryOp::AddressOf { member: None },
+                operand,
+            } if matches!(
+                operand.as_ref(),
+                E::Index(_, _) | E::ProgramExpression(ProgramExpression::Index(_, _))
+            ) =>
+            {
+                match *operand {
+                    E::Index(a, b) => {
+                        indices.push(*b);
+                        base = *a;
+                    }
+                    E::ProgramExpression(ProgramExpression::Index(a, b)) => {
+                        indices.push(E::ProgramExpression(*b));
+                        base = E::ProgramExpression(*a);
+                    }
+                    _ => unreachable!(),
+                }
             }
             _ => break,
         }
@@ -295,7 +355,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let (Some(a), Some(b)) = (chain(left), chain(right)) else {
+        let (Some(a), Some(b)) = (chain(input, left), chain(input, right)) else {
             return Ok(None);
         };
         if ![&a, &b].into_iter().any(|c| {
@@ -350,7 +410,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if !scalar_pointer(&left_value) || !scalar_pointer(&right_value) {
             return Ok(None);
         }
-        let (Some(left), Some(right)) = (chain(left), chain(right)) else {
+        let (Some(left), Some(right)) = (chain(input, left), chain(input, right)) else {
             return Ok(None);
         };
         if let (Some((condition, true)), [a], [b]) = (
@@ -403,7 +463,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 )
                 && scalar_pointer(&a)
                 && scalar_pointer(&b)
-                && let (Some(a), Some(b)) = (chain(left), chain(right))
+                && let (Some(a), Some(b)) = (chain(input, left), chain(input, right))
             {
                 relations.push((a, b));
             }
