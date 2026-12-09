@@ -389,11 +389,20 @@ impl TouchIndex {
             }
             MemoryDerivation::CellsForgotten { .. }
             | MemoryDerivation::CellObserved { .. }
-            | MemoryDerivation::BlockDeclared { .. }
             | MemoryDerivation::HeapAllocationPending { .. }
             | MemoryDerivation::HeapAllocationFailed { .. }
             | MemoryDerivation::ContractAllocationClaimsChanged { .. }
             | MemoryDerivation::ObjectInitializationRecorded { .. } => {}
+            // A fresh local or temporary block begins here: reads of it are
+            // named at or after its declaration, never at an earlier state
+            // before the block existed, while leaving unrelated objects'
+            // versions untouched.
+            MemoryDerivation::BlockDeclared { block, .. } => {
+                if let Some(bucket) = touch_bucket(block) {
+                    self.blocks
+                        .insert(bucket.clone(), TouchObject::stamped(touch));
+                }
+            }
             // A fresh block's bytes begin here: a read of them through any
             // pointer is named at this point or later.
             MemoryDerivation::HeapAllocated { block, .. } => match touch_bucket(block) {
@@ -413,11 +422,15 @@ impl TouchIndex {
             } => self.havoc(mutable_ranges, touch),
             // A lifetime end retires one object and changes no byte of any
             // other, as a free does below; a later read of the ended object
-            // is refused by liveness, not by this index.
-            MemoryDerivation::LocalLifetimeEnded { block, .. } => match touch_bucket(block) {
-                Some(bucket) => self.stamp(bucket, touch),
-                None => self.latest = touch.clone(),
-            },
+            // is refused by liveness, not by this index. Do not bump `latest`,
+            // so reads through loaded or symbolic pointers keep their version
+            // across unrelated local scope exits.
+            MemoryDerivation::LocalLifetimeEnded { block, .. } => {
+                if let Some(bucket) = touch_bucket(block) {
+                    self.blocks
+                        .insert(bucket.clone(), TouchObject::stamped(touch));
+                }
+            }
             MemoryDerivation::HeapFreed {
                 allocation_base, ..
             }

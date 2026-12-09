@@ -263,9 +263,11 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     // application binds them, not the state. Each is bound as its own name,
     // never assigned to the program local the spelling resolves to.
     let bind = |state: &ExecutionState| {
-        values.iter().fold(state.clone(), |state, (name, value)| {
-            state.with_logical_local(name.clone(), value.clone())
-        })
+        values
+            .iter_retained()
+            .fold(state.clone(), |state, (name, value)| {
+                state.with_logical_local(name.clone(), value.value().clone())
+            })
     };
     let pre_state = bind(context.pre_state);
     let post_state = bind(context.post_state);
