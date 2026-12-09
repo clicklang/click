@@ -115,6 +115,7 @@ pub(in crate::kernel) use byte_view::{
     known_integer_byte, mask_byte,
 };
 pub(super) use expression::*;
+pub(crate) use expression::recorded_local_address;
 #[cfg(test)]
 pub(in crate::kernel) use memory_loads::abstract_value_source;
 #[cfg(test)]
