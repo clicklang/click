@@ -5,9 +5,9 @@
 //! class holds the literal: at registration, or later, when the class first
 //! learns `0` or `1`. Only the Integer operations that use the class which
 //! learned the literal are revisited. There is no other arithmetic folding.
-//! The two literals are registered once per graph with the first such
-//! operation, so a machine operand equal to `0` or `1` reaches them through
-//! their typed spellings.
+//! Observed machine operands whose class holds `0` or `1` join the canonical
+//! Integer literal on demand through `constant_uses` without eagerly interning
+//! typed spellings for every machine width.
 use super::{IntegerOperation, PendingUnions, TermClasses};
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -26,9 +26,6 @@ pub(super) struct IntegerIdentities {
     operations: PersistentMap<u64, (IntegerOperation, u64, u64)>,
     /// The operations each class is an operand of.
     uses: PersistentMap<u64, PersistentSet<u64>>,
-    /// Whether the Integer `0` and `1` literals are registered. Their typed
-    /// spellings let a machine operand that equals `0` or `1` reach them.
-    literals_registered: bool,
 }
 
 impl TermClasses {
@@ -54,12 +51,6 @@ impl TermClasses {
             IntegerOperation::Add | IntegerOperation::Subtract | IntegerOperation::Multiply
         ) {
             return None;
-        }
-        if !self.integer_identities.literals_registered {
-            self.integer_identities.literals_registered = true;
-            for literal in [0, 1] {
-                self.intern_integer(&crate::kernel::IntegerTerm::constant_i64(literal));
-            }
         }
         self.integer_identities
             .operations

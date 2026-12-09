@@ -689,6 +689,9 @@ struct EqualityGraphState {
     has_scalar_inputs: bool,
     terms: terms::TermClasses,
     input_history: Option<std::sync::Arc<inputs::History>>,
+    checked_read_inputs: crate::persistent::PersistentSet<(Address, Address)>,
+    checked_pointer_inputs: crate::persistent::PersistentSet<(Pointer, Pointer)>,
+    checked_pointer_read_inputs: crate::persistent::PersistentSet<(Address, Address)>,
     logical_values: crate::persistent::PersistentSet<Address>,
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
@@ -821,6 +824,11 @@ impl EqualityGraph {
     /// congruence consequences. Memos made before a new union are invalidated.
     pub(in crate::kernel) fn add_checked_read_equality(&self, left: &Address, right: &Address) {
         let mut state = self.state.lock().expect("equality graph");
+        let pair = (left.clone(), right.clone());
+        if state.checked_read_inputs.contains(&pair) {
+            return;
+        }
+        state.checked_read_inputs = state.checked_read_inputs.with_value(pair);
         self.register_logical_read_values(&mut state, [left, right]);
         state.register_blocks([left.base.clone(), right.base.clone()]);
         let left_address = state.register_pointer_address(left);
@@ -840,6 +848,14 @@ impl EqualityGraph {
     /// Retain the complete value supplied by the selected typed read producer.
     /// The equality and its memo invalidation stay local to this branch.
     pub(in crate::kernel) fn add_checked_pointer_equality(&self, left: &Pointer, right: &Pointer) {
+        {
+            let mut state = self.state.lock().expect("equality graph");
+            let pair = (left.clone(), right.clone());
+            if state.checked_pointer_inputs.contains(&pair) {
+                return;
+            }
+            state.checked_pointer_inputs = state.checked_pointer_inputs.with_value(pair);
+        }
         self.add_checked_read_equality(left.address(), right.address());
         let mut state = self.state.lock().expect("equality graph");
         state.remember_input(inputs::Input::Pointer(left.clone(), right.clone()));
@@ -857,6 +873,14 @@ impl EqualityGraph {
         left: &Address,
         right: &Address,
     ) {
+        {
+            let mut state = self.state.lock().expect("equality graph");
+            let pair = (left.clone(), right.clone());
+            if state.checked_pointer_read_inputs.contains(&pair) {
+                return;
+            }
+            state.checked_pointer_read_inputs = state.checked_pointer_read_inputs.with_value(pair);
+        }
         self.add_checked_read_equality(left, right);
         let mut state = self.state.lock().expect("equality graph");
         state.remember_input(inputs::Input::PointerReadValue(left.clone(), right.clone()));
@@ -2267,6 +2291,11 @@ impl EqualityGraph {
         changed
     }
 
+    pub(in crate::kernel) fn has_any_inputs(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.has_scalar_inputs || state.input_history.is_some()
+    }
+
     pub(in crate::kernel) fn are_integer_equal(
         &self,
         left: &crate::kernel::IntegerTerm,
@@ -3408,6 +3437,134 @@ impl EqualityGraph {
         use crate::kernel::{KernelTerm, KernelTermNode, KernelType};
         use terms::constants::ScalarLeaf;
         let mut state = self.state.lock().expect("equality graph");
+        if !state.has_scalar_inputs {
+            // Without scalar equalities in the graph, avoid interning query
+            // expressions (and firing cast/operator distribution rules) just
+            // to check for a class witness. Handle direct syntactic root-local
+            // identities, two-level cancellations, and direct child constants
+            // directly.
+            let result_ty = MachineIntegerType::from_program_type(match term.ty() {
+                KernelType::Program(ty) => *ty,
+                _ => return term.clone(),
+            });
+            let literal = |bits: u32| {
+                result_ty
+                    .filter(|ty| ty.format().bits() == 32)
+                    .map(|ty| KernelTerm::int32_literal(bits).with_machine_observation_type(ty))
+                    .unwrap_or_else(|| term.clone())
+            };
+            let child_const = |child: &KernelTerm| {
+                MachineOperandView::Shared(child)
+                    .word32_constant()
+                    .or_else(|| direct_constant(child))
+            };
+            if let KernelTermNode::MachineUnary {
+                format,
+                operator: crate::kernel::MachineUnaryOp::BitwiseNot,
+                operand,
+            } = term.node()
+                && format.format().bits() == 32
+                && let Some(bits) = child_const(operand)
+            {
+                return literal(!bits);
+            }
+            let KernelTermNode::MachineBinary {
+                format,
+                operator,
+                arguments,
+            } = term.node()
+            else {
+                return term.clone();
+            };
+            if format.format().bits() != 32 {
+                return term.clone();
+            }
+            use crate::kernel::MachineBinaryOp as Op;
+            let [left, right] = arguments;
+            let a = child_const(left);
+            let b = child_const(right);
+            if let (Some(a), Some(b)) = (a, b)
+                && let Some(value) = operator.evaluate_word32(*format, a, b)
+            {
+                return literal(value);
+            }
+            let identity = match operator {
+                Op::Add if a == Some(0) => Some(right),
+                Op::Add | Op::Subtract if b == Some(0) => Some(left),
+                Op::Multiply if a == Some(1) => Some(right),
+                Op::Multiply | Op::Divide if b == Some(1) => Some(left),
+                Op::BitwiseAnd if a == Some(u32::MAX) => Some(right),
+                Op::BitwiseAnd if b == Some(u32::MAX) => Some(left),
+                Op::BitwiseOr | Op::BitwiseXor if a == Some(0) => Some(right),
+                Op::BitwiseOr | Op::BitwiseXor | Op::ShiftRight if b == Some(0) => Some(left),
+                Op::BitwiseAnd | Op::BitwiseOr if left == right => Some(left),
+                _ => None,
+            };
+            if let Some(other) = identity {
+                return other.clone();
+            }
+            let folded = match operator {
+                Op::Subtract | Op::BitwiseXor if left == right => Some(0),
+                Op::Multiply | Op::BitwiseAnd if a == Some(0) || b == Some(0) => Some(0),
+                Op::BitwiseOr if a == Some(u32::MAX) || b == Some(u32::MAX) => Some(u32::MAX),
+                _ => None,
+            };
+            if let Some(value) = folded {
+                return literal(value);
+            }
+            let syntactic_cancellation = |inner: &KernelTerm, other: &KernelTerm| {
+                let KernelTermNode::MachineBinary {
+                    format,
+                    operator: inner_op,
+                    arguments: pair,
+                } = inner.node()
+                else {
+                    return None;
+                };
+                if format.format().bits() != 32 {
+                    return None;
+                }
+                match (*operator, *inner_op) {
+                    (Op::Add, Op::Subtract) if &pair[1] == other => Some(pair[0].clone()),
+                    (Op::Subtract, Op::Add) | (Op::BitwiseXor, Op::BitwiseXor) => {
+                        if &pair[0] == other {
+                            Some(pair[1].clone())
+                        } else if &pair[1] == other {
+                            Some(pair[0].clone())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(cancelled) = syntactic_cancellation(left, right).or_else(|| {
+                matches!(operator, Op::Add | Op::BitwiseXor)
+                    .then(|| syntactic_cancellation(right, left))
+                    .flatten()
+            }) {
+                return cancelled;
+            }
+            let updated = arguments.each_ref().map(|child| {
+                let Some(ty) = MachineIntegerType::from_program_type(match child.ty() {
+                    KernelType::Program(ty) => *ty,
+                    _ => return child.clone(),
+                }) else {
+                    return child.clone();
+                };
+                if ty.format().bits() == 32
+                    && let Some(bits) = direct_constant(child)
+                {
+                    return KernelTerm::int32_literal(bits).with_machine_observation_type(ty);
+                }
+                child.clone()
+            });
+            if &updated == arguments {
+                return term.clone();
+            }
+            let result = result_ty.expect("machine operand");
+            return KernelTerm::machine_binary_shared_as(result, *format, *operator, updated);
+        }
         let node = state.terms.shared_int32_class(term);
         state.close(Vec::new());
         let leaf = |state: &mut EqualityGraphState,
