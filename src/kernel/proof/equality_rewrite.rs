@@ -538,10 +538,16 @@ fn rewrite_with_admitted_equality(
             }
         }
     }
-    if matches!(
+    // An Integer equality `ConditionIs` already checked the goal's Integer
+    // readings inside `rewrite_with_admitted_equality_as_written`, and a native
+    // machine equality already tried rewriting the native comparison directly.
+    let skip_integer_readings = matches!(
         equality,
-        Proposition::Equal(Term::Integer(_), Term::Integer(_))
-    ) {
+        Proposition::ConditionIs(cond, true)
+            if cond.operand_view().is_integer_comparison()
+                || cond.operand_view().comparison().is_some()
+    );
+    if !skip_integer_readings {
         for reading in
             crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
                 goal,
