@@ -318,10 +318,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     let { checked: first } = certify_size(node, { tree: first });
                     have sized_counts_valid(SizedTree::Node(node, p, Color::Red, 2, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) == 1 by {
                         reveal(sized_counts_valid(SizedTree::Node(node, p, Color::Red, 2, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))));
+                        rewrite(sized_counts_valid(SizedTree::Node(node, p, Color::Red, 2, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))), ((if to_integer(2) == (1 + to_integer(sized_value(SizedTree::Empty())) + to_integer(sized_value(SizedTree::Node(p, node, Color::Red(), 1, SizedTree::Empty(), SizedTree::Empty())))) { (if sized_counts_valid(SizedTree::Empty()) == 1 { (if sized_counts_valid(SizedTree::Node(p, node, Color::Red(), 1, SizedTree::Empty(), SizedTree::Empty())) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                         reveal(sized_counts_valid(SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
+                        rewrite(sized_counts_valid(SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)), ((if to_integer(1) == (1 + to_integer(sized_value(SizedTree::Empty())) + to_integer(sized_value(SizedTree::Empty()))) { (if sized_counts_valid(SizedTree::Empty()) == 1 { (if sized_counts_valid(SizedTree::Empty()) == 1 { 1 } else { 0 }) } else { 0 }) } else { 0 }) as int32));
                         reveal(sized_counts_valid(SizedTree::Empty));
+                        rewrite(sized_counts_valid(SizedTree::Empty), (1 as int32));
                         reveal(sized_value(SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)));
-                        reveal(sized_value(SizedTree::Empty)); close();
+                        rewrite(sized_value(SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty)), (1 as int32));
+                        reveal(sized_value(SizedTree::Empty));
+                        rewrite(sized_value(SizedTree::Empty), (0 as int32)); close();
                     }
                     have sized_shape(first.model) == sized_shape(SizedTree::Node(node, p, Color::Red, 2, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) by {
                         rewrite(sized_shape(first.model), sized_shape(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, 2, SizedTree::Empty, SizedTree::Empty))));
