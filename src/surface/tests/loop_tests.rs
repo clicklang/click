@@ -577,7 +577,7 @@ fn smart_ranking_closure_expands_to_explicit_bundle_members() {
         "the expanded closer must contain no smart leaf: {expanded}"
     );
     assert!(
-        closer.contains("have i >= 0 implies i <= n by {"),
+        closer.contains("have i >= 0 by {") && closer.contains("have i <= n by {"),
         "the expanded closer must prove each bundle member in a `have`: {expanded}"
     );
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {

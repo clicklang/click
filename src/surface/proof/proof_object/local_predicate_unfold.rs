@@ -65,24 +65,11 @@ impl Proof<'_> {
                 super::resource_steps::DefinitionAction::Reveal,
             );
         }
-        if !matches!(
-            operand,
-            SyntaxProposition::PredicateCall { .. }
-                | SyntaxProposition::ForAll { .. }
-                | SyntaxProposition::Exists { .. }
-                | SyntaxProposition::RangeAll { .. }
-                | SyntaxProposition::RangeAny { .. }
-        ) {
+        let SyntaxProposition::PredicateCall { name, .. } = operand else {
             return Err(
                 self.step_error("reveal requires one defined function or predicate application")
             );
-        }
-        let mut names = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(target, &mut names);
-        if names.is_empty() {
-            return Err(self.step_error("expected a defined predicate application"));
-        }
-        let names = names.into_iter().collect::<Vec<_>>();
+        };
         let selected = if matches!(target, SyntaxProposition::At { .. })
             && let Some(recorded) = self.execution().and_then(|execution| {
                 execution
@@ -97,15 +84,11 @@ impl Proof<'_> {
             self.lower_surface_proposition_direct(target, "reveal application")?
         };
         let body_surface = self
-            .unfold_predicate_surface(definitions.predicates, target, &names)
+            .unfold_predicate_surface(definitions.predicates, target, std::slice::from_ref(name))
             .map_err(|message| self.step_error(message))?;
-        let body = unfold_predicates_in_proposition(
-            definitions,
-            &names,
-            &selected,
-            self.facts().assumptions(),
-        )
-        .map_err(|message| self.step_error(message))?;
+        let body =
+            reveal_predicate_application(definitions, name, &selected, self.facts().assumptions())
+                .map_err(|message| self.step_error(message))?;
         let equivalence = Proposition::And(
             Box::new(Proposition::Implies(
                 Box::new(selected.clone()),

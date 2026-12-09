@@ -127,12 +127,26 @@ fn tag_clearing_equations_ignore_unrelated_and_looser_bounds() {
         let (equation, work) = crate::instrumentation::measure_deterministic_work(|| {
             bounded_uint64_tag_equation(&masked, &context)
         });
+        let expected_left = crate::kernel::KernelTerm::retained_machine_operand(
+            MachineIntegerType::UInt64,
+            (&masked).into(),
+        );
+        let expected_right = crate::kernel::KernelTerm::retained_machine_operand(
+            MachineIntegerType::UInt64,
+            (&OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(!3))).into(),
+        );
         assert_eq!(
             equation,
-            Some(StoredConditionTerm::uint64_equal(
-                masked,
-                OldMachineTerm::uint64_bitwise_and(word, OldMachineTerm::uint64_constant(!3))
-            ))
+            Some(
+                crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                    MachineIntegerType::Int64,
+                    crate::kernel::CompareRelation::Equal,
+                    [
+                        crate::kernel::MachineOperandView::Shared(&expected_left),
+                        crate::kernel::MachineOperandView::Shared(&expected_right),
+                    ],
+                )
+            )
         );
         work
     });

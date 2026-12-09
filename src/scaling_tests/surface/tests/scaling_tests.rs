@@ -5261,7 +5261,7 @@ fn solve_equality_chain_is_linear_and_unrelated_queries_are_flat() {
         sample
             .named_work
             .iter()
-            .filter(|(name, _)| name.ends_with("tactic `close()`"))
+            .filter(|(name, _)| name.ends_with("tactic `close`"))
             .map(|(_, work)| *work)
             .sum::<usize>()
     };
@@ -8452,7 +8452,7 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("smart tactic `close()`")
+                    .get("smart tactic `solve`")
                     .unwrap_or_else(|| panic!("the fan-out's paths were not solved: {sample:?}")),
                 named_work: BTreeMap::new(),
             });
@@ -13394,5 +13394,49 @@ fn a_region_names_its_inner_points_in_work_linear_in_its_own_length() {
             recorded_states.point_name(id),
             Some(&at(0, ProgramPointKind::Exit))
         );
+    }
+}
+/// Loop-clause source scope is indexed in one walk, even as unrelated locals
+/// or successive shadows of the same spelling precede the selected loop.
+#[test]
+fn typed_loop_head_bindings_scale_with_live_declarations() {
+    use crate::kernel::{LocalBindingId, LocalFunctionId, ProgramType};
+
+    for related in [false, true] {
+        let mut previous = 0;
+        for size in [16, 64, 256, 1024] {
+            let owner = LocalFunctionId::new(None, "loop_scope_scale".into());
+            let mut body = crate::kernel::program_while(
+                crate::kernel::program_expression::int32_literal(1),
+                Vec::new(),
+                crate::kernel::ProgramStatement::Skip,
+            );
+            for ordinal in (0..size).rev() {
+                let spelling = if related {
+                    "bytes".to_owned()
+                } else {
+                    format!("unrelated_{ordinal}")
+                };
+                let local = LocalBindingId::new(owner.clone(), false, ordinal, Some(spelling));
+                body = crate::kernel::program_seq(
+                    crate::kernel::program_declare(local, ProgramType::Int32),
+                    body,
+                );
+            }
+            let (scopes, work) = crate::instrumentation::measure_deterministic_work(|| {
+                crate::surface::lowering::typed_loop_source_bindings(&body)
+            });
+            assert_eq!(scopes.len(), 1);
+            assert_eq!(scopes[&0].len(), if related { 1 } else { size as usize });
+            assert!(work >= size as usize, "size={size}, work={work}");
+            assert!(work <= 2 * size as usize + 4, "size={size}, work={work}");
+            if previous != 0 {
+                assert!(
+                    work <= 5 * previous,
+                    "size={size}, work={work}, previous={previous}"
+                );
+            }
+            previous = work;
+        }
     }
 }

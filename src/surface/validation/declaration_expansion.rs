@@ -2381,7 +2381,7 @@ fn expand_declared_resource_clause(
                     resource_definitions,
                 )?;
             }
-            if !info.has_fields {
+            if !info.has_fields && info.witnesses.is_empty() {
                 return Err(ClickError::new(format!(
                     "resource `{name}` has no fields; use ordinary unnamed ownership"
                 )));

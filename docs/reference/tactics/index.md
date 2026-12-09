@@ -2727,8 +2727,10 @@ predicate reveal publishes the defining equivalence and also exposes the
 body if the selected application is already known. The goal, program point,
 and owned resources stay the same. A saved program point selects the state
 in which the arguments and body are read. Calls inside the revealed body stay
-opaque. A written quantified predicate proposition selects its application
-under the quantifier. Use `rewrite` for an explicit equality substitution in the goal.
+opaque. In a universal goal, use `intro()` to bring the bound value into
+scope before revealing an application. To use a universal premise at a
+particular value, start with `instantiate`. Use `rewrite` for an explicit
+equality substitution in the goal.
 
 For a named Integer range fold, use
 `apply(integer_range_fold_empty(f(args)))` for the initial-value law or
@@ -3382,7 +3384,8 @@ before exit, or at a function outcome after the C has returned) or in a `tactic`
 
 - The arguments name the held instance up to equality by current facts:
   under `requires p == q;`, `unfold(cell(q))` opens a held `cell(p)`.
-  `unfold(name)` on an instance binding opens that exact instance.
+  `unfold(name)` opens that exact instance. For named ownership, use the
+  instance name in the unfold.
 - The body's `if` guard, or its `match` arm, must be decided by current facts;
   a decided false guard opens an empty body.
 - It consumes the folded fact and adds each clause of the selected body as a
@@ -3623,12 +3626,14 @@ With true guards, the elements must tile a contiguous range. For elements
 `base[s * k + a..s * k + b]`, this means `b - a == s`, yielding
 `base[s * lo + a..s * hi + a]`. False guards allow gapped layouts because
 there is no element memory to transfer. Mixed or unknown guards prevent
-whole-clause conversion. Folding may form more than one empty fact when all
-guards are false. Proofs should avoid relying on this behavior.
+whole-clause conversion. Whole-clause folding requires that the selected
+clause be absent. An existing clause with open slots is restored with
+indexed `fold`.
 
 **Checked examples** [Whole-clause round trip](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_whole_clause.md),
 [Fresh guard map](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_fold_fresh_heap_map.md),
 [Unknown guards](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_rejects_whole_fold_unknown_guards.md),
+[Duplicate empty clause](https://github.com/clicklang/click/blob/master/mdtests/whole_fold_rejects_duplicate_empty_clause.md),
 [Gapped elements](https://github.com/clicklang/click/blob/master/mdtests/whole_fold_refuses_elements_that_do_not_tile_a_range.md).
 
 ### User-defined tactic calls

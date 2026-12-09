@@ -3400,7 +3400,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
         let phase = checked_scope.join().unwrap();
         assert_eq!(phase.certificate().steps().len(), 1);
         assert_eq!(completion.proposition(), entry_obligation.proposition());
-        assert!(phase.facts().contains(entry_obligation.proposition()));
+        assert!(!phase.facts().contains(entry_obligation.proposition()));
         assert!(phase.facts().contains(&entry_kernel));
         assert!(!root.facts().contains(entry_obligation.proposition()));
         let allocations = fact_node_allocations() - entry_before;
@@ -3410,28 +3410,27 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             "entry scope at size {size} allocated {allocations} fact nodes"
         );
 
-        // Later declarations name the original guarded judgment, not only
-        // its proved body. Several successive scopes must discharge those
-        // producer guards without consuming a source-level introduction.
+        // A loop entry join publishes only its proved body, keeping the guarded
+        // judgment on `completed_loop_entry_goal`. Successive scopes discharge
+        // guards over previously proved bodies without consuming a source-level
+        // introduction or re-publishing the whole guarded implication.
         let mut phase = phase;
-        let mut previous = entry_obligation.proposition().clone();
+        let previous = entry_kernel.clone();
         for _ in 0..4 {
             let obligation = crate::kernel::ProofObligation::new(Proposition::Implies(
-                Box::new(previous),
+                Box::new(previous.clone()),
                 Box::new(entry_kernel.clone()),
             ));
             let scope = phase
                 .begin_loop_entry_goal(proposition.clone(), &obligation)
                 .unwrap();
             assert_eq!(scope.goal(), Some(&entry_kernel));
-            phase = scope
-                .driver()
-                .apply_step(ProofStep::CloseByFact)
-                .unwrap()
-                .join()
-                .unwrap();
-            assert!(phase.facts().contains(obligation.proposition()));
-            previous = obligation.proposition().clone();
+            let checked = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
+            let completion = checked.completed_loop_entry_goal().unwrap();
+            assert_eq!(completion.proposition(), obligation.proposition());
+            phase = checked.join().unwrap();
+            assert!(!phase.facts().contains(obligation.proposition()));
+            assert!(phase.facts().contains(&entry_kernel));
         }
 
         let retained_root = root.clone();
@@ -11213,7 +11212,7 @@ fn statement_assignment_step_ignores_unrelated_proof_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.2s in the parallel gate"]
 fn contextual_store_step_scales_with_unrelated_named_facts() {
-    let click_file = crate::surface::parse(
+    let mut click_file = crate::surface::parse(
         r#"
             int32 write_in_bounds(int32 p[], int32 i, int32 n) {
                 requires n >= 0;
@@ -11225,16 +11224,23 @@ fn contextual_store_step_scales_with_unrelated_named_facts() {
         "#,
     )
     .expect("test function contract should parse");
+    let parsed_function = syntax::parse_function(
+        "int32 write_in_bounds(int32 p[], int32 i, int32 n) { p[i] = 9; return 0; }",
+    )
+    .expect("test C function should parse");
+    crate::surface::lowering::elaborate_contract_range_types(
+        &mut click_file,
+        &BTreeMap::from([(
+            "write_in_bounds".to_string(),
+            (String::new(), parsed_function.clone()),
+        )]),
+    );
     let function_block = &click_file.function_blocks()[0];
     let predicate_environment = PredicateEnvironment::new(&[]);
     let click_function_environment =
         ClickFunctionEnvironment::new(click_file.click_function_definitions());
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
-    let parsed_function = syntax::parse_function(
-        "int32 write_in_bounds(int32 p[], int32 i, int32 n) { p[i] = 9; return 0; }",
-    )
-    .expect("test C function should parse");
     let function = parsed_function.to_kernel_function();
     let function_environment = ExecutionEnvironment::new();
     let (state, arguments, base_facts, base_surfaces) = initial_claim_context(

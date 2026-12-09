@@ -3,7 +3,7 @@
 use super::*;
 use crate::kernel::{
     KernelTerm, KernelTermNode, KernelType, MachineBinaryOp, MachineOperandView,
-    SharedMachineIntegerTerm,
+    SharedMachineIntegerTerm, WrittenWordSlot,
 };
 use std::collections::HashMap;
 
@@ -23,6 +23,34 @@ pub(super) fn transport_framed_index(
     )
 }
 
+/// A selected index read can be imported at either signed reading of its
+/// width without opening its written word.
+fn held_index_read(root: &KernelTerm) -> Option<&WrittenMachineRead> {
+    let (KernelTermNode::WrittenMachine(_), Some(WrittenWordSlot::Read(read, _))) =
+        (root.node(), root.node().written_word_slot())
+    else {
+        return None;
+    };
+    let KernelType::Program(ty) = root.ty() else {
+        return None;
+    };
+    let format = MachineIntegerType::from_program_type(*ty)?;
+    (matches!(format.format().bits(), 32 | 64) && read.is_registered_at_format(format))
+        .then_some(read)
+}
+
+fn import_held_index_read(
+    value: &SharedMachineIntegerTerm,
+    format: MachineIntegerType,
+) -> Option<KernelTerm> {
+    let read = held_index_read(value.shared_operand()?)?;
+    let (point, address, kind) = read.written_read_parts();
+    if kind.byte_width() != format.format().bits() / 8 {
+        return None;
+    }
+    KernelTerm::scalar_read_descriptor(format, point, address, kind)
+}
+
 fn transport_framed_index_read(
     root: &KernelTerm,
     after: &ProgramPoint,
@@ -34,6 +62,17 @@ fn transport_framed_index_read(
     let Some(format) = MachineIntegerType::from_program_type(*ty) else {
         return Ok(None);
     };
+    if let Some(read) = held_index_read(root) {
+        let transported = transport_framed_read(read, after, assumptions).ok_or(())?;
+        if transported.borrowed_identity() == read.borrowed_identity() {
+            return Ok(Some(root.clone()));
+        }
+        let (point, address, kind) = transported.written_read_parts();
+        return Ok(Some(
+            KernelTerm::scalar_read_descriptor(format, point, address, kind)
+                .unwrap_or_else(|| KernelTerm::from_owned_machine_read(format, transported)),
+        ));
+    }
     if format.format().bits() > 64
         || !matches!(
             root.node(),
@@ -131,8 +170,13 @@ pub(in crate::kernel) fn index_syntax_equal(
     left: &SharedMachineIntegerTerm,
     right: &SharedMachineIntegerTerm,
 ) -> bool {
-    let left = KernelTerm::retained_machine_operand(left.ty(), left.operand_view());
-    let right = KernelTerm::retained_machine_operand(right.ty(), right.operand_view());
+    let observe = |value: &SharedMachineIntegerTerm| {
+        import_held_index_read(value, value.ty()).unwrap_or_else(|| {
+            KernelTerm::retained_machine_operand(value.ty(), value.operand_view())
+        })
+    };
+    let left = observe(left);
+    let right = observe(right);
     crate::kernel::shared_machine_syntax_equal(&left, &right)
 }
 
@@ -141,12 +185,25 @@ pub(in crate::kernel) fn map_index(
     map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
     rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
 ) -> Option<SharedMachineIntegerTerm> {
-    map_index_with_selected_roots(
+    map_index_with_written_reads(value, map_leaf, rebuild, |_| None)
+}
+
+/// Keep the normal guard and operator rewrite while giving the caller the
+/// selected read root before the native leaf callback would open its word.
+pub(in crate::kernel) fn map_index_with_written_reads(
+    value: &SharedMachineIntegerTerm,
+    map_leaf: impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+    rebuild: impl Fn(&KernelTerm, &[KernelTerm]) -> Option<KernelTerm>,
+    map_read: impl Fn(&KernelTerm) -> Option<KernelTerm>,
+) -> Option<SharedMachineIntegerTerm> {
+    map_index_with_guard(
         value,
-        map_leaf,
+        &map_leaf,
         rebuild,
         |root| !matches!(root.node(), KernelTermNode::Fold(_)),
-        |_| Ok(None),
+        |root| Ok(map_read(root)),
+        |condition| map_written_guard(condition, &map_leaf),
+        &mut HashMap::new(),
     )
 }
 
@@ -206,20 +263,25 @@ pub(in crate::kernel) fn map_index_with_selected_roots_and_cache(
             | KernelTermNode::MemoryLoad { .. } => map_root(node),
             _ => Ok(None),
         },
-        |condition| {
-            let guard = OldMachineTerm::BoolCast {
-                to: MachineIntegerType::UInt8,
-                value: crate::kernel::StoredConditionTerm::from_root(condition.clone())?,
-            };
-            let mapped = map_leaf(&guard)?;
-            Some(if mapped == guard {
-                condition.clone()
-            } else {
-                crate::kernel::KernelTermImport::default().truth_of_bool_word(&mapped)
-            })
-        },
+        |condition| map_written_guard(condition, &map_leaf),
         results,
     )
+}
+
+fn map_written_guard(
+    condition: &KernelTerm,
+    map_leaf: &impl Fn(&OldMachineTerm) -> Option<OldMachineTerm>,
+) -> Option<KernelTerm> {
+    let guard = OldMachineTerm::BoolCast {
+        to: MachineIntegerType::UInt8,
+        value: crate::kernel::StoredConditionTerm::from_root(condition.clone())?,
+    };
+    let mapped = map_leaf(&guard)?;
+    Some(if mapped == guard {
+        condition.clone()
+    } else {
+        crate::kernel::KernelTermImport::default().truth_of_bool_word(&mapped)
+    })
 }
 
 fn map_index_with_guard(
@@ -320,6 +382,17 @@ pub(in crate::kernel) fn transported_scaled_index(
     byte_width: i64,
     wide: Option<bool>,
 ) -> AddressOffset {
+    // Wide offsets use the Int64 observation carrier for both readings.
+    let offset_format = if wide.is_some() {
+        MachineIntegerType::Int64
+    } else {
+        MachineIntegerType::Int32
+    };
+    if let Some(read) = import_held_index_read(&value, offset_format)
+        && let Some(index) = SharedMachineIntegerTerm::from_shared(offset_format, read)
+    {
+        return scaled_index(index, byte_width, wide);
+    }
     let view = value.operand_view();
     if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
         return offset;
@@ -400,13 +473,14 @@ pub(in crate::kernel) fn transported_scaled_index(
     if let Some(constant) = constant {
         return AddressOffset::constant(constant);
     }
-    // The existing offset representation observes both signed and unsigned
-    // wide indices through its Int64 carrier; `unsigned` carries the reading.
-    let value = view.retain(if wide.is_some() {
-        MachineIntegerType::Int64
-    } else {
-        MachineIntegerType::Int32
-    });
+    scaled_index(view.retain(offset_format), byte_width, wide)
+}
+
+fn scaled_index(
+    value: SharedMachineIntegerTerm,
+    byte_width: i64,
+    wide: Option<bool>,
+) -> AddressOffset {
     match wide {
         None => AddressOffset::int32_scaled(value, byte_width),
         Some(unsigned) => AddressOffset::int64_scaled(value, byte_width, unsigned),
@@ -417,6 +491,69 @@ pub(in crate::kernel) fn transported_scaled_index(
 mod tests {
     use super::*;
     use crate::kernel::{KernelTermExport, VerificationSession};
+
+    #[test]
+    fn held_index_comparison_and_scaling_match_written_reads_without_opening_words() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        for (slot, format, wide) in [
+            (0, MachineIntegerType::Int32, None),
+            (1, MachineIntegerType::UInt32, None),
+            (2, MachineIntegerType::Int64, Some(false)),
+            (3, MachineIntegerType::UInt64, Some(true)),
+        ] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let address = Address::symbolic(Variable(996_900 + slot));
+            let sibling = Address::symbolic(Variable(996_910 + slot));
+            let read = KernelMemoryRead::at(point.clone(), &address).written_read(kind);
+            let root = KernelTerm::from_owned_machine_read(format, read.clone());
+            let held = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            let index_of = |address| {
+                let descriptor =
+                    KernelTerm::scalar_read_descriptor(format, &point, address, kind).unwrap();
+                SharedMachineIntegerTerm::from_shared(format, descriptor).unwrap()
+            };
+            let exports = KernelTermExport::machine_export_count();
+            assert!(index_syntax_equal(&held, &index_of(&address)));
+            assert!(!index_syntax_equal(&held, &index_of(&sibling)));
+            let offset = transported_scaled_index(held, 12, wide);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(matches!(
+                root.node().written_word_slot(),
+                Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+            ));
+            assert!(!root.has_cached_machine_leaf());
+            let (index, width) = match offset.view() {
+                OffsetView::Int32Scaled { index, byte_width } => {
+                    assert_eq!(wide, None);
+                    (index, byte_width)
+                }
+                OffsetView::Int64Scaled {
+                    index,
+                    byte_width,
+                    unsigned,
+                } => {
+                    assert_eq!(wide, Some(unsigned));
+                    (index, byte_width)
+                }
+                _ => panic!("read index must keep its scale"),
+            };
+            let mapped = index.shared_operand().unwrap();
+            assert!(!mapped.has_cached_machine_leaf());
+            let (selected_point, selected_address, selected_kind) =
+                mapped.borrowed_read_descriptor().unwrap();
+            assert!(selected_point.written_read_key() == point.written_read_key());
+            assert_eq!(selected_address, &address);
+            assert_eq!(selected_kind, kind);
+            assert_eq!(width, 12);
+            let native = read.into_word();
+            let expected = match wide {
+                None => AddressOffset::scale_int32(native, 12),
+                Some(unsigned) => AddressOffset::scale_int64(native, 12, unsigned),
+            };
+            assert_eq!(offset, expected);
+        }
+    }
 
     #[test]
     fn exact_index_normalization_reads_cold_terminal_cells() {
@@ -507,30 +644,40 @@ mod tests {
         let point = ProgramPoint::starting_at(&before).for_exact_read();
         let kind = LoadKind::Int32;
         let format = MachineIntegerType::Int32;
-        let root = KernelTerm::scalar_read_descriptor(format, &point, &pointer, kind).unwrap();
-        let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
-        let exports = KernelTermExport::machine_export_count();
-        let targets = [&disjoint, &changed].map(ProgramPoint::starting_at);
-        let outcomes = targets
-            .each_ref()
-            .map(|after| transport_framed_index(&input, after, None).unwrap());
-        assert_eq!(KernelTermExport::machine_export_count(), exports);
-        assert!(!root.has_cached_machine_leaf());
-        assert_eq!(outcomes[1], input);
-        for (output, after) in outcomes.into_iter().zip(targets) {
-            let mapped = output.shared_operand().unwrap();
-            assert!(!mapped.has_cached_machine_leaf());
-            let (actual_point, actual_address, actual_kind) =
-                output.operand_view().written_read_parts().unwrap();
-            let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
-            let expected = transport_framed_atomic_bitvector(&native, &after, None).unwrap();
-            let (expected_point, expected_address, expected_kind) =
-                MachineOperandView::Old(&expected)
-                    .written_read_parts()
-                    .unwrap();
-            assert!(actual_point.written_read_key() == expected_point.written_read_key());
-            assert_eq!(actual_address, expected_address);
-            assert_eq!(actual_kind, expected_kind);
+        for root in [
+            KernelTerm::from_owned_machine_read(
+                format,
+                KernelMemoryRead::at(point.clone(), &pointer).written_read(kind),
+            ),
+            KernelTerm::scalar_read_descriptor(format, &point, &pointer, kind).unwrap(),
+        ] {
+            let input = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let targets = [&disjoint, &changed].map(ProgramPoint::starting_at);
+            let outcomes = targets
+                .each_ref()
+                .map(|after| transport_framed_index(&input, after, None).unwrap());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
+            if let Some(WrittenWordSlot::Read(_, word)) = root.node().written_word_slot() {
+                assert!(word.get().is_none());
+            }
+            assert_eq!(outcomes[1], input);
+            for (output, after) in outcomes.into_iter().zip(targets) {
+                let mapped = output.shared_operand().unwrap();
+                assert!(!mapped.has_cached_machine_leaf());
+                let (actual_point, actual_address, actual_kind) =
+                    output.operand_view().written_read_parts().unwrap();
+                let native = KernelMemoryRead::at(point.clone(), &pointer).written_scalar(kind);
+                let expected = transport_framed_atomic_bitvector(&native, &after, None).unwrap();
+                let (expected_point, expected_address, expected_kind) =
+                    MachineOperandView::Old(&expected)
+                        .written_read_parts()
+                        .unwrap();
+                assert!(actual_point.written_read_key() == expected_point.written_read_key());
+                assert_eq!(actual_address, expected_address);
+                assert_eq!(actual_kind, expected_kind);
+            }
         }
     }
     #[test]

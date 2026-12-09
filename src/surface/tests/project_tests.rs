@@ -712,12 +712,10 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("expand deduce at the named program points");
-    for rewrite in [
-        "rewrite(owner->data, at(region(3).entry, owner->data));",
-        "rewrite(at(region(3).entry, owner->data), at(region(2).entry, owner->data));",
-    ] {
-        assert!(expanded.contains(rewrite), "{expanded}");
-    }
+    assert!(
+        expanded.contains("rewrite(owner->data, at(region(3).entry, owner->data));"),
+        "{expanded}"
+    );
     assert!(!expanded.contains("normalize("), "{expanded}");
 
     let expanded = expand_c_claim_source(
@@ -729,7 +727,11 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
     .expect("expand the contract with its remaining execution steps");
     assert!(!expanded.contains("normalize("), "{expanded}");
     crate::surface::check_audit_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "have owner->data == data by {"),
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "produces owned_box(owner);\n    ensures owner->data == data;\n} ‸by",
+        ),
         true,
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )

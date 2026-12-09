@@ -262,7 +262,7 @@ fn region_footprint_free_and_call_preservation_expands_without_search() {
         if claim == "beside_call" {
             // The contract still supplies this separation. A selected proof
             // must not silently find it in the ambient context.
-            let missing = source.replace("            separate(memory(*q), memory(*r));\n", "");
+            let missing = source.replace(",\n            separate(memory(*q), memory(*r))", "");
             assert_ne!(missing, source);
             assert!(verify_c_sources(&missing, &sources).is_err());
         }

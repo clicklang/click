@@ -2269,6 +2269,13 @@ impl CompositeResourceDefinition {
         self.instance_schema.as_ref()
     }
 
+    /// Whether this definition requires named ownership. A resource with
+    /// witnesses and no model fields may also have ordinary unnamed owners.
+    pub(crate) fn has_model_fields(&self) -> bool {
+        self.instance_field_schema()
+            .is_some_and(|schema| !schema.is_fieldless())
+    }
+
     pub(crate) fn with_resource_match_body(mut self, body: Option<ResourceMatchBody>) -> Self {
         self.matched = body;
         self.thread_confined |= self.owns_population_authority();

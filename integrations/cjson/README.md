@@ -45,8 +45,28 @@ It also verifies the static `parse_hex4`:
   test has one truth value, and its `return 0` proves the postconditions from
   `not is_hex` of that byte.
 
+It also verifies the static `utf16_literal_to_utf8`, which converts a `\uXXXX`
+escape, or a surrogate pair of them, to UTF-8:
+
+- [UTF-16 escape](cjson-utf16-literal-to-utf8.click): the input
+  `input_pointer[0..input_end - input_pointer]` is readable and at least six
+  bytes long, and `*output_pointer` has four writable bytes. Let `v` be the
+  value of the four hex digits at bytes 2-5, or 0 if any is not a hex digit.
+  - A low surrogate (`0xDC00`-`0xDFFF`) returns 0.
+  - Any other non-surrogate returns 6. It writes the 1-, 2- or 3-byte UTF-8
+    encoding of `v` and advances `*output_pointer` by that length.
+  - A high surrogate (`0xD800`-`0xDBFF`) returns 0 unless at least twelve bytes
+    are readable and bytes 6-11 are `\u` followed by a low surrogate `w`. In
+    that case it returns 12, writes the 4-byte encoding of
+    `0x10000 + 1024 * (v - 0xD800) + (w - 0xDC00)`, and advances
+    `*output_pointer` by 4.
+
+  The sidecar imports [the `parse_hex4` sidecar](cjson-parse-hex4.click) for
+  `is_hex`, `hex_value` and the `parse_hex4` contract.
+
 The proofs share a compiler import rooted at `cJSON_IsNumber`,
-`parse_string`, `buffer_skip_whitespace`, and `parse_hex4`. The script
+`parse_string`, `buffer_skip_whitespace`, `parse_hex4`, and
+`utf16_literal_to_utf8`. The script
 extracts the pinned commit, runs the upstream CMake build, and constructs a
 Click project from the C89, visibility, code-generation, and macro switches
 used here. It supplies GCC's system include directories in their native order.

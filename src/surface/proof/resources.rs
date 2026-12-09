@@ -117,6 +117,7 @@ impl ResourcePureFacts for ProofResourcePureFacts {
 }
 
 pub(super) struct UnfoldedCompositeResource {
+    pub(super) witnesses: Vec<(String, crate::kernel::StoredProgramValue)>,
     pub(super) opening: Option<crate::kernel::proof::PreparedResourceOpening>,
     pub(super) state: ExecutionState,
     pub(super) selected: ResourceFact,
@@ -2920,6 +2921,7 @@ fn resource_value_substitutions_with_witnesses(
 }
 
 pub(super) struct CheckedResourceUnfold {
+    pub(super) witnesses: Vec<(String, crate::kernel::StoredProgramValue)>,
     pub(super) opening: Option<crate::kernel::proof::PreparedResourceOpening>,
     /// Facts this unfold publishes, including facts already known locally.
     pub(super) published_facts: Vec<Proposition>,
@@ -2943,6 +2945,7 @@ pub(super) fn unfold_composite_resource_for_proof(
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
     tactic_index: usize,
+    witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<CheckedResourceUnfold, ClickError> {
     unfold_composite_resource_for_proof_with_access(
@@ -2958,6 +2961,7 @@ pub(super) fn unfold_composite_resource_for_proof(
         claim_label,
         tactic_index,
         ResourceBodyAccess::Finalize,
+        witness_names,
         materialize_memory,
     )
 }
@@ -2989,6 +2993,7 @@ pub(super) fn open_composite_resource_for_proof(
         claim_label,
         tactic_index,
         ResourceBodyAccess::Open,
+        &[],
         true,
     )
 }
@@ -3007,6 +3012,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     claim_label: &str,
     tactic_index: usize,
     access: ResourceBodyAccess,
+    witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<CheckedResourceUnfold, ClickError> {
     let before_facts = facts.clone();
@@ -3024,9 +3030,11 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         claim_label,
         tactic_index,
         access,
+        witness_names,
         materialize_memory,
     )?;
     Ok(CheckedResourceUnfold {
+        witnesses: unfolded.witnesses,
         published_facts: facts.published,
         state: unfolded.state,
         opening: unfolded.opening,
@@ -3035,55 +3043,6 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         selected: unfolded.selected,
         body_was_already_exposed: unfolded.body_was_already_exposed,
     })
-}
-
-#[allow(clippy::too_many_arguments)]
-/// The values a held declared resource's `let ... where` witnesses take at
-/// `state`, by name, as an unfold of it binds them; empty when its body
-/// declares none.
-pub(super) fn declared_resource_witness_values(
-    resource_environment: &ResourceEnvironment,
-    resource: &ResourceClause,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-    spec_definitions: SpecDefinitions<'_>,
-    claim_label: &str,
-    tactic_index: usize,
-) -> Result<Vec<(String, crate::kernel::StoredProgramValue)>, ClickError> {
-    let definition = composite_resource_law_definition(
-        resource_environment,
-        resource,
-        "unfold",
-        claim_label,
-        tactic_index,
-    )?;
-    let Some(body) = definition.composite_body() else {
-        return Ok(Vec::new());
-    };
-    let mut substitutions = BTreeMap::new();
-    extend_substitutions_with_witnesses(
-        &mut substitutions,
-        definition,
-        resource,
-        parameter_binding,
-        state,
-        None,
-        assumptions,
-        resource_environment,
-        spec_definitions,
-        None,
-    )?;
-    Ok(body
-        .witnesses()
-        .iter()
-        .filter_map(|witness| match substitutions.get(witness.name()) {
-            Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))) => {
-                Some((witness.name().to_string(), value.clone()))
-            }
-            _ => None,
-        })
-        .collect())
 }
 
 /// Whether the kernel's condition decision settles `required`: a condition,
@@ -3109,29 +3068,6 @@ fn decided_by_kernel_condition_decision(
     }
 }
 
-thread_local! {
-    static UNFOLD_WITNESS_NAMES: std::cell::RefCell<Vec<(String, String)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Runs an unfold whose `let ... where` witnesses the proof names, as
-/// `(witness, proof name)` pairs, so its published body facts are spelled
-/// with those names.
-pub(super) fn with_unfold_witness_names<R>(
-    names: &[(String, String)],
-    operation: impl FnOnce() -> R,
-) -> R {
-    struct Restore(Vec<(String, String)>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = std::mem::take(&mut self.0);
-            UNFOLD_WITNESS_NAMES.with(|names| *names.borrow_mut() = previous);
-        }
-    }
-    let _restore = Restore(UNFOLD_WITNESS_NAMES.with(|current| current.replace(names.to_vec())));
-    operation()
-}
-
 fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     resource_environment: &ResourceEnvironment,
     kernel_source: Option<(&ProgramFunction, &ExecutionState, &PureFactStore)>,
@@ -3145,6 +3081,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     claim_label: &str,
     tactic_index: usize,
     access: ResourceBodyAccess,
+    witness_names: &[(String, String)],
     materialize_memory: bool,
 ) -> Result<UnfoldedCompositeResource, ClickError> {
     let definition = composite_resource_law_definition(
@@ -3180,18 +3117,26 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     )?);
     // A witness the proof names here, `let { w: name } = unfold(...)`, is
     // written by that name in the body facts this unfold publishes.
-    UNFOLD_WITNESS_NAMES.with(|names| {
-        for (witness, name) in names.borrow().iter() {
-            if spelling_substitutions.contains_key(witness) {
+    let mut witnesses = Vec::new();
+    if !witness_names.is_empty() {
+        for witness in composite_body.witnesses() {
+            let slot = witness.name();
+            let Some(SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))) =
+                substitutions.get(slot)
+            else {
+                continue;
+            };
+            witnesses.push((slot.to_owned(), value.clone()));
+            if let Some((_, name)) = witness_names.iter().find(|(witness, _)| witness == slot) {
                 spelling_substitutions.insert(
-                    witness.clone(),
+                    slot.to_owned(),
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         name.as_str().into(),
                     )),
                 );
             }
         }
-    });
+    }
     let body_active = composite_resource_body_is_active_with_assumptions(
         definition,
         &substitutions,
@@ -3452,12 +3397,11 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
                 return Err(ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
                     describe_resource_clause(resource),
-                    describe_missing_resource_fact(
+                    describe_missing_unfold_target(
                         &abstract_resource,
-                        &available_pure_facts.materialize(),
+                        available_pure_facts,
                         state.resources().facts(),
                         parameter_binding,
-                        &[]
                     )
                 )));
             };
@@ -3471,12 +3415,11 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         return Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `unfold({})` failed: {}",
             describe_resource_clause(resource),
-            describe_missing_resource_fact(
+            describe_missing_unfold_target(
                 &abstract_resource,
-                &available_pure_facts.materialize(),
+                available_pure_facts,
                 state.resources().facts(),
                 parameter_binding,
-                &[]
             )
         )));
     }
@@ -3886,11 +3829,56 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     }
 
     Ok(UnfoldedCompositeResource {
+        witnesses,
         opening,
         state,
         selected: abstract_resource,
         body_was_already_exposed,
     })
+}
+
+fn describe_missing_unfold_target(
+    required: &ResourceFact,
+    pure_facts: &impl ResourcePureFacts,
+    resources: &[ResourceFact],
+    parameters: ParameterBinding<'_>,
+) -> String {
+    if let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = required
+        && quantity.as_const() == Some(1)
+    {
+        let names = resources
+            .iter()
+            .filter_map(|fact| match fact {
+                ResourceFact::Own(Resource::Instance(instance), _)
+                    if instance.name() == name && instance.arguments() == arguments =>
+                {
+                    instance.source_name().filter(|name| {
+                        name.split('.').all(|part| {
+                            let mut chars = part.chars();
+                            chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                                && chars.all(|c| c == '_' || c.is_alphanumeric())
+                        })
+                    })
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        if !names.is_empty() {
+            let suggestions = names
+                .into_iter()
+                .map(|name| format!("`unfold({name})`"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            return format!("this resource is held under an instance name; use {suggestions}");
+        }
+    }
+    describe_missing_resource_fact(
+        required,
+        &pure_facts.materialize(),
+        resources,
+        parameters,
+        &[],
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6325,6 +6313,7 @@ mod guarded_unmatched_materialization_tests {
             "expose a defined cell",
             0,
             access,
+            &[],
             true,
         )
         .unwrap();

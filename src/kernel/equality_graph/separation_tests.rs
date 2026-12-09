@@ -182,3 +182,40 @@ fn constant_anchor_comparisons_do_not_require_an_application_node() {
     let context = PureFactContext::new().assume_proposition(separate(&p, &p));
     assert!(!context.addresses_separated_by_class(&numeric(&p, &p)));
 }
+
+#[test]
+fn numeric_address_equations_select_the_written_comparison_node() {
+    let _session = VerificationSession::enter();
+    let word = |id: u64| OldMachineTerm::var(Variable(990_100 + id));
+    let symbolic = pointer(50);
+    let numeric_word = Address::from_integer_address(word(1)).expect("numeric test address");
+    let addresses = [
+        symbolic.clone(),
+        symbolic.with_offset(AddressOffset::constant(8)),
+        pointer(51),
+        numeric_word.clone(),
+        numeric_word.with_offset(AddressOffset::constant(4)),
+        Address::null(),
+    ];
+    for a in &addresses {
+        for b in &addresses {
+            let condition = StoredConditionTerm::numeric_pointer_address_equal(a, b);
+            let Some((format, relation, operands)) = condition.producer_view().comparison() else {
+                continue;
+            };
+            let (written_format, written_relation, written) = condition
+                .written_comparison_operands()
+                .expect("written comparison");
+            assert_eq!((written_format, written_relation), (format, relation));
+            let mut classes = terms::TermClasses::default();
+            let selected = classes.machine_comparison_node(format, relation, operands);
+            let exported = classes.machine_comparison_node(
+                format,
+                relation,
+                written.map(crate::kernel::MachineOperandView::Old),
+            );
+            assert!(selected.is_some(), "{a:?} {b:?}");
+            assert_eq!(selected, exported, "{a:?} {b:?}");
+        }
+    }
+}

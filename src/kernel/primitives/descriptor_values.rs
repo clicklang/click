@@ -608,9 +608,16 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
         Self::from_operator_result(root).ok()
     }
 
-    fn accepts_boolean_guard(guard: &KernelTerm) -> bool {
-        let mut pending = vec![guard];
+    pub(super) fn accepts_boolean_guard(guard: &KernelTerm) -> bool {
         let mut visited = std::collections::HashSet::new();
+        Self::accepts_boolean_guard_in(guard, &mut visited)
+    }
+
+    pub(super) fn accepts_boolean_guard_in(
+        guard: &KernelTerm,
+        visited: &mut std::collections::HashSet<u64>,
+    ) -> bool {
+        let mut pending = vec![guard];
         let byte = KernelType::Program(ProgramType::UInt8);
         while let Some(node) = pending.pop() {
             if !visited.insert(node.id()) {
@@ -697,6 +704,9 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
                             {
                                 pending.push(operand)
                             }
+                            _ if retained_arithmetic_word::has_written_arithmetic_children_in(
+                                operand, visited,
+                            ) => {}
                             _ => return false,
                         }
                     }

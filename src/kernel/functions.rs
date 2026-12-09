@@ -9726,7 +9726,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
         if !self.enters(definition) {
             return;
         }
-        if definition.instance_schema.is_some() || definition.matched.is_some() {
+        if definition.has_model_fields() || definition.matched.is_some() {
             self.reaches_unnamed = true;
             return;
         }
@@ -17581,7 +17581,7 @@ fn construct_composite_resource_body_with_source(
             definition.name().cmp(name)
         })
         .map_err(|_| internal("the checked resource has no definition"))?];
-    if definition.instance_schema.is_some() || definition.matched.is_some() {
+    if definition.has_model_fields() || definition.matched.is_some() {
         return Err(internal(
             "the checked resource has an instance or matched definition",
         ));

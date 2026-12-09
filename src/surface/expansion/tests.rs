@@ -597,7 +597,7 @@ fn callback_refinement_preserves_generated_address_obligations() {
     assert!(
         error
             .message()
-            .contains("ensures Propagate(&dummy_propagate)"),
+            .contains("contract-refinement proof does not establish `Propagate(&dummy_propagate)`"),
         "{}",
         error.message()
     );
@@ -2916,21 +2916,37 @@ fn expanded_branch_condition_names_a_local_struct_pointer_field() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn expanded_branch_condition_names_nested_and_pointer_fields() {
-    let c_source = "struct inner { int x; int y; };\nstruct outer { int tag; struct inner in; struct outer *next; };\nint pick(struct outer *p) { if (p->in.y > 0) { return 1; } if (p->next == 0) { return 2; } return 0; }";
-    let click_source = "verifying \"pick.c\";\nint32 pick(struct outer* p) { views p->in.y; views p->next; ensures result >= 0; }\n";
-    let expanded = expand_top_level_tactic_for_test(
-        click_source,
-        &[("pick.c", c_source)],
-        "pick",
-        ContractProofClaim::Grouped,
-        0,
-    )
-    .expect("branches over nested fields should expand");
-    assert!(expanded.contains("p->in.y) > "), "{expanded}");
-    assert!(expanded.contains("p->next"), "{expanded}");
-    assert!(!expanded.contains("load_"), "{expanded}");
-    verify_c_sources(&expanded, &[("pick.c", c_source)])
-        .expect("the expansion naming the fields should verify");
+    for (c_body, click_views, expected) in [
+        (
+            "if (p->in.y > 0) { return 1; } return 0;",
+            "views p->in.y;",
+            "p->in.y) > ",
+        ),
+        (
+            "if (p->next == 0) { return 2; } return 0;",
+            "views p->next;",
+            "p->next",
+        ),
+    ] {
+        let c_source = format!(
+            "struct inner {{ int x; int y; }};\nstruct outer {{ int tag; struct inner in; struct outer *next; }};\nint pick(struct outer *p) {{ {c_body} }}"
+        );
+        let click_source = format!(
+            "verifying \"pick.c\";\nint32 pick(struct outer* p) {{ {click_views} ensures result >= 0; }}\n"
+        );
+        let expanded = expand_top_level_tactic_for_test(
+            &click_source,
+            &[("pick.c", c_source.as_str())],
+            "pick",
+            ContractProofClaim::Grouped,
+            0,
+        )
+        .expect("branches over nested fields should expand");
+        assert!(expanded.contains(expected), "{expanded}");
+        assert!(!expanded.contains("load_"), "{expanded}");
+        verify_c_sources(&expanded, &[("pick.c", c_source.as_str())])
+            .expect("the expansion naming the fields should verify");
+    }
 }
 
 /// A field read through a pointer that was itself loaded from a field is
@@ -5427,7 +5443,7 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     );
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
-        expanded.contains("apply(integer_range_fold_append(icount(a, 0, n - 1));"),
+        expanded.contains("apply(integer_range_fold_append(icount(a, 0, (n - 1))));"),
         "{expanded}"
     );
     without_implicit_solve_for_claim(

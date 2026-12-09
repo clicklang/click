@@ -79,7 +79,7 @@ pub(crate) use generics::primitive_instance_type;
 mod integer_conversions;
 mod integer_truncation;
 mod lambdas;
-mod lowering;
+pub(crate) mod lowering;
 mod modules;
 mod names;
 mod parser;
@@ -11080,6 +11080,13 @@ pub(crate) fn note_ambient_source_tactic(claim_label: &str, source_index: usize)
     });
 }
 
+/// Records that a generated step with no written tactic, such as the
+/// implicit tail, is being checked: a failure there must not name the
+/// written tactic checked before it, which may lie on another path.
+pub(crate) fn clear_ambient_source_tactic() {
+    AMBIENT_PROOF_SOURCE.with(|ambient| ambient.borrow_mut().tactic = None);
+}
+
 pub(crate) fn clear_ambient_proof_source() {
     proof_diagnostics::render::clear_ambient_naming();
     AMBIENT_PROOF_SOURCE.with(|ambient| *ambient.borrow_mut() = AmbientProofSource::default());
@@ -11506,6 +11513,13 @@ impl ResourceDefinition {
 
     pub fn is_fieldless(&self) -> bool {
         self.fields().is_empty()
+    }
+
+    pub(crate) fn supports_named_instances(&self) -> bool {
+        !self.is_fieldless()
+            || self
+                .composite_body()
+                .is_some_and(|body| !body.witnesses().is_empty())
     }
 
     pub fn is_authorized(&self) -> bool {

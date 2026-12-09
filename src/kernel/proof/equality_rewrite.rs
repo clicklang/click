@@ -312,8 +312,11 @@ impl PureFactStore {
     ) -> Result<CheckedEqualityRewrite, String> {
         let admitted = equality_is_vacuous(equality)
             || self.materialization_available(equality)
-            || reverse_equality(equality)
-                .is_some_and(|reverse| self.materialization_available(&reverse));
+            || self.integer_alpha_fact_available(equality)
+            || reverse_equality(equality).is_some_and(|reverse| {
+                self.materialization_available(&reverse)
+                    || self.integer_alpha_fact_available(&reverse)
+            });
         if !admitted {
             return Err(
                 "`rewrite` requires its equality to be an exact available fact".to_string(),
@@ -1247,6 +1250,55 @@ fn rewrite_read_address(term: &OldMachineTerm, address: Address) -> OldMachineTe
     crate::kernel::eval::scalar_read_for_exact_cell_at(&read.point, &address, read.kind, read.bytes)
 }
 
+fn rewrite_shared_pointer_reads(
+    value: &SharedMachineIntegerTerm,
+    rewrite_pointer: &impl Fn(&Address) -> Address,
+    rewrite_word: impl Fn(&OldMachineTerm) -> OldMachineTerm,
+) -> Option<SharedMachineIntegerTerm> {
+    crate::kernel::memory_history::map_shared_pointer_index_with_written_reads(
+        value,
+        |word| Some(rewrite_word(word)),
+        rebuild_transported_machine_node,
+        |root| {
+            let (KernelTermNode::WrittenMachine(_), Some(WrittenWordSlot::Read(read, _))) =
+                (root.node(), root.node().written_word_slot())
+            else {
+                return None;
+            };
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            let format = MachineIntegerType::from_program_type(*ty)?;
+            if format.format().bits() > 64 || !read.is_registered_at_format(format) {
+                return None;
+            }
+
+            let readback = crate::kernel::eval::written_read_observation(read);
+            let rewritten = rewrite_pointer(&readback.pointer);
+            let address = KernelTerm::scalar_read_address(&rewritten)?;
+            let selected = crate::kernel::eval::select_exact_scalar_cell(
+                &readback.point,
+                &rewritten,
+                readback.kind,
+                readback.bytes,
+            );
+            // Preserve the legacy load-identity comparison and registration
+            // without producing a word for either side.
+            if selected.written_read(readback.kind).borrowed_identity() == read.borrowed_identity()
+            {
+                return Some(root.clone());
+            }
+
+            Some(KernelTerm::shared_scalar_read_descriptor(
+                format,
+                selected.parts().0,
+                &address,
+                readback.kind,
+            ))
+        },
+    )
+}
+
 fn matches_rewrite_source(term: &OldMachineTerm, from: &OldMachineTerm) -> bool {
     term == from
         || same_address_observation(MachineOperandView::Old(term), MachineOperandView::Old(from))
@@ -1979,10 +2031,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     index: value,
                     byte_width,
                 } => {
-                    let rewritten = crate::kernel::memory_history::map_shared_pointer_index(
+                    let rewritten = rewrite_shared_pointer_reads(
                         &value,
-                        |leaf| Some(rewrite_term_offset(leaf, left, right)),
-                        rebuild_transported_machine_node,
+                        &|pointer| {
+                            pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
+                        },
+                        |leaf| rewrite_term_offset(leaf, left, right),
                     )
                     .unwrap_or_else(|| value.clone());
                     if crate::kernel::memory_history::pointer_index_syntax_equal(&value, &rewritten)
@@ -1999,10 +2053,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     byte_width,
                     unsigned,
                 } => {
-                    let rewritten = crate::kernel::memory_history::map_shared_pointer_index(
+                    let rewritten = rewrite_shared_pointer_reads(
                         &value,
-                        |leaf| Some(rewrite_term_offset(leaf, left, right)),
-                        rebuild_transported_machine_node,
+                        &|pointer| {
+                            pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
+                        },
+                        |leaf| rewrite_term_offset(leaf, left, right),
                     )
                     .unwrap_or_else(|| value.clone());
                     if crate::kernel::memory_history::pointer_index_syntax_equal(&value, &rewritten)
@@ -2190,12 +2246,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
                 };
                 let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                    crate::kernel::memory_history::map_shared_pointer_index(
-                        value,
-                        |leaf| Some(rewrite_term(leaf)),
-                        rebuild_transported_machine_node,
-                    )
-                    .unwrap_or_else(|| value.clone())
+                    rewrite_shared_pointer_reads(value, &rewrite_pointer, &rewrite_term)
+                        .unwrap_or_else(|| value.clone())
                 };
                 Proposition::Equal(
                     Term::Algebraic(
@@ -2494,12 +2546,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 let rewrite_term =
                     |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
                 let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                    crate::kernel::memory_history::map_shared_pointer_index(
-                        value,
-                        |leaf| Some(rewrite_term(leaf)),
-                        rebuild_transported_machine_node,
-                    )
-                    .unwrap_or_else(|| value.clone())
+                    rewrite_shared_pointer_reads(value, &rewrite_pointer, &rewrite_term)
+                        .unwrap_or_else(|| value.clone())
                 };
                 Proposition::Equal(
                     Term::Algebraic(
@@ -3145,6 +3193,84 @@ mod tests {
                 .unwrap()
                 .proposition(),
             &expected
+        );
+    }
+
+    #[test]
+    fn rewriting_an_index_read_keeps_its_selected_point_and_registered_width() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let from = Address::symbolic(Variable(998_954));
+        let other_base = Address::symbolic(Variable(998_955));
+        let other_offset = from.with_offset(AddressOffset::constant(24));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let bytes = 16;
+        let read = crate::kernel::eval::select_exact_scalar_cell(&point, &from, kind, bytes)
+            .written_read(kind);
+        let root = KernelTerm::from_owned_machine_read(format, read.clone());
+        let index = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        for target in [&from, &other_base, &other_offset] {
+            let mapped = rewrite_shared_pointer_reads(
+                &index,
+                &|pointer| {
+                    assert_eq!(pointer, &from);
+                    target.clone()
+                },
+                |_| panic!("the held read should bypass the native leaf callback"),
+            )
+            .unwrap();
+            let mapped = mapped.shared_operand().unwrap();
+            if target == &from {
+                assert_eq!(mapped, &root);
+            } else {
+                let (selected_point, selected_address, selected_kind) =
+                    mapped.borrowed_read_descriptor().unwrap();
+                assert!(selected_point.written_read_key() == point.written_read_key());
+                assert_eq!(selected_address, target);
+                assert_eq!(selected_kind, kind);
+                assert_eq!(
+                    crate::kernel::eval::observed_scalar_read_width(selected_point, target, kind),
+                    Some(bytes)
+                );
+                assert!(!mapped.has_cached_machine_leaf());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(matches!(
+            root.node().written_word_slot(),
+            Some(WrittenWordSlot::Read(_, word)) if word.get().is_none()
+        ));
+        assert!(!root.has_cached_machine_leaf());
+
+        // A different outer carrier keeps the established leaf rewrite.
+        let mismatch = MachineIntegerType::UInt32;
+        let mismatched = KernelTerm::from_owned_machine_read(mismatch, read.clone());
+        let index_with_mismatch =
+            SharedMachineIntegerTerm::from_shared(mismatch, mismatched.clone()).unwrap();
+        let used_fallback = std::cell::Cell::new(false);
+        let unchanged = rewrite_shared_pointer_reads(
+            &index_with_mismatch,
+            &|_| panic!("a different read carrier should use the native leaf callback"),
+            |word| {
+                used_fallback.set(true);
+                word.clone()
+            },
+        )
+        .unwrap();
+        assert!(used_fallback.get());
+        assert_eq!(unchanged.shared_operand(), Some(&mismatched));
+
+        let source = read.into_word();
+        let expected = rewrite_read_address(&source, other_offset.clone());
+        let rewritten = rewrite_shared_pointer_reads(&index, &|_| other_offset.clone(), |_| {
+            panic!("the held read should bypass the native leaf callback")
+        })
+        .unwrap();
+        assert_eq!(
+            KernelTermExport::machine(rewritten.shared_operand().unwrap()).unwrap(),
+            expected
         );
     }
 

@@ -494,13 +494,19 @@ pub(crate) fn value_width_mismatch(value: &ProgramValue) -> Option<WidthMismatch
 pub(in crate::kernel) fn retained_word64_width_mismatch(
     root: &KernelTerm,
 ) -> Option<Option<WidthMismatch>> {
-    use CarrierWidth::{Bits32, Bits64};
-    let site = match root.ty() {
-        KernelType::Program(ProgramType::Int64) => "ProgramValue::Int64",
-        KernelType::Program(ProgramType::UInt64) => "ProgramValue::UInt64",
+    use CarrierWidth::{Bits8, Bits16, Bits32, Bits64};
+    let (expected, site) = match root.ty() {
+        KernelType::Program(ProgramType::Int8) => (Bits8, "ProgramValue::Int8"),
+        KernelType::Program(ProgramType::UInt8) => (Bits8, "ProgramValue::UInt8"),
+        KernelType::Program(ProgramType::Int16) => (Bits16, "ProgramValue::Int16"),
+        KernelType::Program(ProgramType::UInt16) => (Bits16, "ProgramValue::UInt16"),
+        KernelType::Program(ProgramType::Int32) => (Bits32, "ProgramValue::Int32"),
+        KernelType::Program(ProgramType::UInt32) => (Bits32, "ProgramValue::UInt32"),
+        KernelType::Program(ProgramType::Int64) => (Bits64, "ProgramValue::Int64"),
+        KernelType::Program(ProgramType::UInt64) => (Bits64, "ProgramValue::UInt64"),
         _ => return None,
     };
-    let mut pending = vec![(root, Bits64, site)];
+    let mut pending = vec![(root, expected, site)];
     let mut visited = std::collections::HashSet::new();
     while let Some((node, expected, site)) = pending.pop() {
         let node = node.retained_observation_producer();

@@ -5174,7 +5174,13 @@ fn surface_float_comparison(
         return if operator == C::Equal {
             equal
         } else {
-            SyntaxProposition::Not(Box::new(equal))
+            // A negated proposition flips the truth of the equality. The
+            // Boolean conditional instead lowers to the inequality term.
+            bool_truth(SyntaxTerm::If {
+                condition: Box::new(equal),
+                then_branch: Box::new(crate::surface::bool_literal(false)),
+                else_branch: Box::new(crate::surface::bool_literal(true)),
+            })
         };
     }
     SyntaxProposition::Comparison {
@@ -5448,8 +5454,22 @@ fn raise_pointer_comparison(
                         bound_variables,
                     );
                 }
+                let address = value.node().address.export().ok()?;
+                if let Some(bounds) = value.node().array.bounds()
+                    && bounds.start == value.node().address
+                    && let Some(width) = bounds.written_width().word32_constant()
+                    && let Some(member) = synthesize_member_subobject_address(
+                        &address,
+                        width,
+                        value.node().program_type,
+                        parameter_binding,
+                        state,
+                    )
+                {
+                    return Some(member);
+                }
                 synthesize_pointer_equality_address(
-                    &value.node().address.export().ok()?,
+                    &address,
                     value.node().program_type,
                     parameter_binding,
                     state,
@@ -12343,6 +12363,19 @@ fn synthesize_pointer_equality_operand(
     if let Some(local) = exact_pointer_holder(value, state) {
         return Some(SyntaxTerm::ProgramExpression(local));
     }
+    if let Some(bounds) = value.shared().node().array.bounds()
+        && bounds.start == value.shared().node().address
+        && let Some(width) = bounds.written_width().word32_constant()
+        && let Some(member) = synthesize_member_subobject_address(
+            value.address(),
+            width,
+            value.program_type(),
+            parameter_binding,
+            state,
+        )
+    {
+        return Some(member);
+    }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),
         value.program_type(),
@@ -12422,6 +12455,72 @@ fn synthesize_integer_pointer_cast(
         SyntaxTerm::Old(expression) => Some(SyntaxTerm::Old(Box::new(cast(*expression)?))),
         read => cast(read),
     }
+}
+
+/// A member subobject pointer whose bounds cover one scalar or pointer leaf of
+/// a named struct owner: `&p->child.value`, retaining both the pointee type and
+/// the subobject domain that `byte_offset(p, k)` discards.
+fn synthesize_member_subobject_address(
+    pointer: &Address,
+    width: u32,
+    program_type: ProgramType,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let pointee = program_type.pointee_type()?;
+    if pointee.byte_width() != width {
+        return None;
+    }
+    for owner in range_struct_owners(parameter_binding, state) {
+        let Some(offset) = pointer
+            .shared_element_index_from_base_with_width(&owner.pointer, 1)
+            .and_then(|index| index.operand_view().word32_constant())
+        else {
+            continue;
+        };
+        let mut matches = owner
+            .layout
+            .typed_leaf_fields()
+            .filter(|(_, field_offset, ty)| {
+                *field_offset == offset && ty.to_kernel_type() == pointee
+            });
+        let (Some((field_path, _, interface_type)), None) = (matches.next(), matches.next()) else {
+            continue;
+        };
+        let field_pointer = if offset == 0 {
+            owner.base.clone()
+        } else {
+            ProgramExpression::PointerOffsetBytes {
+                pointer: Box::new(owner.base.clone()),
+                bytes: offset.into(),
+            }
+        };
+        let field_pointer = ProgramExpression::Subobject {
+            pointer: Box::new(field_pointer),
+            width,
+        };
+        let read = ProgramExpression::TypedLoad {
+            pointer: Box::new(field_pointer),
+            value_type: pointee,
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        };
+        let field_term = SyntaxTerm::Field {
+            pointee_struct: None,
+            base: Box::new(program_operand(owner.base)),
+            field: field_path.to_owned(),
+            field_type: Some(interface_type),
+            lowered: read.clone(),
+            offset_bytes: offset.into(),
+        };
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(field_term),
+            op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(read)))?.0,
+        });
+    }
+    None
 }
 
 fn synthesize_pointer_equality_address(

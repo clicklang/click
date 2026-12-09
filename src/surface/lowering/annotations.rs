@@ -416,7 +416,7 @@ pub(in crate::surface) fn check_resource_field_schemas(
     if library_resources
         .iter()
         .chain(&file.resource_definitions)
-        .all(ResourceDefinition::is_fieldless)
+        .all(|definition| !definition.supports_named_instances())
     {
         return Ok(());
     }
@@ -427,13 +427,13 @@ pub(in crate::surface) fn check_resource_field_schemas(
     let mut schemas = BTreeMap::new();
     for definition in library_resources
         .iter()
-        .filter(|definition| !definition.is_fieldless())
+        .filter(|definition| definition.supports_named_instances())
     {
         let schema = resolve_resource_field_schema(definition, &environment)?;
         schemas.insert(definition.name().to_string(), schema);
     }
     for definition in &mut file.resource_definitions {
-        if definition.is_fieldless() {
+        if !definition.supports_named_instances() {
             continue;
         }
         let schema = resolve_resource_field_schema(definition, &environment)?;
@@ -3517,23 +3517,26 @@ pub(in crate::surface) fn elaborate_definition_range_types(file: &mut ClickFile)
                 }),
         );
     }
-    // A resource body names the resource's parameters and the witnesses it
-    // asserts, at their declared types.
+    // A resource body names the resource's parameters, fields, witnesses, and
+    // any match-arm bindings, at their declared types.
+    let datatypes = &file.algebraic_type_definitions;
     for resource in &mut file.resource_definitions {
         let Some(body) = &mut resource.composite_body else {
             continue;
         };
-        let function = declared_parameters_function(
+        let base_parameters: Vec<_> = resource
+            .parameters
+            .iter()
+            .filter_map(declared_parameter)
+            .collect();
+        elaborate_resource_body_range_types(
             &resource.name,
-            resource
-                .parameters
-                .iter()
-                .filter_map(declared_parameter)
-                .chain(body_witnesses(body)),
+            body,
+            &base_parameters,
+            &[],
+            datatypes,
+            definitions,
         );
-        let mut clauses = Vec::new();
-        resource_body_clauses(body, &mut clauses);
-        elaborate_clause_range_types(&function, definitions, &mut [], clauses.into_iter());
     }
 }
 
@@ -3596,50 +3599,93 @@ fn declared_parameter(
     )
 }
 
-/// The pointers a resource body asserts to exist and the program-typed
-/// fields it declares, in every match arm.
-fn body_witnesses(
-    body: &CompositeResourceBody,
-) -> Vec<crate::languages::interface::ImportedParameter> {
-    let mut witnesses = body
-        .witnesses
-        .iter()
-        .map(|witness| {
+/// Elaborate every plain range in a resource body, extending the declared
+/// scope with each body's witnesses, fields, and match-arm bindings.
+fn elaborate_resource_body_range_types(
+    resource_name: &str,
+    body: &mut CompositeResourceBody,
+    outer_parameters: &[crate::languages::interface::ImportedParameter],
+    outer_fields: &[ResourceFieldDefinition],
+    datatypes: &[AlgebraicTypeDefinition],
+    definitions: SpecDefinitions<'_>,
+) {
+    let mut parameters = outer_parameters.to_vec();
+    for witness in &body.witnesses {
+        parameters.push(
             crate::languages::interface::ImportedParameter::from_binding(
                 witness.interface_type,
                 witness.name.as_str(),
                 None,
-            )
-        })
-        // A field of a program type names its value, as a parameter does.
-        .chain(body.fields.iter().filter_map(|field| {
-            Some(
+            ),
+        );
+    }
+    for field in &body.fields {
+        if let Some(interface_type) = field.click_type.interface_type() {
+            parameters.push(
                 crate::languages::interface::ImportedParameter::from_binding(
-                    field.click_type.interface_type()?,
+                    interface_type,
                     field.name.as_str(),
                     None,
                 ),
-            )
-        }))
-        .collect::<Vec<_>>();
-    if let Some(matched) = &body.matched {
-        for arm in &matched.arms {
-            witnesses.extend(body_witnesses(&arm.body));
+            );
         }
     }
-    witnesses
-}
-
-/// Every resource clause a resource body holds, in every match arm.
-fn resource_body_clauses<'b>(
-    body: &'b mut CompositeResourceBody,
-    clauses: &mut Vec<&'b mut ResourceClause>,
-) {
-    clauses.extend(body.contains.iter_mut());
-    if let Some(matched) = &mut body.matched {
-        for arm in &mut matched.arms {
-            resource_body_clauses(&mut arm.body, clauses);
+    let function = declared_parameters_function(resource_name, parameters.iter().cloned());
+    elaborate_clause_range_types(&function, definitions, &mut [], body.contains.iter_mut());
+    let Some(matched) = &mut body.matched else {
+        return;
+    };
+    let mut all_fields = outer_fields.to_vec();
+    all_fields.extend(body.fields.iter().cloned());
+    let matched_application = all_fields
+        .iter()
+        .find(|field| field.name == matched.field)
+        .and_then(|field| match &field.click_type {
+            ClickType::Algebraic(application) => Some(application),
+            _ => None,
+        });
+    let matched_datatype = matched_application.and_then(|application| {
+        datatypes
+            .iter()
+            .find(|datatype| datatype.name() == application.name)
+    });
+    for arm in &mut matched.arms {
+        let mut arm_parameters = parameters.clone();
+        if let (Some(application), Some(datatype)) = (matched_application, matched_datatype)
+            && let Some(variant) = datatype
+                .variants()
+                .iter()
+                .find(|variant| variant.name() == arm.variant)
+        {
+            for (binding_name, field_type) in arm.bindings.iter().zip(variant.fields()) {
+                if let Ok(click_type) = crate::surface::validation::instantiate_field_type(
+                    datatype,
+                    application,
+                    field_type,
+                ) && let Some(interface_type) = click_type.interface_type()
+                {
+                    let struct_name = match &click_type {
+                        ClickType::CObjectPointer { struct_name, .. } => Some(struct_name.clone()),
+                        _ => None,
+                    };
+                    arm_parameters.push(
+                        crate::languages::interface::ImportedParameter::from_binding(
+                            interface_type,
+                            binding_name.as_str(),
+                            struct_name,
+                        ),
+                    );
+                }
+            }
         }
+        elaborate_resource_body_range_types(
+            resource_name,
+            &mut arm.body,
+            &arm_parameters,
+            &all_fields,
+            datatypes,
+            definitions,
+        );
     }
 }
 
@@ -4263,9 +4309,214 @@ fn collect_local_pointer_element_types(
     }
 }
 
+/// Bind a typed frontend's loop clauses to the declarations live at each loop
+/// head. Typed statements have declaration IDs but no C statement-site scope.
+/// Carry the lexical scope through the one preorder walk used to number loops.
+pub(crate) fn typed_loop_source_bindings(
+    body: &ProgramStatement,
+) -> BTreeMap<usize, syntax::CSourceBindings> {
+    type Previous =
+        imbl::OrdMap<crate::kernel::BindingName, Option<(usize, crate::kernel::BindingName)>>;
+
+    fn visit(
+        statement: &ProgramStatement,
+        visible: &mut syntax::CSourceBindings,
+        previous: &mut Previous,
+        next_loop: &mut usize,
+        result: &mut BTreeMap<usize, syntax::CSourceBindings>,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        match statement {
+            ProgramStatement::Seq(statements) => {
+                for statement in statements.iter() {
+                    visit(statement, visible, previous, next_loop, result);
+                }
+            }
+            ProgramStatement::Declare { name, .. }
+            | ProgramStatement::DeclareAggregate { name, .. } => {
+                let binding = name.binding();
+                if let Some(spelling) = binding.local_id().and_then(|id| id.spelling()) {
+                    let earlier = visible.insert(spelling.to_owned(), (0, binding.clone()));
+                    previous.insert(binding.clone(), earlier);
+                }
+            }
+            ProgramStatement::EndAutomaticLifetimes { names, .. } => {
+                for name in names {
+                    let Some(spelling) = name.local_id().and_then(|id| id.spelling()) else {
+                        continue;
+                    };
+                    if visible
+                        .get(spelling)
+                        .is_some_and(|(_, current)| current == name)
+                    {
+                        match previous.remove(name).flatten() {
+                            Some(earlier) => {
+                                visible.insert(spelling.to_owned(), earlier);
+                            }
+                            None => {
+                                visible.remove(spelling);
+                            }
+                        }
+                    }
+                }
+            }
+            ProgramStatement::Loop {
+                test, update, body, ..
+            } => {
+                let index = *next_loop;
+                *next_loop += 1;
+                result.insert(index, visible.clone());
+                let mut nested = visible.clone();
+                let mut nested_previous = previous.clone();
+                let source_test = test.source_region();
+                if let Some(test) = source_test
+                    .as_ref()
+                    .filter(|test| test.position == crate::kernel::LoopTestPosition::BeforeBody)
+                {
+                    visit(
+                        &test.statement,
+                        &mut nested,
+                        &mut nested_previous,
+                        next_loop,
+                        result,
+                    );
+                }
+                visit(body, &mut nested, &mut nested_previous, next_loop, result);
+                if let Some(update) = update {
+                    visit(update, &mut nested, &mut nested_previous, next_loop, result);
+                }
+                if let Some(test) = source_test
+                    .as_ref()
+                    .filter(|test| test.position == crate::kernel::LoopTestPosition::AfterBody)
+                {
+                    visit(
+                        &test.statement,
+                        &mut nested,
+                        &mut nested_previous,
+                        next_loop,
+                        result,
+                    );
+                }
+            }
+            ProgramStatement::If {
+                then_branch,
+                else_branch,
+                ..
+            }
+            | ProgramStatement::TryCatchInt32 {
+                try_body: then_branch,
+                handler: else_branch,
+                ..
+            }
+            | ProgramStatement::UnwindCleanup {
+                body: then_branch,
+                cleanup: else_branch,
+            } => {
+                visit(
+                    then_branch,
+                    &mut visible.clone(),
+                    &mut previous.clone(),
+                    next_loop,
+                    result,
+                );
+                visit(
+                    else_branch,
+                    &mut visible.clone(),
+                    &mut previous.clone(),
+                    next_loop,
+                    result,
+                );
+            }
+            ProgramStatement::Switch { cases, .. } => {
+                for case in cases {
+                    visit(
+                        &case.body,
+                        &mut visible.clone(),
+                        &mut previous.clone(),
+                        next_loop,
+                        result,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut result = BTreeMap::new();
+    visit(
+        body,
+        &mut Default::default(),
+        &mut Default::default(),
+        &mut 0,
+        &mut result,
+    );
+    result
+}
+
+#[cfg(test)]
+mod typed_loop_binding_tests {
+    use super::*;
+
+    #[test]
+    fn loop_heads_select_the_innermost_live_shadow_of_a_parameter() {
+        let owner = crate::kernel::LocalFunctionId::new(None, "shadow".into());
+        let parameter: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner.clone(), true, 0, Some("bytes".into())).into();
+        let outer: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner.clone(), false, 1, Some("bytes".into()))
+                .into();
+        let inner: crate::kernel::BindingName =
+            crate::kernel::LocalBindingId::new(owner, false, 2, Some("bytes".into())).into();
+        let slice = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+        let loop_body = || {
+            crate::kernel::program_while(
+                crate::kernel::program_expression::int32_literal(1),
+                Vec::new(),
+                ProgramStatement::Skip,
+            )
+        };
+        let body = crate::kernel::program_seq(
+            crate::kernel::program_declare(parameter.clone(), slice),
+            crate::kernel::program_seq(
+                crate::kernel::program_declare(outer.clone(), slice),
+                crate::kernel::program_seq(
+                    crate::kernel::program_while(
+                        crate::kernel::program_expression::int32_literal(1),
+                        Vec::new(),
+                        crate::kernel::program_seq(
+                            crate::kernel::program_declare(inner.clone(), slice),
+                            loop_body(),
+                        ),
+                    ),
+                    crate::kernel::program_seq(
+                        ProgramStatement::EndAutomaticLifetimes {
+                            names: vec![outer.clone()],
+                            steps: Vec::new(),
+                        },
+                        loop_body(),
+                    ),
+                ),
+            ),
+        );
+        let bindings = typed_loop_source_bindings(&body);
+        assert_eq!(
+            bindings[&0].get("bytes").map(|(_, name)| name),
+            Some(&outer)
+        );
+        assert_eq!(
+            bindings[&1].get("bytes").map(|(_, name)| name),
+            Some(&inner)
+        );
+        assert_eq!(
+            bindings[&2].get("bytes").map(|(_, name)| name),
+            Some(&parameter)
+        );
+    }
+}
+
 /// Each loop invariant of `clauses`, by loop and item, elaborated where it
 /// is written: at its loop's head, from the function's declarations and the
-/// C names in scope there, with the loop's `iterations` bound
+/// source names in scope there, with the loop's `iterations` bound
 /// (`design/typed-surface.md`). With `only_loop`, just that loop's: a
 /// lowering of one loop statement without nested loops reads no other, and
 /// elaborating every bound clause there made each later loop pay for all the
@@ -4286,6 +4537,9 @@ fn elaborate_loop_invariants<'a>(
         return Ok(elaborated);
     }
     let built_layout;
+    let typed_bindings = parsed_function
+        .prelowered_kernel_function()
+        .map(|function| typed_loop_source_bindings(function.body()));
     let layout = match (parsed_function.prelowered_kernel_function(), source_layout) {
         (Some(_), _) => None,
         (None, Some(layout)) => Some(layout),
@@ -4305,12 +4559,16 @@ fn elaborate_loop_invariants<'a>(
             .collect::<BTreeSet<_>>(),
     };
     for loop_index in loops {
-        let bindings = layout.and_then(|layout| {
-            let head = layout
-                .execution_region_entry(CodeRegion::Loop(loop_index))
-                .ok()?;
-            layout.site(head)?.source_bindings()
-        });
+        let bindings = typed_bindings
+            .as_ref()
+            .and_then(|bindings| bindings.get(&loop_index))
+            .or_else(|| {
+                let layout = layout?;
+                let head = layout
+                    .execution_region_entry(CodeRegion::Loop(loop_index))
+                    .ok()?;
+                layout.site(head)?.source_bindings()
+            });
         let context = SpecElaborationContext::for_loop_invariant(loop_index);
         for (item_index, item) in clauses
             .for_loop(loop_index)

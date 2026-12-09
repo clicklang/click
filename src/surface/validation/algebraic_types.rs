@@ -4356,7 +4356,7 @@ fn validate_generic_proposition_types_one(
     }
 }
 
-pub(super) fn instantiate_field_type(
+pub(in crate::surface) fn instantiate_field_type(
     definition: &AlgebraicTypeDefinition,
     application: &AlgebraicTypeApplication,
     field: &AlgebraicFieldType,

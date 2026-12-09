@@ -1114,6 +1114,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
             specs,
             "unfold before raising definedness",
             0,
+            &[],
             true,
         )
         .unwrap();

@@ -25,6 +25,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 if parent == 0 { close(); } else {
                     have ctx_node_is(Context::Top, parent) != 1 by {
                         reveal(ctx_node_is(Context::Top, parent));
+                        rewrite(ctx_node_is(Context::Top, parent), ((if parent == 0 { 1 } else { 0 }) as int32));
                         have (if parent == 0 { 1 } else { 0 }) == 0 by close();
                         rewrite(if parent == 0 { 1 } else { 0 }, 0);
                         close();
@@ -55,6 +56,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 if parent == identity { close(); } else {
                     have ctx_node_is(Context::Left(identity, grandparent, color, sibling_model, outer_model), parent) != 1 by {
                         reveal(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model, outer_model), parent));
+                        rewrite(ctx_node_is(Context::Left(identity, grandparent, color, sibling_model, outer_model), parent), ((if parent == identity { 1 } else { 0 }) as int32));
                         have (if parent == identity { 1 } else { 0 }) == 0 by close();
                         rewrite(if parent == identity { 1 } else { 0 }, 0);
                         close();
@@ -99,6 +101,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                 if parent == identity { close(); } else {
                     have ctx_node_is(Context::Right(identity, grandparent, color, sibling_model, outer_model), parent) != 1 by {
                         reveal(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model, outer_model), parent));
+                        rewrite(ctx_node_is(Context::Right(identity, grandparent, color, sibling_model, outer_model), parent), ((if parent == identity { 1 } else { 0 }) as int32));
                         have (if parent == identity { 1 } else { 0 }) == 0 by close();
                         rewrite(if parent == identity { 1 } else { 0 }, 0);
                         close();
@@ -243,7 +246,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == 1 by {
                         if old->__rb_parent_color == 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, Context::Top); reveal(ctx_parent_word(Context::Top, old->__rb_parent_color));
+                                rewrite(d.model, Context::Top); reveal(ctx_parent_word(Context::Top, old->__rb_parent_color)); rewrite(ctx_parent_word(Context::Top, old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == 0 { 1 } else { (if (old->__rb_parent_color as uint64) == 1 { 1 } else { 0 }) }) as int32));
                                 deduce(not(old->__rb_parent_color == 0), not(old->__rb_parent_color == 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -256,7 +259,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(assignment(parent, 0).entry);
             step();
             have parent == 0;
-            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Top); rewrite(parent, 0); reveal(ctx_node_is(Context::Top, 0)); close(); }
+            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Top); rewrite(parent, 0); reveal(ctx_node_is(Context::Top, 0));  close(); }
             step(); step();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
@@ -295,7 +298,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, Context::Left(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, Context::Left(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color)); rewrite(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == address(id) { 1 } else { (if (old->__rb_parent_color as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                                 deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -308,7 +311,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(assignment(parent, 0).entry);
             step();
             have parent == id;
-            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Left(id, above, pc, sibling, up)); rewrite(parent, id); reveal(ctx_node_is(Context::Left(id, above, pc, sibling, up), id)); close(); }
+            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Left(id, above, pc, sibling, up)); rewrite(parent, id); reveal(ctx_node_is(Context::Left(id, above, pc, sibling, up), id)); rewrite(ctx_node_is(Context::Left(id, above, pc, sibling, up), id), ((if id == id { 1 } else { 0 }) as int32)); close(); }
             step(); step();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {
@@ -347,7 +350,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, Context::Right(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, Context::Right(id, above, pc, sibling, up)); reveal(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color)); rewrite(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color), ((if (old->__rb_parent_color as uint64) == address(id) { 1 } else { (if (old->__rb_parent_color as uint64) == (address(id) + 1) { 1 } else { 0 }) }) as int32));
                                 deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
@@ -360,7 +363,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             step_until(assignment(parent, 0).entry);
             step();
             have parent == id;
-            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Right(id, above, pc, sibling, up)); rewrite(parent, id); reveal(ctx_node_is(Context::Right(id, above, pc, sibling, up), id)); close(); }
+            have ctx_node_is(d.model, parent) == 1 by { rewrite(d.model, Context::Right(id, above, pc, sibling, up)); rewrite(parent, id); reveal(ctx_node_is(Context::Right(id, above, pc, sibling, up), id)); rewrite(ctx_node_is(Context::Right(id, above, pc, sibling, up), id), ((if id == id { 1 } else { 0 }) as int32)); close(); }
             step(); step();
             have old->__rb_parent_color == (address(new) | color);
             have old->__rb_parent_color == address(new) + color by {

@@ -403,7 +403,9 @@ fn checked_c_integer_value(
                     .ok()
                     .map(ProgramValue::UInt64);
             }
-            if let Some(value) = ProgramValue::from_narrow_root(&converted) {
+            if let Some(value) = ProgramValue::from_narrow_root(&converted)
+                .or_else(|| ProgramValue::from_word32_root(&converted))
+            {
                 return Some(value);
             }
             destination.value_from_term(KernelTermExport::machine(&converted).ok()?)
@@ -5681,6 +5683,44 @@ mod checked_uint64_owning_tests {
         };
         assert_eq!(*destination, MachineIntegerType::UInt64);
         assert_eq!(operand, &guard.kernel_operand());
+        assert!(obligations.is_empty());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn checked_uint64_owning_chained_uint8_read_cast_keeps_word32_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let address = Address::symbolic(Variable(1_033_966));
+        let read =
+            crate::kernel::KernelMemoryRead::at(point, &address).written_read(LoadKind::UInt8);
+        let byte = ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_read(read).expect("selected UInt8 read"),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut obligations = Vec::new();
+        let as_u32 = cast_program_value_to_type(
+            byte,
+            ProgramType::UInt32,
+            IntegerConversion::Modular,
+            &mut obligations,
+            &assumptions,
+        )
+        .expect("uint8 read widens to uint32");
+        assert!(matches!(as_u32, ProgramValue::UInt32(_)));
+        let as_u64 = cast_program_value_to_type(
+            as_u32,
+            ProgramType::UInt64,
+            IntegerConversion::Modular,
+            &mut obligations,
+            &assumptions,
+        )
+        .expect("widened uint8 read widens to uint64");
+        assert!(matches!(as_u64, ProgramValue::UInt64(_)));
         assert!(obligations.is_empty());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

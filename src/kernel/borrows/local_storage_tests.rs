@@ -3,13 +3,13 @@ use crate::kernel::{Address, AddressOffset, SymbolicMemory};
 
 fn view(index: usize, end: u32) -> CheckedResourceFact {
     CheckedResourceFact {
-        fact: ResourceFact::view_memory(MemoryRange::new(
+        fact: ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 format!("local:borrow-{index}").into(),
                 AddressOffset::constant(0),
             ),
-            0.into(),
-            end.into(),
+            0,
+            end,
         )),
         role: ResourceTransferRole::Borrow,
         state_source: ResourceStateSource::Entry,
@@ -88,9 +88,13 @@ fn lend_memory(
 fn automatic_storage_retirement_uses_the_retained_backing_identity() {
     let slot = SymbolicMemory::local_lifetime_pointer(1, "buffer");
     let other = SymbolicMemory::local_lifetime_pointer(2, "buffer");
-    let bound = OldMachineTerm::var(Variable(91));
-    let symbolic = MemoryRange::new(Address::symbolic(Variable(90)), 0u32.into(), bound.clone())
-        .with_provenance(slot.clone());
+    let bound = crate::kernel::test_terms::int32_variable(91);
+    let symbolic = crate::kernel::test_terms::int32_range(
+        Address::symbolic(Variable(90)),
+        crate::kernel::test_terms::int32_literal(0),
+        bound.clone(),
+    )
+    .with_provenance(slot.clone());
     let ledger = BorrowLedger::new();
     let lender = ledger.fresh_participant().unwrap();
     let borrower = ledger.fresh_participant().unwrap();
@@ -98,7 +102,8 @@ fn automatic_storage_retirement_uses_the_retained_backing_identity() {
         &ledger,
         lender,
         borrower,
-        symbolic.with_bounds(symbolic.base().clone(), bound.clone(), bound),
+        crate::kernel::test_terms::int32_range(symbolic.base().clone(), bound.clone(), bound)
+            .with_provenance(slot.clone()),
     );
     let ledger = ledger.apply(&empty.transition).unwrap();
     assert!(
@@ -170,10 +175,10 @@ fn local_borrow_admission_distinguishes_overlap_from_missing_separation() {
         crate::kernel::StoredConditionTerm::address_equal(&range.base().clone(), &other.clone()),
         true,
     );
-    let unrelated = MemoryRange::new(
+    let unrelated = crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(99_101)),
-        0u32.into(),
-        1u32.into(),
+        0u32,
+        1u32,
     );
     let opening = lend_memory(&ledger, lender, borrower, unrelated);
     let unrelated = ledger.apply(&opening.transition).unwrap();

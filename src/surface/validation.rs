@@ -14,7 +14,7 @@ mod expression_analysis;
 mod type_validation;
 use algebraic_types::*;
 pub(in crate::surface) use algebraic_types::{
-    resource_match_arm_scopes, resource_unmatched_body_scope,
+    instantiate_field_type, resource_match_arm_scopes, resource_unmatched_body_scope,
 };
 pub(in crate::surface) use constructor_inference::unapplied_constructor_message;
 pub(super) use declaration_expansion::*;

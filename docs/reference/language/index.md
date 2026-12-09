@@ -2299,6 +2299,11 @@ The `fold(cell)` form uses the instance's entry-state fields as its
 target, and checks the complete body ownership and facts. It does not require
 an earlier unfold.
 
+A resource with body witnesses can also use named ownership when it has no
+model fields. After `unfold(r)`, `r.cell` reads the captured witness `cell`.
+The name `r` can also be used to refold the instance. See
+[the witness-only resource example](https://github.com/clicklang/click/blob/master/mdtests/named_witness_only_resource_refolds.md).
+
 An explicit fold binds its result and supplies every field by name:
 
 <!-- verified-example: mdtests/resource_cell_construction.md -->
@@ -4597,7 +4602,8 @@ predicate sorted_range(p: int32[], lo: int32, hi: int32) {
 Predicate calls are opaque by default. Requirements and loop invariants can
 reuse predicate facts with exact non-pointer arguments and pointer arguments
 matched through checked equality closure at compatible types. State arguments
-remain exact. Use `reveal` to add the predicate body as a fact.
+remain exact. Use `reveal` to establish the equivalence between a predicate
+and its body at the written arguments.
 
 <!-- verified-example: mdtests/sorted_predicate.md -->
 ```click

@@ -1870,6 +1870,11 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
     for size in [4usize, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut memory = crate::kernel::SymbolicMemory::new().with_block("rewrite_reads", 4096);
+        let base_pointer = ProgramValue::typed_pointer(
+            Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
+            ProgramType::Int32Pointer,
+        );
+        let mut store_states = Vec::new();
         let mut facts = Vec::new();
         let mut reads = Vec::new();
         for index in 0..size {
@@ -1884,8 +1889,19 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 OldMachineTerm::constant(7),
             );
             memory = memory.store(pointer.clone(), crate::kernel::uint32(stored.clone()));
+            let point = if index < 2 {
+                let store_state = ExecutionState::new()
+                    .with_memory(memory.clone())
+                    .begin_function_entry_memory()
+                    .with_local("p", base_pointer.clone());
+                let point = store_state.program_point();
+                store_states.push(store_state);
+                point
+            } else {
+                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory)))
+            };
             let load = OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+                point,
                 Box::new(pointer),
                 crate::kernel::LoadKind::Int32,
             );
@@ -1950,6 +1966,13 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         ));
         let state = ExecutionState::new()
             .with_memory(memory.clone())
+            .with_local(
+                "p",
+                ProgramValue::typed_pointer(
+                    Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
+                    ProgramType::Int32Pointer,
+                ),
+            )
             .with_local("first", crate::kernel::int32(reads[0].clone()))
             .with_local("second", crate::kernel::int32(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
@@ -2045,18 +2068,37 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         };
         let recorded_state = state
             .clone()
+            .with_local(
+                "x0",
+                crate::kernel::uint32(OldMachineTerm::var(Variable(8_179_600))),
+            )
             .with_local("second", crate::kernel::int32(stored.clone()));
         let mut recorded_surfaces = SurfacePropositionMap::default();
         recorded_surfaces
             .record_lowering(&alias_surface, &facts[0])
             .unwrap();
+        let mut recorded_retained_states = retained_states.clone();
+        for (index, store_state) in store_states.iter().enumerate() {
+            recorded_retained_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Entry,
+                },
+                store_state.clone(),
+            );
+        }
         let recorded = Proof::for_fixed_state_goal_with_requirements(
             crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
             facts[0].clone(),
             ParameterBinding::default(),
-            FixedStateFrame::new(&recorded_state, &recorded_state, None, &retained_states),
+            FixedStateFrame::new(
+                &recorded_state,
+                &recorded_state,
+                None,
+                &recorded_retained_states,
+            ),
             Some(&anchor),
             &recorded_surfaces,
             SpecDefinitions::new(&predicates, &functions),
@@ -2097,7 +2139,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 premises,
                 alias.clone(),
                 ParameterBinding::default(),
-                FixedStateFrame::new(&state, &state, None, &retained_states),
+                FixedStateFrame::new(&state, &state, None, &recorded_retained_states),
                 Some(&anchor),
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
@@ -3156,31 +3198,17 @@ fn proof_binding_name_production_and_queries_follow_only_changed_bindings() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn local_predicate_reveal_ignores_unrelated_and_same_predicate_facts() {
-    check_local_predicate_unfold_scaling(false, true);
+    check_local_predicate_reveal_scaling(true);
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn local_predicate_reveal_miss_ignores_unrelated_and_same_predicate_facts() {
-    check_local_predicate_unfold_scaling(false, false);
+    check_local_predicate_reveal_scaling(false);
 }
 
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.9s in the parallel gate"]
-fn local_quantified_unfold_ignores_unrelated_and_same_predicate_facts() {
-    check_local_predicate_unfold_scaling(true, true);
-}
-
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.8s in the parallel gate"]
-fn local_quantified_unfold_miss_ignores_unrelated_and_same_predicate_facts() {
-    check_local_predicate_unfold_scaling(true, false);
-}
-
-fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
+fn check_local_predicate_reveal_scaling(present: bool) {
     let file = crate::surface::parse("predicate selected(x: int32) { x == x }").unwrap();
     let predicates = PredicateEnvironment::new(file.predicate_definitions());
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -3205,45 +3233,25 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
         )
         .unwrap()
     };
-    let target = |value| {
-        let call = application(value);
-        if quantified {
-            SyntaxProposition::ForAll {
-                name: "q".into(),
-                click_type: ClickType::Program(InterfaceType::Int32),
-                written_name: None,
-                body: Box::new(call),
-            }
-        } else {
-            call
-        }
-    };
-    let selected_surface = target(0);
+    let selected_surface = application(0);
     let selected = lower(&selected_surface);
-    let mut selected_fact = selected.clone();
-    // A quantified fact that differs from the goal only in its binder is
-    // the same value: binders are numbered by height, not by who wrote them.
-    // Only the printed name differs.
-    if let Proposition::ForAll { name, .. } = &mut selected_fact {
-        *name = crate::kernel::BinderName::written("other");
-    }
     for same_predicate in [false, true] {
         let mut samples = Vec::new();
         for size in [4u32, 16, 64, 256] {
             let mut facts = (1..=size)
                 .map(|index| {
                     if same_predicate {
-                        lower(&target(index))
+                        lower(&application(index))
                     } else {
                         indexed_fact(index)
                     }
                 })
                 .collect::<Vec<_>>();
             if present {
-                facts.push(selected_fact.clone());
+                facts.push(selected.clone());
             }
             let root = Proof::for_fixed_state_surface_goal(
-                crate::surface::ClaimId::test("local unfold scaling"),
+                crate::surface::ClaimId::test("local reveal scaling"),
                 0,
                 &facts,
                 selected.clone(),
@@ -3258,15 +3266,12 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
                 &[],
             );
             let (successor, work) = crate::instrumentation::measure_deterministic_work(|| {
-                let step = if quantified {
-                    ProofStep::Reveal(selected_surface.clone())
-                } else {
-                    ProofStep::Reveal(selected_surface.clone())
-                };
-                root.driver().apply_step(step).unwrap()
+                root.driver()
+                    .apply_step(ProofStep::Reveal(selected_surface.clone()))
+                    .unwrap()
             });
             assert_eq!(successor.added_facts().len(), if present { 2 } else { 1 });
-            assert_eq!(root.facts().contains(&selected_fact), present);
+            assert_eq!(root.facts().contains(&selected), present);
             assert_eq!(root.certificate().steps().len(), 0);
             samples.push((size, work));
         }
@@ -3275,7 +3280,7 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
             let height = (u32::BITS - size.leading_zeros()) as usize;
             assert!(
                 work <= baseline + 128 * height,
-                "quantified={quantified}, present={present}, same_predicate={same_predicate}: {size} distractors caused {work} checking work; baseline {baseline}"
+                "present={present}, same_predicate={same_predicate}: {size} distractors caused {work} checking work; baseline {baseline}"
             );
         }
     }

@@ -1034,7 +1034,7 @@ fn definition_refutation_expands_with_branch_equations() {
             &crate::surface::claim_labels::claim(source, &[], "ensures"),
         )
         .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
-        assert!(expanded.contains("unfold("), "{expanded}");
+        assert!(expanded.contains("reveal("), "{expanded}");
         assert!(!expanded.contains("contradiction("), "{expanded}");
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
