@@ -5054,8 +5054,8 @@ fn collect_machine_operand_scope_summary(
     if let Some(summary) = scoped_leaf_summary(operand, summaries) {
         return summary;
     }
-    if let Some(leaf) = root.machine_conversion_leaf() {
-        return collect_bitvector_scope_summary(leaf, summaries);
+    if let Some(summary) = conversion_leaf_scope_summary(root, summaries) {
+        return summary;
     }
     if let KernelTermNode::Fold(fold) = root.node() {
         return collect_fold_scope_summary(fold, summaries);
@@ -5087,10 +5087,7 @@ fn collect_machine_operand_scope_summary(
                         summaries,
                     )
                 } else {
-                    collect_bitvector_scope_summary(
-                        leaf.machine_conversion_leaf().expect("conversion leaf"),
-                        summaries,
-                    )
+                    conversion_leaf_scope_summary(leaf, summaries).expect("conversion leaf")
                 },
             );
         }
@@ -5125,6 +5122,49 @@ fn collect_machine_operand_scope_summary(
         }
     }
     summary
+}
+
+/// The summary of a conversion leaf, read from its own node rather than
+/// from a compatibility machine term.
+fn conversion_leaf_scope_summary(
+    root: &KernelTerm,
+    summaries: &mut ScopeSummaries,
+) -> Option<IntegerScopeSummary> {
+    Some(match root.node() {
+        KernelTermNode::ApplicationCount(count) => {
+            collect_application_scope_summary(count.application.arguments(), summaries)
+        }
+        KernelTermNode::IntegerAddress { address, .. } => collect_pointer_scope_summary(
+            address.written().expect("address observation"),
+            summaries,
+        ),
+        KernelTermNode::Call { arguments, .. }
+            if matches!(root.ty(), crate::kernel::KernelType::Program(ty)
+                if MachineIntegerType::from_program_type(*ty).is_some()) =>
+        {
+            collect_application_scope_summary(
+                &KernelTermExport::default().machine_call_arguments(arguments),
+                summaries,
+            )
+        }
+        KernelTermNode::BoolCast { operand, .. } => collect_condition_scope_summary(
+            StoredConditionTerm::from_root(operand.clone())
+                .expect("Boolean cast")
+                .variable_collection_view(),
+            summaries,
+        ),
+        KernelTermNode::IntegerToMachine { operand, .. } => collect_integer_scope_summary_shared(
+            &KernelTermExport::default()
+                .integer(operand)
+                .expect("Integer conversion operand"),
+            summaries,
+        ),
+        _ => {
+            return root
+                .retained_machine_input()
+                .map(|word| collect_bitvector_scope_summary(word, summaries));
+        }
+    })
 }
 
 fn scoped_leaf_summary(
