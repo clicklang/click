@@ -8,6 +8,7 @@ use crate::kernel::execution_value::storage_keys::{
     AlgebraicStorageKey, OffsetKey, algebraic_for_root,
 };
 use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
+use crate::kernel::reasoning::variable_collection::{ConversionLeaf, conversion_leaf};
 
 use crate::kernel::*;
 use crate::kernel::{
@@ -116,10 +117,18 @@ fn collect_machine_operand_carriers(
                 node if let Some((_, slots)) = node.written_word_slots() => {
                     collect_written_call_carriers(slots, variables);
                 }
-                _ => collect_bitvector_carriers(
-                    leaf.machine_conversion_leaf().expect("conversion leaf"),
-                    variables,
-                ),
+                _ => {
+                    if let Some(word) = leaf.retained_machine_input() {
+                        collect_bitvector_carriers(word, variables);
+                    } else {
+                        // A typed machine call: its arguments, as the exported
+                        // call's argument list would carry them.
+                        let Some(ConversionLeaf::Call(arguments)) = conversion_leaf(leaf) else {
+                            panic!("conversion leaf");
+                        };
+                        collect_argument_list_carriers(&arguments, variables);
+                    }
+                }
             }
             if variables.exhausted() {
                 return;
@@ -10075,6 +10084,32 @@ mod tests {
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arms);
+    }
+
+    #[test]
+    fn typed_call_carrier_leaf_is_read_from_its_own_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(format.program_type());
+        let argument = Variable(10_993_701);
+        let other = Variable(10_993_702);
+        let call = KernelTerm::checked_call(
+            ty.clone(),
+            "carrier_leaf_call".into(),
+            vec![KernelTerm::variable(ty.clone(), argument)],
+        );
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [call.clone(), KernelTerm::variable(ty, other)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut carriers = CarrierVariables::for_rewrite(false);
+        collect_machine_operand_carriers(MachineOperandView::Shared(&root), &mut carriers);
+        assert!(carriers.program_values.contains(&argument));
+        assert!(carriers.program_values.contains(&other));
+        assert!(!call.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -130,16 +130,23 @@ pub(crate) struct MemoryStateLabels {
 /// A memory's label and the version point a read of it is named at.
 type ReadLabelKey = (usize, Option<crate::kernel::program_point::ProgramPointId>);
 
-/// The written word for diagnostics, including native Bool and float syntax.
-/// A complete pointer word is only projected at a caller that requests it.
+/// The written word for diagnostics, including native Bool syntax. A float
+/// is read through its own view. A complete pointer word is only projected at
+/// a caller that requests it.
 pub(in crate::surface) fn diagnostic_arithmetic_word(
     value: &ProgramValue,
 ) -> Option<MachineOperandView<'_>> {
     match value {
         ProgramValue::Bool(word) => Some(word.operand_view()),
-        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
-        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
+    }
+}
+
+/// The variable a scalar value is, when it is one.
+pub(in crate::surface) fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
+    match crate::kernel::FloatOperandView::from_value(value) {
+        Some(float) => float.variable(),
+        None => diagnostic_arithmetic_word(value).and_then(diagnostic_written_variable),
     }
 }
 
@@ -212,7 +219,11 @@ impl MemoryStateLabels {
         self.source_types.insert(variable, interface_type);
     }
     pub(crate) fn source_value_type(&mut self, value: &crate::kernel::ProgramValue) {
-        if let Some(word) = diagnostic_arithmetic_word(value) {
+        if let Some(float) = crate::kernel::FloatOperandView::from_value(value) {
+            if let Some(variable) = float.variable() {
+                self.source_type(variable, value.program_type());
+            }
+        } else if let Some(word) = diagnostic_arithmetic_word(value) {
             // Only widening changes the operand named by a promoted local.
             // A signedness observation retains its own spelling.
             let widened = word
@@ -280,9 +291,7 @@ impl MemoryStateLabels {
     /// value itself is named; a part of it keeps its own spelling.
     pub(crate) fn source_result(&mut self, value: &crate::kernel::ProgramValue) {
         self.source_value_type(value);
-        if let Some(variable) =
-            diagnostic_arithmetic_word(value).and_then(diagnostic_written_variable)
-        {
+        if let Some(variable) = diagnostic_value_variable(value) {
             self.name_result_variable(variable);
         } else if let ProgramValue::Pointer(pointer) = value {
             // A reference result's carrier is the address of `result`.
@@ -3028,6 +3037,118 @@ impl Renderer<'_> {
         self.bitvector_operand(v.into());
     }
 
+    /// A float value: its format and its retained root.
+    fn float_value(&mut self, operand: crate::kernel::FloatOperandView<'_>) {
+        self.push(match operand.format() {
+            crate::kernel::KernelFloatType::Float32 => "float32(",
+            crate::kernel::KernelFloatType::Float64 => "float64(",
+        });
+        self.float_operand(operand);
+        self.push(")");
+    }
+
+    /// A float operand, spelled from its retained root.
+    fn float_operand(&mut self, operand: crate::kernel::FloatOperandView<'_>) {
+        use crate::kernel::{FloatOperandView, KernelTermNode as Node};
+        let root = match operand {
+            // Transitional: a native payload is its supplied word.
+            FloatOperandView::Native(_, word) => return self.bitvector(word),
+            FloatOperandView::Shared(root) => root,
+        };
+        match root.node() {
+            // Transitional: an imported scalar is its supplied word.
+            Node::ImportedScalar(input) => return self.bitvector(input.value()),
+            // Transitional: an argument is its selected producer's word.
+            Node::ObservedArgument(_) | Node::CallArgument(_) => {
+                return self.bitvector(operand.written_operand().expect("float argument"));
+            }
+            // Transitional: no retained float match is spelled yet.
+            Node::Match(_) => {
+                return self.bitvector(operand.written_operand().expect("float match"));
+            }
+            _ => {}
+        }
+        if self.truncated || !self.visit() || self.depth >= MAX_DEPTH {
+            self.truncated = true;
+            return;
+        }
+        self.depth += 1;
+        match root.node() {
+            Node::FloatLiteral { carrier, bits } => {
+                self.machine_leaf(WrittenMachineLeaf::Literal(*carrier, *bits));
+            }
+            Node::Variable(variable) => self.machine_leaf(WrittenMachineLeaf::Variable(*variable)),
+            Node::FloatRead(read) => {
+                let (point, address) = read.parts();
+                if self.trace_facts {
+                    self.fmt(format_args!(
+                        "read<{}>(",
+                        trace_load_kind(operand.format().load_kind())
+                    ));
+                } else {
+                    self.push("load(");
+                }
+                self.read_memory(point);
+                self.push(", pointer=");
+                self.pointer(&address.export().expect("written read address"));
+                self.push(")");
+            }
+            // Float arithmetic has no diagnostic spelling yet.
+            Node::FloatNegate { .. } | Node::FloatBinary { .. } => {
+                self.push("bitvector(<bounded opaque operation>)");
+            }
+            Node::FloatConvert { .. } => {
+                let (name, source) = operand.written_conversion().expect("float conversion");
+                self.push(&name);
+                self.push("(");
+                match FloatOperandView::from_shared(source) {
+                    Some(source) => self.float_operand(source),
+                    None => self.bitvector_operand(MachineOperandView::Shared(source)),
+                }
+                self.push(")");
+            }
+            Node::FloatCall(_) => {
+                let (name, arguments) = operand.call().expect("float call");
+                self.push(name);
+                self.push("(");
+                for (index, argument) in arguments.iter().enumerate() {
+                    if self.truncated {
+                        break;
+                    }
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.kernel_argument(argument);
+                }
+                self.push(")");
+            }
+            Node::ImportedScalar(_)
+            | Node::ObservedArgument(_)
+            | Node::CallArgument(_)
+            | Node::Match(_) => unreachable!("rendered above"),
+            _ => unreachable!("not a float node"),
+        }
+        self.depth -= 1;
+    }
+
+    /// A call argument, spelled as a value of its type.
+    fn kernel_argument(&mut self, argument: &crate::kernel::KernelTerm) {
+        if !self.visit() {
+            return;
+        }
+        self.depth += 1;
+        match crate::kernel::FloatOperandView::from_shared(argument) {
+            Some(float) => self.float_value(float),
+            None => self.stored_cvalue(
+                crate::kernel::StoredProgramValue::from(crate::kernel::ExecutionValue::Shared(
+                    argument.clone(),
+                ))
+                .retained(),
+            ),
+        }
+        self.depth -= 1;
+    }
+
     fn bitvector_operand(&mut self, operand: MachineOperandView<'_>) {
         if self.truncated || !self.visit() || self.depth >= MAX_DEPTH {
             self.truncated = true;
@@ -3687,16 +3808,8 @@ impl Renderer<'_> {
             crate::kernel::ProgramValue::Void => self.push("void"),
             crate::kernel::ProgramValue::Bool(v) => self.bool_word(v.operand_view()),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
-            crate::kernel::ProgramValue::Float32(v) => {
-                self.push("float32(");
-                self.bitvector(v.old_form());
-                self.push(")");
-            }
-            crate::kernel::ProgramValue::Float64(v) => {
-                self.push("float64(");
-                self.bitvector(v.old_form());
-                self.push(")");
-            }
+            crate::kernel::ProgramValue::Float32(v) => self.float_value(v.float_view()),
+            crate::kernel::ProgramValue::Float64(v) => self.float_value(v.float_view()),
             crate::kernel::ProgramValue::Pointer(p) => {
                 if self.trace_facts {
                     self.fmt(format_args!(
@@ -4932,5 +5045,178 @@ mod resource_detail_tests {
             "{first}"
         );
         assert!(!first.contains("source binding unavailable"), "{first}");
+    }
+}
+
+#[cfg(test)]
+pub(in crate::surface) mod float_value_tests {
+    use super::*;
+    use crate::kernel::{
+        AddressBase, AddressOffset, ExecutionState, FloatBinaryOperator, KernelFloatType,
+        KernelTerm, KernelTermExport, KernelType, LoadKind, OldMachineTerm, ProgramType,
+    };
+
+    /// One value of each retained float shape, and a float imported from a
+    /// supplied word.
+    pub(in crate::surface) fn float_shapes() -> Vec<(String, ProgramValue)> {
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .entry_integer_version(&cell, LoadKind::Int32)
+            .expect("entry version");
+        let literal = |value: ProgramValue| match value {
+            ProgramValue::Float32(value) => value.root().clone(),
+            ProgramValue::Float64(value) => value.root().clone(),
+            _ => unreachable!("float literal"),
+        };
+        let mut shapes = Vec::new();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let ty = KernelType::Program(format.program_type());
+            let var = KernelTerm::variable(ty.clone(), Variable(985_901));
+            let other = KernelTerm::variable(ty.clone(), Variable(985_902));
+            let constant = literal(match format {
+                KernelFloatType::Float32 => {
+                    crate::kernel::float32(OldMachineTerm::constant(0x3fc0_0000))
+                }
+                KernelFloatType::Float64 => {
+                    crate::kernel::float64(OldMachineTerm::uint64_constant(0x3ff8_0000_0000_0000))
+                }
+            });
+            let read = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+            let negate = KernelTerm::float_negate(format, var.clone()).expect("negate");
+            let binary = |operator, arguments| {
+                KernelTerm::float_binary(format, operator, arguments).expect("binary")
+            };
+            let add = binary(FloatBinaryOperator::Add, [var.clone(), other]);
+            let multiply = binary(
+                FloatBinaryOperator::Multiply,
+                [negate.clone(), read.clone()],
+            );
+            let add_literal = binary(FloatBinaryOperator::Add, [var.clone(), constant.clone()]);
+            let call = KernelTerm::float_call(format, "sqrtf".into(), vec![(var.clone(), None)]);
+            let integer =
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(985_903));
+            let convert =
+                KernelTerm::float_convert(format, ProgramType::Int32, integer).expect("convert");
+            let mut roots = vec![
+                ("var", var),
+                ("literal", constant),
+                ("read", read),
+                ("negate", negate),
+                ("add", add),
+                ("multiply", multiply),
+                ("add_literal", add_literal),
+                ("call", call),
+                ("convert", convert),
+            ];
+            if format == KernelFloatType::Float64 {
+                let single = KernelType::Program(ProgramType::Float32);
+                let widen = |operand| {
+                    KernelTerm::float_convert(format, ProgramType::Float32, operand).expect("widen")
+                };
+                let single_literal = literal(crate::kernel::float32(OldMachineTerm::constant(
+                    0x3fc0_0000,
+                )));
+                roots.push((
+                    "widen",
+                    widen(KernelTerm::variable(single, Variable(985_904))),
+                ));
+                roots.push(("widen_literal", widen(single_literal)));
+            }
+            for (name, root) in roots {
+                shapes.push((
+                    format!("{format:?}/{name}"),
+                    KernelTermExport::float(&root).expect("float value"),
+                ));
+            }
+        }
+        shapes.push((
+            "Float32/imported".into(),
+            crate::kernel::float32(OldMachineTerm::add(
+                OldMachineTerm::var(Variable(985_905)),
+                OldMachineTerm::constant(1),
+            )),
+        ));
+        shapes
+    }
+
+    fn rendered(trace_facts: bool) -> Vec<String> {
+        float_shapes()
+            .into_iter()
+            .map(|(name, value)| {
+                let mut labels = MemoryStateLabels::default();
+                let mut renderer = Renderer {
+                    output: String::new(),
+                    nodes: 0,
+                    depth: 0,
+                    truncated: false,
+                    labels: &mut labels,
+                    bound_names: Vec::new(),
+                    trace_facts,
+                };
+                renderer.cvalue(&value);
+                format!("{name}: {}", renderer.output)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_a_float_variable_names_a_variable() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (name, value) in float_shapes() {
+            let expected = name.ends_with("/var").then_some(Variable(985_901));
+            assert_eq!(diagnostic_value_variable(&value), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn float_values_render_from_their_retained_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        // Float arithmetic has no diagnostic spelling yet: these lines pin
+        // the opaque marker the written word rendered as.
+        assert_eq!(
+            rendered(false),
+            [
+                "Float32/var: float32(value A)",
+                "Float32/literal: float32(1069547520)",
+                "Float32/read: float32(load(state#1, pointer=pointer(external+0)))",
+                "Float32/negate: float32(bitvector(<bounded opaque operation>))",
+                "Float32/add: float32(bitvector(<bounded opaque operation>))",
+                "Float32/multiply: float32(bitvector(<bounded opaque operation>))",
+                "Float32/add_literal: float32(bitvector(<bounded opaque operation>))",
+                "Float32/call: float32(sqrtf(float32(value A)))",
+                "Float32/convert: float32(c_int32_to_float32(value A))",
+                "Float64/var: float64(value A)",
+                "Float64/literal: float64(4609434218613702656u64)",
+                "Float64/read: float64(load(state#1, pointer=pointer(external+0)))",
+                "Float64/negate: float64(bitvector(<bounded opaque operation>))",
+                "Float64/add: float64(bitvector(<bounded opaque operation>))",
+                "Float64/multiply: float64(bitvector(<bounded opaque operation>))",
+                "Float64/add_literal: float64(bitvector(<bounded opaque operation>))",
+                "Float64/call: float64(sqrtf(float64(value A)))",
+                "Float64/convert: float64(c_int32_to_float64(value A))",
+                "Float64/widen: float64(c_float32_to_float64(value A))",
+                "Float64/widen_literal: float64(c_float32_to_float64(1069547520))",
+                "Float32/imported: float32((value A+1))",
+            ]
+        );
+        // A trace spells a read by its load kind and its pointer's value.
+        let traced = rendered(true);
+        let reads = traced
+            .iter()
+            .filter(|line| line.contains("read<"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            reads,
+            [
+                "Float32/read: float32(read<Float32>(state#1, pointer=value#1))",
+                "Float64/read: float64(read<Float64>(state#1, pointer=value#1))",
+            ]
+        );
+        let untraced = rendered(false);
+        for (traced, untraced) in traced.iter().zip(&untraced) {
+            assert!(traced.contains("read<") || traced == untraced, "{traced}");
+        }
     }
 }
