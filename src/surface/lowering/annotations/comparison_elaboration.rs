@@ -219,7 +219,7 @@ impl Elaborator<'_> {
             SyntaxProposition::FloatClassification {
                 expression,
                 classification,
-            } => match self.native_operand(expression, typing) {
+            } => match { let o = self.native_operand(expression, typing); eprintln!("DEBUGFC {expression:?} => {o:?}"); o } {
                 // A C function's contract is checked against its C types
                 // only here: a classification of an operand of another
                 // type is refused as the checker refuses one in a theorem.
@@ -1658,8 +1658,12 @@ impl AnnotationLowerer<'_> {
                         body_environment.array_refs.remove(name);
                         body_environment.values.insert(name.clone(), value);
                     }
-                    crate::surface::SurfaceLetValue::Algebraic(_) => {
-                        unreachable!("an Integer let elaborates no algebraic value")
+                    crate::surface::SurfaceLetValue::Algebraic(value) => {
+                        let value = self.lower_surface_algebraic(value, environment)?;
+                        body_environment.integer_values.remove(name);
+                        body_environment.values.remove(name);
+                        body_environment.array_refs.remove(name);
+                        body_environment.algebraic_values.insert(name.clone(), value);
                     }
                 }
                 self.lower_surface_integer(body, &body_environment)
@@ -2780,6 +2784,44 @@ impl Elaborator<'_> {
                 )),
                 name,
             },
+            // A `let` of an algebraic value binds it, at its algebraic type,
+            // for its Integer body, as a proposition's `let` does.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } if matches!(click_type, Some(ClickType::Algebraic(_)))
+                || (click_type.is_none()
+                    && contract_expression_is_algebraic(
+                        &value,
+                        self.definitions.functions,
+                        typing,
+                        &mut Vec::new(),
+                    )) =>
+            {
+                let declared = match click_type {
+                    Some(declared @ ClickType::Algebraic(_)) => Some(declared),
+                    _ => self
+                        .contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
+                        .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
+                };
+                match declared {
+                    Some(declared) => SurfaceTerm::IntegerLet {
+                        value: Box::new(crate::surface::SurfaceLetValue::Algebraic(
+                            self.algebraic_surface_term(*value, typing),
+                        )),
+                        body: Box::new(self.integer_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        )),
+                        name,
+                    },
+                    None => SurfaceTerm::Refused {
+                        message: ALGEBRAIC_AS_NATIVE.to_string(),
+                    },
+                }
+            }
             // A `let` of a C value around Integer arithmetic binds the native
             // value for its Integer body, at a type known here.
             SyntaxTerm::Let {
