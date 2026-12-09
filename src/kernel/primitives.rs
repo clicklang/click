@@ -12182,9 +12182,21 @@ pub struct ExecutionState {
 pub(crate) struct MintLog {
     mints: imbl::Vector<crate::kernel::model_fields::MintId>,
     origins: PersistentMap<Variable, Arc<crate::kernel::model_fields::ModelFieldOrigin>>,
+    folded_constructors: Option<
+        imbl::HashMap<
+            crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
+            FoldedConstructorField,
+        >,
+    >,
     /// The instance each mint drew its fields for, where they all belong to
     /// one, written by the step that made the mint.
     instances: imbl::HashMap<crate::kernel::model_fields::MintId, InstanceId>,
+}
+
+#[derive(Clone, Debug)]
+struct FoldedConstructorField {
+    holder: crate::kernel::model_fields::ModelFieldHolder,
+    fields: ResourceFieldValues,
 }
 
 impl MintLog {
@@ -12696,6 +12708,61 @@ impl ExecutionState {
         let mut moved = origin.clone();
         moved.holder = Some(holder);
         self.mint_log.origins.insert(variable, Arc::new(moved));
+    }
+
+    /// Records the field a fold built from this constructor. This is
+    /// spelling provenance and never contributes ownership or facts.
+    pub(crate) fn record_folded_constructor(
+        &mut self,
+        instance: &ResourceInstance,
+        field_index: usize,
+        field: &str,
+    ) {
+        let Some(key) = instance.fields().folded_constructor_key(field_index) else {
+            return;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let holder = crate::kernel::model_fields::ModelFieldHolder {
+            identity: instance.identity(),
+            field: Arc::from(field),
+            field_index,
+            owner: None,
+        };
+        self.mint_log
+            .folded_constructors
+            .get_or_insert_with(Default::default)
+            .insert(
+                key,
+                FoldedConstructorField {
+                    holder,
+                    fields: instance.fields().clone(),
+                },
+            );
+    }
+
+    /// The recorded field if its instance still holds this exact value.
+    pub(crate) fn folded_constructor_field(
+        &self,
+        constructor: &KernelTerm,
+    ) -> Option<(
+        &crate::kernel::model_fields::ModelFieldHolder,
+        &ResourceInstance,
+    )> {
+        use crate::kernel::execution_value::storage_keys::algebraic_for_root;
+        let constructors = self.mint_log.folded_constructors.as_ref()?;
+        crate::instrumentation::record_deterministic_work(1);
+        let folded = constructors.get(&algebraic_for_root(constructor))?;
+        let holder = &folded.holder;
+        let (instance, _) = self.projected_resource_field(
+            holder.identity.into(),
+            &[],
+            holder.field_index,
+            Some(&holder.field),
+        )?;
+        instance
+            .fields()
+            .shares_storage_with(&folded.fields)
+            .then_some((holder, instance))
     }
 
     pub(crate) fn mint_log(&self) -> &MintLog {

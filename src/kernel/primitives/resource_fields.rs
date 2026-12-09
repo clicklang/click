@@ -242,6 +242,29 @@ impl ResourceFieldValues {
             _ => None,
         }
     }
+    /// The existing field key for a nonempty constructor stored by a fold.
+    pub(super) fn folded_constructor_key(&self, index: usize) -> Option<AlgebraicStorageKey> {
+        let nonempty = match self.retained_algebraic(index) {
+            Some(root) => matches!(
+                root.node(),
+                KernelTermNode::Constructor(constructor) if !constructor.fields.is_empty()
+            ),
+            None => matches!(
+                self.get(index)?,
+                ResourceFieldValue::Algebraic(AlgebraicTerm {
+                    node: AlgebraicTermNode::Constructor { fields, .. },
+                    ..
+                }) if !fields.is_empty()
+            ),
+        };
+        if !nonempty {
+            return None;
+        }
+        match self.keys().get(index)? {
+            FieldKey::Algebraic(key) => Some(key.clone()),
+            _ => None,
+        }
+    }
     pub fn to_vec(&self) -> Vec<AlgebraicValue> {
         self.iter().map(ResourceFieldValue::into_native).collect()
     }

@@ -1819,6 +1819,35 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn implicit_return_model_match_names_the_folded_field() {
+        for (name, text, expected) in [
+            (
+                "open_scope_model_match_terminal.md",
+                include_str!("../../../mdtests/open_scope_model_match_terminal.md"),
+                2,
+            ),
+            (
+                "open_scope_model_match_rejects_bad_arm.md",
+                include_str!("../../../mdtests/open_scope_model_match_rejects_bad_arm.md"),
+                1,
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            let outcomes = records
+                .iter()
+                .filter(|fields| {
+                    fields[2] == "equal:algebraic" && fields[4] == "have" && fields[5] == "smart"
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(outcomes.len(), expected, "{name}: {records:?}");
+            for outcome in outcomes {
+                assert_eq!(outcome[0], "same", "{name}: {outcome:?}");
+                assert_eq!(outcome[7], "c.model == old(c.model)", "{name}: {outcome:?}");
+            }
+        }
+    }
+
+    #[test]
     fn revealed_predicates_round_trip_the_captured_population() {
         let records = round_trip_records(
             "authority_predicate_precondition_preserves_count.md",
