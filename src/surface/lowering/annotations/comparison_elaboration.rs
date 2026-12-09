@@ -3087,7 +3087,7 @@ impl Elaborator<'_> {
         // A read through a region's record result or by-value parameter,
         // as lowering resolves it in the execution: the typed load, at the
         // producer's exit for an aggregate result.
-        if let Some(read) = self.region_record_read(&term) {
+        if let Some(read) = self.region_record_read(&term, typing) {
             return read;
         }
         if let Some(read) = self.multidimensional_result_index(&term, typing) {
@@ -4404,9 +4404,13 @@ impl Elaborator<'_> {
     /// A read through a region's record result or by-value parameter, as
     /// lowering resolves it, or the reason lowering refuses it; `None` for
     /// any other term, or with no execution to resolve it in.
-    fn region_record_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    fn region_record_read(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
         if self.retained_states.is_none() {
-            return self.layout_parameter_read(term);
+            return self.layout_parameter_read(term, typing);
         }
         let resolved = match region_result_record_read(self.retained_states, term) {
             Err(message) => return Some(SurfaceTerm::Refused { message }),
@@ -4443,9 +4447,20 @@ impl Elaborator<'_> {
                             access.owner, access.field
                         )),
                     }),
+                    // The copy lives only while the call runs, as lowering
+                    // refuses a read of it elsewhere.
                     None => {
                         resolve_region_parameter_read(self.retained_states, region, name, &accesses)
-                            .map(|expression| SurfaceTerm::Program { expression })
+                            .and_then(|expression| {
+                                let states = self.retained_states.expect("checked above");
+                                let (object, _) = states.region_parameter(region, name)?;
+                                if !typing.object_lives(&object) {
+                                    return Err(super::region_parameter_not_live_message(
+                                        region, name,
+                                    ));
+                                }
+                                Ok(SurfaceTerm::Program { expression })
+                            })
                     }
                 }
             }
@@ -4458,7 +4473,11 @@ impl Elaborator<'_> {
     /// the program's layout of the result or the call's copy. `None` for any
     /// other term, or for a reference parameter, whose view only an
     /// execution binds.
-    fn layout_parameter_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    fn layout_parameter_read(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
         let layout = self.statement_layout()?;
         if let Some(read) = layout_result_read(layout, term) {
             return Some(read);
@@ -4477,6 +4496,10 @@ impl Elaborator<'_> {
         let read = layout
             .region_parameter_object(region, name)
             .and_then(|(object, aggregate)| {
+                // The copy lives only while the call runs.
+                if !typing.object_lives(object) {
+                    return Err(super::region_parameter_not_live_message(region, name));
+                }
                 region_parameter_field_read(object, aggregate, region, name, &accesses)
             });
         Some(match read {
