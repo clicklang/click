@@ -3760,7 +3760,7 @@ mod tests {
         let address = Address::symbolic(Variable(12));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
             OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(

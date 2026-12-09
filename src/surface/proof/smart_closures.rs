@@ -5605,7 +5605,7 @@ mod synthesized_literal_tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(before.memory().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let read =
             |memory, pointer, kind| OldMachineTerm::read_named(memory, Box::new(pointer), kind);

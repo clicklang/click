@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     fn literal() -> SpecExpression {
-        SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0)))
+        SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0))
     }
 
     fn count() -> SpecExpression {

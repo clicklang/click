@@ -2792,7 +2792,7 @@ mod resource_frame_substitution_tests {
             ),
         );
         let retained_state = crate::kernel::intern_memory(
-            base.store(metadata, crate::kernel::int32(OldMachineTerm::constant(7))),
+            base.store(metadata, crate::kernel::test_terms::int32_literal_value(7)),
         );
         let rewritten = substitute_bitvector_variable_in_memory(
             retained_state.memory(),
@@ -2810,7 +2810,7 @@ mod resource_frame_substitution_tests {
         let ledger = crate::kernel::borrows::BorrowLedger::new();
         let participant = ledger.fresh_participant().expect("participant identity");
         let state = ExecutionState::new()
-            .with_local("x", int32(OldMachineTerm::var(Variable(71_100))))
+            .with_local("x", crate::kernel::test_terms::int32_variable_value(71_100))
             .with_borrow_ledger(Some(ledger))
             .with_borrow_participant(Some(participant));
         let bitvector_substituted = substitute_bitvector_variable_in_execution_state(
@@ -6204,9 +6204,9 @@ mod spec_carrier_substitution_binder_tests {
                 names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
                     start: Box::new(int32_value(source)),
-                    end: Box::new(SpecExpression::value(crate::kernel::int32(
-                        OldMachineTerm::constant(8),
-                    ))),
+                    end: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(8),
+                    )),
                 },
                 initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
                 accumulator: Variable(330),
@@ -6284,7 +6284,7 @@ mod spec_carrier_substitution_binder_tests {
         };
         assert_eq!(
             *start,
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(5)))
+            SpecExpression::value(crate::kernel::test_terms::int32_literal_value(5))
         );
         let SpecIntegerExpression::Add(bound_item, machine_source) = *body else {
             panic!("the fold body changed shape")
@@ -6346,7 +6346,7 @@ mod spec_carrier_substitution_binder_tests {
             body: Box::new(SpecProposition::Comparison {
                 left: int32_value(source),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(8))),
+                right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(8)),
             }),
         };
         let rewritten = substitute_bitvector_variable_in_spec_proposition(
@@ -10177,9 +10177,7 @@ mod integer_match_substitution_scope_tests {
             vec![
                 PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(y))),
                 PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(x))),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(Variable(
-                    9003,
-                )))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(9003)),
             ],
         ));
         let rewritten = substitute_bitvector_variable_in_integer(
@@ -11339,14 +11337,14 @@ mod resource_reference_substitution_tests {
             InstanceId::from_variable(Variable(200)),
             "cell".into(),
             vec![
-                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(100)))),
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(100)),
                 AlgebraicValue::Program(ProgramValue::pointer(Address::symbolic(Variable(101)))),
             ]
             .into(),
             schema.clone(),
-            vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::var(Variable(102)),
-            ))]
+            vec![AlgebraicValue::Program(
+                crate::kernel::test_terms::int32_variable_value(102),
+            )]
             .into(),
         )
         .unwrap();
@@ -11796,8 +11794,8 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         crate::kernel::uint8(0xff),
         crate::kernel::int16(u32::MAX),
         crate::kernel::uint16(0xffff),
-        crate::kernel::int32(OldMachineTerm::constant(16_777_217)),
-        crate::kernel::int32(OldMachineTerm::constant(i32::MIN as u32)),
+        crate::kernel::test_terms::int32_literal_value(16_777_217),
+        crate::kernel::test_terms::int32_literal_value(i32::MIN as u32),
         ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
             OldMachineTerm::uint32_constant(u32::MAX),
         )),
@@ -11873,7 +11871,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         )),
         evaluate_cast(
             evaluate_cast(
-                crate::kernel::int32(OldMachineTerm::constant(16_777_217)),
+                crate::kernel::test_terms::int32_literal_value(16_777_217),
                 ProgramType::Float32
             ),
             ProgramType::Float64

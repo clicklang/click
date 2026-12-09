@@ -71,7 +71,7 @@ fn completion_literal_keys_keep_the_carrier_bits_and_complete_pointer_tag() {
     assert_eq!(hashes.hash_one(&native), hashes.hash_one(&retained));
     assert_ne!(
         Some(&native),
-        literal_completion_key(&returned(crate::kernel::int32(OldMachineTerm::constant(7))))
+        literal_completion_key(&returned(crate::kernel::test_terms::int32_literal_value(7)))
             .as_ref(),
     );
     assert_ne!(

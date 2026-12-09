@@ -15,9 +15,9 @@ fn the_store_width_check_keeps_selected_count_payloads_cold() {
             "stored_width_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(
+                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
                         index,
-                    )))
+                    ))
                 })
                 .collect(),
         );
@@ -56,9 +56,9 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
             "havoc_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(
+                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
                         index,
-                    )))
+                    ))
                 })
                 .collect(),
         );
@@ -106,9 +106,9 @@ fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
             "stored_havoc_count".into(),
             (0..arity)
                 .map(|index| {
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(
+                    PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(
                         index,
-                    )))
+                    ))
                 })
                 .collect(),
         );

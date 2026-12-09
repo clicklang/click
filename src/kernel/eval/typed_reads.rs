@@ -267,7 +267,7 @@ mod tests {
         let entry = ExecutionState::new();
         let exit = entry.clone().with_memory(SymbolicMemory::new().store(
             Address::symbolic(Variable(998_920)),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let [before, after] = [entry, exit].map(|state| state.program_point());
         assert!(before.observation_key() != after.observation_key());

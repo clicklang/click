@@ -487,9 +487,9 @@ mod tests {
             item: Variable(1005392),
             body: Box::new(OldMachineTerm::ClickFunctionApplication {
                 name: "opaque_body".into(),
-                arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(1005393)),
-                ))],
+                arguments: vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::int32_variable_value(1005393),
+                )],
             }),
         };
         let mut expected = BTreeSet::new();
@@ -508,9 +508,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let call = OldMachineTerm::ClickFunctionApplication {
             name: "ordinary_opaque_call".into(),
-            arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(1005394)),
-            ))],
+            arguments: vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_variable_value(1005394),
+            )],
         };
         let call_atom = bitvector_equality_atom_key(&call).expect("opaque call atom");
         let native = OldMachineTerm::written_binary(

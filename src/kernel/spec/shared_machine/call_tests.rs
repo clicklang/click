@@ -13,9 +13,7 @@ const FORMATS: [MachineIntegerType; 8] = [
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
     let application = SharedPureApplication::intern(
         name.into(),
-        vec![PureFunctionArgument::Value(crate::kernel::int32(
-            OldMachineTerm::var(Variable(995810)),
-        ))],
+        vec![PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(995810))],
     );
     KernelTermImport::default().machine_call(format, &application)
 }
@@ -381,7 +379,7 @@ fn produced_paths_at(
 #[test]
 fn actual_call_producers_keep_all_integer_types_and_nested_arguments() {
     let _session = VerificationSession::enter();
-    let input = SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(995830))));
+    let input = SpecExpression::value(crate::kernel::test_terms::int32_variable_value(995830));
     for format in FORMATS
         .into_iter()
         .chain([MachineIntegerType::Int128, MachineIntegerType::UInt128])
@@ -486,7 +484,7 @@ fn actual_call_native_handoff_retains_nested_call_arguments() {
 fn actual_call_arithmetic_keeps_native_values_and_definedness() {
     let _session = VerificationSession::enter();
     let call = call_expression(MachineIntegerType::Int32, vec![]);
-    let one = SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1)));
+    let one = SpecExpression::value(crate::kernel::test_terms::int32_literal_value(1));
     for expression in [
         SpecExpression::Add(Box::new(call.clone()), Box::new(one.clone())),
         SpecExpression::Divide(Box::new(one.clone()), Box::new(call.clone())),
@@ -867,7 +865,7 @@ fn boolean_composition_producers_preserve_casts_and_comparison_rules() {
             OldMachineTerm::bool_literal_word(MachineIntegerType::UInt8, true),
         )),
         SpecValue::Shared(KernelTerm::boolean_literal(false)),
-        SpecValue::Native(crate::kernel::int32(OldMachineTerm::constant(1))),
+        SpecValue::Native(crate::kernel::test_terms::int32_literal_value(1)),
     ] {
         for op in [
             ComparisonOperator::Equal,

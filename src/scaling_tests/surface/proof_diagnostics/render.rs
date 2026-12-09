@@ -17,7 +17,7 @@ fn rendering_a_fact_builds_naming_tables_only_for_the_states_it_reads() {
             for local in 0..locals {
                 state = state.with_local(
                     format!("local{local}"),
-                    crate::kernel::int32(OldMachineTerm::constant(local)),
+                    crate::kernel::test_terms::int32_literal_value(local),
                 );
             }
             labels.source_state(&state, format!("region({index}).exit"));

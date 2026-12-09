@@ -201,7 +201,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         .with_block(field.base.clone(), 16)
         .store(
             field.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
     let range = MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 4u32.into(), 1);
     let memory =
@@ -1166,7 +1166,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &context)
             .store(
                 address.offset_by_bytes(4),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
         context.register_pointer_read_at(&changed_read, &at(changed), &address);
@@ -1797,7 +1797,7 @@ fn structural_index_read_chains_have_near_linear_producer_work() {
                         AddressBase::Concrete(format!("unrelated{index}")),
                         AddressOffset::constant(0),
                     ),
-                    crate::kernel::int32(OldMachineTerm::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(0),
                 );
             }
             let memory = intern_memory(memory);
@@ -2052,7 +2052,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 sibling.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             ));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2086,7 +2086,7 @@ fn a_pointer_store_answers_loads_of_its_category_at_any_pointee_type() {
     );
     let partial = written.clone().with_memory(written.memory().clone().store(
         object.offset_by_bytes(4),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::test_terms::int32_literal_value(0),
     ));
     assert!(
         partial

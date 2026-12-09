@@ -5583,7 +5583,7 @@ fn c_unary_minus_preserves_signed_overflow_semantics() {
             .find(|parameter| parameter.name() == "value")
             .unwrap()
             .binding_name(),
-        crate::kernel::int32(crate::kernel::OldMachineTerm::constant(0x8000_0000)),
+        crate::kernel::test_terms::int32_literal_value(0x8000_0000),
     );
     let theorem = crate::kernel::prove_symbolic_program_execution(
         state.clone(),

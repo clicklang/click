@@ -970,9 +970,9 @@ mod call_havoc_local_retention_tests {
         let at = |offset| Address::new(block.clone(), AddressOffset::constant(offset));
         let before = SymbolicMemory::new()
             .with_block(block.clone(), 16)
-            .store(at(0), crate::kernel::int32(OldMachineTerm::constant(7)))
-            .store(at(8), crate::kernel::int32(OldMachineTerm::constant(1)))
-            .store(at(12), crate::kernel::int32(OldMachineTerm::constant(9)));
+            .store(at(0), crate::kernel::test_terms::int32_literal_value(7))
+            .store(at(8), crate::kernel::test_terms::int32_literal_value(1))
+            .store(at(12), crate::kernel::test_terms::int32_literal_value(9));
         let range = MemoryRange::new_with_element_width(at(8), 0u32.into(), 4u32.into(), 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
@@ -996,7 +996,7 @@ mod call_havoc_local_retention_tests {
         ));
         let stale = after
             .clone()
-            .store(at(8), crate::kernel::int32(OldMachineTerm::constant(1)));
+            .store(at(8), crate::kernel::test_terms::int32_literal_value(1));
         assert!(!stale.matches_call_memory_havoc_result(
             &before,
             std::slice::from_ref(&range),
@@ -1015,7 +1015,7 @@ mod call_havoc_local_retention_tests {
         };
         let before = SymbolicMemory::new()
             .with_block(at(0).base.clone(), 16)
-            .store(at(0), crate::kernel::int32(OldMachineTerm::constant(7)));
+            .store(at(0), crate::kernel::test_terms::int32_literal_value(7));
         let range = MemoryRange::new_with_element_width(at(0), 0u32.into(), 16u32.into(), 1);
         let facts = PureFactContext::new();
         let after = before.clone().with_call_memory_havoc(
@@ -1029,7 +1029,7 @@ mod call_havoc_local_retention_tests {
         assert!(!after.has_initialized_bytes_at(&at(8), 4));
         let named = after.clone().materialize_named_cell(
             at(0),
-            crate::kernel::int32(OldMachineTerm::var(Variable(944_016))),
+            crate::kernel::test_terms::int32_variable_value(944_016),
         );
         assert!(
             named.known_value(&at(0)).is_none(),
@@ -1038,7 +1038,7 @@ mod call_havoc_local_retention_tests {
         assert!(named.has_initialized_bytes_at(&at(0), 4));
         let fresh = after
             .clone()
-            .materialize_named_cell(at(8), crate::kernel::int32(OldMachineTerm::constant(1)));
+            .materialize_named_cell(at(8), crate::kernel::test_terms::int32_literal_value(1));
         assert!(fresh.known_value(&at(8)).is_none());
         let mut forged = after.clone();
         std::sync::Arc::make_mut(&mut forged.heap)
@@ -1076,7 +1076,7 @@ mod call_havoc_local_retention_tests {
                 vec![(
                     pointer.clone(),
                     ProgramType::Int32,
-                    crate::kernel::int32(OldMachineTerm::constant(1)),
+                    crate::kernel::test_terms::int32_literal_value(1),
                 )],
             );
         let range =
@@ -1105,7 +1105,7 @@ mod call_havoc_local_retention_tests {
             .with_block(pointer.base.clone(), 4)
             .store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
         let facts = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
@@ -1128,7 +1128,7 @@ mod call_havoc_local_retention_tests {
         ));
         assert!(
             !after
-                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(7)))
+                .store(pointer, crate::kernel::test_terms::int32_literal_value(7))
                 .matches_call_memory_havoc_result(
                     &before,
                     std::slice::from_ref(&range),
@@ -1162,7 +1162,7 @@ mod call_havoc_local_retention_tests {
             OldMachineTerm::constant(0),
             OldMachineTerm::constant(1),
         );
-        let value = crate::kernel::int32(OldMachineTerm::constant(41));
+        let value = crate::kernel::test_terms::int32_literal_value(41);
         let before = SymbolicMemory::new()
             .with_block(local.base.clone(), 4)
             .store(local.clone(), value.clone());
@@ -1218,7 +1218,7 @@ mod call_havoc_union_view_tests {
             (
                 pointer.clone(),
                 ProgramType::Int32,
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             )
         };
         let before = SymbolicMemory::new()
@@ -1241,7 +1241,7 @@ mod call_havoc_union_view_tests {
         assert_eq!(after.known_union_value(&written, ProgramType::Int32), None);
         assert_eq!(
             after.known_union_value(&sibling, ProgramType::Int32),
-            Some(crate::kernel::int32(OldMachineTerm::constant(5)))
+            Some(crate::kernel::test_terms::int32_literal_value(5))
         );
         assert!(after.matches_call_memory_havoc_result(
             &before,
@@ -1253,7 +1253,7 @@ mod call_havoc_union_view_tests {
         let mut stale = after.clone();
         std::sync::Arc::make_mut(&mut stale.union_cells).insert(
             (written.clone(), ProgramType::Int32),
-            crate::kernel::int32(OldMachineTerm::constant(3)).into(),
+            crate::kernel::test_terms::int32_literal_value(3).into(),
         );
         assert!(!stale.matches_call_memory_havoc_result(
             &before,
@@ -1272,7 +1272,7 @@ mod forget_cached_values_tests {
         (
             pointer.clone(),
             ProgramType::Int32,
-            crate::kernel::int32(OldMachineTerm::constant(value)),
+            crate::kernel::test_terms::int32_literal_value(value),
         )
     }
 
@@ -1307,7 +1307,7 @@ mod forget_cached_values_tests {
         assert_eq!(after.known_union_value(&written, ProgramType::Int32), None);
         assert_eq!(
             after.known_union_value(&preserved, ProgramType::Int32),
-            Some(crate::kernel::int32(OldMachineTerm::constant(5)))
+            Some(crate::kernel::test_terms::int32_literal_value(5))
         );
     }
 
@@ -12959,7 +12959,7 @@ mod union_store_tests {
             .store_union(
                 base.clone(),
                 ProgramType::Int32,
-                crate::kernel::int32(OldMachineTerm::constant(0x51)),
+                crate::kernel::test_terms::int32_literal_value(0x51),
             );
         assert_eq!(
             memory.known_union_value(&base, ProgramType::UInt8),
@@ -12968,7 +12968,7 @@ mod union_store_tests {
         );
         assert_eq!(
             memory.known_union_value(&base, ProgramType::Int32),
-            Some(crate::kernel::int32(OldMachineTerm::constant(0x51))),
+            Some(crate::kernel::test_terms::int32_literal_value(0x51)),
         );
     }
 }
@@ -13302,11 +13302,11 @@ mod initialization_record_tests {
             .with_block(block, 8)
             .store(
                 element(block, 0),
-                crate::kernel::int32(OldMachineTerm::constant(5)),
+                crate::kernel::test_terms::int32_literal_value(5),
             )
             .store(
                 element(block, 1),
-                crate::kernel::int32(OldMachineTerm::constant(5)),
+                crate::kernel::test_terms::int32_literal_value(5),
             )
     }
 
@@ -13329,7 +13329,7 @@ mod initialization_record_tests {
         // The store the forgetting precedes only initializes more.
         let stored = forgotten.store(
             unplaced(block),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         assert!(stored.has_initialized_bytes_at(&element(block, 0), 8));
     }
@@ -13355,7 +13355,7 @@ mod initialization_record_tests {
         let forgotten = forgotten_pair(block);
         let first_only = SymbolicMemory::new().with_block(block, 8).store(
             element(block, 0),
-            crate::kernel::int32(OldMachineTerm::constant(5)),
+            crate::kernel::test_terms::int32_literal_value(5),
         );
         let arms = [&forgotten, &first_only];
         let joined = forgotten
@@ -13375,7 +13375,7 @@ mod initialization_record_tests {
     /// `count` int32s (`stride` 4), its zero contents seeded as constant runs
     /// with no initialization recorded, so only the runs say it was written.
     fn zero_runs(block: &str, count: u32, stride: u32) -> SymbolicMemory {
-        let zero = crate::kernel::int32(OldMachineTerm::constant(0));
+        let zero = crate::kernel::test_terms::int32_literal_value(0);
         let runs = (0..stride / 4)
             .map(|field| ConstantRun {
                 offset: 4 * field,
@@ -13488,11 +13488,11 @@ mod initialization_record_tests {
             .with_block(block, 12)
             .store(
                 element(block, 0),
-                crate::kernel::int32(OldMachineTerm::constant(5)),
+                crate::kernel::test_terms::int32_literal_value(5),
             )
             .store(
                 element(block, 2),
-                crate::kernel::int32(OldMachineTerm::constant(5)),
+                crate::kernel::test_terms::int32_literal_value(5),
             );
         assert!(!gap.has_initialized_bytes_under(&read, 4, &index_between(&index, 0, 2)));
         assert!(gap.has_initialized_bytes_under(&read, 4, &index_between(&index, 2, 2)));
@@ -14053,7 +14053,7 @@ mod cell_label_tests {
     }
 
     fn int32(value: u32) -> ProgramValue {
-        crate::kernel::int32(OldMachineTerm::constant(value))
+        crate::kernel::test_terms::int32_literal_value(value)
     }
 
     fn parameter_cell(offset: i64) -> Address {

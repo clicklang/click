@@ -4362,7 +4362,7 @@ mod tests {
             let pointer = Address::new(format!("local:{local}").into(), AddressOffset::constant(0));
             let memory = SymbolicMemory::new()
                 .with_block(format!("local:{local}"), 4)
-                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(7)));
+                .store(pointer, crate::kernel::test_terms::int32_literal_value(7));
             assert_eq!(
                 MemoryStateLabels::default().describe_state(&memory),
                 expected
@@ -4523,8 +4523,8 @@ mod tests {
         let call = SharedPureApplication::intern(
             "bytes_of".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(7))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(7)),
             ],
         );
         let root = KernelTerm::application_count(&call);
@@ -4798,7 +4798,7 @@ mod tests {
     #[test]
     fn machine_and_program_value_types_remain_visible() {
         let int32 = render_proposition(&Proposition::Equal(
-            Term::ProgramValue(crate::kernel::int32(OldMachineTerm::constant(1)).into()),
+            Term::ProgramValue(crate::kernel::test_terms::int32_literal_value(1).into()),
             Term::ProgramValue(
                 crate::kernel::ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::constant(1)),
@@ -4814,9 +4814,9 @@ mod tests {
     fn trace_resource_names_its_arguments_without_debug_state() {
         let resource = ResourceFact::View(Resource::Token {
             name: "child_ref".into(),
-            arguments: Vec::from([AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))])
+            arguments: Vec::from([AlgebraicValue::Program(
+                crate::kernel::test_terms::int32_literal_value(7),
+            )])
             .into(),
         });
         assert_eq!(render_resource_fact(&resource), "views child_ref(int32(7))");
@@ -4862,9 +4862,9 @@ mod resource_detail_tests {
                 flag.clone(),
                 ResourceDescription::new(
                     "payload".into(),
-                    vec![AlgebraicValue::Program(crate::kernel::int32(
-                        OldMachineTerm::constant(value),
-                    ))]
+                    vec![AlgebraicValue::Program(
+                        crate::kernel::test_terms::int32_literal_value(value),
+                    )]
                     .into(),
                     ResourceFieldSchema::new(vec![]).unwrap(),
                 ),

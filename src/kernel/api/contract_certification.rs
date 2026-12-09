@@ -3709,7 +3709,7 @@ mod shared_contract_operand_tests {
                 .with_block("contract-index", 4)
                 .store(
                     pointer.clone(),
-                    crate::kernel::int32(OldMachineTerm::var(Variable(id))),
+                    crate::kernel::test_terms::int32_variable_value(id),
                 );
             crate::kernel::OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -3870,7 +3870,7 @@ mod prepared_entry_cases_tests {
         for index in 0..guards {
             let name = format!("guarded_{index}");
             let parameter = format!("flag_{index}");
-            let value = crate::kernel::int32(OldMachineTerm::var(Variable(600_000 + index as u64)));
+            let value = crate::kernel::test_terms::int32_variable_value(600_000 + index as u64);
             parameters.push(program_parameter(&parameter, ProgramType::Int32));
             arguments.push(ProgramExpression::value(value.clone()));
             requirements.push(ResourceSpec::composite(
@@ -3889,7 +3889,7 @@ mod prepared_entry_cases_tests {
                         crate::kernel::program_expression::variable("flag"),
                     ),
                     operator: ComparisonOperator::NotEqual,
-                    right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
                 }),
                 false,
                 vec![ResourceSpec::token(

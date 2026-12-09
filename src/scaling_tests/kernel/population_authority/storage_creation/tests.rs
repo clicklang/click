@@ -592,7 +592,7 @@ fn count_lookup_does_not_scan_unrelated_authority_heads() {
         });
         assert_eq!(
             paths[0].value.clone().into_native(),
-            crate::kernel::int32(OldMachineTerm::constant(7))
+            crate::kernel::test_terms::int32_literal_value(7)
         );
         work
     });

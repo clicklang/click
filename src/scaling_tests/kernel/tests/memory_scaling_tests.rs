@@ -1468,7 +1468,7 @@ fn kept_call_havoc_work(residual: ResourceContext) -> (usize, usize) {
     );
     let memory = SymbolicMemory::new().store(
         external_field(KEPT_MEMBER, 8),
-        crate::kernel::int32(OldMachineTerm::constant(5)),
+        crate::kernel::test_terms::int32_literal_value(5),
     );
     // The callee's footprint shares the parameters' block, so the
     // separation rule cannot keep the cell on its own.
@@ -3739,7 +3739,7 @@ fn kept_call_read_equality_work_from(
     let start = if viewed {
         let named = before.memory().clone().materialize_named_cell(
             external_field(UNCACHED_MEMBER + 1, 0),
-            crate::kernel::int32(OldMachineTerm::constant(3)),
+            crate::kernel::test_terms::int32_literal_value(3),
         );
         let start = before
             .clone()

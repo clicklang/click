@@ -2373,7 +2373,7 @@ fn bool_cast_range_is_rule_c1_of_the_cast() {
         None
     );
     assert_eq!(
-        program_bool_cast_range_facts(&int32(OldMachineTerm::var(Variable(2)))),
+        program_bool_cast_range_facts(&crate::kernel::test_terms::int32_variable_value(2)),
         None
     );
 }
@@ -3630,7 +3630,7 @@ fn call_requirement_obligations_carry_their_lowering_record() {
         });
     let state = ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("n", int32(OldMachineTerm::var(Variable(31_000))));
+        .with_local("n", crate::kernel::test_terms::int32_variable_value(31_000));
     let execution = prove_symbolic_program_execution_paths_with_environment(
         state,
         program_call_then_assign(
@@ -3723,7 +3723,7 @@ fn opaque_rule_environment(function: ProgramFunction) -> ExecutionEnvironment {
 fn symbolic_caller_state() -> ExecutionState {
     ExecutionState::new()
         .with_population_creation_tracking()
-        .with_local("n", int32(OldMachineTerm::var(Variable(31_000))))
+        .with_local("n", crate::kernel::test_terms::int32_variable_value(31_000))
 }
 
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
@@ -4024,7 +4024,7 @@ fn an_if_arms_local_stops_existing_when_the_arm_is_left() {
         ),
     );
     let state =
-        ExecutionState::new().with_local("c", crate::kernel::int32(OldMachineTerm::constant(1)));
+        ExecutionState::new().with_local("c", crate::kernel::test_terms::int32_literal_value(1));
     let theorem = prove_symbolic_program_execution(state, statement, PureFactContext::new())
         .expect("the taken arm is the only path");
     let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition() else {
@@ -4253,7 +4253,7 @@ fn an_outer_locals_address_survives_an_inner_scope() {
         ),
     );
     let state =
-        ExecutionState::new().with_local("c", crate::kernel::int32(OldMachineTerm::constant(1)));
+        ExecutionState::new().with_local("c", crate::kernel::test_terms::int32_literal_value(1));
     let theorem = prove_symbolic_program_execution(state, statement, PureFactContext::new())
         .expect("the taken arm is the only path");
     let Proposition::ProgramStatementVerifies { outcome, .. } = theorem.proposition() else {
@@ -4264,7 +4264,7 @@ fn an_outer_locals_address_survives_an_inner_scope() {
     };
     assert_eq!(
         value.native().as_ref(),
-        &crate::kernel::int32(OldMachineTerm::constant(5))
+        &crate::kernel::test_terms::int32_literal_value(5)
     );
 }
 

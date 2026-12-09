@@ -274,7 +274,7 @@ mod tests {
             crate::kernel::float32(word.clone()),
             ProgramValue::from_written_bool(word.clone()),
             ProgramValue::typed_pointer(Address::symbolic(variable), ProgramType::Int32Pointer),
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(0),
         ];
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             for zero in [

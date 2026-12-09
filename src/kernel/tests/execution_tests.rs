@@ -558,7 +558,7 @@ fn final_iteration_condition_can_use_the_pre_body_bound() {
 
 #[test]
 fn join_state_forgets_changed_scalars_and_memory() {
-    let stable_x = int32(OldMachineTerm::var(Variable(7)));
+    let stable_x = crate::kernel::test_terms::int32_variable_value(7);
     let pointer = Address::new("heap".into(), AddressOffset::constant(0));
     let state_zero = ExecutionState::new()
         .with_local("x", stable_x.clone())
@@ -1511,9 +1511,9 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "changed",
         Vec::new(),
-        program_return(ProgramExpression::value(crate::kernel::int32(
-            OldMachineTerm::var(Variable(1_000_001)),
-        ))),
+        program_return(ProgramExpression::value(
+            crate::kernel::test_terms::int32_variable_value(1_000_001),
+        )),
     ));
     assert_eq!(changed.variable_index.build_count(), 0);
     let changed_index = execution_environment_variable_index(&changed);
@@ -1572,9 +1572,9 @@ fn environment_variable_scans_do_not_multiply_by_statement_count() {
             body = program_seq(
                 program_assign(
                     "symbolic",
-                    ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
+                    ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(
                         1_000_000 + index,
-                    )))),
+                    )),
                 ),
                 body,
             );
@@ -1661,9 +1661,9 @@ fn loop_head_preserves_sparse_body_field_view_reservations() {
             ResourceFieldType::Program(ProgramType::Int32),
         )])
         .unwrap(),
-        [crate::kernel::AlgebraicValue::Program(int32(
-            OldMachineTerm::var(Variable(base + 1)),
-        ))]
+        [crate::kernel::AlgebraicValue::Program(
+            crate::kernel::test_terms::int32_variable_value(base + 1),
+        )]
         .into_iter()
         .collect(),
     )
@@ -1751,7 +1751,8 @@ fn loop_exit_rule_with_proven_preservation_does_not_reverify_the_body() {
 
 #[test]
 fn false_guard_can_keep_a_checked_successor_separate_from_break() {
-    let state = ExecutionState::new().with_local("flag", int32(OldMachineTerm::var(Variable(1))));
+    let state = ExecutionState::new()
+        .with_local("flag", crate::kernel::test_terms::int32_variable_value(1));
     let statement = program_while_with_invariant_checks(
         crate::kernel::program_expression::variable("flag"),
         Vec::new(),
@@ -1886,7 +1887,7 @@ fn unknown_call_assign_is_runtime_error() {
 fn unreadable_guard_operand_leaves_the_condition_undecided() {
     let pointer = Address::new("external".into(), AddressOffset::constant(0));
     let state = ExecutionState::new()
-        .with_local("a", int32(OldMachineTerm::var(Variable(1))))
+        .with_local("a", crate::kernel::test_terms::int32_variable_value(1))
         .with_local(
             "p",
             ProgramValue::typed_pointer(pointer, ProgramType::Int32Pointer),
@@ -2059,7 +2060,7 @@ fn executor_budgets_cap_steps_calls_and_paths() {
     );
 
     let branchy_statement = program_if(
-        ProgramExpression::value(int32(OldMachineTerm::var(Variable(75)))),
+        ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(75)),
         program_return(crate::kernel::program_expression::int32_literal(1)),
         program_return(crate::kernel::program_expression::int32_literal(0)),
     );
@@ -2506,7 +2507,8 @@ fn loop_entry_goals_retain_satisfied_duplicate_declarations() {
 
 #[test]
 fn loop_entry_goals_preserve_guarded_judgments() {
-    let state = ExecutionState::new().with_local("i", int32(OldMachineTerm::var(Variable(600))));
+    let state =
+        ExecutionState::new().with_local("i", crate::kernel::test_terms::int32_variable_value(600));
     let proposition = SpecProposition::Comparison {
         left: SpecExpression::value(int32(0)),
         operator: ComparisonOperator::LessEqual,
@@ -2836,7 +2838,7 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
 fn loop_preservation_contexts_allocate_above_the_executions_counter() {
     let loop_entry_state = ExecutionState::new()
         .with_local("i", int32(0))
-        .with_local("n", int32(OldMachineTerm::var(Variable(7))));
+        .with_local("n", crate::kernel::test_terms::int32_variable_value(7));
     let condition = crate::kernel::program_expression::less_than(
         crate::kernel::program_expression::variable("i"),
         crate::kernel::program_expression::variable("n"),
