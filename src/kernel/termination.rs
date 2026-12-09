@@ -6726,6 +6726,7 @@ mod local_descent_tests {
             .contract_requires
             .push(SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: FunctionContract::predicate_name_for("Spinner"),
                 arguments: vec![SpecPredicateArgument::Value(
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(

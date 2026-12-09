@@ -472,6 +472,7 @@ impl Gen {
                     },
                 ],
                 resource_state_dependent: self.pick(2) == 0,
+                resource_snapshot: None,
             },
             12 => SpecProposition::ResourceSeparate {
                 left: self.resource(d),

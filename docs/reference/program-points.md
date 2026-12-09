@@ -44,6 +44,11 @@ proposition form reads every part of the proposition at the same point. This mat
 address expression and the memory in which it is viewable come from the
 selected point.
 
+A predicate that observes a resource count uses the population held at the
+selected point. It can describe that earlier population after the proof
+changes the count
+(`mdtests/predicate_at_mark_reads_saved_population_count.md`).
+
 Where a resource is expected, in `separate(...)`, `contains(...)`, `preserve(...)`
 or a `Resource` theorem argument, `at(point, resource)` evaluates the resource
 descriptor at that point. It accepts memory, named instances, resource parameters,

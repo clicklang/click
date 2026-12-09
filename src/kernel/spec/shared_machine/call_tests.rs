@@ -1342,6 +1342,7 @@ fn declared_predicate_array_keeps_its_selected_point_without_an_indexed_version(
             "array_predicate",
             &arguments,
             false,
+            None,
             &PureFactContext::new(),
             &mut SpecEvaluation::logical(&mut execution),
         )
@@ -1379,6 +1380,7 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
             "array_predicate",
             &arguments,
             false,
+            None,
             &assumptions,
             &mut SpecEvaluation::logical(&mut execution),
         )

@@ -1819,6 +1819,43 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn revealed_predicates_round_trip_the_captured_population() {
+        let records = round_trip_records(
+            "authority_predicate_precondition_preserves_count.md",
+            include_str!("../../../mdtests/authority_predicate_precondition_preserves_count.md"),
+        );
+        let predicate_facts = records
+            .iter()
+            .filter(|fields| fields[4] == "reveal" && fields[6].contains("valid_pool"))
+            .collect::<Vec<_>>();
+        assert_eq!(predicate_facts.len(), 3, "{records:#?}");
+        assert!(
+            predicate_facts.iter().all(|fields| fields[0] == "same"),
+            "{predicate_facts:#?}"
+        );
+    }
+
+    #[test]
+    fn predicates_round_trip_across_marks_at_the_same_program_point() {
+        let records = round_trip_records(
+            "predicate_at_mark_reads_saved_population_count.md",
+            include_str!("../../../mdtests/predicate_at_mark_reads_saved_population_count.md"),
+        );
+        assert!(
+            records.iter().any(|fields| {
+                fields[0] == "same"
+                    && fields[4] == "have"
+                    && fields[7].contains("at(one_ticket, observes_count")
+            }),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn declared_iterated_clause_containment_round_trips() {
         let name = "iterated_ownership_released_cells_feed_an_external_claim.md";
         let records = round_trip_records(

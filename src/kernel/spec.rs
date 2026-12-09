@@ -2151,11 +2151,13 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             name,
             arguments,
             resource_state_dependent,
+            resource_snapshot,
         } => lower_spec_predicate_proposition_at_state_in(
             scope,
             name,
             arguments,
             *resource_state_dependent,
+            resource_snapshot.as_ref(),
             assumptions,
             budget,
         ),
@@ -6448,6 +6450,7 @@ fn lower_spec_predicate_proposition_at_state_in(
     name: &str,
     arguments: &[SpecPredicateArgument],
     resource_state_dependent: bool,
+    resource_snapshot: Option<&crate::kernel::SpecPredicateSnapshot>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
@@ -6522,7 +6525,17 @@ fn lower_spec_predicate_proposition_at_state_in(
     ) {
         ExecutionState::new()
     } else {
-        state.resource_state_source()
+        use crate::kernel::SpecPredicateSnapshot;
+        match resource_snapshot {
+            None => state.resource_state_source(),
+            Some(SpecPredicateSnapshot::FunctionEntry) => {
+                let Some(entry) = loop_entry_state else {
+                    return Ok(Vec::new());
+                };
+                entry.resource_state_source()
+            }
+            Some(SpecPredicateSnapshot::Recorded(recorded)) => recorded.as_ref().clone(),
+        }
     };
     let mut paths = vec![SpecPropositionPath {
         conjuncts: None,
@@ -7060,7 +7073,7 @@ fn evaluate_resource_count_paths(
         .as_ref()
         .map(|permissions| {
             let mut observed = state.clone();
-            observed.resources = permissions.0.as_ref().clone();
+            observed.resources = permissions.resources.as_ref().clone();
             std::sync::Arc::make_mut(&mut observed.population_effects)
                 .predicate_count_permissions = None;
             observed

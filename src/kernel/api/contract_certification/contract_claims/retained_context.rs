@@ -360,6 +360,7 @@ mod tests {
                     name: format!("unrelated_{index}"),
                     arguments: vec![],
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                 })
                 .collect(),
             vec![],

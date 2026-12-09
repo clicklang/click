@@ -3632,6 +3632,7 @@ mod retained_contract_input_tests {
                 )),
             )],
             resource_state_dependent: false,
+            resource_snapshot: None,
         }]);
         let execution = crate::kernel::prove_symbolic_program_function_execution_paths(
             state.clone(),
