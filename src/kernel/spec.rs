@@ -7186,7 +7186,7 @@ fn evaluate_resource_count_paths(
                 // does not restore ownership or permission to change members.
                 if creation.checked_empty_population(&description) {
                     return Ok(SpecExpressionPath {
-                        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
+                        value: ProgramValue::int32_literal(0).into(),
                         facts,
                         obligations,
                     });
@@ -11073,15 +11073,11 @@ fn symbolic_int32_fold_scope<'a>(
     let mut body_scope = bindings::Scope::new(scope, [accumulator, item]);
     body_scope.bind_program_local(
         accumulator,
-        int32(OldMachineTerm::var(spec_fold_bound_variable(
-            accumulator,
-            0,
-        )))
-        .into(),
+        ProgramValue::int32_variable(spec_fold_bound_variable(accumulator, 0)).into(),
     );
     body_scope.bind_program_local(
         item,
-        int32(OldMachineTerm::var(spec_fold_bound_variable(item, 1))).into(),
+        ProgramValue::int32_variable(spec_fold_bound_variable(item, 1)).into(),
     );
     body_scope
 }

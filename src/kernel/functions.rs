@@ -12237,7 +12237,7 @@ fn string_literal_instance_constant(
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
         ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
-        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(value)),
+        ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,
     })
 }
@@ -22005,7 +22005,7 @@ fn uint64_allocation_size_argument(
     if let Some(constant) = bytes.uint64_constant()
         && (1..=i32::MAX as u64).contains(&constant)
     {
-        return Ok(int32(OldMachineTerm::constant(constant as u32)));
+        return Ok(ProgramValue::int32_literal(constant as u32));
     }
     // A type's own size, `sizeof(T)` or a symbolic layout's: at most
     // `isize::MAX`, `PTRDIFF_MAX`, and possibly 0. A zero-sized type's

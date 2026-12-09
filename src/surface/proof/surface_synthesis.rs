@@ -3526,6 +3526,34 @@ fn synthesize_bool_word(
     )
 }
 
+/// Spell a retained `Bool` word from its truth. A cast's condition that is
+/// itself a `Bool` value form raises as that value.
+fn synthesize_retained_bool(
+    word: &crate::kernel::RetainedBool,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let condition = crate::kernel::StoredConditionTerm::from_root(word.truth())?;
+    let cast = matches!(
+        word.operand_view(),
+        MachineOperandView::Shared(root)
+            if matches!(root.node(), crate::kernel::KernelTermNode::BoolCast { .. })
+    );
+    if cast
+        && let Some(root) = condition.root()
+        && condition.operand_view().is_bool_value_form()
+    {
+        return raise_kernel_term(root, parameter_binding, state, bound_variables);
+    }
+    synthesize_surface_bool(
+        condition.producer_view(),
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
 // Large leaf temporaries must not occupy every recursive connective frame.
 #[inline(never)]
 /// Spell a logical Bool by its structure, including Bool operands of calls.
@@ -10807,7 +10835,7 @@ fn synthesize_legacy_call_argument(
             }
         }
         crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-            synthesize_bool_word(word.old_form(), parameter_binding, state, bound_variables)?
+            synthesize_retained_bool(word, parameter_binding, state, bound_variables)?
         }
         crate::kernel::PureFunctionArgument::Value(
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_)),

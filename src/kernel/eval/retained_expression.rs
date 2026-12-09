@@ -726,7 +726,20 @@ fn evaluate_binary_paths(
                             paths.extend(float_paths);
                             continue;
                         }
-                        Err(facts) => facts,
+                        Err(facts) => match retained_promoted_integer_comparison(
+                            operator,
+                            &left_value,
+                            &right_value,
+                            facts,
+                            &obligations,
+                            assumptions,
+                        ) {
+                            Ok(integer_paths) => {
+                                paths.extend(integer_paths);
+                                continue;
+                            }
+                            Err(facts) => facts,
+                        },
                     },
                 };
                 let native_paths = if let Some(condition) = condition {
@@ -1149,6 +1162,80 @@ fn retained_float_comparison(
     .into_iter()
     .map(ExecutionValuePath::from)
     .collect())
+}
+
+/// An integer comparison or equality of two operands of at most 64 bits,
+/// each converted to their usual arithmetic format with the retained
+/// execution cast and compared as machine words of that format, as the
+/// native comparison does. Every operand that is not such an integer is
+/// left to the native comparison.
+fn retained_promoted_integer_comparison(
+    operator: ComparisonOperator,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    facts: ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> Result<Vec<ExecutionValuePath>, ExecutionFacts> {
+    let Some((format, [left, right])) = promoted_integer_operands(left, right) else {
+        return Err(facts);
+    };
+    let relation = match operator {
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
+        ComparisonOperator::LessThan => CompareRelation::LessThan,
+        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
+    };
+    let (Some((_, left)), Some((_, right))) = (left.machine(), right.machine()) else {
+        return Err(facts);
+    };
+    let condition = StoredConditionTerm::machine_compare_views(format, relation, [left, right]);
+    Ok(condition_as_program_int32_paths_valued(
+        condition,
+        facts,
+        obligations.to_vec(),
+        assumptions,
+        operator == ComparisonOperator::NotEqual,
+    )
+    .into_iter()
+    .map(ExecutionValuePath::from)
+    .collect())
+}
+
+/// Two integer operands of at most 64 bits converted to their usual
+/// arithmetic format, with that format.
+fn promoted_integer_operands(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+) -> Option<(MachineIntegerType, [ExecutionValue; 2])> {
+    let format = |value: &ExecutionValue| {
+        if value.is_pointer_integer() {
+            return None;
+        }
+        let (format, _) = value.machine()?;
+        (format.format().bits() <= 64).then_some(format)
+    };
+    let (left_format, right_format) = (format(left)?, format(right)?);
+    let common = crate::kernel::machine_integer::conversion::usual_arithmetic_format(
+        left_format,
+        right_format,
+    )?;
+    let convert = |value: &ExecutionValue, format: MachineIntegerType| {
+        if format == common {
+            return Some(value.clone());
+        }
+        crate::kernel::spec::execution_machine_cast(
+            value,
+            common,
+            crate::kernel::IntegerCastMode::Modulo,
+        )
+        .map(ExecutionValue::Shared)
+    };
+    Some((
+        common,
+        [convert(left, left_format)?, convert(right, right_format)?],
+    ))
 }
 
 /// Both operands coerced to their common float type, when at least one is
@@ -5331,7 +5418,7 @@ mod mixed_float_tests {
             ExecutionValue::Shared(variable(ProgramType::Int32, 996_214)),
             ExecutionValue::Shared(variable(ProgramType::UInt64, 996_215)),
             ExecutionValue::Shared(variable(ProgramType::Int16, 996_216)),
-            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(3))),
+            ExecutionValue::Native(ProgramValue::int32_literal(3)),
         ];
         let mut pairs = vec![
             (float32.clone(), float64.clone()),
@@ -5410,5 +5497,204 @@ mod mixed_float_tests {
             .is_err(),
             "integers keep their own comparison"
         );
+    }
+}
+
+#[cfg(test)]
+mod promoted_integer_comparison_tests {
+    use super::*;
+    use crate::kernel::{Address, KernelMemoryRead, KernelType, LoadKind, MachineIntegerType as T};
+
+    const FORMATS: [T; 8] = [
+        T::Int8,
+        T::Int16,
+        T::Int32,
+        T::Int64,
+        T::UInt8,
+        T::UInt16,
+        T::UInt32,
+        T::UInt64,
+    ];
+
+    /// A variable, a literal, each as a native value, and a written memory
+    /// read, of one format.
+    fn operands(format: T, index: u64) -> [ExecutionValue; 5] {
+        let variable =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(index));
+        let literal = KernelTerm::machine_word(format, 48);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = KernelMemoryRead::at(point, &Address::symbolic(Variable(index + 500)))
+            .written_read(LoadKind::of_type(format.program_type()).unwrap());
+        [
+            ExecutionValue::Shared(variable.clone()),
+            ExecutionValue::Shared(literal.clone()),
+            ExecutionValue::Native(ExecutionValue::Shared(variable).into_native()),
+            ExecutionValue::Native(ExecutionValue::Shared(literal).into_native()),
+            ExecutionValue::Shared(KernelTerm::owned_written_machine_operand(
+                format,
+                read.into_word(),
+            )),
+        ]
+    }
+
+    /// The retained comparison gives the native comparison's paths exactly,
+    /// facts and obligations included, for each operand pair of these
+    /// formats.
+    fn check_formats(pairs: &[(T, T)], combinations: &[(usize, usize)]) {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        use ComparisonOperator::*;
+        for (pair, &(left_format, right_format)) in pairs.iter().enumerate() {
+            let index = 996_400 + 2 * pair as u64;
+            let (lefts, rights) = (
+                operands(left_format, index),
+                operands(right_format, index + 1),
+            );
+            for &(left, right) in combinations {
+                let (left, right) = (&lefts[left], &rights[right]);
+                for operator in [
+                    LessThan,
+                    LessEqual,
+                    GreaterThan,
+                    GreaterEqual,
+                    Equal,
+                    NotEqual,
+                ] {
+                    let retained: Vec<_> = retained_promoted_integer_comparison(
+                        operator,
+                        left,
+                        right,
+                        ExecutionFacts::default(),
+                        &[],
+                        &context,
+                    )
+                    .unwrap_or_else(|_| panic!("{left:?} {operator:?} {right:?}"))
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect();
+                    let native = if matches!(operator, Equal | NotEqual) {
+                        super::super::operators::apply_program_equality(
+                            &state,
+                            operator,
+                            left.clone().into_native(),
+                            right.clone().into_native(),
+                            ExecutionFacts::default(),
+                            Vec::new(),
+                            &context,
+                        )
+                    } else {
+                        super::super::operators::apply_program_comparison(
+                            &state,
+                            operator,
+                            left.clone().into_native(),
+                            right.clone().into_native(),
+                            None,
+                            None,
+                            ExecutionFacts::default(),
+                            Vec::new(),
+                            &context,
+                        )
+                    };
+                    assert_eq!(
+                        format!("{retained:?}"),
+                        format!("{native:?}"),
+                        "{left:?} {operator:?} {right:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn all_pairs() -> Vec<(T, T)> {
+        FORMATS
+            .iter()
+            .flat_map(|&left| FORMATS.iter().map(move |&right| (left, right)))
+            .collect()
+    }
+
+    #[test]
+    fn a_promoted_integer_comparison_keeps_its_operands_retained() {
+        // Each format against itself, a promoted 32-bit format and the
+        // widest unsigned one; the nightly test takes every pair.
+        let pairs: Vec<_> = FORMATS
+            .iter()
+            .flat_map(|&format| [(format, format), (format, T::Int32), (T::UInt64, format)])
+            .collect();
+        check_formats(&pairs, &[(0, 0)]);
+        // A promoted read against a literal, as `input[i] >= '0'` over a
+        // `char` array compares, and the other operand kinds.
+        check_formats(
+            &[(T::UInt8, T::UInt8), (T::Int16, T::UInt64)],
+            &[(4, 1), (0, 4), (3, 2)],
+        );
+    }
+
+    /// A narrow read converted by `convert_value` compares exactly as the
+    /// written conversion term it replaced.
+    #[test]
+    fn a_converted_narrow_read_compares_as_its_written_conversion() {
+        use crate::kernel::KernelTermExport;
+        use crate::kernel::machine_integer::conversion::{convert_term, convert_value};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        let narrow = [T::Int8, T::Int16, T::Int32, T::UInt8, T::UInt16, T::UInt32];
+        for (index, source) in narrow.into_iter().enumerate() {
+            let read = operands(source, 996_700 + index as u64)[4].clone();
+            let word = KernelTermExport::machine(read.shared().unwrap()).unwrap();
+            for destination in narrow {
+                if destination == source {
+                    continue;
+                }
+                let converted = convert_value(read.clone().into_native(), destination).unwrap();
+                let written = destination
+                    .value_from_term(convert_term(source, destination, word.clone()))
+                    .unwrap();
+                let literal =
+                    ExecutionValue::Shared(KernelTerm::machine_word(destination, 48)).into_native();
+                let compare = |value: ProgramValue| {
+                    super::super::operators::apply_program_comparison(
+                        &state,
+                        ComparisonOperator::GreaterEqual,
+                        value,
+                        literal.clone(),
+                        None,
+                        None,
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    )
+                };
+                // Term ids differ only by interning order.
+                let shape = |value: ProgramValue| {
+                    let text = format!("{:?}", compare(value));
+                    let mut parts = text.split("id: ");
+                    let mut shape = parts.next().unwrap_or_default().to_string();
+                    for part in parts {
+                        shape.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+                    }
+                    shape
+                };
+                assert_eq!(
+                    shape(converted),
+                    shape(written),
+                    "{source:?} to {destination:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 7s in the parallel gate"]
+    fn every_promoted_integer_operand_pair_keeps_the_native_comparison() {
+        let combinations: Vec<_> = (0..5)
+            .flat_map(|left| (0..5).map(move |right| (left, right)))
+            .collect();
+        check_formats(&all_pairs(), &combinations);
     }
 }
