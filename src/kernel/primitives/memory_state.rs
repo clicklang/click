@@ -10598,9 +10598,7 @@ impl ExecutionState {
     ) -> Result<Vec<StoredMachineTerm>, String> {
         let mut counts = Vec::with_capacity(descriptions.len());
         for description in descriptions {
-            let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-                (description.arguments()).fixed_values::<1>()
-            else {
+            let Some(pointer) = description.arguments().only_pointer() else {
                 return Err("control authority needs one pointer anchor".into());
             };
             let anchor = pointer.address();
@@ -11058,9 +11056,7 @@ impl ExecutionState {
         if quantity.as_const() != Some(1) {
             return Err("Requires one authority(R(p))".into());
         }
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return Err("authority requires one pointer anchor".into());
         };
         let anchor = pointer.address();
@@ -11185,9 +11181,7 @@ impl ExecutionState {
             arguments.clone(),
             super::super::ResourceFieldSchema::new(vec![]).expect("empty resource schema is valid"),
         );
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
+        let Some(pointer) = description.arguments().pointer(0) else {
             return Err("Requires an exact pointer-anchored authorized resource R(p)".into());
         };
         let anchor = pointer.address();
@@ -11436,9 +11430,7 @@ impl ExecutionState {
                     .map_err(|refusal| format!("named member change refused: {refusal}"))?
             }
         } else if produce {
-            let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-                description.arguments().first()
-            else {
+            let Some(pointer) = description.arguments().pointer(0) else {
                 return Ok(());
             };
             events.member_created(&pointer.address().base, description.family())

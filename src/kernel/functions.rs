@@ -4817,9 +4817,7 @@ fn execute_verified_function_applications_with_suspension(
                 arguments,
                 ResourceFieldSchema::new(vec![]).expect("empty schema"),
             );
-            let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-                (description.arguments()).fixed_values::<1>()
-            else {
+            let Some(pointer) = description.arguments().only_pointer() else {
                 paths.push(resource_call_failure(
                     "final release needs one pointer anchor",
                 ));
@@ -4919,10 +4917,7 @@ fn execute_verified_function_applications_with_suspension(
                 }
                 let retirement = if retired.recognizes_imported_population(additional) {
                     retired.checked_retire_imported(additional, &effective_assumptions)
-                } else if let Some(crate::kernel::ResourceFieldValue::Program(
-                    ProgramValue::Pointer(anchor),
-                )) = additional.arguments().first()
-                {
+                } else if let Some(anchor) = additional.arguments().pointer(0) {
                     retired.checked_retire(&anchor.address().base, additional)
                 } else {
                     paths.push(resource_call_failure(
@@ -5080,10 +5075,7 @@ fn execute_verified_function_applications_with_suspension(
                     arguments.clone(),
                     ResourceFieldSchema::new(vec![]).expect("empty schema"),
                 );
-                let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(
-                    pointer,
-                ))) = description.arguments().first()
-                else {
+                let Some(pointer) = description.arguments().pointer(0) else {
                     paths.push(resource_call_failure(
                         "population helper needs one pointer anchor",
                     ));

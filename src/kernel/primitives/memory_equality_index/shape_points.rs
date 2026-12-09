@@ -29,9 +29,7 @@ fn shape_pointer(fact: &ResourceFact) -> Option<(Shape, &Address)> {
     else {
         return None;
     };
-    let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-        arguments.first()
-    else {
+    let Some(pointer) = arguments.pointer(0) else {
         return None;
     };
     Some((

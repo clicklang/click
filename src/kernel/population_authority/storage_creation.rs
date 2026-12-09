@@ -979,9 +979,7 @@ impl CreationEvents {
             OpaqueMemberInputs::Quantity(member) => member,
             OpaqueMemberInputs::NamedAuthority | OpaqueMemberInputs::Acquired(_) => None,
         };
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);
         };
         if (description.population_arity().is_none() && wildcard_member.is_some())
@@ -1096,9 +1094,7 @@ impl CreationEvents {
         {
             return true;
         }
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return false;
         };
         let Ok(block) = self.exact_member_block(&pointer.address().base, description) else {
@@ -1218,9 +1214,7 @@ impl CreationEvents {
         if self.owns_imported_population_member(description) {
             return true;
         }
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return false;
         };
         let Ok(block) = self.exact_member_block(&pointer.address().base, description) else {
@@ -1793,9 +1787,7 @@ impl CreationEvents {
         if let Some(import) = self.0.opaque_imports.get(description) {
             return import.description == *description && import.retired_authority;
         }
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return false;
         };
         let block = &pointer.address().base;
@@ -1817,9 +1809,7 @@ impl CreationEvents {
         if let Some(description) = self.0.opaque_types.get(pattern) {
             return description.clone();
         }
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            pattern.arguments().first()
-        else {
+        let Some(pointer) = pattern.arguments().pointer(0) else {
             return pattern.clone();
         };
         self.0
@@ -1894,9 +1884,7 @@ impl CreationEvents {
         block: &'a AddressBase,
         description: &ResourceDescription,
     ) -> Result<&'a AddressBase, CreationRefusal> {
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
+        let Some(pointer) = description.arguments().pointer(0) else {
             return Err(CreationRefusal::InvalidMember);
         };
         if !matches!(pointer.address().offset.view(), OffsetView::Constant(0))
@@ -2069,9 +2057,7 @@ impl CreationEvents {
                 symbolic_delta: None,
             });
         }
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))]) =
-            (scope.arguments()).fixed_values::<1>()
-        else {
+        let Some(anchor) = scope.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);
         };
         if self
@@ -2547,9 +2533,7 @@ impl CreationEvents {
         } else {
             Some((produce, quantity.clone().into()))
         };
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);
         };
         if &pointer.address().base != block {
@@ -2794,9 +2778,7 @@ impl CreationEvents {
         produce: bool,
     ) -> Result<Self, CreationRefusal> {
         let description = reference.description();
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
+        let Some(pointer) = description.arguments().pointer(0) else {
             return Err(CreationRefusal::InvalidMember);
         };
         if description.population_arity().is_some()
@@ -2952,9 +2934,7 @@ impl CreationEvents {
             }
             // Opaque custody follows only checked exact contract transfers;
             // numeric exchanges change the global fragment total separately.
-            let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-                description.arguments().first()
-            else {
+            let Some(pointer) = description.arguments().pointer(0) else {
                 return Err(CreationRefusal::InvalidMember);
             };
             if &pointer.address().base != block {
@@ -3266,9 +3246,7 @@ impl CreationEvents {
                 assumptions,
             );
         }
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
+        let Some(pointer) = description.arguments().pointer(0) else {
             return Err(CreationRefusal::InvalidMember);
         };
         let block = self.exact_member_block(&pointer.address().base, description)?;
@@ -3398,9 +3376,7 @@ impl CreationEvents {
         if self.recognizes_imported_population(description) {
             return true;
         }
-        let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-            description.arguments().first()
-        else {
+        let Some(pointer) = description.arguments().pointer(0) else {
             return false;
         };
         if self.governing_authority(description).is_none() {
@@ -3679,9 +3655,7 @@ impl CreationEvents {
         block: &AddressBase,
         description: &ResourceDescription,
     ) -> Result<(Self, CheckedPopulationAuthorityExchange), CreationRefusal> {
-        let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-            (description.arguments()).fixed_values::<1>()
-        else {
+        let Some(pointer) = description.arguments().only_pointer() else {
             return Err(CreationRefusal::InvalidMember);
         };
         if &pointer.address().base != block
