@@ -1038,6 +1038,10 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::SliceTypeMismatch { operation } => {
             RuntimeError::slice_type_mismatch_message(operation)
         }
+        RuntimeError::InternalRefusal { operation, reason } => format!(
+            "internal error: {}",
+            RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         RuntimeError::UnsupportedPointerSubtractionOffsets => {
             "Click does not yet support pointer subtraction with these offsets".into()
         }

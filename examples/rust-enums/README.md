@@ -10,7 +10,7 @@ The implicit tail splits each open enum `match` with a proof `match`.
 Build `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-enums/shapes.click
+cargo run --bin click -- capture examples/rust-enums/shapes.click
 cargo run --bin click -- verify examples/rust-enums/shapes.click
 ```
 

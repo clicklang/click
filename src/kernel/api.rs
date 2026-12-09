@@ -3597,6 +3597,10 @@ fn no_single_path_message<T>(what: &str, paths: &[T], budget: &ExecutionBudget) 
         };
     }
     match (paths.len(), budget.dropped_runtime_error()) {
+        (0, Some(RuntimeError::InternalRefusal { operation, reason })) => format!(
+            "internal error during kernel {what}: {}",
+            RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         (0, Some(error)) => format!(
             "the kernel {what} produced no path: every evaluation path ended in a runtime error: {}",
             error.kernel_summary()

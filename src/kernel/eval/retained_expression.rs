@@ -712,6 +712,23 @@ fn evaluate_binary_paths(
                 } else {
                     retained_comparison(operator, &left_value, &right_value)
                 };
+                let facts = match condition {
+                    Some(_) => facts,
+                    None => match retained_float_comparison(
+                        operator,
+                        &left_value,
+                        &right_value,
+                        facts,
+                        &obligations,
+                        assumptions,
+                    ) {
+                        Ok(float_paths) => {
+                            paths.extend(float_paths);
+                            continue;
+                        }
+                        Err(facts) => facts,
+                    },
+                };
                 let native_paths = if let Some(condition) = condition {
                     condition_as_program_int32_paths_valued(
                         condition,
@@ -1092,12 +1109,8 @@ fn retained_mixed_float_binary(
         Op::Divide => FloatBinaryOperator::Divide,
         _ => return None,
     };
-    if left.float().is_none() && right.float().is_none() {
-        return None;
-    }
-    let [left, right] = [left, right].map(retained_numeric_value);
     let (left, right, target_type, obligations) =
-        super::operators::coerce_program_float_operands(&left?, &right?, obligations, assumptions)?;
+        retained_float_operands(left, right, obligations, assumptions)?;
     let outcome = crate::kernel::FloatOperandView::from_value(&left)
         .filter(|left| left.format().program_type() == target_type)
         .zip(crate::kernel::FloatOperandView::from_value(&right))
@@ -1107,11 +1120,71 @@ fn retained_mixed_float_binary(
     Some((outcome, obligations))
 }
 
+/// A float comparison or equality with at least one float operand,
+/// evaluated on retained operands. `None` leaves every other operand pair,
+/// pointers, 128-bit integers and parameters among them, to the native
+/// comparison.
+fn retained_float_comparison(
+    operator: ComparisonOperator,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    facts: ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> Result<Vec<ExecutionValuePath>, ExecutionFacts> {
+    let Some((left, right, target_type, obligations)) =
+        retained_float_operands(left, right, obligations, assumptions)
+    else {
+        return Err(facts);
+    };
+    Ok(super::operators::apply_program_float_comparison(
+        left,
+        right,
+        target_type,
+        operator,
+        facts,
+        obligations,
+        assumptions,
+    )
+    .into_iter()
+    .map(ExecutionValuePath::from)
+    .collect())
+}
+
+/// Both operands coerced to their common float type, when at least one is
+/// a float and both are numeric values of at most 64 bits.
+fn retained_float_operands(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> Option<(
+    ProgramValue,
+    ProgramValue,
+    ProgramType,
+    Vec<ProofObligation>,
+)> {
+    if left.float().is_none() && right.float().is_none() {
+        return None;
+    }
+    let [left, right] = [left, right].map(retained_numeric_value);
+    super::operators::coerce_program_float_operands(&left?, &right?, obligations, assumptions)
+}
+
 /// The numeric value a float or integer operand of at most 64 bits retains,
 /// carried on its own root. A pointer word and a 128-bit integer have none.
 fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
     let root = match value {
-        ExecutionValue::Native(value) => return Some(value.clone()),
+        ExecutionValue::Native(value) => {
+            return matches!(
+                value,
+                ProgramValue::Bool(_)
+                    | ProgramValue::Float32(_)
+                    | ProgramValue::Float64(_)
+                    | crate::kernel::integer64_c_value!(_)
+            )
+            .then(|| value.clone());
+        }
         _ if value.is_pointer_integer() => return None,
         ExecutionValue::Shared(root) => root,
     };
@@ -5243,5 +5316,99 @@ mod mixed_float_tests {
                 assert_eq!(value, native, "{op:?} {left:?} {right:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_float_comparison_keeps_its_operands_retained() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        let variable = |ty, index| KernelTerm::variable(KernelType::Program(ty), Variable(index));
+        let float64 = ExecutionValue::Shared(variable(ProgramType::Float64, 996_211));
+        let float32 = ExecutionValue::Shared(variable(ProgramType::Float32, 996_212));
+        let other64 = ExecutionValue::Shared(variable(ProgramType::Float64, 996_213));
+        let integers = [
+            ExecutionValue::Shared(variable(ProgramType::Int32, 996_214)),
+            ExecutionValue::Shared(variable(ProgramType::UInt64, 996_215)),
+            ExecutionValue::Shared(variable(ProgramType::Int16, 996_216)),
+            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(3))),
+        ];
+        let mut pairs = vec![
+            (float32.clone(), float64.clone()),
+            (float64.clone(), other64.clone()),
+        ];
+        for integer in &integers {
+            for float in [&float64, &float32] {
+                pairs.push((float.clone(), integer.clone()));
+                pairs.push((integer.clone(), float.clone()));
+            }
+        }
+        use ComparisonOperator::*;
+        for (left, right) in pairs {
+            for operator in [
+                LessThan,
+                LessEqual,
+                GreaterThan,
+                GreaterEqual,
+                Equal,
+                NotEqual,
+            ] {
+                let retained = retained_float_comparison(
+                    operator,
+                    &left,
+                    &right,
+                    ExecutionFacts::default(),
+                    &[],
+                    &context,
+                )
+                .unwrap_or_else(|_| panic!("{operator:?} {left:?} {right:?}"));
+                let native = if matches!(operator, Equal | NotEqual) {
+                    super::super::operators::apply_program_equality(
+                        &state,
+                        operator,
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    )
+                } else {
+                    super::super::operators::apply_program_comparison(
+                        &state,
+                        operator,
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        None,
+                        None,
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    )
+                };
+                let retained: Vec<_> = retained
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect();
+                assert!(!retained.is_empty(), "{operator:?}");
+                assert_eq!(
+                    format!("{retained:?}"),
+                    format!("{native:?}"),
+                    "{operator:?} {left:?} {right:?}"
+                );
+            }
+        }
+        let integer = integers[0].clone();
+        assert!(
+            retained_float_comparison(
+                LessThan,
+                &integer,
+                &integer,
+                ExecutionFacts::default(),
+                &[],
+                &context,
+            )
+            .is_err(),
+            "integers keep their own comparison"
+        );
     }
 }

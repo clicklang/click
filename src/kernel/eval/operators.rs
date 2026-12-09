@@ -345,7 +345,7 @@ fn apply_program_float_binary(
     }]
 }
 
-fn apply_program_float_comparison(
+pub(super) fn apply_program_float_comparison(
     left: ProgramValue,
     right: ProgramValue,
     target_type: ProgramType,
@@ -2254,6 +2254,25 @@ fn symbolic_pointer_difference(left: &Address, right: &Address, byte_width: u32)
     }
 }
 
+const INDEX_NOT_ADMITTED: &str = "an element index is not built from recorded program reads";
+
+/// The pointer difference could not form its result from its operands'
+/// terms. The program and proof cannot cause this: it is an internal error.
+fn pointer_difference_refusal(
+    reason: &'static str,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> ExpressionPath {
+    ExpressionPath {
+        outcome: ExpressionOutcome::RuntimeError(RuntimeError::InternalRefusal {
+            operation: "a pointer difference",
+            reason,
+        }),
+        facts,
+        obligations,
+    }
+}
+
 fn apply_pointer_difference(
     left: &Address,
     right: &Address,
@@ -2329,7 +2348,11 @@ fn apply_pointer_difference(
         // decided or owed by the caller's guard.
         let written = symbolic_pointer_difference(left, right, byte_width);
         let Some(result) = RetainedInt64::from_exact_word(written) else {
-            return vec![program_type_mismatch_expression_path(facts, obligations)];
+            return vec![pointer_difference_refusal(
+                "its address distance is not an admitted program word",
+                facts,
+                obligations,
+            )];
         };
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(ProgramValue::Int64(result)),
@@ -2360,7 +2383,11 @@ fn apply_pointer_difference(
                     .or_else(|| RetainedInt64::from_exact_word(word.value().clone()))
             };
             let Some(left) = admit(&left) else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+                return vec![pointer_difference_refusal(
+                    INDEX_NOT_ADMITTED,
+                    facts,
+                    obligations,
+                )];
             };
             if right.operand_view().int64_constant() == Some(0) {
                 return vec![ExpressionPath {
@@ -2370,7 +2397,11 @@ fn apply_pointer_difference(
                 }];
             }
             let Some(right) = admit(&right) else {
-                return vec![program_type_mismatch_expression_path(facts, obligations)];
+                return vec![pointer_difference_refusal(
+                    INDEX_NOT_ADMITTED,
+                    facts,
+                    obligations,
+                )];
             };
             WideArithmetic::Subtract.apply(
                 ProgramValue::Int64(left),

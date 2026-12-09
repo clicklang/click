@@ -2902,12 +2902,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     })
             {
                 let kind = runtime_refusal_kind(error);
-                let unsupported = kind == crate::surface::ClickErrorKind::Internal;
-                let description = if unsupported {
-                    "reached an unsupported modeled operation"
-                } else {
-                    "could not verify C operation"
-                };
+                let description = step_refusal_description(error);
                 let resources = step_diagnostic_resources(&current_state);
                 let detail = crate::surface::diagnostics::describe_unestablished_assembly_fact(
                     error,
@@ -3813,12 +3808,7 @@ fn apply_certified_statement_successor(
         }
         StatementOutcome::RuntimeError(error) => {
             let kind = runtime_refusal_kind(&error);
-            let unsupported = kind == crate::surface::ClickErrorKind::Internal;
-            let description = if unsupported {
-                "reached an unsupported modeled operation"
-            } else {
-                "could not verify C operation"
-            };
+            let description = step_refusal_description(&error);
             let resources = step_diagnostic_resources(&current_state);
             let detail = crate::surface::diagnostics::describe_unestablished_assembly_fact(
                 &error,
@@ -4829,4 +4819,17 @@ fn word_store_source(
             SyntaxTerm::Binding(value.source_spelling()?.to_owned()),
         ),
     })
+}
+
+/// How a step that ended in `error` describes its refusal. An internal
+/// refusal names the stage that failed, symbolic execution, and leaves its
+/// cause to the detail.
+fn step_refusal_description(error: &crate::kernel::RuntimeError) -> &'static str {
+    match runtime_refusal_kind(error) {
+        _ if matches!(error, crate::kernel::RuntimeError::InternalRefusal { .. }) => {
+            "failed in symbolic execution of a C operation"
+        }
+        crate::surface::ClickErrorKind::Internal => "reached an unsupported modeled operation",
+        _ => "could not verify C operation",
+    }
 }
