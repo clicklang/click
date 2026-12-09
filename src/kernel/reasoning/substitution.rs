@@ -3384,6 +3384,27 @@ fn collect_sequence_bound_variables(sequence: &SequenceTerm, variables: &mut BTr
     }
 }
 
+/// Resource fields read a retained machine word through its operand, as
+/// [`ExecutionValue::machine`] gives it, without exporting the field; other
+/// fields walk their stored value.
+fn collect_resource_field_bound_variables(
+    fields: &crate::kernel::ResourceFieldValues,
+    variables: &mut BTreeSet<Variable>,
+) {
+    for index in 0..fields.len() {
+        match fields
+            .retained_program(index)
+            .and_then(ExecutionValue::machine)
+        {
+            Some((_, operand)) => collect_machine_bound_variables(operand, variables),
+            None => collect_algebraic_value_bound_variables(
+                fields.get(index).expect("field index"),
+                variables,
+            ),
+        }
+    }
+}
+
 fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
@@ -4120,19 +4141,8 @@ fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSe
             }
         }
         Resource::Instance(instance) => {
-            for value in instance.arguments.iter() {
-                collect_algebraic_value_bound_variables(value, variables);
-            }
-            for index in 0..instance.fields.len() {
-                if let Some(value) = instance.fields.retained_program(index) {
-                    collect_expression_value_bound_variables(value, variables);
-                } else {
-                    collect_algebraic_value_bound_variables(
-                        instance.fields.get(index).expect("field index"),
-                        variables,
-                    );
-                }
-            }
+            collect_resource_field_bound_variables(&instance.arguments, variables);
+            collect_resource_field_bound_variables(&instance.fields, variables);
             crate::kernel::ResourceReference::visit_captured_values(
                 instance.resource_arguments(),
                 |value| {
@@ -4153,9 +4163,7 @@ fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSe
             }
         }
         Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
-            for argument in arguments.iter() {
-                collect_algebraic_value_bound_variables(argument, variables);
-            }
+            collect_resource_field_bound_variables(arguments, variables);
         }
     }
 }
@@ -12327,6 +12335,38 @@ mod scalar_producer_bound_variable_tests {
                 kind: PointerIntegerKind::Tagged,
             }),
         ]
+    }
+
+    /// Retained word fields of a resource walk their machine operand and
+    /// visit exactly the bound variables of their compatibility export.
+    #[test]
+    fn a_retained_word_field_keeps_its_exported_bound_variables() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let words: Vec<AlgebraicValue> = scalar_arguments()
+            .into_iter()
+            .filter(|value| {
+                crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_some()
+            })
+            .map(AlgebraicValue::Program)
+            .collect();
+        assert!(words.len() >= 2, "no word arguments");
+        let fields = crate::kernel::ResourceFieldValues::from_minted(words);
+        let mut words = 0;
+        let mut retained = BTreeSet::new();
+        collect_resource_field_bound_variables(&fields, &mut retained);
+        let mut exported = BTreeSet::new();
+        for index in 0..fields.len() {
+            words += usize::from(
+                fields
+                    .retained_program(index)
+                    .and_then(ExecutionValue::machine)
+                    .is_some(),
+            );
+            collect_algebraic_value_bound_variables(fields.get(index).unwrap(), &mut exported);
+        }
+        assert!(words > 0, "no retained word field was built");
+        assert!(!exported.is_empty(), "the exports carry no bound variables");
+        assert_eq!(retained, exported);
     }
 
     /// The retained walk of a scalar call argument visits exactly the bound
