@@ -5643,6 +5643,30 @@ fn evaluate_spec_resource_at_state_in(
     }
     let (expressions, build): (Vec<SpecExpression>, SpecResourceBuilder) = match resource {
         SpecResource::Star(..) => unreachable!(),
+        SpecResource::MutexGuard { mutex, at_entry } => {
+            let state = if *at_entry {
+                scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
+            } else {
+                scope.state
+            };
+            let guard_scope = SpecScope { state, ..scope };
+            return Ok(evaluate_spec_retained_values_at_state_in(
+                guard_scope,
+                std::slice::from_ref(mutex.as_ref()),
+                assumptions,
+                budget,
+            )?
+            .into_iter()
+            .filter_map(|path| {
+                let [mutex] = path.values.as_slice() else {
+                    unreachable!("one mutex operand")
+                };
+                let guard =
+                    super::mutexes::guard_resource(state, mutex.pointer()?.address(), false)?;
+                Some((guard.resource().clone(), path.facts, path.obligations))
+            })
+            .collect());
+        }
         SpecResource::Instance { identity, at_entry } => {
             let state = if *at_entry {
                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
