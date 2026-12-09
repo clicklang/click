@@ -22,8 +22,8 @@ fn empty_range_frames_ignore_related_and_unrelated_separation_candidates() {
                     left: Box::new(Resource::Memory(
                         crate::kernel::test_terms::int32_literal_range(
                             candidate_base,
-                            ((index * 2) as u32),
-                            ((index * 2 + 1) as u32),
+                            (index * 2) as u32,
+                            (index * 2 + 1) as u32,
                         ),
                     )),
                     right: Box::new(Resource::Memory(

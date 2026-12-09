@@ -565,7 +565,7 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
             ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 neighbor,
                 start,
-                (start + 1),
+                start + 1,
             )),
         );
         if axis == "owners" {
