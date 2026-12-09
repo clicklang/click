@@ -5369,7 +5369,13 @@ theorem fold_case(lo: Integer, hi: Integer) {
         let selected_claim = crate::surface::claim_labels::claim(source, &[], "ensures tally(");
         let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .expect("ordinary fold should expand");
-        assert!(expanded.contains("apply(integer_range_fold_"), "{expanded}");
+        assert!(
+            expanded.contains("reveal(tally(")
+                && expanded.contains("apply(integer_range_fold_")
+                && !expanded.contains("apply(integer_range_fold_empty(tally(")
+                && !expanded.contains("apply(integer_range_fold_append(tally("),
+            "{expanded}"
+        );
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("ordinary unfold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
@@ -5384,7 +5390,13 @@ theorem fold_case(lo: Integer, hi: Integer) {
             ),
         )
         .expect("ordinary expansion should remain expandable");
-        assert!(repeated.contains("apply(integer_range_fold_"), "{repeated}");
+        assert!(
+            repeated.contains("reveal(tally(")
+                && repeated.contains("apply(integer_range_fold_")
+                && !repeated.contains("apply(integer_range_fold_empty(tally(")
+                && !repeated.contains("apply(integer_range_fold_append(tally("),
+            "{repeated}"
+        );
     }
 }
 
@@ -5420,7 +5432,9 @@ theorem fold_case(end: int32) {
     let selected = expand_c_tactic_source_at(&nested, &[], position.line, position.column)
         .expect("a selected smart have expands its nested fold");
     assert!(
-        selected.contains("apply(integer_range_fold_empty(tally(end)));"),
+        selected.contains("reveal(tally(end));")
+            && selected.contains("apply(integer_range_fold_empty((")
+            && !selected.contains("apply(integer_range_fold_empty(tally("),
         "{selected}"
     );
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&selected, &[]))
@@ -5443,7 +5457,9 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     );
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
-        expanded.contains("apply(integer_range_fold_append(icount(a, 0, (n - 1))));"),
+        expanded.contains("reveal(icount(a, 0, n));")
+            && expanded.contains("apply(integer_range_fold_append((")
+            && !expanded.contains("apply(integer_range_fold_append(icount("),
         "{expanded}"
     );
     without_implicit_solve_for_claim(

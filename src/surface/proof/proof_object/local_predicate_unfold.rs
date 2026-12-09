@@ -62,7 +62,6 @@ impl Proof<'_> {
                     arguments: arguments.clone(),
                 },
                 selector,
-                super::resource_steps::DefinitionAction::Reveal,
             );
         }
         let SyntaxProposition::PredicateCall { name, .. } = operand else {
