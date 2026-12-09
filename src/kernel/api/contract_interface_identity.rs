@@ -468,7 +468,8 @@ impl<'a> Names<'a> {
                     self.expression(e);
                 }
             }
-            SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
+            SpecResource::MutexGuard { mutex: anchor, .. }
+            | SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
         }
     }
     fn proposition(&mut self, proposition: &mut SpecProposition) {

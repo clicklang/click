@@ -7690,6 +7690,60 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
+    if let Resource::MutexGuard(guard) = resource {
+        let mutex = guard.mutex();
+        let names_guard = |state: &ExecutionState| {
+            crate::kernel::program_mutex_guard_resource(state, mutex, false)
+                .is_some_and(|fact| fact.resource() == resource)
+        };
+        let raise = |state: &ExecutionState| {
+            Some(ResourceSubject::Declared {
+                kind: crate::surface::ResourceKind::Token,
+                name: "mutex_guard".into(),
+                arguments: vec![synthesize_surface_pointer_expression(
+                    mutex,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?],
+                parameter_types: Vec::new(),
+            })
+        };
+        if names_guard(state) {
+            return raise(state);
+        }
+        let footprint_entry = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone());
+        if let Some(selector) = footprint_entry
+            && let Some(subject) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                let entry = points.as_ref()?.get(&selector)?;
+                names_guard(entry).then(|| raise(entry)).flatten()
+            })
+        {
+            return Some(ResourceSubject::At {
+                selector,
+                resource: Box::new(subject),
+            });
+        }
+        if let Some(subject) = SYNTHESIS_ENTRY_STATE.with(|slot| {
+            let entry = slot.borrow();
+            let entry = entry.as_ref()?;
+            names_guard(entry).then(|| raise(entry)).flatten()
+        }) {
+            return Some(ResourceSubject::At {
+                selector: ProgramPointSelector::from(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                }),
+                resource: Box::new(subject),
+            });
+        }
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "mutex_guard: the current state and the named entries do not spell this acquisition"
+                .into()
+        });
+        return None;
+    }
     // A declared composite or token is its name applied to its arguments,
     // `list(node)` or `slot(&pool, p)`, which lowering reads back to the
     // same resource.

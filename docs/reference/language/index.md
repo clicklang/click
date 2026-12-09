@@ -3439,6 +3439,11 @@ wrappers, but cannot change mutex protocols. Direct clauses return the entry
 acquisition. Named primitive binders and consumed/produced guards remain
 unsupported.
 
+As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
+the current state. `at(point, mutex_guard(mu))` describes the acquisition at
+the recorded state, including when the mutex has since been unlocked and
+reacquired. Describing an acquisition confers no ownership.
+
 **Verified use:** [`mdtests/mutex_guard_resource_body.md`](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_resource_body.md).
 
 ### Mutex lifecycle authority

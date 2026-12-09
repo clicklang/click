@@ -2407,6 +2407,40 @@ impl AnnotationLowerer<'_> {
                 name,
                 arguments,
             } => {
+                if name == "mutex_guard" {
+                    let [mutex] = arguments.as_slice() else {
+                        return Err("mutex_guard expects one mutex pointer".into());
+                    };
+                    let mutex = self.lower_surface_native(mutex, environment)?;
+                    if let Some(state) = &environment.reference_state {
+                        let path = crate::kernel::evaluate_speprogram_expression_path(
+                            state,
+                            &mutex,
+                            Some(&self.entry_state),
+                            &PureFactContext::new(),
+                        )?;
+                        if !path.obligations.is_empty() {
+                            return Err(
+                                "mutex_guard at a recorded state must not owe obligations".into()
+                            );
+                        }
+                        let pointer = path
+                            .value
+                            .pointer()
+                            .ok_or("mutex_guard expects a mutex pointer")?;
+                        let guard = crate::kernel::program_mutex_guard_resource(
+                            state,
+                            pointer.address(),
+                            false,
+                        )
+                        .ok_or("mutex_guard requires an acquisition at the recorded state")?;
+                        return Ok(SpecResource::Value(guard.resource().clone()));
+                    }
+                    return Ok(SpecResource::MutexGuard {
+                        mutex: Box::new(mutex),
+                        at_entry: environment.at_function_entry,
+                    });
+                }
                 let arguments = arguments
                     .iter()
                     .map(|argument| self.lower_surface_native(argument, environment))
