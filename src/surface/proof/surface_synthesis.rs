@@ -1946,10 +1946,11 @@ pub(in crate::surface) fn synthesize_surface_value(
             value.clone(),
         )));
     }
+    if let Some(float) = crate::kernel::FloatOperandView::from_value(value) {
+        return synthesize_float_value(float, parameter_binding, state);
+    }
     let operand = match value {
         ProgramValue::Bool(word) => Some(word.operand_view()),
-        ProgramValue::Float32(word) => Some(MachineOperandView::Old(word.old_form())),
-        ProgramValue::Float64(word) => Some(MachineOperandView::Old(word.old_form())),
         _ => value.written_integer_operand().map(|(_, word)| word),
     };
     if let Some(MachineOperandView::Shared(root)) = operand
@@ -1962,8 +1963,6 @@ pub(in crate::surface) fn synthesize_surface_value(
         let ty = value.program_type();
         let root = if let Some(format) = MachineIntegerType::from_program_type(ty) {
             import.machine(format, word)
-        } else if let Some(format) = crate::kernel::KernelFloatType::from_program_type(ty) {
-            import.float(format, word)
         } else {
             import.boolean_word_match(word)
         };
@@ -1981,6 +1980,41 @@ pub(in crate::surface) fn synthesize_surface_value(
             raise_written_word(operand?, parameter_binding, state, &BTreeMap::new())
         }
         _ => None,
+    }
+}
+
+/// A float value raises only as a match over its retained root.
+fn synthesize_float_value(
+    view: crate::kernel::FloatOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::{FloatOperandView, KernelTermNode as Node};
+    // Transitional: a supplied word raises only as its imported match.
+    let raise_written = |format, word: &OldMachineTerm| {
+        let OldMachineTerm::AlgebraicMatch { .. } = word else {
+            return None;
+        };
+        let root = crate::kernel::KernelTermImport::for_exact_field_inputs().float(format, word);
+        raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
+    };
+    let root = match view {
+        FloatOperandView::Native(format, word) => return raise_written(format, word),
+        FloatOperandView::Shared(root) => root,
+    };
+    match root.node() {
+        Node::Match(_) => raise_kernel_term(root, parameter_binding, state, &BTreeMap::new()),
+        Node::ImportedScalar(_) | Node::ObservedArgument(_) | Node::CallArgument(_) => {
+            raise_written(view.format(), view.written_operand()?)
+        }
+        Node::FloatLiteral { .. }
+        | Node::Variable(_)
+        | Node::FloatRead(_)
+        | Node::FloatNegate { .. }
+        | Node::FloatBinary { .. }
+        | Node::FloatConvert { .. }
+        | Node::FloatCall(_) => None,
+        _ => unreachable!("not a float node"),
     }
 }
 
@@ -14232,4 +14266,21 @@ fn noted_bool_value(proposition: SyntaxProposition) -> Result<SyntaxTerm, String
     crate::surface::proposition_bool_value(proposition).inspect_err(|reason| {
         crate::surface::proof::raise_lower_audit::note_reason(|| format!("bool value: {reason}"));
     })
+}
+
+#[cfg(test)]
+mod float_value_tests {
+    use super::*;
+
+    #[test]
+    fn float_values_synthesize_only_exact_literals_and_matches() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        for (name, value) in
+            crate::surface::proof_diagnostics::render::float_value_tests::float_shapes()
+        {
+            let term = synthesize_surface_value(&value, ParameterBinding::default(), &state);
+            assert_eq!(term.is_some(), name.ends_with("/literal"), "{name}");
+        }
+    }
 }
