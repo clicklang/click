@@ -3088,7 +3088,9 @@ See [the checked thrown-outcome example](https://github.com/clicklang/click/blob
 
 A direct function-proof arm can use `finish()` to prove the function's
 own claims and leave the join, including after C execution returns. In a proposition proof,
-`finish()` makes the arm prove the enclosing proposition. An explicit
+`finish()` switches the arm to the enclosing proposition at that point.
+Earlier tactics work on the arm’s interface goal if it has one. At the
+switch, facts established for the whole arm remain available. An explicit
 interface still applies to the arms that rejoin. Expansion retains the
 routing, and profiling reports smart descendants.
 

@@ -695,6 +695,73 @@ impl<'a> ProofScope<'a> {
         }))
     }
 
+    /// Leave the interface goal at `finish()`. The arm keeps its checked
+    /// prefix and the facts proved in its original scope.
+    pub(in crate::surface::proof) fn finish_proposition_interface_arm(
+        &self,
+        all_cases: &Proof<'a>,
+        prefix: &Proof<'a>,
+        completed: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let (Some(Obligation::Proposition(entry)), Some(Obligation::Proposition(exit))) = (
+            self.body.focused_obligation(),
+            all_cases.focused_obligation(),
+        ) else {
+            return Err(self.root.step_error("`finish()` lost its interface goal"));
+        };
+        if all_cases.state().open_branches().has_closed_branch()
+            || self.body.focused_branch_id() != all_cases.focused_branch_id()
+            || entry.introduced_antecedents != exit.introduced_antecedents
+            || entry.surface_bindings != exit.surface_bindings
+        {
+            return Err(self.root.step_error(
+                "`finish()` cannot carry assumptions introduced for the interface into the enclosing goal",
+            ));
+        }
+        let marker = self.body.checkpoint();
+        all_cases.certificate_since(&marker)?;
+        let certificate = prefix.certificate_since(&marker)?;
+        let mut facts = all_cases.facts().clone();
+        let proved_interface = match (&*self.structure, completed) {
+            (
+                ProofScopeStructure::Have {
+                    proposition,
+                    kernel,
+                },
+                true,
+            ) if prefix.is_complete() => {
+                facts = facts.with_kernel_checked_have(kernel.clone());
+                Some((proposition, kernel))
+            }
+            (_, false) => None,
+            _ => {
+                return Err(self
+                    .root
+                    .step_error("`finish()` lost its checked interface"));
+            }
+        };
+        let obligation = self
+            .root
+            .focused_obligation()
+            .cloned()
+            .ok_or_else(|| self.root.step_error("`finish()` lost its enclosing goal"))?;
+        let state = self
+            .root
+            .state
+            .replace_focused_obligation_and_facts(obligation, facts)
+            .map_err(|_| self.root.step_error("`finish()` lost its enclosing goal"))?
+            .with_locals(all_cases.state().locals().clone());
+        let mut proof = self.root.with_kernel_state(state);
+        for step in certificate.into_steps() {
+            proof.node =
+                ProofNode::step_child(&proof.node, proof.focused_branch_id(), Arc::new(step));
+        }
+        if let Some((proposition, kernel)) = proved_interface {
+            proof = proof.with_local_surface_fact(proposition, kernel)?;
+        }
+        Ok(proof)
+    }
+
     /// Retain a completed search descendant of this proposition scope.
     pub(in crate::surface::proof) fn join_with_completed_body(
         mut self,

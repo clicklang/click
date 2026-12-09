@@ -1010,7 +1010,8 @@ src/surface/proof/driver/scripts.rs	driver	ProofScope::check_join_interface	driv
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_proposition_cases	driver	2
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_pure_match	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_arm	driver	1
-src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_interface_arm	driver	1
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_interface_arm	driver	2
+src/surface/proof/driver/scripts.rs	driver	ProofDriver::complete_finishing_proposition_arm	driver	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	4
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	try_distinct_index_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	try_distinct_index_separation	1
