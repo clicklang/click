@@ -111,13 +111,19 @@ fn validate_proposition_expression_types_one(
         ),
         SyntaxProposition::FloatClassification { expression, .. } => {
             let actual =
-                infer_contract_expression_type(expression, variables, click_functions, context)?;
-            if let Some(actual) = actual
-                && !type_is_float(actual)
-            {
+                match infer_spec_value_type(expression, variables, click_functions, context)? {
+                    SpecValueType::Scalar(Some(actual)) if !type_is_float(actual) => {
+                        Some(describe_interface_type(actual).to_string())
+                    }
+                    SpecValueType::Integer => Some("Integer".to_string()),
+                    SpecValueType::Algebraic(application) => {
+                        Some(describe_click_type(&ClickType::Algebraic(application)))
+                    }
+                    _ => None,
+                };
+            if let Some(actual) = actual {
                 return Err(ClickError::new(format!(
-                    "float classification expects a float expression in {context}, got {}",
-                    describe_interface_type(actual)
+                    "float classification expects a float expression in {context}, got {actual}"
                 )));
             }
             Ok(())
@@ -3176,8 +3182,18 @@ fn infer_spec_value_type(
                                 SpecValueType::Algebraic(application) => {
                                     Some(ClickType::Algebraic(application))
                                 }
+                                // A Rust enum's value is its spec enum's,
+                                // `Option<uint32>`, as a type argument reads it.
                                 SpecValueType::Scalar(interface_type) => {
-                                    interface_type.map(ClickType::Program)
+                                    interface_type.map(|interface_type| {
+                                        AlgebraicTypeApplication::of_enum_interface_type(
+                                            interface_type,
+                                        )
+                                        .map_or(
+                                            ClickType::Program(interface_type),
+                                            ClickType::Algebraic,
+                                        )
+                                    })
                                 }
                                 SpecValueType::Integer => Some(ClickType::Integer),
                                 SpecValueType::Sequence(_)
@@ -4178,6 +4194,24 @@ pub(super) fn infer_contract_expression_type(
                     _ => Ok(None),
                 },
             }
+        }
+        // A field of a C value with no fields, `x.a` for a `uint32 x`, is
+        // no read at all; the front end leaves it as the load of `x`.
+        SyntaxTerm::Field {
+            base,
+            field,
+            pointee_struct: None,
+            field_type: None,
+            ..
+        } if let Some(base_type) =
+            infer_contract_expression_type(base, variables, click_functions, context)?
+            && (type_is_arithmetic(base_type) || base_type == InterfaceType::Bool) =>
+        {
+            Err(ClickError::new(format!(
+                "cannot read field `{field}` of `{}` in {context}: `{}` has no fields",
+                crate::surface::diagnostics::describe_contract_expression(base),
+                describe_interface_type(base_type),
+            )))
         }
         SyntaxTerm::QualifiedC {
             lowered: expression,
