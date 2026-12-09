@@ -8088,14 +8088,28 @@ pub(super) fn synthesize_surface_resource_subject(
     // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
-        let name = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            slot.borrow()
-                .as_ref()?
-                .scope_names()
-                .name_of(identity)
-                .map(str::to_owned)
+        let entry_mint = instance.introduction().is_some_and(|introduced| {
+            matches!(
+                introduced.minted_by,
+                crate::kernel::model_fields::ModelMint::ContractEntry { .. }
+            )
         });
-        let Some(name) = name else {
+        let spelling = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+            let points = slot.borrow();
+            let points = points.as_ref()?;
+            if let Some(name) = points.scope_names().name_of(identity) {
+                return Some((name.to_owned(), false));
+            }
+            if entry_mint {
+                let call = points
+                    .unnamed_entry_resource_calls
+                    .as_ref()?
+                    .get(&identity)?;
+                return Some((call.clone(), true));
+            }
+            None
+        });
+        let Some((name, by_entry_call)) = spelling else {
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: no binder in the proof scope names it".to_string()
             });
@@ -8106,18 +8120,16 @@ pub(super) fn synthesize_surface_resource_subject(
             identity,
             at: None,
         };
-        if state
-            .resource_instance_at_path(identity, &[])
-            .is_some_and(|held| held.is_same_value(instance))
+        if !by_entry_call
+            && state
+                .resource_instance_at_path(identity, &[])
+                .is_some_and(|held| held.is_same_value(instance))
         {
             return Some(current);
         }
         // The contract's own entry instance is spelled at the function's
         // entry, where the entry state holds it.
-        if let Some(introduced) = instance.introduction()
-            && let crate::kernel::model_fields::ModelMint::ContractEntry { .. } =
-                introduced.minted_by
-        {
+        if entry_mint {
             let held_at_entry = SYNTHESIS_ENTRY_STATE.with(|slot| {
                 slot.borrow().as_ref().is_some_and(|entry| {
                     entry

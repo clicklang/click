@@ -195,6 +195,34 @@ impl ResourceTargets {
         })
     }
 
+    pub(super) fn insert_contract_input(&mut self, target: &ResourceClause) {
+        let ResourceClause::Named { binding, .. } = target else {
+            return;
+        };
+        if binding.unnamed {
+            if let Some(identity) = binding.identity.instance() {
+                self.insert_unnamed(identity, target.clone());
+            }
+        } else {
+            self.insert(binding.name.clone(), target.clone(), true);
+        }
+    }
+
+    /// The unambiguous call spellings of unnamed inputs, indexed for raising.
+    pub(super) fn unnamed_call_spellings(&self) -> BTreeMap<crate::kernel::InstanceId, String> {
+        self.unnamed
+            .iter()
+            .filter_map(|(&identity, target)| {
+                let ResourceClause::Named { binding, .. } = target else {
+                    unreachable!("unnamed targets have an identity");
+                };
+                let call = Self::call(target)?;
+                self.select(&call).ok().flatten()?;
+                Some((identity, binding.name.clone()))
+            })
+            .collect()
+    }
+
     pub(super) fn hidden(&self, target: &ResourceClause) -> Option<&ResourceClause> {
         crate::instrumentation::record_deterministic_work(1);
         let name = self.hidden.get(target)?.first()?;

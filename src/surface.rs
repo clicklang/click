@@ -1855,6 +1855,9 @@ pub struct FunctionBlock {
     /// procedure writes nothing, so an application leaves memory unchanged.
     tactic_procedure: bool,
     requires: Vec<Requirement>,
+    /// Unambiguous written calls naming unnamed inputs at function entry.
+    unnamed_entry_resource_calls:
+        Option<std::sync::Arc<BTreeMap<crate::kernel::InstanceId, String>>>,
     /// For each entry of `requires`, the 0-based index of the clause the
     /// author wrote it in. An aggregate clause (an embedded struct field)
     /// is flattened into one requirement per segment while parsing; this is
@@ -4033,6 +4036,8 @@ struct RecordedStates {
         crate::kernel::program_point::ProgramPointId,
         std::sync::Arc<EntrySeparationSources>,
     )>,
+    unnamed_entry_resource_calls:
+        Option<std::sync::Arc<BTreeMap<crate::kernel::InstanceId, String>>>,
     effect_log: imbl::Vector<crate::kernel::Resource>,
     effect_gaps: imbl::Vector<usize>,
     effect_offsets: imbl::OrdMap<ProgramPointSelector, usize>,
@@ -4396,6 +4401,7 @@ impl Default for RecordedStates {
     fn default() -> Self {
         Self {
             entry_separation_sources: None,
+            unnamed_entry_resource_calls: None,
             effect_log: imbl::Vector::new(),
             effect_gaps: imbl::Vector::new(),
             effect_offsets: imbl::OrdMap::new(),

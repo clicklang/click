@@ -7242,6 +7242,7 @@ pub(in crate::surface) fn bind_contract_scope_names(
     recorded_states: &mut RecordedStates,
     function: &FunctionBlock,
 ) {
+    recorded_states.unnamed_entry_resource_calls = function.unnamed_entry_resource_calls.clone();
     let requires = function
         .requires
         .iter()
