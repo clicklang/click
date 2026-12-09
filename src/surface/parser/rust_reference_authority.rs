@@ -535,10 +535,15 @@ fn rewrite_function(
         }
         after_name += 2;
     }
+    let mut callable_type_parameters = BTreeSet::new();
     if source.get(after_name).map(|(token, _)| token) == Some(&Token::LessThan) {
         let Some(close) = matching(source, after_name) else {
             return Ok(None);
         };
+        collect_callable_type_parameters(
+            &source[after_name + 1..close],
+            &mut callable_type_parameters,
+        );
         after_name = close + 1;
     }
     if source.get(after_name).map(|(token, _)| token) != Some(&Token::LParen) {
@@ -555,7 +560,11 @@ fn rewrite_function(
     };
     let body_close = matching(source, body_open)
         .ok_or_else(|| error_at(&source[body_open].1, "unterminated `fn` contract"))?;
-    let mut parameters = reference_parameters(&source[after_name + 1..list_close], types);
+    let mut parameters = reference_parameters(
+        &source[after_name + 1..list_close],
+        types,
+        &callable_type_parameters,
+    );
     // A box result, `-> Box<R>`, or a type parameter's, `-> T`, is produced
     // for the caller.
     let result_type = source[(list_close + 2).min(body_open)..body_open]
@@ -564,8 +573,8 @@ fn rewrite_function(
         .cloned()
         .collect::<Vec<_>>();
     if source.get(list_close + 1).map(|(token, _)| token) == Some(&Token::Arrow)
-        && let Some(grant) =
-            typed_value(&result_type, types).or_else(|| owned_value(&result_type, types))
+        && let Some(grant) = typed_value(&result_type, types)
+            .or_else(|| owned_value(&result_type, types, &callable_type_parameters))
     {
         parameters.push(ReferenceParameter {
             name: "result".into(),
@@ -617,8 +626,53 @@ struct Types<'a> {
     receiver: Option<&'a [Token]>,
 }
 
+/// Collects type parameters bounded by `Fn`, `FnMut`, or `FnOnce` in a generic
+/// parameter list: callable function pointers do not own an abstract value resource.
+fn collect_callable_type_parameters(list: &[Spanned], out: &mut BTreeSet<String>) {
+    let mut at = 0;
+    while at < list.len() {
+        let Token::Ident(name) = &list[at].0 else {
+            at += 1;
+            continue;
+        };
+        at += 1;
+        let mut bounded_callable = false;
+        if list.get(at).map(|(token, _)| token) == Some(&Token::Colon) {
+            at += 1;
+            let mut depth = 0usize;
+            while at < list.len() && (depth > 0 || list[at].0 != Token::Comma) {
+                match &list[at].0 {
+                    Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace => {
+                        depth += 1;
+                    }
+                    Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace => {
+                        depth = depth.saturating_sub(1);
+                    }
+                    Token::Ident(bound)
+                        if depth == 0 && matches!(bound.as_str(), "Fn" | "FnMut" | "FnOnce") =>
+                    {
+                        bounded_callable = true;
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+        }
+        if bounded_callable {
+            out.insert(name.clone());
+        }
+        if list.get(at).map(|(token, _)| token) == Some(&Token::Comma) {
+            at += 1;
+        }
+    }
+}
+
 /// The parameters, in a `fn` head's list, whose type grants authority.
-fn reference_parameters(list: &[Spanned], types: Types<'_>) -> Vec<ReferenceParameter> {
+fn reference_parameters(
+    list: &[Spanned],
+    types: Types<'_>,
+    callable_type_parameters: &BTreeSet<String>,
+) -> Vec<ReferenceParameter> {
     let mut parameters = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -627,19 +681,31 @@ fn reference_parameters(list: &[Spanned], types: Types<'_>) -> Vec<ReferencePara
             Token::LParen | Token::LBracket | Token::LessThan => depth += 1,
             Token::RParen | Token::RBracket | Token::GreaterThan => depth -= 1,
             Token::Comma if depth == 0 => {
-                parameters.extend(reference_parameter(&list[start..at], types));
+                parameters.extend(reference_parameter(
+                    &list[start..at],
+                    types,
+                    callable_type_parameters,
+                ));
                 start = at + 1;
             }
             _ => {}
         }
     }
-    parameters.extend(reference_parameter(&list[start..], types));
+    parameters.extend(reference_parameter(
+        &list[start..],
+        types,
+        callable_type_parameters,
+    ));
     parameters
 }
 
 /// `name: &'a mut T`, `&self`, `&mut self` or `name: Box<R>` for a type the
 /// rule covers.
-fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<ReferenceParameter> {
+fn reference_parameter(
+    tokens: &[Spanned],
+    types: Types<'_>,
+    callable_type_parameters: &BTreeSet<String>,
+) -> Option<ReferenceParameter> {
     // A receiver, `&'a mut self`, refers to a value of the block's type.
     if let Some((self_token, prefix)) = tokens.split_last()
         && matches!(&self_token.0, Token::Ident(word) if word == "self")
@@ -668,7 +734,9 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
     if name == "self" {
         return None;
     }
-    if let Some(grant) = typed_value(rest, types).or_else(|| owned_value(rest, types)) {
+    if let Some(grant) =
+        typed_value(rest, types).or_else(|| owned_value(rest, types, callable_type_parameters))
+    {
         return Some(ReferenceParameter {
             name: name.clone(),
             grant,
@@ -806,7 +874,11 @@ fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
 
 /// A value of a type parameter, `T`: one name that is no crate type or
 /// scalar, written as Rust writes type parameters.
-fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
+fn owned_value(
+    tokens: &[Spanned],
+    types: Types<'_>,
+    callable_type_parameters: &BTreeSet<String>,
+) -> Option<Grant> {
     // An instance of a generic crate struct, `m::Wrap<T>`: a path, then its
     // type arguments.
     if let [(Token::Ident(_), _), (Token::ColonColon, _), ..] = tokens
@@ -835,6 +907,7 @@ fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
         .is_some_and(|first| first.is_ascii_uppercase())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && rust_syntax::rust_scalar_type(name).is_none()
+        && !callable_type_parameters.contains(name)
         && !types.structs.contains_key(name)
         && !types.enums.contains_key(name))
     .then(|| Grant::Owned {

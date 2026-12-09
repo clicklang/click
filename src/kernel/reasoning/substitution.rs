@@ -4473,8 +4473,14 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 pending.extend(&matched.arguments);
                 pending.extend(matched.arms.iter().flat_map(|arm| &arm.bindings));
             }
-            _ if matches!(root.ty(), crate::kernel::KernelType::Algebraic(_))
-                || matches!(root.ty(), crate::kernel::KernelType::Program(ty) if ty.is_pointer()) =>
+            _ if matches!(
+                root.ty(),
+                crate::kernel::KernelType::Algebraic(_) | crate::kernel::KernelType::ArrayRef(_)
+            ) || matches!(
+                root.ty(),
+                crate::kernel::KernelType::Program(ty)
+                    if ty.is_pointer() || ty.is_slice_pointer()
+            ) =>
             {
                 let field = crate::kernel::KernelTermExport::default()
                     .argument(root)
@@ -4489,22 +4495,37 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     variables,
                 );
             }
+            KernelTermNode::FloatRead(read) => {
+                let (point, address) = read.parts();
+                collect_memory_bitvector_variables(point.seen_memory().memory(), variables);
+                collect_pointer_offset_bound_variables(
+                    &address.written().expect("retained read address").offset,
+                    variables,
+                );
+            }
             KernelTermNode::IntegerAddress { address, .. } => {
                 collect_pointer_offset_bound_variables(
                     &address.written().expect("address observation").offset,
                     variables,
                 );
             }
-            KernelTermNode::IntegerToMachine { operand, .. } => pending.push(operand),
-            KernelTermNode::Call { arguments, .. }
-                if matches!(root.ty(), crate::kernel::KernelType::Program(ty)
-                    if MachineIntegerType::from_program_type(*ty).is_some()) =>
-            {
-                let arguments =
-                    crate::kernel::KernelTermExport::default().machine_call_arguments(arguments);
-                collect_call_bound_variables(&arguments, variables);
+            KernelTermNode::IntegerToMachine { operand, .. }
+            | KernelTermNode::FloatNegate { operand } => pending.push(operand),
+            KernelTermNode::FloatBinary { arguments, .. } => pending.extend(arguments),
+            KernelTermNode::Call { arguments, .. } => pending.extend(arguments),
+            KernelTermNode::ImportedScalar(input) => {
+                collect_bitvector_bound_variables(input.value(), variables);
             }
-            KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_) => {}
+            KernelTermNode::ThreadHandle(_)
+            | KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::FloatLiteral { .. } => {}
+            KernelTermNode::NativeDescriptor(_)
+            | KernelTermNode::ObservedArgument(_)
+            | KernelTermNode::CallArgument(_) => {
+                if let Some(argument) = root.written_argument() {
+                    collect_call_argument_bound_variables(argument, variables);
+                }
+            }
             KernelTermNode::FloatConvert { .. } => {
                 collect_bitvector_bound_variables(
                     &crate::kernel::KernelTermExport::machine(root).expect("machine payload"),
