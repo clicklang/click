@@ -788,15 +788,22 @@ impl PureFactContext {
         right: MachineOperandView<'_>,
     ) -> Option<bool> {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
+        let skip_empty_const_mismatch = !self.equality_graph.has_any_inputs()
+            && match (left.word32_constant(), right.word32_constant()) {
+                (Some(_), None) => right.cast().is_none(),
+                (None, Some(_)) => left.cast().is_none(),
+                _ => false,
+            };
         let same = match (left, right) {
             (MachineOperandView::Old(left), MachineOperandView::Old(right)) => left == right,
             _ => {
                 Key::for_format(MachineIntegerType::Int32, left)
                     == Key::for_format(MachineIntegerType::Int32, right)
-                    || self.equality_graph.are_integer_equal(
-                        &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
-                        &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
-                    )
+                    || (!skip_empty_const_mismatch
+                        && self.equality_graph.are_integer_equal(
+                            &IntegerTerm::Machine(left.retain(MachineIntegerType::Int32)),
+                            &IntegerTerm::Machine(right.retain(MachineIntegerType::Int32)),
+                        ))
             }
         };
         if same {

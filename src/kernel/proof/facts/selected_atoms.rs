@@ -120,6 +120,65 @@ pub(super) fn collect(
     collect_in(machine, atoms, &mut BTreeSet::new(), false);
 }
 
+pub(super) fn collect_predicate_word(
+    root: &KernelTerm,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+) {
+    if !seen.insert(root.id()) {
+        return;
+    }
+    let Some(written) = syntax_atoms(root) else {
+        return;
+    };
+    for atom in written.iter() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        atoms.insert(atom.clone());
+        if let BitvectorEqualityAtomKey::Variable(variable) = atom {
+            collect_load_address_atoms(*variable, atoms, 0);
+        }
+    }
+    if let Some(leaves) = crate::kernel::shared_machine_conversion_leaves(root, || {
+        !crate::instrumentation::deadline_exceeded_with_work(1)
+    }) {
+        for (_, leaf) in leaves.iter() {
+            match leaf.node() {
+                KernelTermNode::MachineIf {
+                    arguments: [guard, ..],
+                } => {
+                    collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);
+                }
+                KernelTermNode::BoolCast { operand, .. } => {
+                    collect_condition_atoms(BooleanOperandView::Shared(operand), atoms, seen);
+                }
+                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::ApplicationCount(_) => {}
+                _ => {
+                    collect_bitvector_atoms(
+                        &MachineOperandView::Shared(leaf).written_predicate_operand(),
+                        atoms,
+                    );
+                }
+            }
+        }
+    }
+    let Some(reads) = crate::kernel::shared_machine_read_leaves(root, || {
+        !crate::instrumentation::deadline_exceeded_with_work(1)
+    }) else {
+        return;
+    };
+    for (_, read) in reads.iter() {
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        let (_, address, _) = MachineOperandView::Shared(read)
+            .read()
+            .expect("selected read");
+        collect_pointer_bitvector_atoms(address, atoms);
+    }
+}
+
 fn collect_in(
     machine: &SharedMachineIntegerTerm,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,

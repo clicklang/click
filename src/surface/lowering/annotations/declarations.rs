@@ -59,6 +59,16 @@ impl<'a> StatementDeclarations<'a> {
         }
     }
 
+    pub(super) fn with_layout(
+        function: &'a crate::languages::interface::ImportedFunction,
+        layout: SourceExecutionLayout,
+    ) -> Self {
+        Self {
+            function,
+            layout: Arc::new(std::sync::OnceLock::from(Some(layout))),
+        }
+    }
+
     /// The declared object type of the local `name` names at every point of
     /// statement region `region`.
     pub(super) fn local_type(&self, region: usize, name: &str) -> Option<ProgramType> {
@@ -104,6 +114,13 @@ impl<'a> Declarations<'a> {
     /// objects, and the locals in scope at each of its statements. What a
     /// function contract's clauses can name.
     pub(super) fn of_function(function: &'a crate::languages::interface::ImportedFunction) -> Self {
+        Self::of_function_with_layout(function, None)
+    }
+
+    pub(super) fn of_function_with_layout(
+        function: &'a crate::languages::interface::ImportedFunction,
+        source_layout: Option<&SourceExecutionLayout>,
+    ) -> Self {
         Declarations {
             source_bindings: None,
             entry_state: None,
@@ -159,7 +176,10 @@ impl<'a> Declarations<'a> {
                 .map(|parameter| parameter.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
-            statement_declarations: Some(StatementDeclarations::of(function)),
+            statement_declarations: Some(match source_layout {
+                Some(layout) => StatementDeclarations::with_layout(function, layout.clone()),
+                None => StatementDeclarations::of(function),
+            }),
         }
     }
 }

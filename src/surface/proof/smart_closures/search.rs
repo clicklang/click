@@ -14368,8 +14368,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("check_typed_atomic_solve_candidate");
         // Fixed-state obligations can lack a source presentation. Retain a
         // spelled have first; its ordinary child proof has a source goal and
-        // follows the same selected-premise path as an authored proof.
+        // follows the same selected-premise path as an authored proof. Skip
+        // this detour when the derivation already recorded a direct single-
+        // theorem definedness rule, which replays without a surface goal.
+        let has_direct_definedness_theorem = derivation
+            .int32_increment_below_max_is_defined_premise()
+            .is_some()
+            || derivation
+                .int32_one_plus_below_max_is_defined_premise()
+                .is_some()
+            || derivation
+                .int32_nonnegative_add_within_max_premises()
+                .is_some();
         if search_input.surface_goal().is_none()
+            && !has_direct_definedness_theorem
             && crate::kernel::proof::arithmetic_special::signed_definedness_query(goal).is_some()
             && let Some(spelled) = spell_signed_goal(goal, premise_pairs)
         {
