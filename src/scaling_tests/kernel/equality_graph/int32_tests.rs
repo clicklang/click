@@ -184,7 +184,7 @@ fn resource_instance_int32_argument_graph_queries_scale_without_fact_index() {
                     "instance-value-scale".into(),
                     vec![crate::kernel::int32(sum(value)).into()].into(),
                     schema.clone(),
-                    vec![crate::kernel::int32(OldMachineTerm::constant(3)).into()].into(),
+                    vec![crate::kernel::test_terms::int32_literal_value(3).into()].into(),
                 )
                 .unwrap(),
             )
@@ -348,7 +348,7 @@ fn scalar_support_tracking_does_not_compare_unrelated_state_contents_across_aren
             }
             let memory = intern_memory(memory.store(
                 address.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             ));
             let load = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),

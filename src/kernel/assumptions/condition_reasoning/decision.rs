@@ -3251,7 +3251,7 @@ fn overflow_decision_reads_the_selected_store_without_exporting_the_guard() {
     let store = |state: &ExecutionState, bits| {
         state.clone().with_memory(state.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let first = store(&state, i32::MAX as u32);
@@ -3448,7 +3448,7 @@ fn retained_overflow_memo_keys_preserve_width_wrapping_order_and_read_versions()
     let initial = ExecutionState::new().begin_function_entry_memory();
     let changed = initial.clone().with_memory(initial.memory().clone().store(
         cell.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(4)),
+        crate::kernel::test_terms::int32_literal_value(4),
     ));
     let [before, after] = [&initial, &changed].map(|state| {
         KernelMemoryRead::at(state.program_point().for_exact_read(), &cell)
@@ -3608,7 +3608,7 @@ fn stored_comparison_memoizes_the_selected_read_over_write_answer() {
     let state = ExecutionState::new().begin_function_entry_memory();
     let state = state.clone().with_memory(state.memory().clone().store(
         cell.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let point = state.program_point().for_exact_read();
     let load =
@@ -4988,7 +4988,7 @@ mod shared_offset_evidence_tests {
         let old = read(memory.clone());
         let new = read(memory.store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let value = OldMachineTerm::var(Variable(1008130));
         let (left, right, changed) = (offset(&old, 4), offset(&value, 4), offset(&new, 4));

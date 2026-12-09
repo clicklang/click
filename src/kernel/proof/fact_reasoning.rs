@@ -3313,7 +3313,7 @@ mod tests {
         let pointer = Address::new("p".into(), AddressOffset::constant(0));
         let after = intern_memory(before.memory().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let make = |binder, argument, memory: SharedMemory| {
             crate::kernel::quantifiers::test_exists(
@@ -4145,7 +4145,7 @@ mod integer_reflexivity_tests {
         let before = intern_memory(SymbolicMemory::new().with_block("listed-fold", 16));
         let after = intern_memory(before.as_ref().clone().store(
             Address::new("listed-fold".into(), AddressOffset::constant(0)),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let source = listed_loaded_fold(&before, 970_000, 979_000);
         let renamed = listed_loaded_fold(&before, 971_000, 979_000);
@@ -4300,7 +4300,7 @@ mod integer_reflexivity_tests {
             before
                 .memory()
                 .clone()
-                .store(a.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
+                .store(a.clone(), crate::kernel::test_terms::int32_literal_value(7)),
         );
         let load = |memory: &crate::kernel::SharedMemory, address: &Address| {
             Address::symbolic(crate::kernel::load_variable_for_cell_with_origin(
@@ -4388,7 +4388,7 @@ mod integer_reflexivity_tests {
         );
         let after = crate::kernel::intern_memory(before.as_ref().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let load_fold = |memory: &crate::kernel::SharedMemory, accumulator, item| {
             integer_fold(
@@ -4950,12 +4950,12 @@ mod annotated_address_condition_tests {
                 .with_block("annotated-address-index", 4)
                 .store(
                     cell.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(0),
                 ),
         );
         let after = intern_memory(before.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let fact = |memory: SharedMemory, annotated: bool| {
             use crate::kernel::effective_type::{CAccessClass, CScalarClass};

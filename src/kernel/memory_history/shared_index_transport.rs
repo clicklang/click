@@ -635,7 +635,7 @@ mod tests {
             AddressBase::Concrete("cold-framed-index".into()),
             AddressOffset::constant(0),
         );
-        let word = |bits| crate::kernel::int32(OldMachineTerm::constant(bits));
+        let word = |bits| crate::kernel::test_terms::int32_literal_value(bits);
         let before = SymbolicMemory::new()
             .with_block("cold-framed-index", 16)
             .store(pointer.clone(), word(7));
@@ -1044,7 +1044,7 @@ mod tests {
             .with_block("transport-index", 16)
             .store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(7)),
+                crate::kernel::test_terms::int32_literal_value(7),
             );
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
@@ -1057,11 +1057,11 @@ mod tests {
             before.clone(),
             before.clone().store(
                 pointer.offset_by_bytes(8),
-                crate::kernel::int32(OldMachineTerm::constant(9)),
+                crate::kernel::test_terms::int32_literal_value(9),
             ),
             before.clone().store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(9)),
+                crate::kernel::test_terms::int32_literal_value(9),
             ),
             before.clone().with_loop_memory_havoc_preserving_borrows(
                 Variable(1018911),
@@ -1099,7 +1099,7 @@ mod tests {
             OldMachineTerm::add(OldMachineTerm::var(variable), OldMachineTerm::var(variable));
         let after = before.clone().store(
             pointer.offset_by_bytes(8),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         );
         let facts = PureFactContext::new();
         parity(
@@ -1308,7 +1308,7 @@ mod tests {
         let initial = SymbolicMemory::new().with_block("exact-index", 16);
         let stored = initial.clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let empty = PureFactContext::new();
         for memory in [
@@ -1316,11 +1316,11 @@ mod tests {
             stored.clone(),
             stored.clone().store(
                 pointer.offset_by_bytes(8),
-                crate::kernel::int32(OldMachineTerm::constant(9)),
+                crate::kernel::test_terms::int32_literal_value(9),
             ),
             stored.clone().store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(9)),
+                crate::kernel::test_terms::int32_literal_value(9),
             ),
             stored.with_loop_memory_havoc_preserving_borrows(
                 Variable(1018950),
@@ -1357,7 +1357,7 @@ mod tests {
         let load = OldMachineTerm::read_named(
             ProgramPoint::at(
                 &(crate::kernel::intern_memory(
-                    initial.store(pointer, crate::kernel::int32(OldMachineTerm::constant(5))),
+                    initial.store(pointer, crate::kernel::test_terms::int32_literal_value(5)),
                 )),
             ),
             Box::new(query),

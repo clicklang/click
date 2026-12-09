@@ -29,7 +29,7 @@ fn copying_a_union_drops_destination_views_absent_from_source() {
         .store_union(
             destination.clone(),
             ProgramType::Int32,
-            crate::kernel::int32(OldMachineTerm::constant(0x5151)),
+            crate::kernel::test_terms::int32_literal_value(0x5151),
         );
 
     let site = crate::kernel::ProgramPoint::starting_at(&memory);
@@ -78,13 +78,13 @@ fn forgotten_local_packet(
         .with_block(destination.base.clone(), 8)
         .store(
             source.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
     if union_written {
         memory = memory.store_union(
             source.offset_by_bytes(4),
             ProgramType::Int32,
-            crate::kernel::int32(OldMachineTerm::constant(2)),
+            crate::kernel::test_terms::int32_literal_value(2),
         );
     }
     // `source[u] = …` for an index the facts do not place: every cell
@@ -595,7 +595,7 @@ fn aggregate_and_union_copies_keep_retained_pointer_producers() {
     assert_eq!(value.shared(), Some(&root));
     let overwritten = copied.store(
         target.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
     assert!(
         overwritten

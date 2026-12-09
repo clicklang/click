@@ -560,7 +560,7 @@ fn floating_point_to_integer_conversion_truncates_and_rejects_invalid_values() {
                 crate::kernel::program_expression::float32_literal(0x4070_0000),
                 ProgramType::Int32,
             ),
-            crate::kernel::int32(OldMachineTerm::constant(3)),
+            crate::kernel::test_terms::int32_literal_value(3),
         ),
         (
             crate::kernel::program_expression::cast(
@@ -1180,7 +1180,7 @@ fn mixed_floating_arithmetic_promotes_to_the_wider_or_present_float_type() {
             crate::kernel::program_expression::float64_literal(1.0f64.to_bits()),
             crate::kernel::program_expression::int32_literal(2),
         )),
-        ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::constant(1)))
+        ExpressionOutcome::Value(crate::kernel::test_terms::int32_literal_value(1))
     );
 }
 
@@ -1476,7 +1476,7 @@ fn wide_shift_counts_are_checked_before_narrowing() {
                         (ProgramValue::int64_literal(1), ProgramType::Int64)
                     } else {
                         (
-                            crate::kernel::int32(OldMachineTerm::constant(1)),
+                            crate::kernel::test_terms::int32_literal_value(1),
                             ProgramType::Int32,
                         )
                     };
@@ -2077,7 +2077,7 @@ fn spec_pointer_equality_lowers_to_a_pure_fact() {
         program_value_comparison_proposition(
             &ProgramValue::pointer(left),
             ComparisonOperator::LessThan,
-            &crate::kernel::int32(OldMachineTerm::constant(0)),
+            &crate::kernel::test_terms::int32_literal_value(0),
         ),
         None,
     );
@@ -4407,7 +4407,7 @@ fn exact_signed_constant_bounds_preserve_frozen_load_identity() {
     );
     let changed = memory.clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
     let changed_load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(changed))),
@@ -4512,7 +4512,7 @@ fn exact_signed_mirror_normalization_checks_state_address_and_selected_premise()
     );
     let changed = memory.clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::test_terms::int32_literal_value(0),
     );
     for (retained_state, address) in [
         (changed, pointer.clone()),
@@ -4732,7 +4732,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
             crate::kernel::program_expression::int64_literal(i64::MAX),
             ProgramType::Int32
         )),
-        ExpressionOutcome::Value(crate::kernel::int32(OldMachineTerm::constant(u32::MAX)))
+        ExpressionOutcome::Value(crate::kernel::test_terms::int32_literal_value(u32::MAX))
     );
     assert!(
         prove_program_expression_evaluation(
@@ -4756,7 +4756,7 @@ fn modulo_casts_are_explicit_integer_boundaries_and_preserve_operand_definedness
 #[test]
 fn a_modular_narrowing_files_its_range_and_no_identity_with_its_operand() {
     for (index, source) in [
-        crate::kernel::int32(OldMachineTerm::var(Variable(983_101))),
+        crate::kernel::test_terms::int32_variable_value(983_101),
         crate::kernel::uint32(OldMachineTerm::var(Variable(983_102))),
         ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
             OldMachineTerm::var(Variable(983_103)),
@@ -5180,7 +5180,7 @@ fn index_observation_follows_machine_arithmetic() {
     let leaf = |value| SpecExpression::ProgramExpression(ProgramExpression::value(value));
     for (index, bytes) in [
         (
-            leaf(crate::kernel::int32(OldMachineTerm::constant(u32::MAX))),
+            leaf(crate::kernel::test_terms::int32_literal_value(u32::MAX)),
             -4,
         ),
         (

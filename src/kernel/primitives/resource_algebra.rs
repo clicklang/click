@@ -14943,7 +14943,7 @@ mod support_removal_tests {
                 ResourceFieldType::Program(ProgramType::Int32),
             )])
             .unwrap(),
-            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
         )
         .unwrap();
         let parent = ResourceFact::own(Resource::Instance(instance.clone()));

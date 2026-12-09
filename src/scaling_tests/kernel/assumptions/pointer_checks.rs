@@ -12,7 +12,7 @@ fn shared_pointer_equality_visits_offset_pairs_and_load_pairs_once() {
             let before = SymbolicMemory::new().with_block("shared-check-scaling", 16);
             let after = before.clone().store(
                 cell.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(1)),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
             let make = |memory| {
                 let native = Address::new(

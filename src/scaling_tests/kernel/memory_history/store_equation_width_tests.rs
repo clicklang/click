@@ -15,14 +15,14 @@ fn store_equation_work(unrelated: usize, stores: usize) -> usize {
     for index in 0..unrelated as u64 {
         memory = memory.store(
             cell(989_900_000 + index),
-            crate::kernel::int32(OldMachineTerm::var(Variable(989_800_000 + index))),
+            crate::kernel::test_terms::int32_variable_value(989_800_000 + index),
         );
     }
     let mut operands = Vec::new();
     for index in 0..stores as u64 {
         let before = memory.clone();
         let pointer = cell(989_600_000 + index);
-        let value = crate::kernel::int32(OldMachineTerm::var(Variable(989_700_000 + index)));
+        let value = crate::kernel::test_terms::int32_variable_value(989_700_000 + index);
         memory = memory.store(pointer.clone(), value.clone());
         operands.push((before, memory.clone(), pointer, value));
     }

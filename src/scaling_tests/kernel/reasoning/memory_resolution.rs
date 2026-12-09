@@ -62,7 +62,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
                     AddressBase::ExternalArgument,
                     AddressOffset::constant(index * 4),
                 ),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
             );
         }
         // SymbolicMemory state construction/interning belongs to the producer. Measure
@@ -73,7 +73,7 @@ fn stored_load_alias_lookup_ignores_unrelated_cells() {
         });
         assert!(absent.is_none());
         samples.push(work);
-        let value = crate::kernel::int32(OldMachineTerm::constant(17));
+        let value = crate::kernel::test_terms::int32_literal_value(17);
         memory = memory.store(alias.clone(), value.clone());
         assert_eq!(
             stored_value_at_equal_pointer(&memory, &target, &assumptions),

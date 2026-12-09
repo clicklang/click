@@ -6,7 +6,7 @@ fn access(budget: &mut ExecutionBudget, kind: VolatileAccessKind) -> ExecutionPu
         kind,
         Address::symbolic(Variable(800_001)),
         ProgramType::Int32,
-        crate::kernel::int32(OldMachineTerm::var(Variable(800_002))),
+        crate::kernel::test_terms::int32_variable_value(800_002),
     )
     .unwrap()
 }
@@ -38,7 +38,7 @@ fn predicate_spelling_and_uncertified_records_do_not_supply_read_results() {
             Term::ProgramValue(
                 (ProgramValue::pointer(Address::symbolic(Variable(800_001)))).into(),
             ),
-            Term::ProgramValue((crate::kernel::int32(OldMachineTerm::constant(7))).into()),
+            Term::ProgramValue((crate::kernel::test_terms::int32_literal_value(7)).into()),
         ],
     });
     assert!(legacy.volatile_read_result().is_none());
@@ -78,7 +78,7 @@ fn substitution_reaches_operands_and_preserves_event_identity() {
     assert_eq!(mapped.pointer, Address::symbolic(Variable(800_003)));
     assert_eq!(
         mapped.value.old_form(),
-        &crate::kernel::int32(OldMachineTerm::constant(9))
+        &crate::kernel::test_terms::int32_literal_value(9)
     );
 }
 
@@ -98,7 +98,7 @@ fn volatile_local_write_retains_the_evaluated_value_root() {
     let state = crate::kernel::functions::bind_program_function_arguments(
         &ExecutionState::new(),
         &function,
-        &[crate::kernel::int32(OldMachineTerm::constant(0))],
+        &[crate::kernel::test_terms::int32_literal_value(0)],
     )
     .unwrap()
     .with_retained_local("src", root.clone().into());

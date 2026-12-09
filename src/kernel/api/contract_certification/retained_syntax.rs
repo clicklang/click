@@ -1218,7 +1218,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let changed = memory.clone().store(
             Address::null(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let pointer = Pointer::new(
             Address::symbolic(Variable(999976)),
@@ -1271,7 +1271,7 @@ mod tests {
         .unwrap();
         let changed = memory.clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         for (point, cell, kind, expected) in [
             (point.clone(), address.clone(), LoadKind::Int32, true),
@@ -1591,7 +1591,7 @@ mod tests {
         let memory = crate::kernel::intern_memory_ref(&SymbolicMemory::new());
         let changed = crate::kernel::intern_memory_ref(&memory.memory().clone().store(
             Address::null(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let pointer = Address::symbolic(Variable(999974));
         let other = Address::symbolic(Variable(999973));
@@ -1787,9 +1787,9 @@ mod tests {
         let _session = VerificationSession::enter();
         let make_call = |first, arity| OldMachineTerm::ClickFunctionApplication {
             name: "observed_certification".into(),
-            arguments: std::iter::once(A::Value(crate::kernel::int32(OldMachineTerm::constant(
+            arguments: std::iter::once(A::Value(crate::kernel::test_terms::int32_literal_value(
                 first,
-            ))))
+            )))
             .chain((1..arity).map(|_| A::Integer(IntegerTerm::constant_i64(7).into())))
             .collect(),
         };
@@ -1927,9 +1927,9 @@ mod tests {
             MachineIntegerType::UInt64,
             &OldMachineTerm::ClickFunctionApplication {
                 name: "strict_leaf".into(),
-                arguments: vec![A::Value(crate::kernel::int32(OldMachineTerm::constant(
+                arguments: vec![A::Value(crate::kernel::test_terms::int32_literal_value(
                     value,
-                )))],
+                ))],
             },
         )
     }
@@ -2089,7 +2089,7 @@ mod tests {
         let memory = crate::kernel::SymbolicMemory::new();
         let changed = memory.clone().store(
             crate::kernel::Address::null(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let read = |memory: &crate::kernel::SymbolicMemory| {
             OldMachineTerm::read_named(
@@ -2213,7 +2213,7 @@ mod tests {
         let memory = SymbolicMemory::new();
         let other = memory.clone().store(
             Address::null(),
-            crate::kernel::int32(OldMachineTerm::constant(5)),
+            crate::kernel::test_terms::int32_literal_value(5),
         );
         let pointer = |retained_state: &SymbolicMemory| {
             Pointer::new(

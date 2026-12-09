@@ -620,7 +620,7 @@ fn wide_cast_canonicalization_keeps_source_load_width_and_memory_dependencies() 
         .with_block("wide-cast-source", 4)
         .store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant((-1i32) as u32)),
+            crate::kernel::test_terms::int32_literal_value((-1i32) as u32),
         );
     let load = OldMachineTerm::read_named(
         ProgramPoint::at(&(intern_memory(memory))),
@@ -799,7 +799,7 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
                 )
                 .store(
                     pointer.offset_by_bytes(4),
-                    crate::kernel::int32(OldMachineTerm::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(0),
                 ),
         );
         let changed = OldMachineTerm::read_named(

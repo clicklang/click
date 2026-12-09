@@ -3840,7 +3840,7 @@ mod tests {
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(1 << 63),
                 )),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(5))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(5)),
             ],
         );
         let keep = source
@@ -5229,17 +5229,17 @@ mod tests {
             );
             let call = SharedPureApplication::intern(
                 "stable_hash_call".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(912_002)),
-                ))],
+                vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::int32_variable_value(912_002),
+                )],
             );
             let observed = SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stable_hash_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(912_002)),
-                    ))],
+                    arguments: vec![PureFunctionArgument::Value(
+                        crate::kernel::test_terms::int32_variable_value(912_002),
+                    )],
                 },
             );
             let index = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, index);

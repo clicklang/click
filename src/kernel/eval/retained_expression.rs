@@ -2275,12 +2275,12 @@ mod tests {
             ProgramType::Int32Pointer,
         )));
         let index = ProgramExpression::Add(
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(1023001)),
-            ))),
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(2),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_variable_value(1023001),
+            )),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(2),
+            )),
         );
         let index_paths = evaluate(&index);
         let ExpressionOutcome::Value(index_value) = &index_paths[0].outcome else {
@@ -2304,15 +2304,15 @@ mod tests {
                     Address::null(),
                     ProgramType::Int32Pointer,
                 ))),
-                Box::new(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                Box::new(ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
             ),
             ProgramExpression::Add(
                 Box::new(ProgramExpression::FunctionAddress("f".into())),
-                Box::new(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                Box::new(ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
             ),
         ];
         let state = ExecutionState::new();
@@ -2425,7 +2425,7 @@ mod tests {
         let mut state = ExecutionState::new();
         state
             .locals
-            .set("x", crate::kernel::int32(OldMachineTerm::constant(7)));
+            .set("x", crate::kernel::test_terms::int32_literal_value(7));
         let array = Address::symbolic(Variable(1022001));
         state
             .locals
@@ -2834,9 +2834,9 @@ mod tests {
     #[test]
     fn retained_execution_conditional_keeps_selected_value_without_export() {
         let expression = ProgramExpression::Ternary {
-            condition: Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(1),
-            ))),
+            condition: Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(1),
+            )),
             then_branch: Box::new(ProgramExpression::BitwiseXor(
                 Box::new(ProgramExpression::value(ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(
@@ -2873,9 +2873,9 @@ mod tests {
             ProgramType::Int32Pointer,
         ));
         let expression = ProgramExpression::Ternary {
-            condition: Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(1026202)),
-            ))),
+            condition: Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_variable_value(1026202),
+            )),
             then_branch: Box::new(ProgramExpression::value(left)),
             else_branch: Box::new(ProgramExpression::value(right)),
         };
@@ -3448,12 +3448,12 @@ mod tests {
     #[test]
     fn retained_execution_preserves_signed_overflow_and_unbound_errors() {
         let overflow = ProgramExpression::Add(
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(i32::MAX as u32),
-            ))),
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(1),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(i32::MAX as u32),
+            )),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(1),
+            )),
         );
         assert!(
             evaluate(&overflow)
@@ -3473,7 +3473,7 @@ mod tests {
         assert!(
             retained_binary(
                 Op::Add,
-                &crate::kernel::int32(OldMachineTerm::constant(1)).into(),
+                &crate::kernel::test_terms::int32_literal_value(1).into(),
                 &ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                     OldMachineTerm::uint32_constant(1)
                 ))
@@ -3590,7 +3590,7 @@ mod tests {
                     T::Int32,
                     (1 << 96) + 3,
                 )),
-                crate::kernel::int32(OldMachineTerm::constant(3)).into(),
+                crate::kernel::test_terms::int32_literal_value(3).into(),
                 crate::kernel::int32(OldMachineTerm::uint32_constant(3)).into(),
                 ProgramValue::uint64_literal(3).into(),
             ] {
@@ -3803,7 +3803,7 @@ mod tests {
             variable(T::Int32, 998350),
             variable(T::UInt64, 998351),
             ProgramValue::int64_literal(-1),
-            crate::kernel::int32(OldMachineTerm::constant(i32::MAX as u32)),
+            crate::kernel::test_terms::int32_literal_value(i32::MAX as u32),
             ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(
                 OldMachineTerm::narrow_constant(T::UInt8, 3),
             )),
@@ -3812,7 +3812,7 @@ mod tests {
                 variable(T::Int64, 998352),
                 variable(T::UInt32, 998353),
                 ProgramValue::UInt64(crate::kernel::RetainedUInt64::literal(1 << 32)),
-                crate::kernel::int32(OldMachineTerm::constant(u32::MAX)),
+                crate::kernel::test_terms::int32_literal_value(u32::MAX),
                 ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                     OldMachineTerm::uint32_constant(1),
                 )),
@@ -3862,7 +3862,7 @@ mod tests {
                 .expect("written test value");
             for right in [
                 ExecutionValue::Shared(count.clone()),
-                crate::kernel::int32(OldMachineTerm::constant(1)).into(),
+                crate::kernel::test_terms::int32_literal_value(1).into(),
                 ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                     OldMachineTerm::uint32_constant(format.format().bits()),
                 ))
@@ -3928,9 +3928,9 @@ mod tests {
                     .expect("written test value"),
             );
             for count in [-1i32, 0, 1, 7, 8, 16, 32, 64] {
-                let right = ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(count as u32),
-                ));
+                let right = ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(count as u32),
+                );
                 for expression in [
                     ProgramExpression::RustShiftLeft(
                         Box::new(left.clone()),
@@ -3972,8 +3972,8 @@ mod tests {
                 format
                     .value_from_term(OldMachineTerm::var(Variable(998301)))
                     .expect("written test value"),
-                crate::kernel::int32(OldMachineTerm::constant(3)),
-                crate::kernel::int32(OldMachineTerm::constant(70000)),
+                crate::kernel::test_terms::int32_literal_value(3),
+                crate::kernel::test_terms::int32_literal_value(70000),
                 ProgramValue::uint64_literal(3),
             ] {
                 let expression = narrow_expression(
@@ -5076,9 +5076,9 @@ mod tests {
             steps: vec![11],
             expression: ProgramExpression::Add(
                 Box::new(ProgramExpression::Variable("p".into())),
-                Box::new(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                Box::new(ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
             ),
             value_type: Some(ProgramType::Int32Pointer),
             pointee_constant: false,
@@ -5175,7 +5175,7 @@ mod mixed_float_tests {
             ExecutionValue::Shared(variable(ProgramType::Int32, 996_203)),
             ExecutionValue::Shared(variable(ProgramType::UInt64, 996_204)),
             ExecutionValue::Shared(variable(ProgramType::Int16, 996_205)),
-            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(3))),
+            ExecutionValue::Native(crate::kernel::test_terms::int32_literal_value(3)),
         ];
         let mut pairs = Vec::new();
         for integer in &integers {

@@ -3777,7 +3777,7 @@ fn retained_exact_word_queries_follow_indexed_stores_cold() {
             .begin_function_entry_memory();
         let stored = |n: u32| {
             if format == T::Int32 {
-                crate::kernel::int32(OldMachineTerm::constant(n))
+                crate::kernel::test_terms::int32_literal_value(n)
             } else {
                 crate::kernel::uint64(OldMachineTerm::uint64_constant(n.into())).unwrap()
             }
@@ -4400,7 +4400,7 @@ mod tests {
             memory
                 .memory()
                 .clone()
-                .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
+                .store(p.clone(), crate::kernel::test_terms::int32_literal_value(7)),
         );
         let from_p = Address::loaded_value(&memory, &p);
         let from_p_again = Address::loaded_value(&memory, &p);
@@ -4535,7 +4535,7 @@ mod tests {
                 memory
                     .memory()
                     .clone()
-                    .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
+                    .store(p.clone(), crate::kernel::test_terms::int32_literal_value(7)),
             );
             assert!(!graph.are_equal(&left, &Address::loaded_value(&changed, &q)));
         }
@@ -4549,7 +4549,7 @@ mod tests {
         // A later state where the cell `p` addresses was written.
         let other_memory = crate::kernel::intern_memory(memory.memory().clone().store(
             at(symbolic(41), 0),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let name = |memory: &crate::kernel::SharedMemory, address: Address| {
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
@@ -4620,7 +4620,7 @@ mod tests {
         let before = crate::kernel::SymbolicMemory::new().with_block(AddressBase::Heap(95_001), 16);
         let after = before.clone().store(
             other.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(3)),
+            crate::kernel::test_terms::int32_literal_value(3),
         );
         let name = |memory: &crate::kernel::SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
@@ -4907,7 +4907,7 @@ mod tests {
         let cases = [
             (
                 LoadKind::Int32,
-                crate::kernel::int32(OldMachineTerm::constant(3)),
+                crate::kernel::test_terms::int32_literal_value(3),
             ),
             (LoadKind::Bits64, ProgramValue::uint64_literal(3)),
         ];

@@ -2117,7 +2117,7 @@ mod tests {
                 destination: MachineIntegerType::Int32,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(7))),
+            right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(7)),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, IntegerTerm::constant_i64(7), &proposition)
@@ -2369,12 +2369,12 @@ mod tests {
             left: SpecIntegerExpression::RangeFold {
                 names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
-                    start: Box::new(SpecExpression::value(crate::kernel::int32(
-                        OldMachineTerm::constant(0),
-                    ))),
-                    end: Box::new(SpecExpression::value(crate::kernel::int32(
-                        OldMachineTerm::constant(1),
-                    ))),
+                    start: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(0),
+                    )),
+                    end: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(1),
+                    )),
                 },
                 initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                 accumulator: Variable(46),

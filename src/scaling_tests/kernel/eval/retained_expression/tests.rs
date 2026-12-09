@@ -52,9 +52,9 @@ fn c_conditional_handoffs_keep_machine_results_without_exporting_prefixes() {
         );
         for _ in 0..size {
             expression = ProgramExpression::Ternary {
-                condition: Box::new(ProgramExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                condition: Box::new(ProgramExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
                 then_branch: Box::new(expression),
                 else_branch: Box::new(ProgramExpression::Variable("unselected".into())),
             };
@@ -318,7 +318,7 @@ fn retained_pointer_step_receipts_do_not_walk_dags_or_sibling_results() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut state = ExecutionState::new();
         for n in 0..unrelated {
-            state.set_step_result(1000 + n, crate::kernel::int32(OldMachineTerm::constant(n)));
+            state.set_step_result(1000 + n, crate::kernel::test_terms::int32_literal_value(n));
         }
         for size in [16, 64, 256] {
             let mut argument =

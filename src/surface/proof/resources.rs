@@ -5759,7 +5759,7 @@ void child_release(struct child* obj) {
         let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let memory = SymbolicMemory::new().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(0),
         );
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let condition = crate::surface::tests::raw_machine_comparison(
@@ -6556,7 +6556,7 @@ mod guarded_unmatched_materialization_tests {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 4));
         let memory = start.memory().clone().store(
             slot.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let state = start.with_memory(memory);
         let point = state.observation_point_id().unwrap();

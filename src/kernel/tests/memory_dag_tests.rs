@@ -180,7 +180,7 @@ fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
         state.clone().with_memory(state.memory().clone().store(
             address,
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let written = store(&entry, pointer.clone(), 5);
@@ -215,7 +215,7 @@ fn a_store_records_the_edge_from_the_state_it_wrote() {
     let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let after = base.clone().store(
         arc_pointer(4),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
 
     let derivation = crate::kernel::intern_memory_ref(&after)
@@ -230,7 +230,7 @@ fn a_store_records_the_edge_from_the_state_it_wrote() {
         } => {
             assert_eq!(recorded_base.as_ref(), &base);
             assert_eq!(pointer, &arc_pointer(4));
-            assert_eq!(value, &crate::kernel::int32(OldMachineTerm::constant(7)));
+            assert_eq!(value, &crate::kernel::test_terms::int32_literal_value(7));
         }
         other => panic!("expected a store edge, got {other:?}"),
     }
@@ -311,7 +311,7 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     );
     let after = base.clone().store(
         left.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
     crate::kernel::intern_memory_ref(&after)
         .derivation()
@@ -357,17 +357,17 @@ fn derivation_bases_are_strictly_older_so_the_dag_cannot_cycle() {
     let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let written = base.clone().store(
         arc_pointer(0),
-        crate::kernel::int32(OldMachineTerm::constant(1)),
+        crate::kernel::test_terms::int32_literal_value(1),
     );
     let restored = written
         .clone()
         .store(
             arc_pointer(0),
-            crate::kernel::int32(OldMachineTerm::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(0),
         )
         .store(
             arc_pointer(0),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
     assert_eq!(restored, written, "the round trip returns the same value");
 
@@ -499,11 +499,11 @@ fn call_havoc_marker_identity_includes_symbolic_write_set() {
 fn a_store_that_changes_nothing_records_no_edge_to_itself() {
     let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
         arc_pointer(0),
-        crate::kernel::int32(OldMachineTerm::constant(3)),
+        crate::kernel::test_terms::int32_literal_value(3),
     );
     let again = base.clone().store(
         arc_pointer(0),
-        crate::kernel::int32(OldMachineTerm::constant(3)),
+        crate::kernel::test_terms::int32_literal_value(3),
     );
     assert_eq!(again, base);
 
@@ -521,7 +521,7 @@ fn a_store_that_changes_nothing_records_no_edge_to_itself() {
 fn loop_havoc_is_its_own_edge_kind_and_keeps_its_marker_block() {
     let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
         arc_pointer(0),
-        crate::kernel::int32(OldMachineTerm::constant(5)),
+        crate::kernel::test_terms::int32_literal_value(5),
     );
     let after = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(0),
@@ -601,7 +601,7 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
 
     let havoced_then_stored = havoced.clone().store(
         arc_pointer(4),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     );
     assert!(
         !checked_memory_load_equality(&base, &havoced_then_stored, &read,),
@@ -701,7 +701,7 @@ fn borrow_preserving_havoc_uses_the_full_cell_footprint() {
     let pointer = arc_pointer(0);
     let base = SymbolicMemory::new().with_block("arg-memory", 16).store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(5)),
+        crate::kernel::test_terms::int32_literal_value(5),
     );
     let fact = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         pointer.clone(),
@@ -788,7 +788,7 @@ fn a_store_to_the_loaded_cell_is_not_crossable() {
     let read = arc_pointer(0);
     let stored = base.clone().store(
         read.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     );
 
     assert!(
@@ -928,7 +928,7 @@ fn a_load_projection_jump_does_not_restore_a_havocked_cell() {
     let sibling = symbolic_descriptor(93_001);
     let source = pristine.clone().store(
         loaded.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
     let materialized = source.clone().store(
         sibling.clone(),
@@ -1095,7 +1095,7 @@ fn direct_strict_order_is_an_indexed_lookup() {
 fn canonical_form_resolves_loads_at_any_depth() {
     let memory = SymbolicMemory::new().with_block("arg-memory", 16).store(
         arc_pointer(4),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     );
     let load = OldMachineTerm::read_named(
         ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
@@ -1191,15 +1191,15 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
         .with_block("arg-memory", 32)
         .store(
             arc_pointer(0),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         )
         .store(
             arc_pointer(4),
-            crate::kernel::int32(OldMachineTerm::constant(2)),
+            crate::kernel::test_terms::int32_literal_value(2),
         )
         .store(
             arc_pointer(8),
-            crate::kernel::int32(OldMachineTerm::constant(3)),
+            crate::kernel::test_terms::int32_literal_value(3),
         );
     let after = narrow
         .without_possible_aliasing_cells(&arc_pointer(0), 8, &bare)
@@ -1211,7 +1211,7 @@ fn a_store_forgets_the_wider_cell_whose_bytes_it_overwrites() {
     );
     assert_eq!(
         after.known_value(&arc_pointer(8)),
-        Some(crate::kernel::int32(OldMachineTerm::constant(3))),
+        Some(crate::kernel::test_terms::int32_literal_value(3)),
         "an eight-byte write at the base stops before the int32 eight bytes up"
     );
 }
@@ -1245,7 +1245,7 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
         );
     }
     assert!(
-        !canonical_equal_across_store_at(4, crate::kernel::int32(OldMachineTerm::constant(7))),
+        !canonical_equal_across_store_at(4, crate::kernel::test_terms::int32_literal_value(7)),
         "an int32 cell four bytes above the load is inside a \
          sixteen-byte read of it and must not be dropped"
     );
@@ -1284,7 +1284,7 @@ fn canonical_load_form_keeps_a_cell_a_wide_read_covers() {
     // Eight bytes remains inside an unknown read; sixteen is outside every
     // scalar read and may be dropped.
     assert!(
-        !canonical_equal_across_store_at(8, crate::kernel::int32(OldMachineTerm::constant(7))),
+        !canonical_equal_across_store_at(8, crate::kernel::test_terms::int32_literal_value(7)),
         "a cell eight bytes above an unknown load is still inside its maximum width"
     );
     assert!(
@@ -1972,7 +1972,7 @@ fn an_unknown_pointer_call_drops_a_local_cache_without_separation() {
         .with_block("local:unknown-call-target", 16)
         .store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
     let ranges = [memory_range(Address::symbolic(Variable(977_002)), 0, 1)];
     let assumptions = PureFactContext::new();
@@ -1981,7 +1981,7 @@ fn an_unknown_pointer_call_drops_a_local_cache_without_separation() {
         .with_call_memory_havoc(Variable(977_003), &ranges, &assumptions, None);
     assert!(!after.has_known_cell_at(&cell));
     assert!(after.matches_call_memory_havoc_result(&base, &ranges, &assumptions, None));
-    let forged = after.store(cell, crate::kernel::int32(OldMachineTerm::constant(1)));
+    let forged = after.store(cell, crate::kernel::test_terms::int32_literal_value(1));
     assert!(!forged.matches_call_memory_havoc_result(&base, &ranges, &assumptions, None));
 }
 
@@ -2025,7 +2025,7 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
     );
     let overwritten = after.store(
         cell.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(43)),
+        crate::kernel::test_terms::int32_literal_value(43),
     );
     assert!(
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
@@ -2222,7 +2222,7 @@ fn recording_a_fresh_state_keeps_the_derivation_generation() {
     let before = crate::kernel::primitives::memory_derivation_generation();
     let stored = base.store(
         cell.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(1)),
+        crate::kernel::test_terms::int32_literal_value(1),
     );
     assert!(
         crate::kernel::intern_memory_ref(&stored)

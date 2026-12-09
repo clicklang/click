@@ -909,7 +909,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
         )),
     );
     let arguments = vec![
-        ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(60_002)))),
+        ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_002)),
         ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
     ];
     let function_environment = ExecutionEnvironment::new();
@@ -1137,7 +1137,7 @@ fn state_premise_raising_does_no_per_state_work() {
                 },
                 ExecutionState::new().with_local(
                     "x",
-                    crate::kernel::int32(OldMachineTerm::var(Variable(8_179_000 + index as u64))),
+                    crate::kernel::test_terms::int32_variable_value(8_179_000 + index as u64),
                 ),
             );
         }
@@ -2688,7 +2688,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     let definitions = SpecDefinitions::new(&predicates, &functions);
     let theorem_definitions = proof_theorem_definitions(&file).unwrap();
     let theorems = TheoremEnvironment::new(&theorem_definitions);
-    let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_900_000)));
+    let value = crate::kernel::test_terms::int32_variable_value(8_900_000);
     let state = ExecutionState::new().with_local("x", value.clone());
     let arguments = vec![ProgramExpression::value(value)];
     let binding = ParameterBinding::new(parsed.parameters(), &arguments);
@@ -2803,7 +2803,7 @@ fn generated_application_presents_bare_without_preparing_it_again() {
     let definitions = SpecDefinitions::new(&predicates, &functions);
     let theorem_definitions = proof_theorem_definitions(&file).unwrap();
     let theorems = TheoremEnvironment::new(&theorem_definitions);
-    let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_910_000)));
+    let value = crate::kernel::test_terms::int32_variable_value(8_910_000);
     let state = ExecutionState::new().with_local("x", value.clone());
     let arguments = vec![ProgramExpression::value(value)];
     let binding = ParameterBinding::new(parsed.parameters(), &arguments);
@@ -2916,7 +2916,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         let theorems = TheoremEnvironment::new(file.theorem_definitions());
         // Distinct operands keep each size cold even when interner keys
         // retain an earlier operand until their bounded cleanup reaches it.
-        let value = crate::kernel::int32(OldMachineTerm::var(Variable(8_900_000 + size as u64)));
+        let value = crate::kernel::test_terms::int32_variable_value(8_900_000 + size as u64);
         let state = ExecutionState::new().with_local("x", value.clone());
         let arguments = vec![ProgramExpression::value(value)];
         let binding = ParameterBinding::new(parsed.parameters(), &arguments);

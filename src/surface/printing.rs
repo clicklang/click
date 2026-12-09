@@ -2153,7 +2153,7 @@ mod tests {
         let address = ProgramExpression::CheckedObjectAddress(Box::new(
             ProgramExpression::Variable("value".into()),
         ));
-        let zero = ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0)));
+        let zero = ProgramExpression::value(crate::kernel::test_terms::int32_literal_value(0));
         // Call substitution retains a Surface index; lowered C expressions
         // can also carry the read. Both must print the original lvalue.
         for read in [
@@ -2170,7 +2170,7 @@ mod tests {
                 left: read,
                 operator: ComparisonOperator::LessEqual,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    crate::kernel::int32(OldMachineTerm::constant(10)),
+                    crate::kernel::test_terms::int32_literal_value(10),
                 )),
             };
             let source = source_click_proposition(&proposition);

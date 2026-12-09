@@ -11,7 +11,7 @@ fn copy_arguments(destination: &Address, source: &Address, bytes: u32) -> Vec<Pr
     vec![
         ProgramValue::typed_pointer(destination.clone(), ProgramType::UInt8Pointer),
         ProgramValue::typed_pointer(source.clone(), ProgramType::UInt8Pointer),
-        crate::kernel::int32(OldMachineTerm::constant(bytes)),
+        crate::kernel::test_terms::int32_literal_value(bytes),
     ]
 }
 

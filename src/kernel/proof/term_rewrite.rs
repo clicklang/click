@@ -11283,9 +11283,9 @@ mod tests {
             algebraic_type,
             node: AlgebraicTermNode::Constructor {
                 variant: "Wrapped".into(),
-                fields: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    OldMachineTerm::constant(7),
-                ))],
+                fields: vec![AlgebraicValue::Program(
+                    crate::kernel::test_terms::int32_literal_value(7),
+                )],
             },
         };
         let goal = OldMachineTerm::AlgebraicMatch {

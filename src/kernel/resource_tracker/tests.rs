@@ -14,7 +14,7 @@ fn at(block: AddressBase, offset: i64) -> Address {
 }
 
 fn one() -> ProgramValue {
-    crate::kernel::int32(OldMachineTerm::constant(1))
+    crate::kernel::test_terms::int32_literal_value(1)
 }
 
 fn point(memory: &SymbolicMemory) -> ProgramPoint {
@@ -132,10 +132,10 @@ mod saved_states {
         ResourceInstance::new(
             InstanceId::from_variable(Variable(identity)),
             "cell".into(),
-            vec![crate::kernel::int32(OldMachineTerm::constant(7)).into()].into(),
+            vec![crate::kernel::test_terms::int32_literal_value(7).into()].into(),
             schema(),
             vec![
-                AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::constant(rank))),
+                AlgebraicValue::Program(crate::kernel::test_terms::int32_literal_value(rank)),
                 AlgebraicValue::Integer(IntegerTerm::constant(num_bigint::BigInt::from(mark))),
             ]
             .into(),
@@ -409,7 +409,7 @@ fn branch_join_identity_retains_inputs_through_read_projection() {
     let a = before.clone().store(other.clone(), one());
     let b = before.clone().store(
         other.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(2)),
+        crate::kernel::test_terms::int32_literal_value(2),
     );
     let unchanged = a
         .clone()
@@ -744,7 +744,7 @@ fn path_of_stores(start: &ExecutionState, stores: &[(&str, u32)]) -> Vec<Executi
     for (name, value) in stores {
         let memory = state.memory().clone().store(
             at(block(name), 0),
-            crate::kernel::int32(OldMachineTerm::constant(*value)),
+            crate::kernel::test_terms::int32_literal_value(*value),
         );
         state = state.with_memory(memory);
         states.push(state.clone());

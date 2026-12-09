@@ -202,10 +202,10 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let changed = before.memory().clone().store(
             field.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(3)),
+            crate::kernel::test_terms::int32_literal_value(3),
         );
         let context = PureFactContext::new();
         for wide in [None, Some(false), Some(true)] {
@@ -320,7 +320,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let source = Pointer::new(
             Address::symbolic(Variable(1007010)),
             ProgramType::VoidPointer,
@@ -355,7 +355,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
         let base = Address::from_integer_address(OldMachineTerm::read_named(
             ProgramPoint::at(&before),
@@ -396,7 +396,7 @@ mod tests {
         let after = before
             .memory()
             .clone()
-            .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
+            .store(other, crate::kernel::test_terms::int32_literal_value(3));
         let loaded = Address::loaded_value(&before, &field);
         let source = Pointer::new(
             Address::from_integer_address(OldMachineTerm::read_named(

@@ -25,7 +25,7 @@ fn indexed_pointer_site() -> (ProgramValueBindings, ExecutionState) {
         ("p".to_string(), pointer),
         (
             "index".to_string(),
-            crate::kernel::int32(OldMachineTerm::var(Variable(1))),
+            crate::kernel::test_terms::int32_variable_value(1),
         ),
     ]);
     (values, ExecutionState::new())
