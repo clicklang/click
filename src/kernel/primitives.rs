@@ -5766,8 +5766,18 @@ impl PureFunctionArgument {
 }
 
 impl PartialEq for PureFunctionArgument {
+    /// Agrees with [`Ord`], without its structural walk: a SharedMachine
+    /// word equals only a machine word with the same storage key, whose
+    /// comparison is a pointer comparison for interned keys. No other
+    /// argument's key has a machine-integer scalar type.
     fn eq(&self, other: &Self) -> bool {
-        self.cmp(other).is_eq()
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
+        if matches!(self, Self::SharedMachine(_)) || matches!(other, Self::SharedMachine(_)) {
+            return self.is_machine_word()
+                && other.is_machine_word()
+                && ArgumentKey::native(self) == ArgumentKey::native(other);
+        }
+        self.identity() == other.identity()
     }
 }
 impl Eq for PureFunctionArgument {}
