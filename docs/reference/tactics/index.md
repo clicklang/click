@@ -2806,7 +2806,9 @@ when the `match` ran before any C step. Proposition proof arms use fresh,
 typed payload bindings and the constructor equation. In a bare match,
 the arms that still owe the enclosing proposition rejoin before the
 continuation. With `ensuring`, they prove the listed facts and export
-their common facts to the enclosing proof.
+their common facts to the enclosing proof. A `finish()` arm proves the
+enclosing proposition and leaves the join. When the match ends the block,
+the ordinary implicit closer handles any remaining goal after the join.
 
 Payload names are local to the written arm, including when tactics follow the
 match. The kernel reduces the goal to universally quantified constructor

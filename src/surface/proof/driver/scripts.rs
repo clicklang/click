@@ -1490,15 +1490,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         return Err(proof
                             .step_error("a structural induction match does not take `ensuring`"));
                     }
-                    let finishes = source
-                        .arms
-                        .iter()
-                        .any(|arm| script_finish_position(&arm.tactics).is_some());
-                    let joining = (fixed_state_frontier
-                        || pure_source
-                            && index + 1 < tactics.len()
-                            && (source.ensuring.is_none() || finishes))
-                        && common.is_none();
+                    let joining = (fixed_state_frontier || pure_source) && common.is_none();
                     if joining {
                         let interface = source
                             .ensuring

@@ -47,6 +47,18 @@ theorem via_match(item: Item) {
         deduce(continues(item));
     }
 }
+
+spec enum Side { Left, Right }
+theorem terminal_match(side: Side, n: int32) {
+    requires side == Side::Left implies n == 0;
+    requires side == Side::Right implies n == 1;
+    ensures n == 0 or n == 1 by {
+        match side ensuring { fact n == 1; } {
+            Side::Left => { finish(); close(); },
+            Side::Right => {},
+        }
+    }
+}
 ```
 ```expect
 pass
