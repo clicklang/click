@@ -2516,7 +2516,16 @@ impl Printer<'_> {
                 return Some(spelled(format!("&{cell}"), UNARY));
             }
             let address = crate::surface::diagnostics::describe_pointer(pointer, binding);
-            if !address.contains("the pointer value at this program point")
+            // Storage the source never named, such as the object a by-value
+            // struct argument is copied into, has no source address: it is
+            // raised from where it came from instead.
+            let unnamed_storage = matches!(
+                &pointer.base,
+                crate::kernel::AddressBase::AutomaticLocal { binding, .. }
+                    if binding.is_temporary() || binding.is_return_place()
+            );
+            if !unnamed_storage
+                && !address.contains("the pointer value at this program point")
                 && !address.contains('…')
             {
                 let precedence = if address

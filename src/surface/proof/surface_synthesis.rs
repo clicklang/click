@@ -11389,6 +11389,7 @@ fn synthesize_struct_field_load(
 ) -> Option<SyntaxTerm> {
     synthesize_parameter_field_load(pointer, value_type, parameter_binding, state)
         .or_else(|| synthesize_local_field_load(pointer, value_type, parameter_binding, state))
+        .or_else(|| synthesize_prepared_parameter_field_load(pointer, value_type))
 }
 
 /// The call result naming `pointer`, or an address displaced from one: the
@@ -13307,20 +13308,7 @@ fn synthesize_copied_parameter_pointer(
                 && object.offset_by_layout(field.offset()) == read.defining_address
         })?;
         let value_type = field.program_type();
-        let term = SyntaxTerm::Field {
-            pointee_struct: None,
-            base: Box::new(SyntaxTerm::RegionParameter {
-                region,
-                name: parameter,
-            }),
-            field: field.name().to_owned(),
-            field_type: None,
-            lowered: typed_load_expression(
-                owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
-                value_type,
-            ),
-            offset_bytes: field.offset(),
-        };
+        let term = prepared_parameter_field(region, parameter, &name, field);
         if crate::kernel::interned_storage_of(state.memory())?.read_identity()
             == read.point.seen_memory().read_identity()
         {
@@ -13334,6 +13322,50 @@ fn synthesize_copied_parameter_pointer(
             },
             value_type,
         ))
+    })
+}
+
+/// The field `field` of a call's prepared parameter object, the local
+/// `name`, spelled `R.parameter(name).field`.
+fn prepared_parameter_field(
+    region: CodeRegionRef,
+    parameter: String,
+    name: &crate::kernel::BindingName,
+    field: &crate::kernel::AggregateField,
+) -> SyntaxTerm {
+    SyntaxTerm::Field {
+        pointee_struct: None,
+        base: Box::new(SyntaxTerm::RegionParameter {
+            region,
+            name: parameter,
+        }),
+        field: field.name().to_owned(),
+        field_type: None,
+        lowered: typed_load_expression(
+            owner_field_pointer(&ProgramExpression::Variable(name.clone()), field.offset()),
+            field.program_type(),
+        ),
+        offset_bytes: field.offset(),
+    }
+}
+
+/// A read of a field of a call's prepared parameter object, the object a
+/// by-value struct argument is copied into: `R.parameter(name).field`, named
+/// by the call that introduced the object.
+fn synthesize_prepared_parameter_field_load(
+    pointer: &Address,
+    value_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    let name = crate::kernel::BindingName::from(pointer.base.prepared_argument_binding()?.clone());
+    let object = pointer.with_offset(AddressOffset::constant(0));
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        let (region, parameter, layout) = points.as_ref()?.prepared_parameter(&name)?;
+        let field = layout.fields().iter().find(|field| {
+            field.program_type() == value_type
+                && object.offset_by_layout(field.offset()) == *pointer
+        })?;
+        Some(prepared_parameter_field(region, parameter, &name, field))
     })
 }
 
