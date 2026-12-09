@@ -153,6 +153,33 @@ impl ConditionFacts {
         self.written_comparison_fact(MachineIntegerType::Int32, relation, left, right)
     }
 
+    /// `signed_word_comparison_fact` over operand views. A 32-bit literal
+    /// view is its word, so two closed operands probe the closed result.
+    pub(in crate::kernel) fn signed_word_comparison_view_fact(
+        &self,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<(&StoredConditionTerm, bool)> {
+        if let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+        {
+            return self.signed_word_comparison_fact(relation, left, right);
+        }
+        let constant = |operand: MachineOperandView<'_>| {
+            operand
+                .written_word32()
+                .or_else(|| operand.word32_constant())
+        };
+        if let [Some(a), Some(b)] = operands.map(constant) {
+            return self.atomic_fact(ConditionIdentity::Constant(
+                relation.holds(a as i32, b as i32),
+            ));
+        }
+        self.retained_comparison_fact(MachineIntegerType::Int32, relation, operands)
+    }
+
     pub(super) fn get_atomic(&self, key: ConditionIdentity<'_>) -> Option<bool> {
         self.get_key(WrittenFactKey::Atomic(key)).copied()
     }

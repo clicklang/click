@@ -1152,3 +1152,84 @@ mod resource_relation_tests {
         include!("../../scaling_tests/kernel/assumptions/observation_resource_relations.rs");
     }
 }
+
+#[cfg(test)]
+mod machine_source_view_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
+
+    /// The observation key of a comparison is the same from its typed operand
+    /// views as from their exported written words.
+    #[test]
+    fn typed_observation_key_matches_the_exported_key() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut checked = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(993_740));
+            let y = KernelTerm::variable(ty, Variable(993_741));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y]),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Remainder,
+                    [x, KernelTerm::machine_word(format, 10)],
+                ),
+                KernelTerm::machine_word(format, 0),
+                KernelTerm::machine_word(format, 7),
+                KernelTerm::machine_word(format, format.format().mask()),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in [
+                        CompareRelation::LessThan,
+                        CompareRelation::LessEqual,
+                        CompareRelation::GreaterThan,
+                        CompareRelation::GreaterEqual,
+                        CompareRelation::Equal,
+                    ] {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        let Some((format, relation, views)) =
+                            condition.producer_view().comparison()
+                        else {
+                            continue;
+                        };
+                        let (_, _, words) = condition.written_comparison_operands().unwrap();
+                        for truth in [true, false] {
+                            let directed = |operands| {
+                                let (relation, operands) =
+                                    crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                                        relation, operands, truth,
+                                    );
+                                operand_key(format, relation, operands)
+                            };
+                            assert_eq!(
+                                directed(views),
+                                directed(words.map(MachineOperandView::Old)),
+                                "{format:?} {relation:?} {truth} {left:?} {right:?}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+}
