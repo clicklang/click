@@ -1133,6 +1133,7 @@ mod condition_output_tests {
             SAME_ALLOCATION_PREDICATE_NAME,
             &[input.clone(), input],
             true,
+            None,
             &assumptions,
             &mut evaluation,
         )
@@ -1283,6 +1284,7 @@ mod condition_output_tests {
                             .into(),
                     ))],
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                 };
                 let exports = KernelTermExport::machine_export_count();
                 let paths = lower_spec_proposition_at_state_with_loop_entry(
@@ -1686,6 +1688,7 @@ mod condition_output_tests {
                 SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into())),
             )],
             resource_state_dependent: false,
+            resource_snapshot: None,
         };
         let exports = KernelTermExport::machine_export_count();
         let paths = lower_spec_proposition_at_state_with_loop_entry(

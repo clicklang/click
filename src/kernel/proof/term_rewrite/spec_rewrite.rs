@@ -1079,8 +1079,10 @@ impl<'a> TermRewrite<'a> {
                 name,
                 arguments,
                 resource_state_dependent,
+                resource_snapshot,
             } => SpecProposition::Predicate {
                 resource_state_dependent: *resource_state_dependent,
+                resource_snapshot: resource_snapshot.clone(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()

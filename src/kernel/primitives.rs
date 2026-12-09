@@ -5777,6 +5777,20 @@ pub enum SpecPredicateArgument {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum SpecPredicateSnapshot {
+    FunctionEntry,
+    /// The projected resource state of a recorded proof point.
+    Recorded(Arc<ExecutionState>),
+}
+
+/// The source point and exact population ledger a predicate observation names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct PredicateSnapshotKey {
+    point: Option<program_point::ProgramPointId>,
+    ledger: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecProposition {
     IntegerComparison {
         left: SpecIntegerExpression,
@@ -5877,6 +5891,8 @@ pub enum SpecProposition {
         /// Whether the definition observes the resource model. SymbolicMemory states
         /// remain explicit predicate arguments independently of this flag.
         resource_state_dependent: bool,
+        /// A historical resource state selected by an enclosing `at`.
+        resource_snapshot: Option<SpecPredicateSnapshot>,
     },
     ResourceSeparate {
         left: SpecResource,
@@ -12688,7 +12704,11 @@ impl ExecutionState {
 }
 
 #[derive(Clone)]
-pub(super) struct PredicateCountPermissions(pub(super) std::sync::Arc<ResourceContext>);
+pub(super) struct PredicateCountPermissions {
+    pub(super) resources: Arc<ResourceContext>,
+    /// Where the snapshot was taken. This is source provenance only.
+    pub(super) point: Option<program_point::ProgramPointId>,
+}
 
 // Permissions justify observing the count but do not change its value. The
 // enclosing ExecutionState compares the captured creation root independently.

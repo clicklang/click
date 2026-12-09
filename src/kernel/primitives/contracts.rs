@@ -5512,6 +5512,7 @@ mod predicate_unfolding_clause_tests {
             name: name.into(),
             arguments: vec![],
             resource_state_dependent: false,
+            resource_snapshot: None,
         }
     }
 

@@ -105,6 +105,7 @@ mod tests {
             name: "wrapper".into(),
             arguments: vec![],
             resource_state_dependent: dependent,
+            resource_snapshot: None,
         }
     }
 
@@ -128,6 +129,7 @@ mod tests {
                 registered.predicate(),
                 SpecProposition::Predicate {
                     resource_state_dependent: true,
+                    resource_snapshot: None,
                     ..
                 }
             ));

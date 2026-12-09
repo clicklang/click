@@ -1020,6 +1020,7 @@ fn check_executed_refinement_shape(return_type: ProgramType, alter_result: bool)
     let pointer_type = source.function_pointer_type();
     let premise = SpecProposition::Predicate {
         resource_state_dependent: false,
+        resource_snapshot: None,
         name: source.predicate_name(),
         arguments: vec![SpecPredicateArgument::Value(
             SpecExpression::ProgramExpression(crate::kernel::program_expression::variable(
@@ -1545,11 +1546,13 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
         vec![
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "first_requirement".to_string(),
                 arguments: vec![],
             },
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "second_requirement".to_string(),
                 arguments: vec![],
             },
@@ -1743,6 +1746,7 @@ fn missing_contract_requirement_source_map_fails_closed() {
     .with_contract(
         vec![SpecProposition::Predicate {
             resource_state_dependent: true,
+            resource_snapshot: None,
             name: "requirement".to_string(),
             arguments: vec![],
         }],
@@ -1774,6 +1778,7 @@ fn missing_contract_requirement_source_map_fails_closed() {
 fn contract_source_maps_do_not_change_function_semantic_identity() {
     let requirements = vec![SpecProposition::Predicate {
         resource_state_dependent: true,
+        resource_snapshot: None,
         name: "requirement".to_string(),
         arguments: vec![],
     }];

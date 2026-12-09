@@ -748,6 +748,7 @@ impl AnnotationLowerer<'_> {
                     }
                     lowered.push(SpecProposition::Predicate {
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                         name: predicate.clone(),
                         arguments,
                     })
@@ -804,6 +805,7 @@ impl AnnotationLowerer<'_> {
                         name: predicate.clone(),
                         arguments: vec![],
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                     })
                 }
                 // As the Syntax lowering reads the built-in predicates.
@@ -814,12 +816,14 @@ impl AnnotationLowerer<'_> {
                 }
                 SurfaceProposition::LittleEndian => lowered.push(SpecProposition::Predicate {
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                     name: crate::kernel::LITTLE_ENDIAN_PREDICATE_NAME.into(),
                     arguments: vec![],
                 }),
                 SurfaceProposition::SameAllocation { left, right } => {
                     lowered.push(SpecProposition::Predicate {
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                         name: crate::kernel::SAME_ALLOCATION_PREDICATE_NAME.to_string(),
                         arguments: vec![
                             crate::kernel::SpecPredicateArgument::Value(
@@ -867,6 +871,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_surface_native(pointer, environment)?,
                         )],
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                     })
                 }
                 // The body is lowered in the context of the state it is read
@@ -2595,6 +2600,7 @@ impl AnnotationLowerer<'_> {
                     ),
                 ],
                 resource_state_dependent: false,
+                resource_snapshot: None,
             }),
             ComparisonKind::Integer => unreachable!("lowered above"),
             ComparisonKind::Algebraic => unreachable!("lowered above"),

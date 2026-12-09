@@ -2716,6 +2716,7 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
             name: "entry_requirement".into(),
             arguments: vec![],
             resource_state_dependent: false,
+            resource_snapshot: None,
         }],
         vec![],
         vec![],

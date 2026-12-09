@@ -3914,6 +3914,7 @@ mod prepared_entry_cases_tests {
                     name: format!("unrelated_{index}"),
                     arguments: vec![],
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                 })
                 .collect(),
             vec![],
@@ -3977,6 +3978,7 @@ mod entry_authority_tests {
                     name: format!("requirement_{i}"),
                     arguments: vec![],
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                 })
                 .collect(),
             vec![],

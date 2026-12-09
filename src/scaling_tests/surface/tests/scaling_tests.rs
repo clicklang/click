@@ -12876,6 +12876,37 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
 }
 
 #[test]
+fn predicate_snapshot_lookup_uses_the_recorded_ledger() {
+    let key_state = ExecutionState::new().with_population_creation_tracking();
+    let key = key_state.predicate_snapshot_key();
+    let first = ProgramPointSelector::Mark("first".into());
+    let saved = ProgramPointSelector::Mark("saved".into());
+
+    for size in [16, 64, 256, 1024] {
+        let mut points = RecordedStates::new();
+        points.insert(first.clone(), key_state.clone());
+        points.insert(saved.clone(), key_state.clone());
+        for index in 0..size {
+            let other = ExecutionState::new().with_population_creation_tracking();
+            points.insert(ProgramPointSelector::Mark(format!("other_{index}")), other);
+            points.insert(
+                ProgramPointSelector::Mark(format!("z_alias_{index}")),
+                key_state.clone(),
+            );
+        }
+        points.remove(&first);
+
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            points
+                .predicate_snapshot_point(key)
+                .map(|(selector, _)| selector)
+        });
+        assert_eq!(found, Some(&saved));
+        assert_eq!(work, 1, "lookup work with {size} other marks and aliases");
+    }
+}
+
+#[test]
 fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow() {
     use crate::kernel::model_fields::MintId;
     for size in [16usize, 64, 256, 1024] {

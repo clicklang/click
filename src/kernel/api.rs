@@ -8346,6 +8346,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 // A function-contract predicate denotes its closed interface,
                 // independently of the caller's current population model.
                 resource_state_dependent: false,
+                resource_snapshot: None,
                 name: source.predicate_name(),
                 arguments: std::iter::once(SpecPredicateArgument::Value(
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(

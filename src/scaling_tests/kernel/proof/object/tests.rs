@@ -276,6 +276,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         LoopInvariantCheck::new(
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "invariant".into(),
                 arguments: vec![],
             },
