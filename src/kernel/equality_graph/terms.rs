@@ -2566,11 +2566,26 @@ impl TermClasses {
         Some((id, fields))
     }
 
+    fn record_condition_kind_truth(&mut self, node: u64, truth: u8) {
+        if let Some(Application::Condition(kind, _, _)) = self.applications.get(&node).copied() {
+            if truth & 1 != 0 {
+                self.condition_kinds = self.condition_kinds.with_value((kind, true));
+            }
+            if truth & 2 != 0 {
+                self.condition_kinds = self.condition_kinds.with_value((kind, false));
+            }
+        }
+    }
+
     fn retain_condition_truth(&mut self, id: u64, truth: u8) {
         let root = self.root(id);
         let previous = self.condition_truth.get(&root).copied().unwrap_or(0);
         let combined = previous | truth;
         self.scalar_constant_conflict |= combined == 3;
+        self.record_condition_kind_truth(id, truth);
+        if root != id {
+            self.record_condition_kind_truth(root, truth);
+        }
         if combined != previous {
             self.condition_truth.insert(root, combined);
             if combined == 2 {
@@ -3197,6 +3212,8 @@ impl TermClasses {
             if let Some(truth) = self.condition_truth.get(&moved).copied() {
                 self.condition_truth.remove(&moved);
                 self.retain_condition_truth(kept, truth);
+            } else if let Some(truth) = self.condition_truth.get(&kept).copied() {
+                self.record_condition_kind_truth(moved, truth);
             }
             self.class_links.merge(moved, kept, weight);
             self.history = Some(Arc::new(MergeHistory {
