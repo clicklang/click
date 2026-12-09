@@ -4916,10 +4916,6 @@ impl Address {
         offset_less_base(&self.offset, &base.offset)
     }
 
-    pub(crate) fn element_index_from_base(&self, base: &Self) -> Option<OldMachineTerm> {
-        self.element_index_from_base_with_width(base, 4)
-    }
-
     /// This pointer's exact unsigned 64-bit element index from `base`, for
     /// elements of `byte_width` bytes: the index of a wide offset `i *
     /// byte_width`, or a nonnegative constant offset divided out. No
