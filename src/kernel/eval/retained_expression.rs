@@ -991,6 +991,20 @@ fn evaluate_binary_paths(
                 );
                 continue;
             }
+            if let Some((outcome, obligations)) = retained_mixed_float_binary(
+                op,
+                &left_value,
+                &right_value,
+                &obligations,
+                assumptions,
+            ) {
+                paths.push(ExecutionValuePath {
+                    outcome,
+                    facts,
+                    obligations,
+                });
+                continue;
+            }
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
@@ -1057,6 +1071,57 @@ fn evaluate_binary_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// C's usual arithmetic conversions (C11 6.3.1.8) for a float operand and an
+/// integer or other-format float operand, applied to their retained roots:
+/// the native evaluator's float coercion and operation, without exporting
+/// either operand. Operands it does not cover, such as 128-bit integers and
+/// pointer words, keep the native route.
+fn retained_mixed_float_binary(
+    op: Op,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> Option<(ExpressionOutcome<ExecutionValue>, Vec<ProofObligation>)> {
+    let operator = match op {
+        Op::Add => FloatBinaryOperator::Add,
+        Op::Subtract => FloatBinaryOperator::Subtract,
+        Op::Multiply => FloatBinaryOperator::Multiply,
+        Op::Divide => FloatBinaryOperator::Divide,
+        _ => return None,
+    };
+    if left.float().is_none() && right.float().is_none() {
+        return None;
+    }
+    let [left, right] = [left, right].map(retained_numeric_value);
+    let (left, right, target_type, obligations) =
+        super::operators::coerce_program_float_operands(&left?, &right?, obligations, assumptions)?;
+    let outcome = crate::kernel::FloatOperandView::from_value(&left)
+        .filter(|left| left.format().program_type() == target_type)
+        .zip(crate::kernel::FloatOperandView::from_value(&right))
+        .and_then(|(left, right)| left.evaluated_binary(operator, right))
+        .map(|root| ExpressionOutcome::Value(ExecutionValue::from(root)))
+        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
+    Some((outcome, obligations))
+}
+
+/// The numeric value a float or integer operand of at most 64 bits retains,
+/// carried on its own root. A pointer word and a 128-bit integer have none.
+fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
+    let root = match value {
+        ExecutionValue::Native(value) => return Some(value.clone()),
+        _ if value.is_pointer_integer() => return None,
+        ExecutionValue::Shared(root) => root,
+    };
+    if let Some(float) = value.float() {
+        return Some(float.format().retain(root.clone()));
+    }
+    ProgramValue::from_narrow_root(root)
+        .or_else(|| ProgramValue::from_word32_root(root))
+        .or_else(|| crate::kernel::RetainedInt64::from_exact_root(root).map(ProgramValue::Int64))
+        .or_else(|| RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64))
 }
 
 fn retain_pointer_arithmetic_path(
@@ -5090,5 +5155,93 @@ mod tests {
                 .map(|value| value.native().into_owned()),
             Some(value.native().into_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod mixed_float_tests {
+    use super::*;
+    use crate::kernel::{KernelFloatType, KernelType};
+
+    #[test]
+    fn a_mixed_float_operation_keeps_its_operands_retained() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        let variable = |ty, index| KernelTerm::variable(KernelType::Program(ty), Variable(index));
+        let float64 = ExecutionValue::Shared(variable(ProgramType::Float64, 996_201));
+        let float32 = ExecutionValue::Shared(variable(ProgramType::Float32, 996_202));
+        let integers = [
+            ExecutionValue::Shared(variable(ProgramType::Int32, 996_203)),
+            ExecutionValue::Shared(variable(ProgramType::UInt64, 996_204)),
+            ExecutionValue::Shared(variable(ProgramType::Int16, 996_205)),
+            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(3))),
+        ];
+        let mut pairs = Vec::new();
+        for integer in &integers {
+            for float in [&float64, &float32] {
+                pairs.push((float.clone(), integer.clone()));
+                pairs.push((integer.clone(), float.clone()));
+            }
+        }
+        pairs.push((float32.clone(), float64.clone()));
+        for (left, right) in pairs {
+            for op in [Op::Add, Op::Subtract, Op::Multiply, Op::Divide] {
+                let (outcome, obligations) =
+                    retained_mixed_float_binary(op, &left, &right, &[], &context).unwrap();
+                assert!(obligations.is_empty());
+                let ExpressionOutcome::Value(value) = outcome else {
+                    panic!("{op:?} {left:?} {right:?}");
+                };
+                assert!(value.shared().is_some(), "{op:?}: a retained result");
+                let native = match op {
+                    Op::Add => super::super::operators::apply_program_add(
+                        &state,
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        None,
+                        None,
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    ),
+                    Op::Subtract => super::super::operators::apply_program_subtract(
+                        &state,
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        None,
+                        None,
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    ),
+                    Op::Multiply => super::super::operators::apply_program_multiply(
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    ),
+                    _ => super::super::operators::apply_program_divide(
+                        left.clone().into_native(),
+                        right.clone().into_native(),
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    ),
+                };
+                let [native] = native.try_into().unwrap();
+                let ExpressionOutcome::Value(native) = ExecutionValuePath::from(native).outcome
+                else {
+                    panic!("native {op:?}");
+                };
+                assert_eq!(value.program_type(), native.program_type(), "{op:?}");
+                assert!(
+                    KernelFloatType::from_program_type(value.program_type()).is_some(),
+                    "{op:?}"
+                );
+                assert_eq!(value, native, "{op:?} {left:?} {right:?}");
+            }
+        }
     }
 }

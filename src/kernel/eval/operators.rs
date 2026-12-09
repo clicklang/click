@@ -291,7 +291,7 @@ fn promote_program_bool_scalar_operands(
     (promote(left), promote(right))
 }
 
-fn coerce_program_float_operands(
+pub(super) fn coerce_program_float_operands(
     left: &ProgramValue,
     right: &ProgramValue,
     obligations: &[ProofObligation],
