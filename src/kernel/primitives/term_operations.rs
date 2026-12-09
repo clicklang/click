@@ -210,6 +210,60 @@ impl StoredConditionTerm {
         Self::written_word_comparison(format, relation, &left, &right)
     }
 
+    /// `word32_compare` over operand views. Written operands take the written
+    /// constructor; a shared operand keeps its root, read at `format`, and
+    /// takes the same unsigned-bound and literal folds.
+    pub(in crate::kernel) fn word32_compare_views(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        let [left, right] = operands;
+        if let (MachineOperandView::Old(left), MachineOperandView::Old(right)) = (left, right) {
+            return Self::word32_compare(format, relation, left.clone(), right.clone());
+        }
+        if format == MachineIntegerType::UInt32
+            && relation != CompareRelation::Equal
+            && let Some(bound) = right.written_word32_bits()
+            && let Some(truth) = relation
+                .holds_for_unsigned_upper_bound(left.unsigned32_upper_bound(), constant_u32(bound))
+        {
+            return Self::constant(truth);
+        }
+        if let (Some(a), Some(b)) = (left.word32_constant(), right.word32_constant()) {
+            return Self::constant(if format == MachineIntegerType::Int32 {
+                relation.holds(a as i32, b as i32)
+            } else {
+                relation.holds(a, b)
+            });
+        }
+        let arguments = operands.map(|operand| match operand {
+            // `into_word32`: a `uint32` literal names its word's `int32` literal.
+            MachineOperandView::Shared(_)
+                if let Some((MachineIntegerType::UInt32, bits)) =
+                    operand.written_literal_bits() =>
+            {
+                KernelTerm::from_written_leaf(
+                    format,
+                    WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits),
+                )
+                .expect("a uint32 literal fits int32 bits")
+            }
+            MachineOperandView::Shared(root) => root.with_machine_observation_type(format),
+            MachineOperandView::Old(word) => {
+                KernelTerm::written_machine_operand(format, &word.clone().into_word32())
+            }
+        });
+        if format == MachineIntegerType::Int32 && relation != CompareRelation::Equal {
+            return Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
+                .expect("machine comparison is Boolean");
+        }
+        Self::from_root(KernelTerm::boolean_comparison_raw(
+            format, relation, arguments,
+        ))
+        .expect("machine comparison is Boolean")
+    }
+
     /// The signed C status test used for conditional resource transfer.
     pub(in crate::kernel) fn written_int32_zero_test(status: &OldMachineTerm) -> Self {
         Self::from_written_machine_comparison(
@@ -6444,5 +6498,78 @@ mod untyped_pointer_type_tests {
             typed.clone().resource_argument_at_type(pointer),
             typed.retag_pointer(pointer)
         );
+    }
+}
+
+#[cfg(test)]
+mod word32_compare_view_parity_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelTerm, KernelTermExport, KernelType, MachineBinaryOp, MachineOperandView,
+        VerificationSession,
+    };
+
+    fn roots(format: MachineIntegerType) -> Vec<KernelTerm> {
+        let ty = KernelType::Program(format.program_type());
+        let x = KernelTerm::variable(ty.clone(), Variable(990_200));
+        let y = KernelTerm::variable(ty, Variable(990_201));
+        let remainder = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Remainder,
+            [x.clone(), KernelTerm::machine_word(format, 10)],
+        );
+        let sum =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y.clone()]);
+        vec![
+            x,
+            y,
+            remainder,
+            sum,
+            KernelTerm::machine_word(format, 0),
+            KernelTerm::machine_word(format, 7),
+            KernelTerm::machine_word(format, 10),
+            KernelTerm::machine_word(format, u128::from(u32::MAX)),
+        ]
+    }
+
+    /// The typed comparison applies the same folds as the exported route and
+    /// builds the same condition.
+    #[test]
+    fn typed_word32_comparisons_match_the_exported_route() {
+        let _session = VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+            CompareRelation::Equal,
+        ];
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let roots = roots(format);
+            for left in &roots {
+                for right in &roots {
+                    for relation in relations {
+                        let typed = StoredConditionTerm::word32_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        let exported = StoredConditionTerm::word32_compare(
+                            format,
+                            relation,
+                            KernelTermExport::machine(left).expect("machine export"),
+                            KernelTermExport::machine(right).expect("machine export"),
+                        );
+                        assert_eq!(
+                            typed, exported,
+                            "{format:?} {relation:?} {left:?} {right:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
