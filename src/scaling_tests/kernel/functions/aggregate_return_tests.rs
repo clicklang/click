@@ -94,7 +94,7 @@ fn construction_completion_work_scales_with_value_fields() {
                 })
             } else {
                 ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                    MemoryRange::new(at.clone(), 0u32.into(), (count * 2).into()),
+                    crate::kernel::test_terms::int32_literal_range(at.clone(), 0, count * 2),
                 ))
             };
             let caller = ExecutionState::new()

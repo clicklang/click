@@ -3,7 +3,9 @@ use super::*;
 use crate::kernel::program_expression::{cast, int32_literal, variable};
 
 fn owner(pointer: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(pointer, start.into(), end.into()))
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, start, end,
+    ))
 }
 
 pub(super) fn existential_definition(count: u32) -> CompositeResourceDefinition {

@@ -4937,7 +4937,11 @@ fn a_failed_selected_return_permission_does_not_retry_a_wider_description() {
     let (ledger, owner, reader) = participants();
     let p = Address::symbolic(Variable(8_916_000));
     let view = |start: u32, end: u32| {
-        ResourceFact::view_memory(MemoryRange::new(p.clone(), start.into(), end.into()))
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            p.clone(),
+            start,
+            end,
+        ))
     };
     let opening = lend_test(
         &ledger,

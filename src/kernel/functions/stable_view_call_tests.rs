@@ -14,11 +14,7 @@ fn caller(pointer: &Address) -> ExecutionState {
 }
 
 fn caller_with_owned_end(pointer: &Address, owned_end: u32, bytes: u32) -> ExecutionState {
-    let range = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(owned_end),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, owned_end);
     ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(
@@ -297,22 +293,20 @@ fn candidate_reader_escrows_owner_until_return() {
     assert_eq!(plan.stable_views().len(), 1);
     assert!(
         !transfer.caller_resources_after_requirements.satisfies_fact(
-            &ResourceFact::own_memory(MemoryRange::new(
-                pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+            &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                pointer, 0, 1
             )),
             &PureFactContext::new()
         )
     );
     assert!(transfer.callee_resources.satisfies_fact(
-        &ResourceFact::view_memory(MemoryRange::new(
+        &ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 AddressBase::Concrete("local:candidate_view:data".to_string()),
                 AddressOffset::constant(0)
             ),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1
         )),
         &PureFactContext::new(),
     ));
@@ -380,11 +374,7 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
         .expect("composite transfer records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
     assert!(plan.ledger.has_active_memory_borrows());
-    let body_range = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let body_range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     assert_eq!(
         plan.ledger.permits_memory_access(&body_range),
         Err(BorrowRefusal::ActiveDependency)
@@ -658,11 +648,7 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
     // The whole escrowed frontier is protected, not just the adapted
     // clause's own bytes.
     for end in [1, 2] {
-        let range = MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(end),
-        );
+        let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, end);
         assert_eq!(
             plan.ledger.permits_memory_access(&range),
             Err(BorrowRefusal::ActiveDependency)
@@ -793,16 +779,8 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
         .stable_view_plan
         .as_ref()
         .expect("the materialized lend records a borrow plan");
-    let lent = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
-    let kept = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
-    );
+    let lent = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
+    let kept = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 1, 2);
     assert_eq!(
         plan.ledger.permits_memory_access(&lent),
         Err(BorrowRefusal::ActiveDependency)
@@ -1009,10 +987,8 @@ fn candidate_reader_recovers_owner_for_following_write() {
         .expect("retained candidate evidence rechecks");
     assert_eq!(state.borrow_ledger(), Some(&evidence.recovered_ledger));
     assert!(state.resources().satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -1040,10 +1016,8 @@ fn candidate_direct_reader_recovers_owner_for_following_write() {
         );
     };
     assert!(state.resources().satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -1588,10 +1562,8 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
     assert_eq!(participant, outer_callee.borrow_participant());
     assert_eq!(bindings, outer_callee.borrow_bindings().clone());
     assert!(resources.satisfies_fact(
-        &ResourceFact::view_memory(MemoryRange::new(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+        &ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -1639,10 +1611,8 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     )
     .expect("inner transfer should run")
     .expect("inner transfer should be accepted");
-    let output = ResourceFact::view_memory(MemoryRange::new(
-        pointer,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+    let output = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 0, 2,
     ));
     let (resources, ledger, participant, bindings, _borrow_evidence) =
         recover_candidate_stable_view_resources(
@@ -1722,15 +1692,13 @@ fn recover_with_extra_returned_view(
     )
     .expect("candidate transfer should run")
     .expect("candidate transfer should be accepted");
-    let owner = ResourceFact::own_memory(MemoryRange::new(
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(3),
+        1,
+        3,
     ));
-    let returned = ResourceFact::view_memory(MemoryRange::new(
-        pointer,
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(3),
+    let returned = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 1, 3,
     ));
     // Mirror the output delta recorded by evaluate_contract_return_resources.
     transfer.candidate_output_views.push(returned.clone());
@@ -1765,10 +1733,10 @@ fn recover_with_extra_returned_view(
 fn candidate_accepts_a_returned_view_projected_from_a_returned_owner() {
     let resources = recover_with_extra_returned_view(true)
         .expect("a checked projection of the returned owner has a lending source");
-    let projected = ResourceFact::view_memory(MemoryRange::new(
+    let projected = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(3),
+        1,
+        3,
     ));
     assert!(resources.satisfies_fact(&projected, &PureFactContext::new()));
 }
@@ -1822,11 +1790,8 @@ fn recover_with_a_carried_view_of_another_block(
     )
     .expect("candidate transfer should run")
     .expect("candidate transfer should be accepted");
-    let carried = ResourceFact::view_memory(MemoryRange::new(
-        other,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
-    ));
+    let carried =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(other, 0, 2));
     // Mirror the output delta recorded by evaluate_contract_return_resources.
     transfer.candidate_output_views.push(carried.clone());
     let return_resources = transfer
@@ -1850,13 +1815,13 @@ fn recover_with_a_carried_view_of_another_block(
 fn candidate_accepts_a_carried_view_of_read_only_storage() {
     let resources = recover_with_a_carried_view_of_another_block(true)
         .expect("a view of read-only storage is intrinsic read authority");
-    let carried = ResourceFact::view_memory(MemoryRange::new(
+    let carried = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::Concrete("global:candidate_table#file-static:t.c".to_string()),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
     assert!(resources.satisfies_fact(&carried, &PureFactContext::new()));
 }
@@ -1867,13 +1832,13 @@ fn candidate_rejects_a_carried_view_of_mutable_storage() {
         .expect_err("a view of mutable storage the caller never lent has no lending source");
     // The refusal carries the carried view itself, so the surface can
     // name it rather than print a kernel dump of it.
-    let carried = ResourceFact::view_memory(MemoryRange::new(
+    let carried = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::Concrete("global:candidate_table#file-static:t.c".to_string()),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
     assert!(
         matches!(&error, RuntimeError::UnbackedReturnedView { view } if **view == carried),
@@ -2073,7 +2038,7 @@ fn verified_call_checks_its_writes_against_preexisting_borrows() {
         } else {
             SymbolicMemory::local_pointer("other")
         };
-        let range = MemoryRange::new(protected, 0u32.into(), 1u32.into());
+        let range = crate::kernel::test_terms::int32_literal_range(protected, 0, 1);
         let opening_ledger = BorrowLedger::new();
         let lender = opening_ledger.fresh_participant().unwrap();
         let reader = opening_ledger.fresh_participant().unwrap();
@@ -2282,11 +2247,9 @@ fn candidate_allows_a_mutable_effect_reserved_from_another_owned_occurrence() {
         AddressOffset::variable(Variable(701)),
     );
     let owned_range = |pointer: &Address| {
-        ResourceFact::own(Resource::Memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )))
+        ResourceFact::own(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        ))
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()
@@ -2621,10 +2584,8 @@ fn candidate_early_return_closes_call_scope() {
         );
     };
     assert!(state.resources().satisfies_fact(
-        &ResourceFact::own_memory(MemoryRange::new(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+        &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1
         )),
         &PureFactContext::new(),
     ));
@@ -2782,11 +2743,7 @@ fn candidate_symbolic_token_population_consume_plans_beside_a_lent_view() {
         .as_ref()
         .expect("the view clause still records a borrow plan");
     assert_eq!(plan.stable_views().len(), 1);
-    let viewed = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let viewed = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     assert_eq!(
         plan.ledger.permits_memory_access(&viewed),
         Err(BorrowRefusal::ActiveDependency)
@@ -3082,15 +3039,15 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
 fn local_storage_absence_summary_tracks_persistent_resource_edits() {
     let facts = PureFactContext::new();
     let local = pointer();
-    let unknown = ResourceFact::own_memory(MemoryRange::new(
+    let unknown = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(941_002)),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
     ));
-    let unrelated = ResourceFact::own_memory(MemoryRange::new(
+    let unrelated = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new("local:other".into(), AddressOffset::constant(0)),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
     ));
     let clean = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(unrelated);
     assert!(clean.has_no_explicit_memory_for_local_storage(&local.base, &facts));

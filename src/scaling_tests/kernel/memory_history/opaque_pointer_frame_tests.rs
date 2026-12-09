@@ -150,11 +150,9 @@ fn copied_pointer_frames_ignore_unrelated_separations() {
         let _session = crate::kernel::VerificationSession::enter();
         let _reads = crate::kernel::TransportReadScope::enter();
         let separation = |a: Address, a_words: u32, b: Address| Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                a,
-                0u32.into(),
-                a_words.into(),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(a, 0, a_words),
+            )),
             right: Box::new(Resource::Memory(
                 crate::kernel::test_terms::int32_literal_range(b, 0, 8),
             )),

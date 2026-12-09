@@ -2147,11 +2147,10 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         // A checked helper leaves initialized storage with unknown values.
         let written = memory.with_storage_memory_havoc(
             Variable(978_000),
-            &[MemoryRange::new_with_element_width(
+            &[crate::kernel::test_terms::int32_literal_range(
                 source.clone(),
-                0u32.into(),
-                count.into(),
-                4,
+                0,
+                count,
             )],
             &assumptions,
         );

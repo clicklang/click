@@ -1,7 +1,9 @@
 use super::*;
 
 fn owner(pointer: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(pointer, start.into(), end.into()))
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, start, end,
+    ))
 }
 
 #[test]
@@ -2106,10 +2108,10 @@ fn selected_view_expansion_fixture_with_cells(
         owner,
         (0..cells)
             .map(|index| {
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    index.into(),
-                    (index + 1).into(),
+                    index,
+                    index + 1,
                 ))
             })
             .collect(),

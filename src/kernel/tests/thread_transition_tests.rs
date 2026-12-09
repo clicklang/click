@@ -113,7 +113,7 @@ fn state_substitution_keeps_the_pending_create_status_producer() {
 }
 
 fn range(index: usize, start: u32, end: u32) -> MemoryRange {
-    MemoryRange::new(pointer(index), start.into(), end.into())
+    crate::kernel::test_terms::int32_literal_range(pointer(index), start, end)
 }
 
 fn parent(size: usize) -> ExecutionState {
