@@ -1163,6 +1163,7 @@ impl<'a> Proof<'a> {
                         },
                     );
                 }
+                after.record_folded_constructor(instance, field_index, field);
             }
         }
         let added = rewrite.semantic_facts;

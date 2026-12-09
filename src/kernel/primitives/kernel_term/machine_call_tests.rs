@@ -543,3 +543,68 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
+
+#[test]
+fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
+    let build = || {
+        let application = SharedPureApplication::intern(
+            "fingerprinted_argument".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::UInt32(
+                crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
+                    995_806,
+                ))),
+            ))],
+        );
+        let argument = KernelTerm::written_call_argument(&application, 0);
+        (application, argument)
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first producer stays alive, so the second is a new allocation.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = build();
+    assert_ne!(first.0.payload_id(), second.0.payload_id());
+    assert_ne!(first.1, second.1, "each producer's argument stays distinct");
+    assert_eq!(
+        first.1.fingerprint(),
+        second.1.fingerprint(),
+        "a fingerprint depends on content and creation order, never on an address"
+    );
+}
+
+#[test]
+fn address_index_fingerprints_do_not_depend_on_index_addresses() {
+    let build = || {
+        let index = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            OldMachineTerm::var(Variable(995_807)),
+        );
+        // The node an offset retains for an index without a shared root.
+        let root = KernelTerm::intern(
+            KernelType::Program(ProgramType::Int32),
+            KernelTermNode::WrittenMachine(KernelWrittenMachine {
+                format: MachineIntegerType::Int32,
+                source: WrittenMachineSource::AddressIndex(index),
+            }),
+        );
+        root.fingerprint()
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first index is gone; hold unrelated allocations so the same
+    // content is interned again at another address.
+    let _session = crate::kernel::VerificationSession::enter();
+    let ballast = (0..4096u64)
+        .map(|value| (Arc::new([value; 4]), Arc::new([value; 16]), Arc::new([value; 64])))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        first,
+        build(),
+        "a fingerprint depends on content, never on an address"
+    );
+    drop(ballast);
+}

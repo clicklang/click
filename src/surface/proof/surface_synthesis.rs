@@ -6448,6 +6448,9 @@ fn raise_kernel_term_dispatch(
         Node::Match(matched) => {
             matches::raise_match(matched, parameter_binding, state, bound_variables)?
         }
+        Node::Constructor(_) if let Some(field) = raise_folded_constructor_field(term, state) => {
+            field
+        }
         Node::Constructor(constructor) => SyntaxTerm::AlgebraicConstructor {
             algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
             variant: constructor.variant.clone(),
@@ -13713,6 +13716,37 @@ fn synthesize_integer_model_field(
         }))
     };
     spell_minted_model_field(origin, state, field_at)
+}
+
+fn raise_folded_constructor_field(
+    term: &crate::kernel::KernelTerm,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let (holder, instance) = state.folded_constructor_field(term)?;
+    let owner = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        Some(
+            slot.borrow()
+                .as_ref()?
+                .scope_names()
+                .name_of(holder.identity)?
+                .to_owned(),
+        )
+    })?;
+    let crate::kernel::ResourceFieldType::Algebraic(ty) =
+        &instance.schema().fields().get(holder.field_index)?.1
+    else {
+        return None;
+    };
+    Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+        owner,
+        resource_name: instance.name().to_string(),
+        identity: holder.identity.into(),
+        children: vec![],
+        field: holder.field.to_string(),
+        field_index: holder.field_index,
+        click_type: Some(ClickType::Algebraic(surface_algebraic_type(ty)?)),
+        point_scope: crate::surface::PointScope::Lexical,
+    }))
 }
 
 fn scalar_model_field_variable(

@@ -6,6 +6,72 @@ use super::*;
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+fn folded_constructor_raising_uses_one_live_field_lookup() {
+    use crate::kernel::{
+        AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, InstanceId, KernelMatch,
+        KernelTermImport, ResourceContext, ResourceFact, ResourceFieldSchema, ResourceFieldType,
+        ResourceFieldValues, ResourceInstance, StoredResourceField,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let constructor = |payload| {
+        let mut term =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        term.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(
+                crate::kernel::test_terms::int32_variable_value(payload),
+            )],
+        };
+        KernelTermImport::for_exact_field_inputs().algebraic(&term)
+    };
+    let target = constructor(700_001);
+    let crate::kernel::KernelType::Algebraic(ty) = target.ty() else {
+        unreachable!("constructor type");
+    };
+    let identity = InstanceId::from_variable(Variable(700_000));
+    let cell = |identity, root| {
+        ResourceInstance::new_with_resource_arguments(
+            identity,
+            "cell".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![(
+                "model".into(),
+                ResourceFieldType::Algebraic(ty.clone()),
+            )])
+            .unwrap(),
+            ResourceFieldValues::from_stored([StoredResourceField::Algebraic(root)]),
+            vec![],
+        )
+        .unwrap()
+    };
+    let resources = |instance| {
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(instance)))
+    };
+    let work = [4u64, 16, 64, 256].map(|count| {
+        let mut points = RecordedStates::new();
+        points.bind_scope_name("c", identity, "cell");
+        let target_cell = cell(identity, target.clone());
+        let mut state = ExecutionState::new().with_resource_context(resources(target_cell.clone()));
+        state.record_folded_constructor(&target_cell, 0, "model");
+        for index in 0..count {
+            let other = InstanceId::from_variable(Variable(710_000 + index));
+            points.bind_scope_name(&format!("other_{index}"), other, "cell");
+            state.record_folded_constructor(&cell(other, constructor(720_000 + index)), 0, "model");
+        }
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let (raised, work) = crate::instrumentation::measure_deterministic_work(|| {
+            raise_folded_constructor_field(&target, &state)
+        });
+        assert!(matches!(raised, Some(SyntaxTerm::ResourceField(field)) if field.owner == "c"));
+        let replaced = state.with_resource_context(resources(cell(identity, constructor(700_002))));
+        assert!(raise_folded_constructor_field(&target, &replaced).is_none());
+        work
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
+
+#[test]
 fn read_origin_raising_ignores_other_points_with_equal_memory() {
     let _session = crate::kernel::VerificationSession::enter();
     let source = ExecutionState::new().begin_function_entry_memory();
