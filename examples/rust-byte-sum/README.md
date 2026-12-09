@@ -28,7 +28,7 @@ not a proof of a checksum library.
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-byte-sum/sum.click
+cargo run --bin click -- capture examples/rust-byte-sum/sum.click
 cargo run --bin click -- verify examples/rust-byte-sum/sum.click
 cargo run --bin click -- profile examples/rust-byte-sum/sum.click
 cargo run --bin click -- audit examples/rust-byte-sum/sum.click

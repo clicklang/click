@@ -8,7 +8,7 @@ The copy contracts require authority over every source and destination element.
 
 ```sh
 scripts/build-charon.sh --install-toolchain
-cargo run --bin click -- import lock examples/rust-array-values/arrays.click
+cargo run --bin click -- capture examples/rust-array-values/arrays.click
 cargo run --bin click -- verify examples/rust-array-values/arrays.click
 cargo run --bin click -- audit examples/rust-array-values/arrays.click
 ```

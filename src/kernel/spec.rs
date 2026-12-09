@@ -2246,6 +2246,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &context,
                 &mut checked,
             )?;
+            // A path the kernel refused for its own reasons is neither
+            // defined nor undefined C. Lower no proposition, so lowering
+            // reports the internal error instead of `false`.
+            if paths.is_empty()
+                && matches!(
+                    checked.budget.dropped_runtime_error,
+                    Some(RuntimeError::InternalRefusal { .. })
+                )
+            {
+                return Ok(Vec::new());
+            }
             Ok(vec![SpecPropositionPath {
                 conjuncts: None,
                 introductions: Vec::new(),

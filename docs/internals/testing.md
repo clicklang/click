@@ -380,7 +380,7 @@ examples and the mdtests, on a release build (`scripts/audit.sh`,
 [`click audit`](../reference/cli/audit.md)). Each ends with one headline:
 how many of the items it checked fail. `scripts/check.sh --audit` alone runs
 all three. The expansion audit takes about twenty minutes. Every example's
-import lock and prepared artifacts are checked in, so the examples need no
+capture and prepared artifacts are checked in, so the examples need no
 compiler or front end; only the C++ mdtests use the pinned exporter.
 A proof container with a known audit failure is left out with `--exclude` in
 `scripts/check.sh`, each beside the issue that tracks it; remove the

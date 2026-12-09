@@ -10,7 +10,7 @@ From the repository root, after installing the pinned Charon toolchain:
 
 ```sh
 scripts/build-charon.sh --install-toolchain
-cargo run --bin click -- import lock examples/rust-arrays/arrays.click
+cargo run --bin click -- capture examples/rust-arrays/arrays.click
 cargo run --bin click -- verify examples/rust-arrays/arrays.click
 cargo run --bin click -- profile examples/rust-arrays/arrays.click
 cargo run --bin click -- audit examples/rust-arrays/arrays.click
