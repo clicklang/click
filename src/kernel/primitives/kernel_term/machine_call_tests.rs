@@ -1,5 +1,71 @@
 use super::*;
 
+/// Builds the exact and indexed widened mixed calls of
+/// `cast_of_equal_mixed_calls_keeps_each_written_array_read` in a fresh
+/// session and returns their cast roots.
+fn widened_exact_mixed_call_roots() -> [KernelTerm; 2] {
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let address = Address::symbolic(Variable(995_805));
+    [point.clone().for_exact_read(), point.for_indexed_cell_read()].map(|at| {
+        let call = SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "fingerprinted_array_element".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    PureFunctionArgument::ArrayRef {
+                        point: Some(at),
+                        pointer: ProgramValue::Pointer(Pointer::new(
+                            address.clone(),
+                            ProgramType::Int32Pointer,
+                        )),
+                        element_type: ProgramType::Int32,
+                    },
+                ],
+            },
+        );
+        call.cast_operand(MachineIntegerType::Int64)
+            .shared_operand()
+            .expect("retained cast root")
+            .clone()
+    })
+}
+
+#[test]
+fn exact_producer_fingerprints_do_not_depend_on_allocation_addresses() {
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        widened_exact_mixed_call_roots()
+    };
+    // The first session's producers stay alive, so the second session's
+    // producers are new allocations at other addresses.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = widened_exact_mixed_call_roots();
+    let producer = |root: &KernelTerm| {
+        let (_, _, _, MachineOperandView::Shared(operand)) =
+            MachineOperandView::Shared(root).cast().expect("retained cast")
+        else {
+            panic!("retained cast operand");
+        };
+        let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = operand.node()
+        else {
+            panic!("exact mixed call observation");
+        };
+        observation.captured_machine_application().unwrap().payload_id()
+    };
+    assert_ne!(producer(&first[0]), producer(&second[0]));
+    assert_ne!(first[0], second[0]);
+    assert_eq!(
+        first.each_ref().map(KernelTerm::fingerprint),
+        second.each_ref().map(KernelTerm::fingerprint),
+        "a fingerprint depends on content and creation order, never on an address"
+    );
+}
+
 #[test]
 fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
     let _session = crate::kernel::VerificationSession::enter();

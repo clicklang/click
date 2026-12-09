@@ -849,7 +849,9 @@ impl NodeKey {
         } = &node
             && let Some(application) = observation.captured_machine_application()
         {
-            application.payload_id().hash(&mut hash);
+            // Equality compares the producer's allocation; the fingerprint
+            // hashes its creation number, which does not change between runs.
+            application.payload_creation().hash(&mut hash);
         }
         node.hash(&mut hash);
         // A fresh legacy identity belongs to its producer. Read observations
