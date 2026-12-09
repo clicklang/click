@@ -4,10 +4,7 @@ use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{
-        ComparisonOperand, NativeComparisonView, machine_comparison_view, native_comparison_view,
-        retained_operand_comparison,
-    },
+    comparison::{NativeComparisonView, native_comparison_view, retained_operand_comparison},
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -417,7 +414,7 @@ impl ObservationComparisons {
         let Some((format, CompareRelation::Equal, operands)) = producer.comparison() else {
             return;
         };
-        let view = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
+        let key = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
             .is_some()
         {
             let Some(view) =
@@ -425,19 +422,35 @@ impl ObservationComparisons {
             else {
                 return;
             };
-            view
-        } else {
+            key(&view)
+        } else if format.format().bits() == 32 {
+            // Transitional: a typed 32-bit key costs int32 and uint32
+            // differently (a uint32 root is retyped to the Int32 key format,
+            // interning its signed twin, while an int32 root is not), and the
+            // written operands cost both alike. Keep them until the key reads a
+            // root at the other signedness without a retyped term.
             let Some((format, relation, operands)) = condition.written_comparison_operands() else {
                 return;
             };
-            machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                truth,
+            key(
+                &crate::kernel::machine_integer::comparison::machine_comparison_view(
+                    format,
+                    relation,
+                    operands.map(
+                        crate::kernel::machine_integer::comparison::ComparisonOperand::Written,
+                    ),
+                    truth,
+                ),
             )
+        } else {
+            let (relation, operands) =
+                crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                    CompareRelation::Equal,
+                    operands,
+                    truth,
+                );
+            operand_key(format, relation, operands)
         };
-        let key = key(&view);
         let sources = self
             .selected_native_equalities
             .get(&key)
