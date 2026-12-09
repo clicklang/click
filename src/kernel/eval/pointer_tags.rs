@@ -217,12 +217,10 @@ impl PureFactContext {
                 used.cite(Proposition::condition_is(condition.clone(), value));
                 return Some(value);
             }
-        } else if let Some((format, relation, [left, right])) =
-            condition.written_comparison_operands()
-        {
+        } else if let Some((format, relation, [left, right])) = view.comparison() {
             let lookup = |a, b| {
                 self.condition_facts
-                    .written_comparison_fact(format, relation, a, b)
+                    .retained_comparison_fact(format, relation, [a, b])
             };
             if let Some((source, truth)) = lookup(left, right).or_else(|| {
                 (relation == crate::kernel::CompareRelation::Equal

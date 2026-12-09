@@ -7488,13 +7488,9 @@ impl<'a> TermRewrite<'a> {
             .and_then(|citations| {
                 let [left, right] = operands;
                 let lookup = |left, right| {
-                    match (left, right) {
-                        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => {
-                            citations.written_comparison_fact(format, relation, left, right)
-                        }
-                        _ => citations.retained_comparison_fact(format, relation, [left, right]),
-                    }
-                    .map(|(_, value)| value)
+                    citations
+                        .retained_comparison_fact(format, relation, [left, right])
+                        .map(|(_, value)| value)
                 };
                 lookup(left, right).or_else(|| {
                     if relation == CompareRelation::Equal

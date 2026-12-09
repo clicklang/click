@@ -623,21 +623,6 @@ impl ObservationComparisons {
         })
     }
 
-    pub(super) fn written_machine_source(
-        &self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
-        truth: bool,
-    ) -> Option<&Proposition> {
-        self.machine_source(
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-            truth,
-        )
-    }
-
     pub(super) fn machine_source(
         &self,
         format: MachineIntegerType,
@@ -663,8 +648,8 @@ impl ObservationComparisons {
         if self.sources.is_empty() {
             return None;
         }
-        let (format, relation, operands) = condition.written_comparison_operands()?;
-        self.written_machine_source(format, relation, operands, truth)
+        let (format, relation, operands) = condition.producer_view().comparison()?;
+        self.machine_source(format, relation, operands, truth)
     }
 
     pub(super) fn integer_source(

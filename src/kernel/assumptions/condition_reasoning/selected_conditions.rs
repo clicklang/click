@@ -153,7 +153,11 @@ impl PureFactContext {
         let lookup = |relation, left, right| {
             crate::instrumentation::record_deterministic_work(1);
             self.condition_facts
-                .written_comparison_fact(format, relation, left, right)
+                .retained_comparison_fact(
+                    format,
+                    relation,
+                    [left, right].map(MachineOperandView::Old),
+                )
                 .is_some_and(|(_, truth)| truth == value)
         };
         if lookup(relation, left, right) {
