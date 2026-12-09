@@ -14313,3 +14313,64 @@ fn an_integer_address_root_raises_as_its_pointer_cast() {
         "{raised:?}"
     );
 }
+
+/// A written word's depth is measured on the root it opens to, and agrees
+/// with the measure of its export at every starting depth.
+#[test]
+fn written_machine_depth_agrees_with_its_exported_word() {
+    use crate::kernel::{KernelTerm, KernelTermNode};
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = || OldMachineTerm::var(crate::kernel::Variable(998_811));
+    let mut chain = x();
+    for _ in 0..4 {
+        chain = OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(chain));
+    }
+    let words = [
+        OldMachineTerm::uint64_constant(17),
+        x(),
+        OldMachineTerm::add(x(), OldMachineTerm::constant(1)),
+        OldMachineTerm::add(
+            OldMachineTerm::add(x(), OldMachineTerm::constant(1)),
+            OldMachineTerm::constant(2),
+        ),
+        OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64From32, Box::new(x())),
+        chain,
+        OldMachineTerm::If {
+            condition: StoredConditionTerm::unsigned_less_than(x(), OldMachineTerm::constant(4)),
+            then_term: Box::new(x()),
+            else_term: Box::new(OldMachineTerm::constant(5)),
+        },
+    ];
+    let mut written = 0;
+    for word in &words {
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::UInt64,
+        ] {
+            let root =
+                KernelTerm::written_machine_operand_view(format, MachineOperandView::Old(word));
+            if !matches!(root.node(), KernelTermNode::WrittenMachine(_)) {
+                continue;
+            }
+            written += 1;
+            let export = root
+                .retained_machine_input()
+                .or_else(|| root.written_machine_input())
+                .expect("a written word exports");
+            for depth in [
+                0,
+                SURFACE_SYNTHESIS_DEPTH_LIMIT - 7,
+                SURFACE_SYNTHESIS_DEPTH_LIMIT - 4,
+                SURFACE_SYNTHESIS_DEPTH_LIMIT - 2,
+            ] {
+                assert_eq!(
+                    BitvectorDepth::default().shared_depth(&root, depth),
+                    BitvectorDepth::default().written_depth(export, depth),
+                    "{word:?} as {format:?} from {depth}"
+                );
+            }
+        }
+    }
+    assert!(written >= words.len(), "{written}");
+}

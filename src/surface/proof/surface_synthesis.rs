@@ -1377,6 +1377,14 @@ impl BitvectorDepth {
                         self.scaled_index_depth(read.parts().1.offset(), depth)?
                     }
                     N::MachineObservation { operand, .. } => self.shared_depth(operand, depth)?,
+                    // A written word is measured on the root it opens to, as
+                    // its export would be measured word by word.
+                    N::WrittenMachine(_)
+                        if let Some(opened) = root.opened_written_machine()
+                            && opened != *root =>
+                    {
+                        self.shared_depth(&opened, depth)?
+                    }
                     _ => match root
                         .retained_machine_input()
                         .or_else(|| root.written_machine_input())
