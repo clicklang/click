@@ -1779,17 +1779,18 @@ pub(super) fn prepare_call_outcome_split(
     }))
 }
 
-/// The checked value of a call whose result is used by the program.
+/// The checked value of a call, including when the caller discards it.
 pub(super) fn checked_returned_call_value(
     statement: &ProgramStatement,
     state: &ExecutionState,
+    call_result: Option<&crate::kernel::RetainedProgramValue>,
 ) -> Option<StoredExecutionValue> {
     match statement {
-        ProgramStatement::CallConstruct { target, .. } => state.locals().get(target),
-        ProgramStatement::CallResult { call, .. } => state.step_result(*call),
+        ProgramStatement::CallConstruct { target, .. } => state.locals().get(target).cloned(),
+        ProgramStatement::CallResult { call, .. } => state.step_result(*call).cloned(),
+        ProgramStatement::Call { .. } => call_result.map(|result| result.value().clone().into()),
         _ => None,
     }
-    .cloned()
 }
 
 /// Record one of the two transitions retained by

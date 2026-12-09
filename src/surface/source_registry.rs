@@ -670,6 +670,7 @@ mod tests {
             one_call_proof: false,
             tactic_procedure: false,
             requires,
+            unnamed_entry_resource_calls: None,
             decreases: None,
             structural_clauses: StructuralClauses::default(),
             constructs: Vec::new(),

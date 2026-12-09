@@ -14424,3 +14424,71 @@ fn shared_element_index_answers_as_the_native_index_for_constant_and_existence_r
         }
     }
 }
+
+/// A native-only offset's element index raises the same from its shared
+/// index as from the native one it was read as before.
+#[test]
+fn native_offset_element_index_raises_the_same_from_its_shared_index() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let (kv, jv) = (
+        crate::kernel::Variable(998_841),
+        crate::kernel::Variable(998_842),
+    );
+    let k = || AddressOffset::scaled_int32_node(OldMachineTerm::var(kv), 4);
+    let j = || AddressOffset::scaled_int32_node(OldMachineTerm::var(jv), 1);
+    let c = AddressOffset::constant;
+    let add = AddressOffset::raw_add;
+    let at = |offset| Address::symbolic(crate::kernel::Variable(998_840)).with_offset(offset);
+    let names = BTreeMap::from([
+        (kv, SurfaceBinder::from("k")),
+        (jv, SurfaceBinder::from("j")),
+    ]);
+    let state = ExecutionState::new();
+    let pairs = [
+        (at(c(0)), at(c(0))),
+        (at(c(12)), at(c(0))),
+        (at(k()), at(c(0))),
+        (at(add(c(8), k())), at(c(8))),
+        (at(add(k(), c(8))), at(c(8))),
+        (at(add(add(c(8), k()), c(4))), at(c(8))),
+        (at(add(add(c(8), k()), c(-4))), at(c(8))),
+        (at(add(c(8), j())), at(c(8))),
+        (at(add(k(), j())), at(k())),
+        (at(add(add(k(), c(16)), j())), at(add(k(), c(8)))),
+        (at(k()), at(j())),
+    ];
+    let mut raised = 0;
+    for (pointer, base) in &pairs {
+        for width in [1, 4, 8] {
+            let native = pointer.element_index_from_base_with_width(base, width);
+            let shared = pointer.shared_element_index_from_base_with_width(base, width);
+            assert_eq!(
+                native.is_some(),
+                shared.is_some(),
+                "{pointer:?} from {base:?}"
+            );
+            let (Some(native), Some(shared)) = (native, shared) else {
+                continue;
+            };
+            let shared = pointer_indices::SourceIndex::Shared(shared);
+            let from_native = pointer_indices::raise(
+                MachineOperandView::Old(&native),
+                ParameterBinding::default(),
+                &state,
+                &names,
+            );
+            let from_shared = pointer_indices::raise(
+                shared.operand_view(),
+                ParameterBinding::default(),
+                &state,
+                &names,
+            );
+            raised += usize::from(from_native.is_some());
+            assert_eq!(
+                from_native, from_shared,
+                "{pointer:?} from {base:?} at {width}"
+            );
+        }
+    }
+    assert!(raised >= pairs.len(), "{raised}");
+}

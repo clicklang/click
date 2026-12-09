@@ -626,7 +626,8 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
             inner,
         ))));
         let requested = fact(call(PureFunctionArgument::SharedMachine(retained)));
-        assert_ne!(source, requested);
+        // A fact over either word argument form is the same fact.
+        assert_eq!(source, requested);
         let facts = PureFactStore::from_ordered(&[source]);
         let exports = KernelTermExport::machine_export_count();
         let (available, work) =

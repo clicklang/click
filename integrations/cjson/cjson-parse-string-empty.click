@@ -42,13 +42,11 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have viewable(memory(input_buffer->content[0u64..input_buffer->length])) by { observe(input_buffer->content[0u64..input_buffer->length]); }
     apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, input_buffer->length, 0u64));
     have input_buffer->content != 0 by { close(); }
+    apply(separation::viewable_offset_nonnull(input_buffer->content, 0u64, input_buffer->length, input_buffer->offset + 1u64));
+    have program::input_end != 0 by { close(); }
+    have same_allocation(input_buffer->content, program::input_end) by { close(); }
     have to_integer(input_buffer->offset) + 1 <= 9223372036854775807 by { close(); }
-    have to_integer(input_buffer->offset) <= 9223372036854775807 by { close(); }
-    have -9223372036854775808 <= to_integer(input_buffer->offset) by { close(); }
-    have to_integer(input_buffer->offset as int64) == to_integer(input_buffer->offset) by { close(); }
-    have defined(input_buffer->offset as int64 + 1i64) by { close(); }
-    have to_integer(input_buffer->offset as int64 + 1i64) == to_integer(input_buffer->offset) + 1 by { close(); }
-    have to_integer(program::input_end - input_buffer->content) == to_integer(input_buffer->offset) + 1 by { close(); }
+    apply(integer::uint8_pointer_distance_of_offset_uint64(input_buffer->content, program::input_end, input_buffer->offset + 1u64));
     have (program::input_end - input_buffer->content) as uint64 < input_buffer->length by { close(); }
     step();
     step();
@@ -102,8 +100,11 @@ cJSON_bool parse_string(cJSON * const item, parse_buffer * const input_buffer) {
     have input_buffer->offset == (((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) as uint64 by { close(); }
     have to_integer(old(input_buffer->offset) + 1u64) == to_integer(old(input_buffer->offset)) + 1 by { close(); }
     have to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) == to_integer(old(input_buffer->offset)) + 1 by { close(); }
+    have -9223372036854775808 <= to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) by { close(); }
     have to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) <= 9223372036854775807 by { close(); }
     have to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) == to_integer((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) by { close(); }
+    have 0 <= to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) by { close(); }
+    have to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) <= 18446744073709551615 by { close(); }
     have to_integer((((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) as uint64) == to_integer(((address(program::input_end) - address(at(statement(10).exit, input_buffer->content))) as uint64) as int64) by { close(); }
     have to_integer(input_buffer->offset) == to_integer(old(input_buffer->offset)) + 1 by { close(); }
     have input_buffer->offset == old(input_buffer->offset) + 1u64 by { close(); }

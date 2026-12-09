@@ -1400,9 +1400,10 @@ proves its claims in its own arm (`mdtests/outcomes_one_arm_continues.md`). The 
 tail also handles maybe-throwing calls inside a C branch, and expansion
 retains the split it took.
 
-Write `returned(value)` to name the checked value of a call whose result the
-program uses. Write `threw(error)` to name the thrown payload. Each name is a
-proof binding scoped to its arm, including after the arm reaches function exit.
+Write `returned(value)` to name the checked result of a call, including when
+the program ignores it. A void function supplies no result to bind. Write
+`threw(error)` to name the thrown payload. Each name is a proof binding
+scoped to its arm, including after the arm reaches function exit.
 A call's returned value still names that value after the caller transforms it,
 and a caught exception names the original thrown value even if the caller
 returns normally. An arm without a name can ignore its payload.

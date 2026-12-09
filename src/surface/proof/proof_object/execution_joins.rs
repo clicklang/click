@@ -4081,6 +4081,7 @@ impl<'a> Proof<'a> {
             crate::surface::proof::cursor_execution::checked_returned_call_value(
                 &prepared.statement,
                 returned_state,
+                normal.call_result.as_ref(),
             ),
             Some(value.clone()),
         ];

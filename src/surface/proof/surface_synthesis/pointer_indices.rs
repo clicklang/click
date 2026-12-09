@@ -4,16 +4,13 @@ use super::*;
 use crate::kernel::{KernelTermNode as N, MachineOperandView as V, SharedMachineIntegerTerm};
 use std::collections::HashSet;
 
-/// A source index may already be native. Do not import a newly computed
-/// native displacement merely to hand it straight to the native raiser.
+/// A source index, retained as the shared index its offset carries.
 pub(super) enum SourceIndex {
-    Native(OldMachineTerm),
     Shared(SharedMachineIntegerTerm),
 }
 impl SourceIndex {
     pub(super) fn operand_view(&self) -> V<'_> {
         match self {
-            Self::Native(term) => V::Old(term),
             Self::Shared(term) => term
                 .written_root()
                 .map_or_else(|| term.operand_view(), V::Shared),
@@ -22,7 +19,6 @@ impl SourceIndex {
     #[cfg(test)]
     pub(super) fn shared_operand(&self) -> Option<&crate::kernel::KernelTerm> {
         match self {
-            Self::Native(_) => None,
             Self::Shared(term) => term.shared_operand(),
         }
     }
