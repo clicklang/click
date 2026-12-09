@@ -443,11 +443,10 @@ impl<'a> ProofScope<'a> {
     /// their certificates, and their join; the scope still owns its close.
     pub(in crate::surface::proof) fn try_execution_match(
         &self,
-        ensuring: bool,
         source_index: usize,
         advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
     ) -> Driven<Self> {
-        let prepared = self.body.prepare_execution_match(ensuring, source_index)?;
+        let prepared = self.body.prepare_execution_match(source_index)?;
         self.advance_execution_join(
             prepared,
             |step| matches!(step, ProofStep::Match { .. }),

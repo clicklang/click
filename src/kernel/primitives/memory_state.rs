@@ -9890,6 +9890,21 @@ impl ExecutionState {
             && self.enclosing_frame_holds_locals == other.enclosing_frame_holds_locals
     }
 
+    /// Check restoration at a proof-only join. Compare the resource
+    /// exchanges since the split and use persistent identities for memory
+    /// and the rest of the execution state.
+    pub(crate) fn restores_outcome_resource_state(&self, entry: &Self) -> bool {
+        self.memory().same_storage_roots(entry.memory())
+            && self.borrow_bindings == entry.borrow_bindings
+            && self
+                .resources
+                .same_exchange_from(&entry.resources, &entry.resources)
+            && self
+                .clone()
+                .with_resource_context(entry.resources.clone())
+                .shares_non_memory_storage_with(entry)
+    }
+
     pub(crate) fn resource_instance_at_path(
         &self,
         identity: impl Into<InstanceRef>,

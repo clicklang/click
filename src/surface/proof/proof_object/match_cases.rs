@@ -214,6 +214,7 @@ struct OutcomeMatchArm {
     case: usize,
     written: usize,
     bindings: PersistentBinderMap<SyntaxTerm>,
+    integer_bindings: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     binds_integer: bool,
 }
 
@@ -240,14 +241,9 @@ impl<'a> Proof<'a> {
     /// Establishes the one marker shared by ordinary and scoped match checking.
     pub(in crate::surface::proof) fn prepare_execution_match(
         &self,
-        ensuring: bool,
         source_index: usize,
     ) -> Result<Self, ClickError> {
-        let proof = if ensuring {
-            self.prepare_entry_interface()?
-        } else {
-            self.clone()
-        };
+        let proof = self.prepare_entry_interface()?;
         let proof = if crate::surface::proof_trace::enabled_for(proof.claim_label()) {
             proof.at_source_tactic(source_index)
         } else {
@@ -305,6 +301,21 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn surface_local_scope(&self) -> PersistentBinderMap<SyntaxTerm> {
         self.state.locals().values.clone()
+    }
+
+    pub(in crate::surface::proof) fn integer_local_scope(
+        &self,
+    ) -> PersistentBinderMap<crate::kernel::SpecIntegerExpression> {
+        self.state.locals().integer_values.clone()
+    }
+
+    pub(in crate::surface::proof) fn with_integer_local_scope(
+        &self,
+        bindings: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    ) -> Self {
+        let mut locals = self.state.locals().clone();
+        locals.set_integer_values(bindings);
+        self.with_kernel_state(self.state.with_locals(locals))
     }
 
     /// Apply only the changed source bindings to an outcome with checked
@@ -625,6 +636,7 @@ impl<'a> Proof<'a> {
                 written,
                 bindings,
                 binds_integer: integers.len() != base,
+                integer_bindings: integers,
             })
             .collect();
         arms.sort_unstable_by_key(|arm| arm.case);
@@ -665,6 +677,108 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// Check a return match whose arms make temporary resource changes.
+    /// Every live constructor is checked against its own facts. Each arm
+    /// restores the input state before the shared continuation can run.
+    pub(in crate::surface::proof) fn try_join_balanced_return_match(
+        &self,
+        source: &ProofMatch,
+        mut check_arm: impl FnMut(Self, usize) -> Result<Self, ClickError>,
+    ) -> Result<Option<ProofCertificate>, ClickError> {
+        let data = self.focused_outcome_data().ok_or_else(|| {
+            self.step_error("post-execution `match` requires a focused outcome goal")
+        })?;
+        let cases = self.outcome_match_cases(
+            source,
+            OutcomeMatchInput::Focused {
+                outcome: data,
+                facts: self.facts(),
+            },
+        )?;
+        let live = cases.partition.live_cases().collect::<Vec<_>>();
+        if live.len() < 2
+            || cases
+                .partition
+                .sole_case_at(self.facts(), &data.core.state)
+                .is_some()
+        {
+            return Ok(None);
+        }
+        let marker = self.checkpoint();
+        let mut proofs =
+            vec![ProofCertificate::from_validated_steps(Vec::new()); source.arms.len()];
+        for case in live {
+            let arm = &cases.arms[case];
+            let facts = cases
+                .partition
+                .facts_for_case(case)
+                .expect("live constructor case");
+            let entered = self
+                .enter_outcome_match_case(arm, facts)?
+                .with_surface_local_scope(&arm.bindings);
+            let checked = check_arm(entered, arm.written)?;
+            let state = &checked
+                .focused_outcome_data()
+                .ok_or_else(|| checked.step_error("return match arm left its outcome"))?
+                .core
+                .state;
+            if !state.restores_outcome_resource_state(&data.core.state) {
+                return Err(checked.step_error(
+                    "return match arm must restore its resource state before rejoining",
+                ));
+            }
+            proofs[arm.written] = checked.certificate_since(&marker)?;
+        }
+        Ok(Some(ProofCertificate::from_validated_steps(vec![
+            source.certificate_step(None, proofs),
+        ])))
+    }
+
+    /// Install the facts shared by every checked arm after the resource
+    /// state has been restored, keeping only their enclosing spellings.
+    pub(in crate::surface::proof) fn publish_restored_return_match_facts(
+        &self,
+        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+    ) -> Result<Self, ClickError> {
+        let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() else {
+            return Err(self.step_error("return match join lost its outcome goal"));
+        };
+        let mut goal = goal.clone();
+        let mut facts = self.facts().clone();
+        let mut added = Vec::new();
+        for (fact, surface) in common {
+            if fact.is_kernel_authority()
+                || facts.contains_top_level(&fact)
+                || !self
+                    .lower_proposition_spelling(&surface)
+                    .is_ok_and(|lowered| {
+                        crate::kernel::proof::propositions_are_alpha_equal(&lowered, &fact)
+                    })
+            {
+                continue;
+            }
+            Arc::make_mut(&mut goal.data)
+                .surface_propositions
+                .record_lowering(&surface, &fact)?;
+            facts = facts.with_kernel_checked_have(fact.clone());
+            added.push(fact);
+        }
+        if added.is_empty() {
+            return Ok(self.clone());
+        }
+        let state = self
+            .state
+            .publish_checked_focused_transition(
+                Obligation::FunctionOutcome(goal),
+                facts,
+                self.execution().cloned().map(Arc::new),
+                added.clone(),
+                added,
+            )
+            .map_err(|_| self.step_error("return match join lost its open goal"))?;
+        Ok(self.with_kernel_state(state))
+    }
+
     /// Enter a constructor which is already forced by the checked outcome.
     /// All other cases are contradictory under this outcome's own facts.
     pub(in crate::surface::proof) fn enter_decided_outcome_match(
@@ -685,17 +799,24 @@ impl<'a> Proof<'a> {
             self.step_error("this `match` needs to split the current return path, which Click cannot do here; use a fact-only `ensuring` join")
                 .with_failed_tactic("match")
         })?;
-        let (arm, bindings) = cases
-            .arm(case)
-            .map_err(|error| self.attach_step_diagnostic(error))?;
+        let arm = &cases.arms[case];
+        let successor = self.enter_outcome_match_case(arm, facts)?;
+        Ok((successor, arm.written, arm.bindings.clone()))
+    }
+
+    fn enter_outcome_match_case(
+        &self,
+        arm: &OutcomeMatchArm,
+        facts: PureFactStore,
+    ) -> Result<Self, ClickError> {
         let additions = facts
             .introduced_since(self.facts())
-            .expect("the selected case extends the current outcome facts");
-        let locals = self.state.locals().clone();
+            .ok_or_else(|| self.step_error("the match case has a different outcome fact root"))?;
+        let mut locals = self.state.locals().clone();
+        locals.set_integer_values(arm.integer_bindings.clone());
         let transition =
             self.checked_fact_transition(locals, facts, false, additions.clone(), additions);
-        let successor = self.with_kernel_state(self.publish_checked_transition(transition)?);
-        Ok((successor, arm, bindings))
+        Ok(self.with_kernel_state(self.publish_checked_transition(transition)?))
     }
 
     pub(in crate::surface::proof) fn plan_execution_match(

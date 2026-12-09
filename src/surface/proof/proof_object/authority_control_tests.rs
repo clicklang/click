@@ -97,7 +97,7 @@ fn opening_control_retains_loaded_pointer_facts() {
     let [ProofTactic::Match(source)] = block.grouped_proof().unwrap().tactics().unwrap() else {
         panic!("the reproduction selects one model constructor");
     };
-    let prepared = root.prepare_execution_match(false, 0).unwrap();
+    let prepared = root.prepare_execution_match(0).unwrap();
     let plan = prepared.plan_execution_match(source).unwrap();
     let arm = prepared.enter_execution_match_arm(&plan, 0).unwrap();
     let [

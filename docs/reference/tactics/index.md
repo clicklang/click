@@ -3172,8 +3172,11 @@ After function exit, a model `match` inside the scope can use a constructor
 that is already determined by the current facts. The surviving arm can
 change resources, and Click checks its `ensuring` interface if it has one.
 A match with several live arms can prove facts through an `ensuring`
-interface when its arms leave resources unchanged. A match that partitions
-existing return paths goes outside the post-return scope. Before function
+interface when its arms leave resources unchanged. A bare match can also
+unfold and refold resources in its arms. Every live arm must restore the
+starting resource state before the continuation, which keeps facts the arms
+all establish. A match that partitions existing return paths goes outside
+the post-return scope. Before function
 exit, bare proof `if`, `cases`, and `match` can rejoin inside the scope
 when their arms reach a shared program point. This applies to a final proof
 `if` in the scope as well. Use `finish()` for an arm that leaves the join.

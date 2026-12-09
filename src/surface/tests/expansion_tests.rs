@@ -530,6 +530,21 @@ fn with_started_at_return_replays_in_its_written_scope() {
 }
 
 #[test]
+fn returned_resource_scope_matches_replay_before_contract_closure() {
+    for fixture in [
+        "mdtests/with_matches_an_integer_payload_after_return.md",
+        "mdtests/with_rejoins_balanced_return_match_arms.md",
+    ] {
+        let (source, program) = mdtest_sources(fixture);
+        let program = crate::cli::source_refs(&program);
+        let expanded = expand_function_proof_source(&source, &program, "read_tag")
+            .unwrap_or_else(|error| panic!("{fixture}: {}", error.report()));
+        without_implicit_solve(|| verify_c_sources(&expanded, &program))
+            .unwrap_or_else(|error| panic!("{fixture}: {}\n{expanded}", error.report()));
+    }
+}
+
+#[test]
 fn returned_unfold_witnesses_replay_in_their_written_scope() {
     let source = r#"
         verifying "id.c";
