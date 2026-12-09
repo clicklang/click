@@ -345,7 +345,7 @@ fn apply_program_float_binary(
     }]
 }
 
-fn apply_program_float_comparison(
+pub(super) fn apply_program_float_comparison(
     left: ProgramValue,
     right: ProgramValue,
     target_type: ProgramType,
