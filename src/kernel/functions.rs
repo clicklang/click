@@ -21521,6 +21521,31 @@ pub(super) fn evaluate_iterated_resource_spec(
     }))
 }
 
+/// Project the descriptor from a declaration and its explicit arguments.
+pub(super) fn evaluate_iterated_projection(
+    state: &ExecutionState,
+    projection: &super::IteratedProjection,
+    arguments: Vec<ExecutionValue>,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Resource>> {
+    if arguments.len() != projection.parameters.len() {
+        return Ok(None);
+    }
+    let state = projection.parameters.iter().cloned().zip(arguments).fold(
+        ExecutionState::at_state(state).with_resource_context(state.resources().clone()),
+        |state, (name, value)| state.with_retained_local(name, value),
+    );
+    Ok(evaluate_iterated_resource_spec(
+        &state,
+        &projection.spec,
+        false,
+        &PureFactContext::new(),
+        budget,
+    )?
+    .ok()
+    .map(|fact| fact.resource().clone()))
+}
+
 /// A clause's declared resource quantity as an int32 term, or the reason it
 /// has none. A read the quantity has no authority for is reported as the
 /// resource it needed, the way a resource argument's is. The diagnostic

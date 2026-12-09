@@ -28,6 +28,30 @@ struct SurfaceSynthesisBudget {
     exhausted_category: Option<&'static str>,
 }
 
+type IteratedProjections =
+    std::sync::Arc<BTreeMap<String, std::sync::Arc<crate::kernel::IteratedProjection>>>;
+
+thread_local! {
+    static SYNTHESIS_ITERATED_PROJECTIONS: std::cell::RefCell<Option<IteratedProjections>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) struct IteratedProjectionScope(Option<IteratedProjections>);
+
+impl IteratedProjectionScope {
+    pub(super) fn enter(resources: Option<&ResourceEnvironment>) -> Self {
+        Self(SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| {
+            slot.replace(resources.map(|resources| resources.iterated_projections.clone()))
+        }))
+    }
+}
+
+impl Drop for IteratedProjectionScope {
+    fn drop(&mut self) {
+        SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| slot.replace(self.0.take()));
+    }
+}
+
 thread_local! {
     static STRUCTURAL_GOAL_SYNTHESIS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SYNTHESIS_QUALIFIED_SOURCES: std::cell::RefCell<Option<SurfacePropositionMap>> = const { std::cell::RefCell::new(None) };
@@ -4027,6 +4051,35 @@ fn synthesize_surface_atomic_proposition(
         });
     }
     if let Proposition::ResourceContains { parent, child } = proposition {
+        if let (Resource::Composite { name, arguments }, Resource::Iterated(clause)) =
+            (parent.as_ref(), child.as_ref())
+            && name == clause.owner()
+            && clause.holes().is_empty()
+            && SYNTHESIS_ITERATED_PROJECTIONS.with(|slot| {
+                let projections = slot.borrow();
+                projections
+                    .as_ref()
+                    .and_then(|projections| projections.get(name))
+                    .and_then(|projection| {
+                        crate::kernel::program_iterated_projection(state, projection, arguments)
+                    })
+                    .as_ref()
+                    == Some(child.as_ref())
+            })
+        {
+            let parent = synthesize_surface_resource_subject(
+                parent,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
+            let mut child = parent.clone();
+            let ResourceSubject::Declared { whole_iterated, .. } = &mut child else {
+                return None;
+            };
+            *whole_iterated = true;
+            return Some(SyntaxProposition::Contains { parent, child });
+        }
         // The other side of a region's footprint is spelled against that
         // region's entry, which the footprint term names.
         let footprint_entry = |side: &Resource| {
@@ -7800,6 +7853,7 @@ pub(super) fn synthesize_surface_resource_subject(
                     bound_variables,
                 )?],
                 parameter_types: Vec::new(),
+                whole_iterated: false,
             })
         };
         if names_guard(state) {
@@ -7864,6 +7918,7 @@ pub(super) fn synthesize_surface_resource_subject(
             name: name.clone(),
             arguments,
             parameter_types: Vec::new(),
+            whole_iterated: false,
         });
     }
     // Population authority is `authority(R(anchor))`, or

@@ -9525,6 +9525,18 @@ fn substitute_pointer_variable_in_spec_resource(
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
         },
+        SpecResource::Iterated {
+            projection,
+            arguments,
+            point,
+        } => SpecResource::Iterated {
+            projection: projection.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
+                .collect(),
+            point: point.clone(),
+        },
         SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
             mutex: Box::new(substitute_pointer_variable_in_spec_expression(
                 mutex, from, to,

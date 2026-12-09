@@ -8625,11 +8625,18 @@ impl Parser {
             };
         }
         let (name, arguments) = self.parse_call_arguments("resource subject name")?;
+        let whole_iterated = self.peek() == Some(&Token::LBracket);
+        if whole_iterated {
+            self.position += 1;
+            self.expect(Token::DotDot)?;
+            self.expect(Token::RBracket)?;
+        }
         Ok(ResourceSubject::Declared {
             kind: ResourceKind::Token,
             name,
             arguments,
             parameter_types: Vec::new(),
+            whole_iterated,
         })
     }
 

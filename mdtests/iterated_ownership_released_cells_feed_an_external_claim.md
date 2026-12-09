@@ -107,6 +107,8 @@ void recycle(int32* data, int32* occupied, int32 capacity, int32 a, int32 b) {
     let w = fold(arena_window(data, occupied, capacity, a, b + 1), { next: a });
     have separate(memory(data[a..b + 1]), memory(occupied[0..capacity])) by close();
     step(claim_run, { w: w });
+    have contains(arena_cells(data, occupied, capacity),
+                  arena_cells(data, occupied, capacity)[..]) by close();
 }
 ```
 

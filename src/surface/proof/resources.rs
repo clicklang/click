@@ -2044,6 +2044,7 @@ fn resource_clause_subject(resource: &ResourceClause) -> ResourceSubject {
             name: name.clone(),
             arguments: arguments.clone(),
             parameter_types: parameter_types.clone(),
+            whole_iterated: false,
         },
     }
 }

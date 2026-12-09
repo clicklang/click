@@ -2753,14 +2753,21 @@ fn expand_declared_resource_subject(
             name,
             arguments,
             parameter_types,
+            whole_iterated,
         } if parameter_types.is_empty() => {
-            let info = declared_resource_info(&name, arguments.len(), resource_definitions)?;
+            let info = declared_resource_info_with_fields(
+                &name,
+                arguments.len(),
+                resource_definitions,
+                whole_iterated,
+            )?;
             Ok(ResourceSubject::Declared {
                 kind: info.kind,
                 name,
                 arguments: resource_definitions
                     .expand_arguments(arguments, &info.parameter_types)?,
                 parameter_types: info.parameter_types,
+                whole_iterated,
             })
         }
         // Checked as the contract clause `owns authority(...)` is.
@@ -3329,6 +3336,7 @@ fn expand_declared_resource_expression_node(
                         name,
                         arguments,
                         parameter_types: vec![],
+                        whole_iterated: false,
                     },
                     resource_definitions,
                 )?,
