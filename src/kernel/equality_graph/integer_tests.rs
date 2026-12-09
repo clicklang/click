@@ -621,9 +621,9 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let _session = crate::kernel::VerificationSession::enter();
     let length = |name: &str| OldMachineTerm::ClickFunctionApplication {
         name: name.into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(982811))),
-        ))],
+        arguments: vec![PureFunctionArgument::Value(
+            crate::kernel::test_terms::uint64_variable_value(982811),
+        )],
     };
     let subtract = |left, right| {
         OldMachineTerm::written_binary(

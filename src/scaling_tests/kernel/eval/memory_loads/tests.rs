@@ -1408,9 +1408,7 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         // measuring its earlier carrier search: this regression targets the
         // subsequent domain query of the already-produced complete value.
         let value = complete_loaded_word(
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(989_705)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(989_705),
             &crate::kernel::ProgramPoint::starting_at(&memory),
             &word,
         )

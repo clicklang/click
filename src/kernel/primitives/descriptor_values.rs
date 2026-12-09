@@ -1732,6 +1732,29 @@ mod tests {
     }
 
     #[test]
+    fn retained_uint64_variable_and_literal_roots_match_written_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (word, root) in [
+            (
+                OldMachineTerm::var(crate::kernel::Variable(996_301)),
+                crate::kernel::test_terms::machine_variable(
+                    MachineIntegerType::UInt64,
+                    crate::kernel::Variable(996_301),
+                ),
+            ),
+            (
+                OldMachineTerm::uint64_constant(u64::MAX - 7),
+                crate::kernel::test_terms::uint64_literal(u64::MAX - 7),
+            ),
+        ] {
+            let from_word = RetainedUInt64::from_exact_word(word).unwrap();
+            let from_root = RetainedUInt64::from_exact_root(&root).unwrap();
+            assert_eq!(from_word, from_root);
+            assert_eq!(from_word.operand_root(), &root);
+        }
+    }
+
+    #[test]
     fn retained_uint64_slice_count_keeps_application_identity_and_its_own_read() {
         let _session = crate::kernel::VerificationSession::enter();
         let application = SharedPureApplication::intern("unsigned_slice".into(), vec![]);

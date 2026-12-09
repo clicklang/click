@@ -41,11 +41,9 @@ fn c_conditional_handoffs_keep_machine_results_without_exporting_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut expression = ProgramExpression::Multiply(
-            Box::new(ProgramExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    998271,
-                ))),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::uint64_variable_value(998271),
+            )),
             Box::new(ProgramExpression::value(ProgramValue::UInt64(
                 crate::kernel::RetainedUInt64::literal(3),
             ))),
