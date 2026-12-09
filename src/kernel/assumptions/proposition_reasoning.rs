@@ -5142,9 +5142,24 @@ fn retained_atomic_memo_root(proposition: &Proposition) -> Option<&crate::kernel
     crate::kernel::api::borrowed_memory_dag_goal_root(proposition)
 }
 
+/// The fixed-seed full hash that files a written memo entry. A lookup
+/// compares propositions only within one full hash, so the table's random
+/// seed cannot decide how many comparisons, and the work they charge, it
+/// makes.
+fn written_atomic_memo_hash(proposition: &Proposition) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut state = std::hash::DefaultHasher::new();
+    proposition.hash(&mut state);
+    state.finish()
+}
+
 #[derive(Default)]
 pub(super) struct AtomicDerivationMemoEntries {
-    written: std::collections::HashMap<Proposition, Option<AtomicPropositionDerivationEvidence>>,
+    written: std::collections::HashMap<
+        u64,
+        Vec<(Proposition, Option<AtomicPropositionDerivationEvidence>)>,
+    >,
+    written_len: usize,
     retained_equalities: std::collections::HashMap<
         crate::kernel::KernelTerm,
         Option<AtomicPropositionDerivationEvidence>,
@@ -5159,7 +5174,11 @@ impl AtomicDerivationMemoEntries {
         if let Some(root) = retained_atomic_memo_root(proposition) {
             self.retained_equalities.get(root)
         } else {
-            self.written.get(proposition)
+            self.written
+                .get(&written_atomic_memo_hash(proposition))?
+                .iter()
+                .find(|(written, _)| written == proposition)
+                .map(|(_, result)| result)
         }
     }
 
@@ -5168,14 +5187,27 @@ impl AtomicDerivationMemoEntries {
         proposition: &Proposition,
         result: Option<AtomicPropositionDerivationEvidence>,
     ) {
-        if self.written.len() + self.retained_equalities.len() >= DECIDE_MEMO_LIMIT {
+        if self.written_len + self.retained_equalities.len() >= DECIDE_MEMO_LIMIT {
             self.written.clear();
+            self.written_len = 0;
             self.retained_equalities.clear();
         }
         if let Some(root) = retained_atomic_memo_root(proposition) {
             self.retained_equalities.insert(root.clone(), result);
         } else {
-            self.written.insert(proposition.clone(), result);
+            let bucket = self
+                .written
+                .entry(written_atomic_memo_hash(proposition))
+                .or_default();
+            if let Some((_, existing)) = bucket
+                .iter_mut()
+                .find(|(written, _)| written == proposition)
+            {
+                *existing = result;
+            } else {
+                bucket.push((proposition.clone(), result));
+                self.written_len += 1;
+            }
         }
     }
 }
@@ -6368,5 +6400,56 @@ mod contradiction_condition_order_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod atomic_memo_determinism_tests {
+    use super::*;
+
+    /// A lookup's work must not depend on the table's random hash seed.
+    /// Each fresh memo gets a new seed, so the same lookups over the same
+    /// entries must charge the same work in every memo.
+    #[test]
+    fn written_memo_lookups_charge_the_same_work_under_every_table_seed() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let comparison = |index: u64| {
+            Proposition::condition_is(
+                crate::kernel::StoredConditionTerm::signed_word32_comparison(
+                    CompareRelation::LessThan,
+                    // A folded sum on one side and a plain word on the other
+                    // compare through the written operand of the plain word.
+                    OldMachineTerm::add(
+                        OldMachineTerm::var(Variable(1_007_000 + 2 * index)),
+                        OldMachineTerm::constant(1),
+                    ),
+                    OldMachineTerm::var(Variable(1_007_001 + 2 * index)),
+                ),
+                true,
+            )
+        };
+        let entries = (0..1500).map(comparison).collect::<Vec<_>>();
+        let lookups = (1500..1564).map(comparison).collect::<Vec<_>>();
+        let charges = (0..16)
+            .map(|_| {
+                let mut memo = AtomicDerivationMemoEntries::default();
+                for entry in &entries {
+                    memo.insert(entry, None);
+                }
+                let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    lookups
+                        .iter()
+                        .chain(&entries[..64])
+                        .filter(|lookup| memo.get(lookup).is_some())
+                        .count()
+                });
+                assert_eq!(found, 64);
+                work
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            charges.iter().all(|work| *work == charges[0]),
+            "{charges:?}"
+        );
     }
 }
