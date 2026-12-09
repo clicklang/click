@@ -107,16 +107,6 @@ impl ConditionFacts {
             .map(|(source, truth)| (&source.0, *truth))
     }
 
-    pub(in crate::kernel) fn written_comparison_fact(
-        &self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> Option<(&StoredConditionTerm, bool)> {
-        self.atomic_fact(ConditionIdentity::comparison(format, relation, left, right))
-    }
-
     pub(in crate::kernel) fn retained_comparison_fact(
         &self,
         format: MachineIntegerType,
@@ -150,7 +140,11 @@ impl ConditionFacts {
                 relation.holds(a as i32, b as i32),
             ));
         }
-        self.written_comparison_fact(MachineIntegerType::Int32, relation, left, right)
+        self.retained_comparison_fact(
+            MachineIntegerType::Int32,
+            relation,
+            [left, right].map(MachineOperandView::Old),
+        )
     }
 
     /// `signed_word_comparison_fact` over operand views. A 32-bit literal

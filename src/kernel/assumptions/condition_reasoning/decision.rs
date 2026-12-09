@@ -794,7 +794,11 @@ impl PureFactContext {
         }
         let direct_value = || {
             self.condition_facts
-                .written_comparison_fact(format, relation, left, right)
+                .retained_comparison_fact(
+                    format,
+                    relation,
+                    [left, right].map(MachineOperandView::Old),
+                )
                 .map(|(_, truth)| truth)
         };
         let view_of_simplified = simplified.producer_view();

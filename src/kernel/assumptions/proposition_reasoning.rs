@@ -2800,11 +2800,10 @@ impl PureFactContext {
                     self.condition_facts
                         .signed_word_comparison_fact(relation, left, right)
                 } else {
-                    self.condition_facts.written_comparison_fact(
+                    self.condition_facts.retained_comparison_fact(
                         MachineIntegerType::Int32,
                         relation,
-                        left,
-                        right,
+                        [left, right].map(MachineOperandView::Old),
                     )
                 }?;
                 let fact = self
