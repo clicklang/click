@@ -327,7 +327,9 @@ fn verified_pointer_output_frames_without_a_geometric_recipe() {
             .is_empty()
     );
     let owner = |pointer, start: u32, end: u32| {
-        ResourceFact::own_memory(MemoryRange::new(pointer, start.into(), end.into()))
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, start, end,
+        ))
     };
     let p = Address::symbolic(Variable(8_944_000));
     let held = owner(Address::symbolic(Variable(8_944_001)), 0, 1);

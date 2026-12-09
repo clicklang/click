@@ -250,14 +250,8 @@ fn typed_cell_candidates_follow_raw_offset_syntax_and_check_ownership() {
         Address::new(AddressBase::ExternalArgument, raw.clone()),
         Address::new(AddressBase::ExternalArgument, var(852_023)),
     );
-    let cell = |base| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            base,
-            0u32.into(),
-            1u32.into(),
-            4,
-        ))
-    };
+    let cell =
+        |base| ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 1));
     let resources = ResourceContext::new().unchecked_with_fact(cell(owner.clone()));
     let empty = PureFactContext::new();
     resources.synchronize_memory_equalities(&empty);

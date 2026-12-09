@@ -25,10 +25,8 @@ fn heap_base(identity: u64) -> Address {
 }
 
 fn owned_range(base: Address, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(
-        base,
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        base, start, end,
     ))
 }
 
@@ -212,24 +210,22 @@ fn private_owner_projection_does_not_republish_discarded_pairings() {
             );
         }
         let base = ResourceContext::new()
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                heap_base(1),
-                0u32.into(),
-                1u32.into(),
-            )))
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                heap_base(2),
-                0u32.into(),
-                1u32.into(),
-            )));
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(heap_base(1), 0, 1),
+            ))
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(heap_base(2), 0, 1),
+            ));
         let expected = base.observable_facts_assuming_valid(&assumptions);
         let mut resources = base;
         for index in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                SymbolicMemory::local_pointer(format!("hidden_{index}")),
-                0u32.into(),
-                1u32.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    SymbolicMemory::local_pointer(format!("hidden_{index}")),
+                    0,
+                    1,
+                ),
+            ));
         }
         resources.synchronize_memory_equalities(&assumptions);
         let (observed, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1005,11 +1001,10 @@ fn parameter_base(identity: u64) -> Address {
 }
 
 fn parameter_object(identity: u64) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         parameter_base(identity),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(3),
-        4,
+        0,
+        3,
     ))
 }
 
@@ -1151,11 +1146,10 @@ fn parameter_validity_still_refuses_related_overlaps() {
         "the same object owned twice"
     );
 
-    let field = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let field = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         parameter_base(target).offset_by_elements(OldMachineTerm::constant(2), 4),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
+        0,
+        1,
     ));
     assert!(overlaps(&field, &none), "a field of an owned object");
 
@@ -1270,11 +1264,10 @@ fn a_proved_parameter_separation_reads_only_the_nominated_members() {
             parameter_base(identity).offset_by_elements(OldMachineTerm::constant(1), 4)
         };
         let range = |identity: u64| {
-            Resource::Memory(MemoryRange::new_with_element_width(
+            Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                 parameter_base(identity),
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-                4,
+                1,
+                2,
             ))
         };
         let (left, right) = (
@@ -1337,11 +1330,10 @@ fn refused_parameter_separation_ignores_unrelated_owned_objects() {
             assumptions = assumptions.assume_proposition(bounds.coverage_fact(range));
         }
         let range = |id| {
-            Resource::Memory(MemoryRange::new_with_element_width(
+            Resource::Memory(crate::kernel::test_terms::int32_literal_range(
                 parameter_base(id),
-                1u32.into(),
-                2u32.into(),
-                4,
+                1,
+                2,
             ))
         };
         let left = range(FIRST_PARAMETER);
@@ -1497,10 +1489,10 @@ fn a_layered_footprint_is_linear_in_its_definitions() {
         });
         assert_eq!(
             ranges,
-            vec![MemoryRange::new(
+            vec![crate::kernel::test_terms::int32_literal_range(
                 heap_base(TARGET_HEAP),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1
             )],
             "a {layers}-layer chain owns exactly the innermost cell"
         );
@@ -2056,8 +2048,11 @@ fn observable_projection_tracks_supported_views_caches_and_owner_retirement() {
         );
         let assumptions = PureFactContext::new();
         let owner = owned_range(heap_base(1), 0, 4);
-        let view =
-            ResourceFact::view_memory(MemoryRange::new(heap_base(1), 0u32.into(), 2u32.into()));
+        let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            heap_base(1),
+            0,
+            2,
+        ));
         let mut source = ResourceContext::new()
             .unchecked_with_facts([owner.clone(), owned_range(heap_base(2), 0, 4)]);
         for i in 0..size {
@@ -2092,11 +2087,12 @@ fn observable_projection_tracks_supported_views_caches_and_owner_retirement() {
             "a cached view cannot survive its owner"
         );
         let hidden_owner = owned_range(SymbolicMemory::local_pointer("hidden_0"), 0, 4);
-        let hidden_view = ResourceFact::view_memory(MemoryRange::new(
-            SymbolicMemory::local_pointer("hidden_0"),
-            0u32.into(),
-            2u32.into(),
-        ));
+        let hidden_view =
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+                SymbolicMemory::local_pointer("hidden_0"),
+                0,
+                2,
+            ));
         let hidden_supported = source
             .clone()
             .unchecked_with_supported_facts(&hidden_owner, [hidden_view]);
@@ -2133,10 +2129,10 @@ fn footprint_composition_does_not_decide_every_alias_pair() {
         owned_range(argument_base(STRUCT), 0, 2),
         owned_range(argument_base(STRUCT), 2, 4),
         owned_range(argument_base(STRUCT), 4, 6),
-        ResourceFact::own_memory(MemoryRange::new(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_range(
             argument_base(ARRAY),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::var(Variable(LENGTH)),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_variable(LENGTH),
         )),
     ];
     let mut samples = Vec::new();
@@ -2219,8 +2215,13 @@ fn selected_ownership_overlap_ignores_ambient_aliases() {
                     true,
                 )
         });
-        let range =
-            |base| MemoryRange::new(base, 0u32.into(), OldMachineTerm::var(Variable(998_002)));
+        let range = |base| {
+            crate::kernel::test_terms::int32_range(
+                base,
+                crate::kernel::test_terms::int32_literal(0),
+                crate::kernel::test_terms::int32_variable(998_002),
+            )
+        };
         let left = range(left);
         let right = range(right);
         let (overlaps, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2294,11 +2295,7 @@ fn caller_beside_unrelated_allocations(unrelated: usize) -> ExecutionState {
     // `int` cell and holds the cell's view, supported by that owner, with
     // the owner's cached identity expansion. A lending call's recovery
     // normalizes the caller's resources, dropping and restoring both.
-    let written = MemoryRange::new(
-        heap_base(WRITTEN_INT_HEAP),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
-    );
+    let written = crate::kernel::test_terms::int32_literal_range(heap_base(WRITTEN_INT_HEAP), 0, 4);
     let pending = symbolic_base(WRITTEN_INT_HEAP);
     let (written_memory, _, _) = memory
         .with_pending_heap_allocation(pending.clone(), AllocationSize::int32(4), false)
@@ -2540,10 +2537,10 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
         assert_eq!(views.len(), 1);
         assert_eq!(
             views[0],
-            ResourceFact::view_memory(MemoryRange::new(
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                 heap_base(TARGET_HEAP),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
+                0,
+                2
             )),
         );
         samples.push((size, work));

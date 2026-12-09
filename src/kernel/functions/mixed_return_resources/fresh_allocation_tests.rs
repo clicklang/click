@@ -82,7 +82,11 @@ fn returned_specs(base: impl Into<BindingName>, cells: u32) -> Vec<ResourceSpec>
 
 pub(super) fn fresh_return_facts(pointer: &Address, cells: u32) -> [ResourceFact; 2] {
     [
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0u32.into(), cells.into())),
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer.clone(),
+            0,
+            cells,
+        )),
         ResourceFact::own_allocation(pointer.clone(), 16),
     ]
 }
@@ -109,10 +113,10 @@ fn fresh_return_group_refuses_sibling_overlap() {
             0,
             1,
         ));
-        let second = ResourceFact::own_memory(MemoryRange::new(
+        let second = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             pointer,
-            second_start.into(),
-            (second_start + 1).into(),
+            second_start,
+            second_start + 1,
         ));
         // Allocation origin is valid for either piece separately, even
         // when both descriptions name the same cell. It is not a partition.

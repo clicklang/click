@@ -373,17 +373,16 @@ fn whole_cell_write_merges_and_queries_do_not_scan_other_payloads() {
                 AddressOffset::variable(Variable(862_000 + id)),
             )
         };
-        let owner = ResourceFact::own_memory(MemoryRange::new(at(0), 0u32.into(), 1u32.into()));
+        let owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(at(0), 0, 1));
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         for i in 0..size {
             // Large footprint payload at the alias, plus unrelated owners.
             resources = resources
                 .unchecked_with_fact(view(&at(1), 0, 8 + i as u32 * 4))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    at(i + 2),
-                    0u32.into(),
-                    1u32.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(at(i + 2), 0, 1),
+                ));
         }
         let empty = PureFactContext::new();
         resources.synchronize_memory_equalities(&empty);
@@ -1155,10 +1154,10 @@ fn ordered_symbolic_subrange_selects_its_retained_residual_without_scanning() {
     let own = |start, end| ResourceFact::own_memory(MemoryRange::new(p.clone(), start, end));
     let tail = own(next_i, n);
     let required = own(j.clone(), next_j);
-    let shifted = ResourceFact::own_memory(MemoryRange::new(
+    let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         p.offset_by_int32_elements(j),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
     ));
     let mut samples = Vec::new();
     for size in [16u32, 64, 256, 1024] {
@@ -1464,11 +1463,9 @@ fn captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity() 
             let q = Address::symbolic(Variable(980_001 + k * 2));
             context = context
                 .assume_condition_field(StoredConditionTerm::address_equal(&p.clone(), &q), true);
-            frame = frame.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                p,
-                0u32.into(),
-                1u32.into(),
-            )));
+            frame = frame.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(p, 0, 1),
+            ));
         }
         frame.synchronize_memory_equalities(&context);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1589,11 +1586,9 @@ fn cold_read_queries_ignore_unrelated_classes_and_resource_ranges() {
             let b = pointer(990_001 + index * 2);
             context = context
                 .assume_condition_field(StoredConditionTerm::address_equal(&a, &b.clone()), true);
-            resources = resources.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
-                b,
-                0u32.into(),
-                1u32.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(b, 0, 1),
+            ));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(resources.permits_memory_read(&pointer(990_000), 4, &context));
