@@ -1107,6 +1107,36 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    #[test]
+    fn an_unnamed_entry_resource_round_trips_in_call_containment() {
+        let name = "a_hidden_record_resource_is_held_without_a_name.md";
+        let lines = round_trip_records(
+            name,
+            include_str!("../../../mdtests/a_hidden_record_resource_is_held_without_a_name.md"),
+        );
+        let containment = lines
+            .iter()
+            .filter(|line| {
+                line[2] == "ResourceContains" && line[6].starts_with("contains(pair(p) record")
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            containment.iter().any(|line| line[4] == "step"),
+            "{lines:#?}"
+        );
+        assert!(
+            containment.iter().any(|line| line[4] == "have"),
+            "{lines:#?}"
+        );
+        assert!(
+            containment.iter().all(|line| {
+                line[0] == "same"
+                    && line[7] == "contains(at(function.entry, pair(p)), region(0).footprint)"
+            }),
+            "{containment:#?}"
+        );
+    }
+
     /// The pointer offset `(char *)q + i * 4` records that its product is
     /// defined as the range `defined(i * 4)` lowers to, so the fact raises
     /// to `defined(i * 4)` and lowers back to itself.

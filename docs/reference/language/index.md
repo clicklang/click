@@ -2612,6 +2612,11 @@ does not unfold the parent or grant ownership of the child's memory.
 requires the parent to be held at the selected state. The call form currently
 selects ordinary resource applications without type or resource arguments.
 
+In a resource proposition, `pair(p)` also selects the whole hidden-record
+instance. `at(function.entry, pair(p))` selects the entry input, including
+its saved record. Use an instance name when the call is ambiguous
+(`mdtests/a_hidden_record_resource_is_held_without_a_name.md`).
+
 <!-- verified-example: mdtests/nested_resource_fields_have_a_call_spelling.md -->
 ```click
 have pair(p).first.v == old(pair(p).first.v);
