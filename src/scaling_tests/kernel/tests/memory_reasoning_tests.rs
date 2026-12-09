@@ -93,22 +93,26 @@ fn checked_loadability_ignores_unrelated_free_history() {
 fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
     let saved = crate::kernel::capture_block_registries();
     let base = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::variable(Variable(93_600)),
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::variable(Variable(93_600)),
+                ),
+                0,
+                1,
             ),
-            0u32.into(),
-            1u32.into(),
-        )))
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::variable(Variable(93_601)),
+        ))
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    AddressOffset::variable(Variable(93_601)),
+                ),
+                0,
+                1,
             ),
-            0u32.into(),
-            1u32.into(),
-        )));
+        ));
     let assumptions = PureFactContext::new();
     let expected = base.observable_facts_assuming_valid(&assumptions);
     let mut measured_work = Vec::new();
@@ -136,10 +140,10 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
         assert_eq!(observed, expected);
         measured_work.push((count, work));
         assert_eq!(resources.facts().len(), count + 2);
-        let addressed = ResourceFact::own_memory(MemoryRange::new(
+        let addressed = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             SymbolicMemory::local_pointer("addressed"),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         ));
         let observable = resources
             .unchecked_with_fact(addressed.clone())
@@ -997,14 +1001,16 @@ fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inpu
         let recheck = inputs();
         let control = inputs();
         let mut ranges = ResourceContext::new_with_equalities(&first).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(owner.clone(), 2u32.into(), 4u32.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                owner.clone(),
+                2,
+                4,
+            )),
         );
         for index in 0..size {
-            ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                pointer(955_000 + index),
-                0u32.into(),
-                1u32.into(),
-            )));
+            ranges = ranges.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(pointer(955_000 + index), 0, 1),
+            ));
         }
         let kept = crate::kernel::primitives::CallKeptRanges::new(ranges, Vec::new(), None);
         let access = queried.offset_by_bytes(8);
@@ -1112,8 +1118,8 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_893_000)), 4),
         );
-        let outer = MemoryRange::new(base.clone(), 0u32.into(), 6u32.into());
-        let inner = MemoryRange::new(base, 2u32.into(), 4u32.into());
+        let outer = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 6);
+        let inner = crate::kernel::test_terms::int32_literal_range(base, 2, 4);
         let mut facts = PureFactContext::new();
         for index in 0..size {
             let a = Address::new(
@@ -1125,16 +1131,12 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
             );
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    a,
-                    0u32.into(),
-                    1u32.into(),
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new(
-                    b,
-                    0u32.into(),
-                    1u32.into(),
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(a, 0, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(b, 0, 1),
+                )),
             });
         }
         let (separate, work) = crate::instrumentation::measure_deterministic_work(|| {

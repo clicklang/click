@@ -970,8 +970,8 @@ fn external_array_entry_crosses_checked_local_calls_with_bounded_cold_work() {
         state.memory().clone().with_call_memory_havoc(
             Variable(index),
             &[
-                MemoryRange::new(local.clone(), 0.into(), 1.into()),
-                MemoryRange::new(changed.clone(), 0.into(), 1.into()),
+                crate::kernel::test_terms::int32_literal_range(local.clone(), 0, 1),
+                crate::kernel::test_terms::int32_literal_range(changed.clone(), 0, 1),
             ],
             &assumptions,
             None,
@@ -1076,7 +1076,7 @@ fn static_array_versions_select_their_own_write_across_disjoint_calls() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(id),
-                &[MemoryRange::new(address.clone(), 0.into(), 1.into())],
+                &[crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1)],
                 &assumptions,
                 None,
             ))
@@ -1196,7 +1196,7 @@ fn automatic_array_versions_select_writes_across_disjoint_local_effects() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(id),
-                &[MemoryRange::new(address.clone(), 0.into(), 1.into())],
+                &[crate::kernel::test_terms::int32_literal_range(address.clone(), 0, 1)],
                 &assumptions,
                 None,
             ))
@@ -1408,7 +1408,7 @@ fn declared_predicate_array_names_its_entry_point_after_local_calls() {
             .clone()
             .with_memory(state.memory().clone().with_call_memory_havoc(
                 Variable(index),
-                &[MemoryRange::new(changed.clone(), 0.into(), 1.into())],
+                &[crate::kernel::test_terms::int32_literal_range(changed.clone(), 0, 1)],
                 &assumptions,
                 None,
             ))

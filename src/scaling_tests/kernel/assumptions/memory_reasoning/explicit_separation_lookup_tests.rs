@@ -71,7 +71,7 @@ fn explicit_separation_lookup_reads_only_related_blocks() {
 #[test]
 fn wide_separation_lookup_ignores_unrelated_wide_facts() {
     let pointer = |id| Address::symbolic(Variable(id));
-    let narrow = |base| MemoryRange::new_with_element_width(base, 0u32.into(), 4u32.into(), 4);
+    let narrow = |base| crate::kernel::test_terms::int32_literal_range(base, 0, 4);
     let wide = |base| {
         MemoryRange::new_wide(
             base,
@@ -165,17 +165,15 @@ fn wide_separation_lookup_scales_with_its_related_alias_chain() {
                 );
             }
         }
-        let left = MemoryRange::new_with_element_width(
+        let left = crate::kernel::test_terms::int32_literal_range(
             pointer(2 * size).offset_by_bytes(4),
-            0u32.into(),
-            2u32.into(),
-            4,
+            0,
+            2,
         );
-        let right = MemoryRange::new_with_element_width(
+        let right = crate::kernel::test_terms::int32_literal_range(
             pointer(2 * size + 1).offset_by_bytes(8),
-            0u32.into(),
-            2u32.into(),
-            4,
+            0,
+            2,
         );
         let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(

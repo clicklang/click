@@ -449,15 +449,15 @@ fn check_call_havoc_path_local_evidence(empty_first: bool) {
 #[test]
 fn call_havoc_marker_identity_includes_symbolic_write_set() {
     let base = SymbolicMemory::new().with_block("arg-memory", 32);
-    let first_range = MemoryRange::new(
+    let first_range = crate::kernel::test_terms::int32_range(
         arc_pointer(0),
-        OldMachineTerm::var(Variable(70_001)),
-        OldMachineTerm::var(Variable(70_002)),
+        crate::kernel::test_terms::int32_variable(70_001),
+        crate::kernel::test_terms::int32_variable(70_002),
     );
-    let second_range = MemoryRange::new(
+    let second_range = crate::kernel::test_terms::int32_range(
         arc_pointer(0),
-        OldMachineTerm::var(Variable(70_003)),
-        OldMachineTerm::var(Variable(70_004)),
+        crate::kernel::test_terms::int32_variable(70_003),
+        crate::kernel::test_terms::int32_variable(70_004),
     );
 
     // The marker variable and parent state intentionally match. A
@@ -739,11 +739,10 @@ fn borrow_havoc_may_forget_a_run_crossing_the_interval_index_boundary() {
         "local:borrow-index-boundary".into(),
         AddressOffset::constant(i64::from(i32::MAX) - 7),
     );
-    let fact = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        0u32.into(),
-        1u32.into(),
-        4,
+        0,
+        1,
     ));
     let support = ResourceContext::new()
         .unchecked_with_fact(fact.clone())
@@ -900,10 +899,10 @@ fn sibling_materialization_cells_must_not_launder_a_havoc() {
     );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9000),
-        &[MemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             loaded.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         )],
         &PureFactContext::new(),
         None,
@@ -1003,10 +1002,10 @@ fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
     );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9001),
-        &[MemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             loaded.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         )],
         &PureFactContext::new(),
         None,
@@ -2148,11 +2147,10 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         // A checked helper leaves initialized storage with unknown values.
         let written = memory.with_storage_memory_havoc(
             Variable(978_000),
-            &[MemoryRange::new_with_element_width(
+            &[crate::kernel::test_terms::int32_literal_range(
                 source.clone(),
-                0u32.into(),
-                count.into(),
-                4,
+                0,
+                count,
             )],
             &assumptions,
         );

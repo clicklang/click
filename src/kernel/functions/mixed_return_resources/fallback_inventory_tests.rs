@@ -118,8 +118,16 @@ fn body_returns_use_actual_joint_custody_for_their_output_partition() {
         )
         .with_resource_context(
             ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
-                ResourceFact::own_memory(MemoryRange::new(p.clone(), 0u32.into(), 1u32.into())),
-                ResourceFact::own_memory(MemoryRange::new(q.clone(), 0u32.into(), 1u32.into())),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    p.clone(),
+                    0,
+                    1,
+                )),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    q.clone(),
+                    0,
+                    1,
+                )),
             ]),
         );
     for (names, succeeds) in [(vec!["p", "q"], true), (vec!["p", "p"], false)] {
@@ -171,7 +179,7 @@ fn selected_frontier_returns_keep_output_carriers_and_refuse_reuse() {
         StoredConditionTerm::address_equal(&p.clone(), &alias.clone()),
         true,
     );
-    let range = |base| MemoryRange::new(base, 0u32.into(), 2u32.into());
+    let range = |base| crate::kernel::test_terms::int32_literal_range(base, 0, 2);
     let mut plan = ConsumedCellReturns::default();
     plan.retain_frontier([range(p.clone()), range(q.clone())], &facts);
     let output = ResourceFact::own_memory(
@@ -239,7 +247,7 @@ fn static_and_dynamic_flat_selections_share_one_input_supply() {
     let _session = crate::kernel::VerificationSession::enter();
     let facts = PureFactContext::new();
     let p = Address::symbolic(Variable(8_915_200));
-    let owner = ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 2u32.into()));
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 2));
     let (_, original) = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_facts_and_occurrences([owner.clone()]);
     let selected = ConsumedCellReturn {

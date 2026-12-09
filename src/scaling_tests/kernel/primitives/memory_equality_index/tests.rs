@@ -359,11 +359,10 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 true,
             );
         let resources = ResourceContext::new().unchecked_with_facts((0..count).map(|index| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 model.clone(),
-                (index * 8 + 2).into(),
-                (index * 8 + 6).into(),
-                4,
+                index * 8 + 2,
+                index * 8 + 6,
             ))
         }));
         resources.synchronize_memory_equalities(&prefix);
@@ -380,11 +379,10 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 true,
             );
         resources.synchronize_memory_equalities(&facts);
-        let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             cursor.clone(),
-            4u32.into(),
-            6u32.into(),
             4,
+            6,
         ));
         let (remaining, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources
@@ -559,14 +557,13 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
             .offset_by_elements(OldMachineTerm::var(Variable(955_931)), 4);
         let alias = Address::symbolic(Variable(955_932));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::new_with_element_width(owner.clone(), 2u32.into(), 4u32.into(), 4),
+            crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),
         ));
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(956_000 + i)),
-                    0u32.into(),
-                    4u32.into(),
+                    0,
                     4,
                 ),
             ));
@@ -620,11 +617,9 @@ fn prepared_access_provenance_misses_do_not_scan_overlapping_suppliers() {
         let unrelated_origin = Address::symbolic(Variable(960_001));
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for end in 1..=size {
-            resources = resources.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
-                base.clone(),
-                0u32.into(),
-                end.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
+            ));
         }
         resources.synchronize_memory_equalities(&facts);
         assert!(resources.permits_designated_memory_read(
@@ -663,11 +658,9 @@ fn prepared_object_provenance_lookup_does_not_enumerate_same_object_views() {
         let missing = Address::symbolic(Variable(961_001));
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for end in 1..=size {
-            resources = resources.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
-                base.clone(),
-                0u32.into(),
-                end.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
+            ));
         }
         resources.synchronize_memory_equalities(&facts);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -695,11 +688,9 @@ fn prepared_write_and_storage_refusals_do_not_scan_owner_buckets() {
         let query = base.offset_by_bytes(4);
         let mut resources = ResourceContext::new_with_equalities(&facts);
         for end in 1..=size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                base.clone(),
-                0u32.into(),
-                end.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end),
+            ));
         }
         resources.synchronize_memory_equalities(&facts);
         assert!(

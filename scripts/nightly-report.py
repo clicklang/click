@@ -5,8 +5,9 @@ Reads the result directories the nightly jobs fill when
 `CLICK_NIGHTLY_REPORT_DIR` is set (`docs/internals/testing.md`,
 "Nightly report"):
 
-  *.jsonl      one record per mdtest fixture, example project, or failed
-               audit site (`src/nightly_report.rs`)
+  *.jsonl      one record per mdtest fixture, example project, failed
+               audit site (`src/nightly_report.rs`), or upstream integration
+               proof (`scripts/integrations.sh`)
   junit-*.xml  nextest's JUnit results for each nightly test run
   phases.tsv   `name<TAB>seconds<TAB>exit status` per phase
   jobs.tsv     `job<TAB>result` written by the workflow
@@ -49,6 +50,7 @@ JOB_KINDS = {
     "expansion-audit": {"audit"},
     "raise-lower-audit": {"lowering"},
     "fact-stability-audit": {"lowering"},
+    "integrations": {"integration"},
 }
 # The lowering audits' phases, and the fact-stability outcomes that fail.
 LOWERING_AUDITS = {
@@ -93,6 +95,8 @@ def reproduce(kind, name, binary=None):
     if kind == "test":
         return (f"{UNIT_ENV} cargo nextest run --run-ignored all {nextest_target(binary)} "
                 f"-E {shell_quote(f'test(={name})')}")
+    if kind == "integration":
+        return f"scripts/integrations.sh {shell_quote(name)}"
     if kind == "clippy":
         return "cargo clippy --all-targets -- -D warnings"
     if kind == "job" and name.endswith("-audit"):

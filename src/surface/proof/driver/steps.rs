@@ -197,18 +197,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 false,
             );
         }
-        let named_fold = match &step {
-            ProofStep::ApplyTheorem(application) => driver_proof.named_range_fold_law(application),
-            _ => None,
-        };
+        if let ProofStep::ApplyTheorem(application) = &step
+            && let Some(steps) = driver_proof.named_range_fold_steps(application)?
+        {
+            return driver_proof.driver().apply_range_fold_steps(steps);
+        }
         if !super::execution_statements::implicit_solve_disabled()
-            && (named_fold.is_some()
-                || matches!(
-                    &step,
-                    ProofStep::Reveal(_)
-                        | ProofStep::UnfoldResource(_)
-                        | ProofStep::UnfoldWitnesses { .. }
-                ))
+            && matches!(
+                &step,
+                ProofStep::Reveal(_)
+                    | ProofStep::UnfoldResource(_)
+                    | ProofStep::UnfoldWitnesses { .. }
+            )
         {
             // The outer dispatcher records this accepted operation once.
             // Probes and retries must not re-enter its census/trace wrapper.
@@ -262,9 +262,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }
             };
         }
-        if let ProofStep::ApplyTheorem(application) = &step
-            && named_fold.is_none()
-        {
+        if let ProofStep::ApplyTheorem(application) = &step {
             return driver_proof
                 .driver()
                 .apply_prepared_theorem(application, false);
@@ -533,11 +531,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             );
         }
         let mut transition = match &step {
-            ProofStep::ApplyTheorem(application)
-                if let Some((call, action)) = driver_proof.named_range_fold_law(application) =>
-            {
-                driver_proof.apply_function_definition_at(&call, None, action)
-            }
             ProofStep::Induct {
                 parameter,
                 hypothesis,
@@ -556,7 +549,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 // outcome path interprets ordinary resource arguments.
                 let source_resource = resource;
                 let resource = &driver_proof.resolve_proof_resource_arguments(resource)?;
-                if driver_proof.focused_outcome_data().is_some() {
+                if let Some(transition) = driver_proof.try_unfold_instance_by_arguments(
+                    resource,
+                    source_resource,
+                    names,
+                )? {
+                    Ok(transition)
+                } else if driver_proof.focused_outcome_data().is_some() {
                     driver_proof.apply_outcome_resource_unfold(resource, source_resource, names)
                 } else {
                     driver_proof.apply_execution_resource_unfold(resource, source_resource, names)

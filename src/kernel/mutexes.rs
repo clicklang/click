@@ -2647,6 +2647,64 @@ mod tests {
     }
 
     #[test]
+    fn proof_mutex_guard_selects_the_acquisition_at_its_state() {
+        use crate::kernel::{ProgramValue, SpecExpression, SpecProposition, SpecResource};
+
+        let assumptions = PureFactContext::new();
+        let address = mutex(0);
+        let first = MutexContext::new(ExecutionState::new())
+            .initialize_empty(address.clone(), 40)
+            .unwrap()
+            .acquire_current(&address, &assumptions)
+            .unwrap();
+        let unlocked = first
+            .clone()
+            .release_current(&address, &assumptions)
+            .unwrap();
+        let second = unlocked
+            .clone()
+            .acquire_current(&address, &assumptions)
+            .unwrap();
+        let subject = |at_entry| SpecResource::MutexGuard {
+            mutex: Box::new(SpecExpression::value(ProgramValue::pointer(
+                address.clone(),
+            ))),
+            at_entry,
+        };
+        let proposition = SpecProposition::ResourceContains {
+            parent: subject(true),
+            child: subject(false),
+        };
+        let lower = |state: &ExecutionState| {
+            crate::kernel::program_lower_spec_proposition_with_checked_obligations(
+                state,
+                &proposition,
+                Some(first.state()),
+                &assumptions,
+                &assumptions,
+            )
+        };
+        assert!(lower(unlocked.state()).is_err());
+        let (lowered, _, _, _) = lower(second.state()).unwrap();
+        let crate::kernel::Proposition::ResourceContains { parent, child } = lowered else {
+            panic!("expected a resource containment proposition");
+        };
+        assert_ne!(parent, child);
+        assert_eq!(
+            parent.as_ref(),
+            guard_resource(first.state(), &address, false)
+                .unwrap()
+                .resource()
+        );
+        assert_eq!(
+            child.as_ref(),
+            guard_resource(second.state(), &address, false)
+                .unwrap()
+                .resource()
+        );
+    }
+
+    #[test]
     fn assumed_guard_inputs_are_generative_and_preserve_entry_identity() {
         use super::super::ResourceStateSource;
         let assumptions = PureFactContext::new();

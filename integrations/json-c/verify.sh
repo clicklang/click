@@ -55,7 +55,7 @@ JSON
 for sidecar in "${sidecars[@]}"; do
     cp "$integration_dir/$sidecar" "$work_dir/source/$sidecar"
 done
-"${CLICK:-click}" import lock "$work_dir/source/${sidecars[0]}"
+"${CLICK:-click}" capture "$work_dir/source/${sidecars[0]}"
 for sidecar in "${sidecars[@]}"; do
-    "${CLICK:-click}" verify "$work_dir/source/$sidecar"
+    "${CLICK:-click}" verify --locked "$work_dir/source/$sidecar"
 done

@@ -9834,10 +9834,11 @@ impl Parser {
     }
 
     fn parse_owned_resource_target(&mut self) -> Result<ResourceClause, ClickError> {
-        if let Some(mut target) = self
-            .peek_ident()
-            .and_then(|name| self.names.resource_targets.get(name))
-            .cloned()
+        if self.starts_named_resource_target()
+            && let Some(mut target) = self
+                .peek_ident()
+                .and_then(|name| self.names.resource_targets.get(name))
+                .cloned()
         {
             self.position += 1;
             while self.peek() == Some(&Token::Dot) {
@@ -16401,7 +16402,15 @@ impl Parser {
     // assignments. Casting it or offsetting its address needs no `at` scope.
     fn is_recorded_pointer_source(expression: &SyntaxTerm) -> bool {
         match expression {
-            SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionResult(_) => true,
+            SyntaxTerm::RegionAllocation(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::MemoryLoad {
+                pointer,
+                value_type,
+                ..
+            } if value_type.is_pointer() => Self::is_recorded_pointer_source(pointer),
+            SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op

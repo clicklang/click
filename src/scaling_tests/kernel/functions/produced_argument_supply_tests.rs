@@ -36,11 +36,9 @@ fn check_returned_resource_construction(outputs: u32) {
             assert_eq!(returned.facts().len(), outputs as usize);
             let (remaining, consumer_work) =
                 crate::instrumentation::measure_deterministic_work(|| {
-                    let whole = ResourceFact::own_memory(MemoryRange::new(
-                        pointer.clone(),
-                        0u32.into(),
-                        outputs.into(),
-                    ));
+                    let whole = ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, outputs),
+                    );
                     returned
                         .clone()
                         .without_fact_incrementally(&whole, &facts)

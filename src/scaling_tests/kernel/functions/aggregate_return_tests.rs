@@ -23,11 +23,9 @@ fn construction_destination_binding_work_ignores_unrelated_caller_objects() {
                 .with_block(unrelated.base.clone(), 4);
             caller.resources = caller
                 .resources
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    unrelated,
-                    0u32.into(),
-                    1u32.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(unrelated, 0, 1),
+                ));
         }
         let function = construction_function("node", node_construction_body());
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -86,15 +84,17 @@ fn construction_completion_work_scales_with_value_fields() {
             // their growing index, rather than only one whole-object owner.
             let resources = if parameter {
                 (0..count).fold(ResourceContext::new(), |resources, index| {
-                    resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                        at.offset_by_bytes(index * 8),
-                        0u32.into(),
-                        1u32.into(),
-                    )))
+                    resources.unchecked_with_fact(ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(
+                            at.offset_by_bytes(index * 8),
+                            0,
+                            1,
+                        ),
+                    ))
                 })
             } else {
                 ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-                    MemoryRange::new(at.clone(), 0u32.into(), (count * 2).into()),
+                    crate::kernel::test_terms::int32_literal_range(at.clone(), 0, count * 2),
                 ))
             };
             let caller = ExecutionState::new()

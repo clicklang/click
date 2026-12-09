@@ -63,11 +63,13 @@ fn owned_frontier_attachment_ignores_unrelated_facts_and_caller_resources() {
                 ),
                 true,
             );
-            ambient = ambient.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                Address::symbolic(Variable(895_000 + i)),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )));
+            ambient = ambient.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::symbolic(Variable(895_000 + i)),
+                    0,
+                    1,
+                ),
+            ));
         }
         let state = ExecutionState::new()
             .with_memory(memory)

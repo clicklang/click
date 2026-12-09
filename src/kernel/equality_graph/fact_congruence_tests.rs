@@ -822,14 +822,12 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
         Address::symbolic(Variable(987_012)),
         ProgramType::Int32Pointer,
     );
-    let written = MemoryRange::new(other, 0u32.into(), 2u32.into());
+    let written = crate::kernel::test_terms::int32_literal_range(other, 0, 2);
     let separated = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(written.clone())),
-        right: Box::new(Resource::Memory(MemoryRange::new(
-            slot.clone(),
-            0u32.into(),
-            2u32.into(),
-        ))),
+        right: Box::new(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(slot.clone(), 0, 2),
+        )),
     });
     let before = SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone()));
     let after = before.with_call_memory_havoc(Variable(987_013), &[written], &separated, None);

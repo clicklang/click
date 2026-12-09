@@ -287,12 +287,10 @@ pub(crate) fn convert_value(
     if let ProgramValue::Bool(word) = &value {
         match destination {
             MachineIntegerType::Int64 => {
-                return crate::kernel::RetainedInt64::from_boolean_word(word.old_form())
-                    .map(ProgramValue::Int64);
+                return crate::kernel::RetainedInt64::from_boolean(word).map(ProgramValue::Int64);
             }
             MachineIntegerType::UInt64 => {
-                return RetainedUInt64::from_boolean_word(word.old_form())
-                    .map(ProgramValue::UInt64);
+                return RetainedUInt64::from_boolean(word).map(ProgramValue::UInt64);
             }
             _ => {}
         }

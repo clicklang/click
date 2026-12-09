@@ -258,8 +258,9 @@ impl Declarations<'_> {
             .copied()
             .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
             .or_else(|| {
-                name.metadata_in(self.entry_values.as_ref())
-                    .map(ProgramValue::program_type)
+                name.metadata_name()
+                    .and_then(|name| self.entry_values.get_retained(name))
+                    .map(|value| value.program_type())
             })
             .or_else(|| match self.entry_state {
                 Some(entry_state) => entry_state
@@ -310,6 +311,24 @@ impl Declarations<'_> {
                 .and_then(|ty| ty.interface_type())
                 .map(|ty| ty.to_kernel_type());
         }
+        if name.reference_referent().is_some() {
+            return declared_value_type(&name)
+                .or_else(|| {
+                    name.metadata_in(self.program_parameter_types.as_ref())
+                        .copied()
+                })
+                .or_else(|| {
+                    name.metadata_name()
+                        .and_then(|name| self.entry_values.get_retained(name))
+                        .map(|value| value.program_type())
+                })
+                .or_else(|| {
+                    self.local_type_state
+                        .and_then(|state| state.locals().get(&name))
+                        .map(|value| value.program_type())
+                })
+                .or_else(|| typing.point_reference_type(&name));
+        }
         if name.unresolved_name().is_none() {
             return declared_value_type(&name);
         }
@@ -323,8 +342,9 @@ impl Declarations<'_> {
                 .copied()
                 .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
                 .or_else(|| {
-                    name.metadata_in(self.entry_values.as_ref())
-                        .map(ProgramValue::program_type)
+                    name.metadata_name()
+                        .and_then(|name| self.entry_values.get_retained(name))
+                        .map(|value| value.program_type())
                         .or_else(|| {
                             self.local_type_state
                                 .and_then(|state| state.locals().get(&name))
@@ -367,8 +387,9 @@ impl Declarations<'_> {
                             .copied()
                     })
                     .or_else(|| {
-                        name.metadata_in(self.entry_values.as_ref())
-                            .map(ProgramValue::program_type)
+                        name.metadata_name()
+                            .and_then(|name| self.entry_values.get_retained(name))
+                            .map(|value| value.program_type())
                     })
                     .or_else(|| {
                         self.local_type_state
@@ -690,6 +711,9 @@ impl Declarations<'_> {
 /// struct-valued parameter, whose value is the pointer to its storage. A
 /// struct-valued local has no scalar value.
 fn declared_value_type(name: &crate::kernel::BindingName) -> Option<ProgramType> {
+    if let Some(referent) = name.reference_referent() {
+        return referent.program_type().filter(|ty| ty.is_pointer());
+    }
     let ty = name.program_type()?;
     if ty.is_pointer() {
         return Some(ty);

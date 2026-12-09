@@ -30225,12 +30225,51 @@ fn a_sum_reading_entry_memory_is_retyped_at_its_base() {
         .collect::<Vec<_>>();
     let verified = verify_c_sources(&source, &sources).unwrap();
     let expanded = expand_checked_grouped_claim(&source, &verified, "set_at").unwrap();
-    assert!(
-        expanded.contains("old((s->p as (int32 *))) + i"),
-        "{expanded}"
-    );
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+
+    // A logical read through `e == old(s->p) + i` after writing `s->p[i] = v`
+    // rewrites `e` to the entry-base pointer sum, exercising retyping of
+    // `old(s->p) + i` on the base.
+    let write_c = r#"
+struct E { unsigned long v; };
+struct S { int *p; struct E e; };
+int *at(const struct S *s, unsigned long i) { return s->p + i; }
+void set_indexed(struct S *s, unsigned long i, int v) { int *e = at(s, i); s->p[i] = v; }
+"#;
+    let write_click = r#"
+verifying "set_indexed.c";
+int32* at(const struct S* s, uint64 i) {
+    views s->p;
+    views s->e.v;
+    views s->p[0..s->e.v];
+    requires i < s->e.v;
+    ensures result == s->p + i;
+}
+void set_indexed(struct S* s, uint64 i, int32 v) {
+    views s->p;
+    views s->e.v;
+    owns s->p[0..s->e.v];
+    requires i < s->e.v;
+    ensures true;
+} by {
+    step_until(statement(1).entry);
+    step();
+    have *e == v by { close(); }
+    step_until(function.exit);
+    close();
+}
+"#;
+    let write_sources = [("set_indexed.c", write_c)];
+    let write_verified = verify_c_sources(write_click, &write_sources).unwrap();
+    let write_expanded =
+        expand_checked_grouped_claim(write_click, &write_verified, "set_indexed").unwrap();
+    assert!(
+        write_expanded.contains("old((s->p as (int32 *))) + i"),
+        "{write_expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&write_expanded, &write_sources))
+        .unwrap_or_else(|error| panic!("{error}\n{write_expanded}"));
 }
 
 #[test]

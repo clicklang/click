@@ -86,14 +86,13 @@ fn interface_join_states(count: usize, claimed: usize) -> (ExecutionState, Execu
 /// unindexed bucket.
 fn parameter_view(variable: u64) -> ResourceFact {
     use crate::kernel::OffsetTree;
-    ResourceFact::view_memory(MemoryRange::new_with_element_width(
+    ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::variable(Variable(variable)),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
+        0,
+        1,
     ))
 }
 

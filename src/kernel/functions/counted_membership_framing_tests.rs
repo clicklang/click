@@ -37,11 +37,7 @@ fn a_call_keeps_an_argument_direct_composites_memory_without_opening_it() {
         kept.opened_resources_for_test().is_empty(),
         "an argument-direct composite is not opened at the call"
     );
-    let written = MemoryRange::new(
-        object(2),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let written = crate::kernel::test_terms::int32_literal_range(object(2), 0, 1);
     let after =
         memory.with_call_memory_havoc(Variable(781_100), &[written], &assumptions, Some(&kept));
     let recorded = CallKeptRanges::recorded_on(&after).expect("kept memory is recorded");
@@ -145,11 +141,7 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
         let shared = pointer("shared-counter");
         let private = pointer("private-cell");
         let range = |pointer: &Address| {
-            MemoryRange::new(
-                pointer.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1)
         };
         let memory_spec = |name: &str| {
             ResourceSpec::owned_memory(MemorySegment::new(

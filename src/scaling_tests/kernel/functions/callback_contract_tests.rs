@@ -78,10 +78,8 @@ fn authoritative_memory_projection_scales_with_used_members_not_unrelated_frames
     .with_resource_summary(vec![resource], vec![])
     .with_resource_derived_mutable_frame();
     let checked_resources = [CheckedResourceFact {
-        fact: ResourceFact::own_memory(MemoryRange::new(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+        fact: ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1,
         )),
         role: ResourceTransferRole::Consume,
         state_source: ResourceStateSource::Entry,
@@ -126,10 +124,10 @@ fn checked_transition_projection_ignores_unrelated_caller_frame() {
                 .collect::<Vec<_>>();
             let owned = (0..used_members)
                 .map(|index| {
-                    ResourceFact::own_memory(MemoryRange::new(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                         pointer.clone(),
-                        OldMachineTerm::constant(index as u32),
-                        OldMachineTerm::constant(index as u32 + 1),
+                        index as u32,
+                        index as u32 + 1,
                     ))
                 })
                 .chain((0..unrelated).map(|index| {

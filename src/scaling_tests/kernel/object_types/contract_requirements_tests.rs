@@ -44,9 +44,9 @@ fn conditional_origins_form_a_shared_graph_instead_of_expanded_prefix_sets() {
         for index in 1..count {
             expression = SpecExpression::If {
                 condition: Box::new(SpecProposition::Comparison {
-                    left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                    left: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
                     operator: ComparisonOperator::Equal,
-                    right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                    right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
                 }),
                 then_branch: Box::new(expression),
                 else_branch: Box::new(variable(format!("p{index}"))),

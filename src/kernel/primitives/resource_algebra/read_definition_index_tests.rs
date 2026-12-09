@@ -103,14 +103,14 @@ fn memory_direct_support_preserves_held_identity_and_authority() {
             let p = Address::symbolic(Variable(976_300));
             let range = |start: u32, end: u32| {
                 if native {
-                    MemoryRange::new_wide(
+                    crate::kernel::test_terms::uint64_range(
                         p.clone(),
-                        OldMachineTerm::uint64_constant(start.into()),
-                        OldMachineTerm::uint64_constant(end.into()),
+                        crate::kernel::test_terms::uint64_literal(start.into()),
+                        crate::kernel::test_terms::uint64_literal(end.into()),
                         4,
                     )
                 } else {
-                    MemoryRange::new(p.clone(), start.into(), end.into())
+                    crate::kernel::test_terms::int32_literal_range(p.clone(), start, end)
                 }
             };
             let held = if owned {

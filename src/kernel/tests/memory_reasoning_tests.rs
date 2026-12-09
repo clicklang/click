@@ -208,11 +208,7 @@ fn memory_range_can_be_framed_as_a_byte_footprint() {
     );
     assert_eq!(byte_length, OldMachineTerm::constant(3));
 
-    let int32_range = MemoryRange::new(
-        base.clone(),
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(5),
-    );
+    let int32_range = crate::kernel::test_terms::int32_literal_range(base.clone(), 2, 5);
     assert_eq!(int32_range.element_width(), 4);
     let (int32_base, int32_length) = int32_range.byte_footprint();
     assert_eq!(
@@ -246,11 +242,9 @@ fn memory_resource_coverage_is_decided_bytewise_for_ownership_and_views() {
             1,
         ),
     ));
-    let int32_requirement = ResourceFact::own_memory(MemoryRange::new(
-        base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    ));
+    let int32_requirement = ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+    );
     assert!(available.satisfies_fact(&int32_requirement, &PureFactContext::new()));
     let int32_available = ResourceContext::new().unchecked_with_fact(int32_requirement.clone());
     assert!(int32_available.satisfies_fact(
@@ -280,19 +274,21 @@ fn memory_resource_coverage_is_decided_bytewise_for_ownership_and_views() {
     ));
     assert!(available.satisfies_fact(&byte_requirement, &PureFactContext::new()));
 
-    let int32_view_requirement = ResourceFact::view_memory(MemoryRange::new(
-        Address::new("typed-buffer".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    ));
+    let int32_view_requirement =
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+            Address::new("typed-buffer".into(), AddressOffset::constant(0)),
+            0,
+            1,
+        ));
     assert!(available.satisfies_fact(&int32_view_requirement, &PureFactContext::new()));
 
-    let typed_available =
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
+    let typed_available = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(
             Address::new("typed-object".into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(2),
-        )));
+            0,
+            2,
+        ),
+    ));
     let byte_view_requirement = ResourceFact::view_memory(MemoryRange::new_with_element_width(
         Address::new("typed-object".into(), AddressOffset::constant(4)),
         OldMachineTerm::constant(0),
@@ -312,12 +308,7 @@ fn memory_resource_coverage_is_decided_bytewise_for_ownership_and_views() {
 #[test]
 fn mixed_width_separation_does_not_block_same_width_coverage() {
     let base = Address::new("mixed-width-buffer".into(), AddressOffset::constant(0));
-    let int32_range = MemoryRange::new_with_element_width(
-        base.clone(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
-        4,
-    );
+    let int32_range = crate::kernel::test_terms::int32_literal_range(base.clone(), 1, 2);
     let wide_range = MemoryRange::new_with_element_width(
         base.clone(),
         OldMachineTerm::constant(1),
@@ -1335,11 +1326,9 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                owner.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(owner.clone(), 0, 4),
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 resource_data.clone(),
                 OldMachineTerm::constant(0),
@@ -1360,7 +1349,11 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         StoredConditionTerm::address_equal(&execution_data.clone(), &resource_data.clone()),
         true,
     );
-    let owner_range = Resource::Memory(MemoryRange::new(owner.clone(), 0u32.into(), 4u32.into()));
+    let owner_range = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+        owner.clone(),
+        0,
+        4,
+    ));
     let old_data_range = Resource::Memory(MemoryRange::new(
         resource_data.clone(),
         0u32.into(),
@@ -1428,17 +1421,21 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         ),
         &mut assumptions,
     );
-    let metadata = Resource::Memory(MemoryRange::new(owner.clone(), 0u32.into(), 1u32.into()));
+    let metadata = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+        owner.clone(),
+        0,
+        1,
+    ));
     let data_range = Resource::Memory(MemoryRange::new(
         execution_data.clone(),
         0u32.into(),
         capacity,
     ));
     let window = Resource::Memory(MemoryRange::new(execution_data, index, next));
-    let cell = Resource::Memory(MemoryRange::new(
+    let cell = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
         written_cell.clone(),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
     ));
     for (parent, child) in [
         (owner_range.clone(), metadata.clone()),
@@ -1528,11 +1525,9 @@ fn direct_transport_composes_framed_loads_inside_an_indexed_address() {
     let assumptions = PureFactContext::new()
         .assume_condition_field(StoredConditionTerm::signed_less_than(index, length), true)
         .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                owner,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(owner, 0, 4),
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 data,
                 OldMachineTerm::constant(0),
@@ -1774,11 +1769,7 @@ fn explicit_separation_contains_one_element_under_a_positive_length() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(99)), 4),
     );
     let length = OldMachineTerm::var(Variable(100));
-    let owner_range = MemoryRange::new(
-        owner,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(6),
-    );
+    let owner_range = crate::kernel::test_terms::int32_literal_range(owner, 0, 6);
     let data_range = MemoryRange::new(data, OldMachineTerm::constant(0), length.clone());
     let assumptions = PureFactContext::new()
         .assume_condition_field(
@@ -1792,16 +1783,8 @@ fn explicit_separation_contains_one_element_under_a_positive_length() {
 
     assert!(
         assumptions.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
-            &MemoryRange::new(
-                data_range.base().clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            ),
-            &MemoryRange::new(
-                owner_range.base().clone(),
-                OldMachineTerm::constant(1),
-                OldMachineTerm::constant(2),
-            ),
+            &crate::kernel::test_terms::int32_literal_range(data_range.base().clone(), 0, 1),
+            &crate::kernel::test_terms::int32_literal_range(owner_range.base().clone(), 1, 2),
         )
     );
 }
@@ -1823,11 +1806,9 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
             true,
         )
         .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                owner.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(owner.clone(), 0, 4),
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 data.clone(),
                 OldMachineTerm::constant(0),
@@ -1836,11 +1817,7 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
         });
 
     assert!(assumptions.ranges_directly_disjoint_from_pointer(
-        &[MemoryRange::new(
-            owner,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )],
+        &[crate::kernel::test_terms::int32_literal_range(owner, 0, 1)],
         &data,
     ));
 }
@@ -1855,11 +1832,7 @@ fn direct_separation_contains_zero_under_a_constant_lower_bound() {
 /// this question then carried the read across a write there.
 fn access_outside_range_probe(index: u32, byte_width: u32) -> bool {
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let range = MemoryRange::new(
-        base.clone(),
-        OldMachineTerm::constant(4),
-        OldMachineTerm::constant(8),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(base.clone(), 4, 8);
     let pointer = base.offset_by_int32_elements(OldMachineTerm::constant(index));
     PureFactContext::new().ranges_directly_disjoint_from_access(&[range], &pointer, byte_width)
 }
@@ -1895,11 +1868,7 @@ fn constant_field_offset_is_disjoint_from_earlier_constant_range() {
         "arg-memory".into(),
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
     );
-    let first_field = MemoryRange::new(
-        base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let first_field = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let third_field = base.offset_by_int32_elements(OldMachineTerm::constant(2));
 
     assert!(
@@ -2221,11 +2190,9 @@ fn adjacent_disjoint_fact_ranges_cover_larger_disjoint_goal() {
     );
     let assumptions = PureFactContext::new()
         .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                p_base.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(p_base.clone(), 0, 1),
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 q_base.clone(),
                 OldMachineTerm::constant(0),
@@ -2233,11 +2200,9 @@ fn adjacent_disjoint_fact_ranges_cover_larger_disjoint_goal() {
             ))),
         })
         .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                p_plus_one,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(p_plus_one, 0, 2),
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 q_base.clone(),
                 OldMachineTerm::constant(0),
@@ -2248,11 +2213,9 @@ fn adjacent_disjoint_fact_ranges_cover_larger_disjoint_goal() {
     assert!(crate::kernel::search::ProofSearch::proves(
         &(assumptions),
         &Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                p_base,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2)
-            ))),
+            left: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(p_base, 0, 2)
+            )),
             right: Box::new(Resource::Memory(MemoryRange::new(
                 q_base,
                 OldMachineTerm::constant(0),
@@ -2265,16 +2228,12 @@ fn adjacent_disjoint_fact_ranges_cover_larger_disjoint_goal() {
 #[test]
 fn constant_non_overlapping_ranges_on_one_base_are_separate() {
     let base = Address::new("object".into(), AddressOffset::constant(0));
-    let left = Resource::Memory(MemoryRange::new(
+    let left = Resource::Memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
-    let right = Resource::Memory(MemoryRange::new(
-        base,
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(4),
-    ));
+    let right = Resource::Memory(crate::kernel::test_terms::int32_literal_range(base, 2, 4));
 
     assert!(crate::kernel::search::ProofSearch::proves(
         &(PureFactContext::new()),
@@ -3687,11 +3646,9 @@ fn compact_composition_projects_symbolic_separation_without_pair_facts() {
         crate::kernel::search::ProofSearch::proves(
             &(assumptions),
             &Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1)
+                )),
                 right: Box::new(Resource::Memory(MemoryRange::new(
                     base.clone(),
                     len.clone(),
@@ -3705,16 +3662,12 @@ fn compact_composition_projects_symbolic_separation_without_pair_facts() {
         !crate::kernel::search::ProofSearch::proves(
             &(assumptions),
             &Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(2),
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new(
-                    base,
-                    OldMachineTerm::constant(1),
-                    OldMachineTerm::constant(3),
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 2)
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(base, 1, 3)
+                )),
             }
         ),
         "overlapping subranges of one owned fact must not become separate"
@@ -5394,7 +5347,7 @@ mod membership_needs_an_unwrapped_difference {
             assert!(crate::kernel::assumptions::memory_range_shallowly_contained(&range, &bytes));
         }
         for range in [
-            MemoryRange::new_with_element_width(at.clone(), (-1i32 as u32).into(), 0u32.into(), 4),
+            crate::kernel::test_terms::int32_literal_range(at.clone(), -1i32 as u32, 0),
             field(12, 8, 1u32.into()),
             field(8, 8, 2u32.into()),
         ] {
@@ -6169,7 +6122,8 @@ fn explicit_separation_frames_accesses_with_different_element_widths() {
             true,
         )
         .assume_condition_field(StoredConditionTerm::signed_less_than(i.clone(), n), true);
-    let cell = MemoryRange::new(data.offset_by_int32_elements(i), 0u32.into(), 1u32.into());
+    let cell =
+        crate::kernel::test_terms::int32_literal_range(data.offset_by_int32_elements(i), 0, 1);
     assert!(
         facts.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
             &field_range,
@@ -6177,14 +6131,14 @@ fn explicit_separation_frames_accesses_with_different_element_widths() {
         )
     );
     // The same eight-byte field expressed as two int32 words is fully covered.
-    let words = MemoryRange::new(field.clone(), 0u32.into(), 2u32.into());
+    let words = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
     assert!(
         facts.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
             &words, &cell
         )
     );
     // Containment is of the complete access, not just its starting address.
-    let beyond_field = MemoryRange::new(field, 0u32.into(), 3u32.into());
+    let beyond_field = crate::kernel::test_terms::int32_literal_range(field, 0, 3);
     assert!(
         !facts.memory_ranges_proven_disjoint_by_explicit_separation_for_memory_resolution(
             &beyond_field,
@@ -6235,12 +6189,16 @@ fn fixed_overlap_keeps_signed_widths_and_nonoverlap_authority() {
             )
         );
     }
-    let boundary = OldMachineTerm::var(Variable(9_895_001));
-    let left = MemoryRange::new(base.clone(), 0u32.into(), boundary.clone());
-    let right = MemoryRange::new(
+    let boundary = crate::kernel::test_terms::int32_variable(9_895_001);
+    let left = crate::kernel::test_terms::int32_range(
+        base.clone(),
+        crate::kernel::test_terms::int32_literal(0),
+        boundary.clone(),
+    );
+    let right = crate::kernel::test_terms::int32_range(
         base,
         boundary.clone(),
-        OldMachineTerm::add(boundary, 1u32.into()),
+        crate::kernel::test_terms::int32_add(boundary, crate::kernel::test_terms::int32_literal(1)),
     );
     let facts = PureFactContext::new().assume_proposition(separation(&left, &right));
     assert!(
@@ -6790,7 +6748,11 @@ fn kept_call_frame_uses_transitive_model_pointer_classes() {
     );
     assert!(assumptions.pointers_known_equal(&first, &owner));
     let ranges = ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(
-        ResourceFact::own_memory(MemoryRange::new(owner.clone(), 2u32.into(), 4u32.into())),
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            owner.clone(),
+            2,
+            4,
+        )),
     );
     let access = first.offset_by_bytes(8);
     assert!(
@@ -6806,7 +6768,7 @@ fn kept_call_frame_uses_transitive_model_pointer_classes() {
     }
     assert!(!kept.holds_access(&access, 8, &first_link));
     let views = ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(
-        ResourceFact::view_memory(MemoryRange::new(owner, 2u32.into(), 4u32.into())),
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(owner, 2, 4)),
     );
     let borrowed = crate::kernel::primitives::CallKeptRanges::new(views, Vec::new(), None);
     assert!(!borrowed.holds_access(&access, 8, &assumptions));
@@ -6841,7 +6803,11 @@ fn kept_call_frame_with_loaded_owner_survives_equivalent_input_lineages() {
     let frame = |facts: &PureFactContext| {
         crate::kernel::primitives::CallKeptRanges::new(
             ResourceContext::new_with_equalities(facts).unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new(owner.clone(), 4u32.into(), 6u32.into())),
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    owner.clone(),
+                    4,
+                    6,
+                )),
             ),
             Vec::new(),
             None,
@@ -6869,11 +6835,14 @@ fn kept_call_frame_with_loaded_owner_survives_equivalent_input_lineages() {
 fn unkeyed_range_separation_ignores_unrelated_propositions() {
     let base = Address::new("unkeyed-buffer".into(), AddressOffset::constant(0));
     let range_at = |variable| {
-        let start = OldMachineTerm::var(Variable(variable));
-        MemoryRange::new(
+        let start = crate::kernel::test_terms::int32_variable(variable);
+        crate::kernel::test_terms::int32_range(
             base.clone(),
             start.clone(),
-            OldMachineTerm::add(start, OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_add(
+                start,
+                crate::kernel::test_terms::int32_literal(1),
+            ),
         )
     };
     let (left, right) = (range_at(93_200), range_at(93_201));

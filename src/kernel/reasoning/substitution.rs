@@ -5733,15 +5733,11 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
             1,
         )?
     };
-    let with_accumulator = substitute_integer_pure_term(
-        &with_item,
-        temporary,
-        accumulator_value,
-        false,
-        &BTreeMap::new(),
-        replacement_work(accumulator_value),
-    )?;
-    if let Some(item_type) = machine_item {
+    // Rewrite the item in the step body before inserting the previous fold.
+    // A machine rewrite can simplify conditionals when rebuilding a term.
+    // The fold law must retain the exact prefix term, even when its body
+    // contains a conditional that the item rewrite could simplify.
+    let with_last_item = if let Some(item_type) = machine_item {
         let Some(operand) = integer_item_operand(item_value, item_type) else {
             return Err(IntegerPureSubstitutionError::UnsupportedCarrier);
         };
@@ -5751,19 +5747,27 @@ pub(in crate::kernel) fn instantiate_integer_range_fold_step(
             operand.operand_view(),
         );
         rewrite.enable_registered_load_resolution();
-        let result = rewrite.integer(&with_accumulator);
+        let result = rewrite.integer(&with_item);
         integer_substitution_refusal(rewrite.refusal())?;
-        Ok(result)
+        result
     } else {
         substitute_integer_pure_term(
-            &with_accumulator,
+            &with_item,
             temporary_item,
             item_value,
             false,
             &BTreeMap::new(),
             replacement_work(item_value),
-        )
-    }
+        )?
+    };
+    substitute_integer_pure_term(
+        &with_last_item,
+        temporary,
+        accumulator_value,
+        false,
+        &BTreeMap::new(),
+        replacement_work(accumulator_value),
+    )
 }
 
 /// The machine term of type `item_type` an item value denotes: the term a
@@ -9524,6 +9528,12 @@ fn substitute_pointer_variable_in_spec_resource(
                 .iter()
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
+        },
+        SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
+            mutex: Box::new(substitute_pointer_variable_in_spec_expression(
+                mutex, from, to,
+            )),
+            at_entry: *at_entry,
         },
         SpecResource::PopulationAuthority {
             family,

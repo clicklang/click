@@ -1,10 +1,10 @@
 use super::*;
 
 fn memory_range(base: u32, end: u32) -> MemoryRange {
-    MemoryRange::new(
+    crate::kernel::test_terms::int32_literal_range(
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
-        OldMachineTerm::constant(base),
-        OldMachineTerm::constant(end),
+        base,
+        end,
     )
 }
 

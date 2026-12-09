@@ -6,6 +6,11 @@ compiler profile Click imports, the `.click` proof, the inputs needed to
 reproduce it, and exactly what has been verified. An entry for one function
 does not imply support for an entire project or build.
 
+Run every integration that fetches its upstream source with
+`scripts/integrations.sh`, or one with `scripts/integrations.sh NAME` (`cjson`,
+`json-c-version`, `json-c-array-list`, `json-c-array-index`). The nightly
+workflow runs them all ([Testing Click](../docs/internals/testing.md)).
+
 ## Verified
 
 - [Bitcoin Core v31.1 `MoneyRange`](bitcoin-core-money-range/README.md): Click

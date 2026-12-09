@@ -46,13 +46,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
         }
         let element =
             |index: u64| array.offset_by_elements(OldMachineTerm::var(Variable(index)), 4);
-        let range = |start: Address| {
-            MemoryRange::new(
-                start,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )
-        };
+        let range = |start: Address| crate::kernel::test_terms::int32_literal_range(start, 0, 1);
         // The callee may write one element, and the caller keeps another,
         // each at an unrelated index: neither decides the cell.
         let written = [range(element(992_101))];
@@ -371,7 +365,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
     let empty = PureFactContext::new();
     let resources =
         ResourceContext::new_with_equalities(&empty).unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(owner.clone(), 0u32.into(), 3u32.into(), 4),
+            crate::kernel::test_terms::int32_literal_range(owner.clone(), 0, 3),
         ));
     let before = empty.assume_proposition(Proposition::ResourceComposition(resources));
     let mut memory = SymbolicMemory::new();
@@ -388,11 +382,10 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
             // Unrelated admitted frames and many names of the selected
             // address must not become a spelling search at the read.
             let frame = ResourceContext::new_with_equalities(&context).unchecked_with_fact(
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(196_000 + i)),
-                    0u32.into(),
-                    1u32.into(),
-                    4,
+                    0,
+                    1,
                 )),
             );
             context = context
@@ -1652,7 +1645,7 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
                 true,
             );
         }
-        let range = MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 1u32.into(), 4);
+        let range = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 1);
         let mut memory = SymbolicMemory::new().with_block(field.base.clone(), 16);
         let mut reads = Vec::new();
         for i in 0..selected {

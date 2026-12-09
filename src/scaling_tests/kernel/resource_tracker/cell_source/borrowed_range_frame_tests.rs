@@ -12,17 +12,15 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         let data = Address::symbolic(Variable(9_897_002));
         let count = OldMachineTerm::var(Variable(9_897_003));
         let backing = MemoryRange::new_with_element_width(data, 0u32.into(), count.clone(), 4);
-        let descriptor =
-            MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 2u32.into(), 4);
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
         let mut partition = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(backing.clone()))
             .unchecked_with_fact(ResourceFact::view_memory(descriptor.clone()));
         for index in 0..size {
             partition = partition.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(9_898_000 + index)),
-                    0u32.into(),
-                    4u32.into(),
+                    0,
                     4,
                 ),
             ));

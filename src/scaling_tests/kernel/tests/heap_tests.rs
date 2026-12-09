@@ -202,10 +202,10 @@ fn defined_read_survives_failed_allocation_after_an_unrelated_store() {
         samples.push(work);
         let changed = failed.with_call_memory_havoc(
             Variable(9301),
-            &[MemoryRange::new(
+            &[crate::kernel::test_terms::int32_literal_range(
                 address.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             )],
             &assumptions,
             None,
@@ -231,11 +231,9 @@ fn free_allocation_discovery_ignores_unrelated_resource_tokens() {
     for count in [0, 16, 64, 256] {
         let mut resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 16))
-            .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                base.clone(),
-                0.into(),
-                4.into(),
-            )));
+            .unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4),
+            ));
         for index in 0..count {
             resources = resources.unchecked_with_fact(ResourceFact::own_allocation(
                 Address::new(
@@ -306,11 +304,12 @@ fn heap_free_borrow_obligation_ignores_unrelated_aliases_and_borrows() {
                 }
             }
             for i in 0..if grow_aliases { 1 } else { count } {
-                let backing = ResourceFact::own_memory(MemoryRange::new(
-                    Address::symbolic(Variable(949_000 + i)),
-                    0.into(),
-                    1.into(),
-                ));
+                let backing =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(949_000 + i)),
+                        0,
+                        1,
+                    ));
                 let occurrence = ResourceContext::new()
                     .unchecked_with_fact(backing.clone())
                     .unique_owned_occurrence_for_fact(&backing)
@@ -381,11 +380,12 @@ fn realloc_borrow_requirement_work_is_bounded_by_the_pending_result() {
             let lender = ledger.fresh_participant().unwrap();
             let borrower = ledger.fresh_participant().unwrap();
             for i in 0..if grow_aliases { 1 } else { count } {
-                let backing = ResourceFact::own_memory(MemoryRange::new(
-                    Address::symbolic(Variable(954_000 + i)),
-                    0.into(),
-                    1.into(),
-                ));
+                let backing =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(954_000 + i)),
+                        0,
+                        1,
+                    ));
                 let occurrence = ResourceContext::new()
                     .unchecked_with_fact(backing.clone())
                     .unique_owned_occurrence_for_fact(&backing)
@@ -522,8 +522,9 @@ fn typed_pending_heap_binding_uses_the_allocation_delta() {
 fn free_ownership_lookup_ignores_unrelated_resources() {
     let base = Address::symbolic(Variable(946_000));
     let cell = Address::symbolic(Variable(946_001));
-    let range =
-        |p: Address| ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 1u32.into()));
+    let range = |p: Address| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1))
+    };
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {
@@ -556,8 +557,9 @@ fn sequential_frees_preserving_one_owned_cell_stay_near_linear() {
     for count in [8, 16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(948_000));
-        let range =
-            |p: Address| ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 1u32.into()));
+        let range = |p: Address| {
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1))
+        };
         let mut memory = SymbolicMemory::new().store(cell.clone(), int32(7));
         let mut ownership = ResourceContext::new().unchecked_with_fact(range(cell.clone()));
         let bases = (0..count)
@@ -621,11 +623,9 @@ fn sequential_free_pointer_frames_stay_near_linear() {
                 .unwrap();
             resources = resources
                 .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 4))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    base.clone(),
-                    0u32.into(),
-                    1u32.into(),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+                ));
         }
         let mut state = ExecutionState::new()
             .with_memory(memory)

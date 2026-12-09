@@ -2832,18 +2832,8 @@ fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiter
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Void => return Some(CompletionLiteral::Void),
         ProgramValue::Bool(term) => term.written_literal_bits()?,
-        ProgramValue::Float32(term) => {
-            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
-                return None;
-            };
-            term.old_form().written_literal_bits()?
-        }
-        ProgramValue::Float64(term) => {
-            let OldMachineTerm::RetainedLiteral(_) = term.old_form() else {
-                return None;
-            };
-            term.old_form().written_literal_bits()?
-        }
+        ProgramValue::Float32(term) => term.float_view().literal()?,
+        ProgramValue::Float64(term) => term.float_view().literal()?,
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
     if matches!(value, ProgramValue::PointerInteger(_)) {

@@ -406,7 +406,7 @@ fn scalar_array_region_writes_require_separation_for_the_entire_destination() {
     let assumptions = PureFactContext::new();
     for (block, separate) in [("local:array-target", false), ("local:array-source", true)] {
         // The borrow covers only the last element of the block.
-        let range = MemoryRange::new(pointer(block, 12), 0u32.into(), 1u32.into());
+        let range = crate::kernel::test_terms::int32_literal_range(pointer(block, 12), 0, 1);
         let backing = ResourceFact::own_memory(range.clone());
         let occurrence = ResourceContext::new()
             .unchecked_with_fact(backing.clone())

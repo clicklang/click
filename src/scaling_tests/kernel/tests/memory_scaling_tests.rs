@@ -43,11 +43,10 @@ fn symbolic_stores_into_compact_arrays_scale_with_represented_cells() {
             let index = OldMachineTerm::var(Variable(925_002));
             let assumptions = if bounded {
                 let range = |base: &Address, elements: u32| {
-                    ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                         base.clone(),
-                        0u32.into(),
-                        elements.into(),
-                        4,
+                        0,
+                        elements,
                     ))
                 };
                 let composition = ResourceContext::new()
@@ -484,12 +483,9 @@ fn one_heap_store_is_logarithmic_in_unrelated_allocations() {
         let memory = memory_with_unrelated_allocations(size);
         // Only the target is owned: the resource side's own scaling is
         // measured end to end in `src/scaling_tests/surface/tests/scaling_tests.rs`.
-        let resources =
-            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                heap_cell(TARGET_HEAP, 0),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
-            )));
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(heap_cell(TARGET_HEAP, 0), 0, 4),
+        ));
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
@@ -770,12 +766,9 @@ fn one_classed_heap_store_and_read_are_logarithmic_in_recorded_effective_types()
             ));
             memory = memory.with_heap_effective_type(&cell, 4, Some(INT), &value);
         }
-        let resources =
-            ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                heap_cell(TARGET_HEAP, 0),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(8),
-            )));
+        let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(heap_cell(TARGET_HEAP, 0), 0, 8),
+        ));
         let state = ExecutionState::new()
             .with_memory(memory)
             .with_resource_context(resources);
@@ -1004,11 +997,7 @@ fn owned_parameter_objects_and_a_region_store(
             memory.store(cell.clone(), scaling_value(value))
         });
     let object_range = |base: &Address, elements: u32| {
-        MemoryRange::new(
-            base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(elements),
-        )
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, elements)
     };
     let composition = objects
         .iter()
@@ -1140,12 +1129,7 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
         )
     };
     let int32_range = |base: &Address, end: u32| {
-        MemoryRange::new_with_element_width(
-            base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(end),
-            4,
-        )
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end)
     };
     let bytes = OldMachineTerm::constant(4);
     let assumptions = PureFactContext::new();
@@ -1270,12 +1254,7 @@ fn retirement_admits_a_view_of_a_kept_owned_range() {
         )
     };
     let int32_range = |base: &Address, end: u32| {
-        MemoryRange::new_with_element_width(
-            base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(end),
-            4,
-        )
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, end)
     };
     let data = external(5_300_000);
     let descriptor = external(5_300_001);
@@ -1472,11 +1451,7 @@ fn external_field(identity: u64, bytes: i64) -> Address {
 }
 
 fn external_range(identity: u64, start: u32, end: u32) -> MemoryRange {
-    MemoryRange::new(
-        external_object(identity),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
-    )
+    crate::kernel::test_terms::int32_literal_range(external_object(identity), start, end)
 }
 
 /// One call havoc lending `external_range(LENT, 0, 16)` from a caller whose
@@ -1563,10 +1538,10 @@ fn a_call_records_kept_members_without_visiting_unrelated_residual_resources() {
             (0..size)
                 .flat_map(|index| {
                     [
-                        ResourceFact::own_memory(MemoryRange::new(
+                        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                             heap_cell(index as u64 + 1, 0),
-                            OldMachineTerm::constant(0),
-                            OldMachineTerm::constant(4),
+                            0,
+                            4,
                         )),
                         ResourceFact::view_memory(external_range(index as u64 + 1, 0, 4)),
                     ]
@@ -1685,12 +1660,12 @@ fn a_call_kept_instance_range_is_placed_in_work_linear_in_its_body() {
             )
         };
         // `data[start..start + 1]`, spelled through the instance's field.
-        let range = MemoryRange::new(
+        let range = crate::kernel::test_terms::int32_range(
             external_object(DATA),
-            OldMachineTerm::var(Variable(START_FIELD)),
-            OldMachineTerm::add(
-                OldMachineTerm::var(Variable(START_FIELD)),
-                OldMachineTerm::constant(1),
+            crate::kernel::test_terms::int32_variable(START_FIELD),
+            crate::kernel::test_terms::int32_add(
+                crate::kernel::test_terms::int32_variable(START_FIELD),
+                crate::kernel::test_terms::int32_literal(1),
             ),
         );
         // The body facts: `region->start == start` and `size` unrelated ones.
@@ -2293,11 +2268,9 @@ fn sequential_owned_parameter_stores_ignore_earlier_cached_fields() {
             let composition = objects
                 .iter()
                 .fold(ResourceContext::new(), |resources, base| {
-                    resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                        base.clone(),
-                        0u32.into(),
-                        4u32.into(),
-                    )))
+                    resources.unchecked_with_fact(ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4),
+                    ))
                 });
             let unrelated = OldMachineTerm::read_named(
                 ProgramPoint::at(&intern_memory(SymbolicMemory::new())),
@@ -2531,8 +2504,13 @@ fn store_preservation_ignores_unrelated_owned_members() {
                     AddressOffset::variable(Variable(997_000 + i)),
                 )
             };
-            let own =
-                |i| ResourceFact::own_memory(MemoryRange::new(object(i), 0u32.into(), 2u32.into()));
+            let own = |i| {
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    object(i),
+                    0,
+                    2,
+                ))
+            };
             let mut facts = PureFactContext::new();
             let mut owner = ResourceContext::new().unchecked_with_fact(own(0));
             for i in 1..=size {
@@ -2598,16 +2576,12 @@ fn store_distinctness_does_not_search_same_block_range_candidates() {
         let mut facts = PureFactContext::new();
         for i in 0..size {
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    pointer(2 * i + 10),
-                    0u32.into(),
-                    1u32.into(),
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new(
-                    pointer(2 * i + 11),
-                    0u32.into(),
-                    1u32.into(),
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(2 * i + 10), 0, 1),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(2 * i + 11), 0, 1),
+                )),
             });
         }
         let memory = SymbolicMemory::new().store(pointer(1), scaling_value(9));
@@ -2799,10 +2773,10 @@ fn store_ownership_selection_bounds_same_base_candidates() {
                         )
                     };
                     let own = |base, start: u32| {
-                        ResourceFact::own_memory(MemoryRange::new(
+                        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                             object(base),
-                            start.into(),
-                            (start + 1).into(),
+                            start,
+                            start + 1,
                         ))
                     };
                     let crowded = u64::from(crowded_read);
@@ -2856,7 +2830,11 @@ fn store_ownership_selection_bounds_same_base_compositions() {
                 )
             };
             let own = |base, end: u32| {
-                ResourceFact::own_memory(MemoryRange::new(object(base), 0u32.into(), end.into()))
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    object(base),
+                    0,
+                    end,
+                ))
             };
             let mut facts =
                 PureFactContext::new().assume_proposition(Proposition::ResourceComposition(
@@ -3361,16 +3339,12 @@ fn compact_run_store_does_not_scan_separation_candidates() {
         let mut facts = PureFactContext::new();
         for i in 0..size {
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    pointer(10 + 2 * i),
-                    0u32.into(),
-                    4u32.into(),
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new(
-                    pointer(11 + 2 * i),
-                    0u32.into(),
-                    4u32.into(),
-                ))),
+                left: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(10 + 2 * i), 0, 4),
+                )),
+                right: Box::new(Resource::Memory(
+                    crate::kernel::test_terms::int32_literal_range(pointer(11 + 2 * i), 0, 4),
+                )),
             });
         }
         let mut work = Vec::new();
@@ -3410,11 +3384,9 @@ fn compact_run_store_declines_crowded_anchor_buckets() {
                 0u32.into(),
                 count,
             ))),
-            right: Box::new(Resource::Memory(MemoryRange::new(
-                write.clone(),
-                0u32.into(),
-                1u32.into(),
-            ))),
+            right: Box::new(Resource::Memory(
+                crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
+            )),
         };
         let mut facts = PureFactContext::new();
         for i in 0..size {
@@ -3483,7 +3455,9 @@ fn compact_run_store_bounds_ownership_member_selection() {
                 crate::kernel::intern_memory(SymbolicMemory::new()),
             );
             let own = |base: Address, low: u32, high: u32| {
-                ResourceFact::own_memory(MemoryRange::new(base, low.into(), high.into()))
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                    base, low, high,
+                ))
             };
             let mut owner = ResourceContext::new().unchecked_with_fact(own(write.clone(), 0, 1));
             for i in 0..size {

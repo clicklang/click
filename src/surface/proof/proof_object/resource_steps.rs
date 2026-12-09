@@ -1,15 +1,8 @@
 //! Predicate and resource unfold/fold/observation steps.
 
 use super::*;
+use crate::kernel::StoredResourceField;
 use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
-use crate::kernel::{IntegerTerm, SharedIntegerTerm, StoredResourceField};
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::surface::proof) enum DefinitionAction {
-    Reveal,
-    RangeFoldEmpty,
-    RangeFoldAppend,
-}
 
 impl<'a> Proof<'a> {
     /// Whether `resource` names a declared family that is not an
@@ -1474,31 +1467,107 @@ impl<'a> Proof<'a> {
         candidates
     }
 
-    pub(in crate::surface::proof) fn named_range_fold_law(
+    pub(in crate::surface::proof) fn named_range_fold_steps(
         &self,
         application: &TheoremApplication,
-    ) -> Option<(ClickFunctionApplication, DefinitionAction)> {
-        let action = match application.name.as_str() {
-            "integer_range_fold_empty" => DefinitionAction::RangeFoldEmpty,
-            "integer_range_fold_append" => DefinitionAction::RangeFoldAppend,
-            _ => return None,
+    ) -> Result<Option<Vec<ProofStep>>, ClickError> {
+        let append = match application.name.as_str() {
+            "integer_range_fold_empty" => false,
+            "integer_range_fold_append" => true,
+            _ => return Ok(None),
         };
         let [SyntaxTerm::Call { name, arguments }] = application.arguments.as_slice() else {
-            return None;
+            return Ok(None);
         };
         let definitions = match self.context.as_ref() {
             ProofContext::Pure(context) => context.spec_definitions,
             ProofContext::FixedState(context) => context.spec_definitions,
             ProofContext::Execution(context) => context.spec_definitions,
         };
-        definitions.functions.get(name)?;
-        Some((
-            ClickFunctionApplication {
+        let Some(definition) = definitions.functions.get(name) else {
+            return Ok(None);
+        };
+        if arguments.len() != definition.parameters().len() {
+            return Err(self.step_error(format!(
+                "function `{name}` expects {} argument(s), got {}",
+                definition.parameters().len(),
+                arguments.len()
+            )));
+        }
+        let body = definition.body().ok_or_else(|| {
+            self.step_error(format!("range-fold laws require a definition for `{name}`"))
+        })?;
+        let substitutions = definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| {
+                (
+                    parameter.binding_name(),
+                    crate::surface::lowering::pure_function_parameter_argument(parameter, argument),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let fold = substitute_contract_expression(body, &substitutions)
+            .and_then(|body| lambdas::reduce_head_fully(&body).map(|body| body.into_owned()))
+            .map_err(|error| self.step_error(error))?;
+        if !matches!(fold, SyntaxTerm::RangeFold { .. }) {
+            return Err(self.step_error(format!(
+                "range-fold laws require an Integer range-fold definition for `{name}`"
+            )));
+        }
+
+        let mut whole_arguments = arguments.clone();
+        if append {
+            let position = self.function_range_fold_endpoint_position(definition)?;
+            let endpoint = &mut whole_arguments[position];
+            let one = SyntaxTerm::IntegerLiteral("1".to_string());
+            let unsigned_one =
+                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
+            *endpoint = match &*endpoint {
+                SyntaxTerm::Subtract(original, offset)
+                    if **offset == one || **offset == unsigned_one =>
+                {
+                    original.as_ref().clone()
+                }
+                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
+            };
+        }
+        let reveal = |arguments| {
+            ProofStep::Reveal(SyntaxProposition::PredicateCall {
                 name: name.clone(),
-                arguments: arguments.clone(),
-            },
-            action,
-        ))
+                arguments,
+            })
+        };
+        let mut steps = vec![reveal(arguments.clone())];
+        if append {
+            steps.push(reveal(whole_arguments.clone()));
+        }
+        steps.push(ProofStep::ApplyTheorem(TheoremApplication {
+            name: application.name.clone(),
+            arguments: vec![crate::surface::lowering::pure_function_result_value(
+                definition, fold,
+            )],
+        }));
+        let conclusion = self
+            .named_range_fold_equation_surface(
+                &ClickFunctionApplication {
+                    name: name.clone(),
+                    arguments: whole_arguments,
+                },
+                &ClickFunctionApplication {
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                },
+                definition,
+                append,
+            )?
+            .ok_or_else(|| self.step_error("range-fold law has no source equation"))?;
+        steps.push(ProofStep::Have {
+            proposition: conclusion,
+            proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact])?),
+        });
+        Ok(Some(steps))
     }
 
     /// `reveal(f(args))`, or with `selector` `reveal(at(selector, f(args)))`:
@@ -1508,7 +1577,6 @@ impl<'a> Proof<'a> {
         &self,
         application: &ClickFunctionApplication,
         selector: Option<&ProgramPointSelector>,
-        action: DefinitionAction,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         let mut referenced = crate::surface::binders::BinderSet::new();
         for argument in &application.arguments {
@@ -1552,7 +1620,6 @@ impl<'a> Proof<'a> {
                     ParameterBinding::default(),
                     Some(&context.theorem_context.native_parameter_types),
                     selector,
-                    action,
                 )
             }
             ProofContext::FixedState(context) => {
@@ -1575,7 +1642,6 @@ impl<'a> Proof<'a> {
                     context.parameter_binding,
                     None,
                     selector,
-                    action,
                 )
             }
             ProofContext::Execution(_) if self.focused_outcome_data().is_some() => {
@@ -1601,7 +1667,6 @@ impl<'a> Proof<'a> {
                     view.parameter_binding,
                     None,
                     selector,
-                    action,
                 )
             }
             ProofContext::Execution(context) => {
@@ -1634,7 +1699,6 @@ impl<'a> Proof<'a> {
                     context.parameter_binding(),
                     None,
                     selector,
-                    action,
                 )
             }
         }
@@ -1653,7 +1717,6 @@ impl<'a> Proof<'a> {
         parameters: ParameterBinding<'_>,
         click_parameter_types: Option<&BTreeMap<String, ClickType>>,
         selector: Option<&ProgramPointSelector>,
-        action: DefinitionAction,
     ) -> Result<CheckedFocusedTransition, ClickError> {
         // The parameters the unfolded arguments name, which the lowering
         // declares them as: their widths and the structs they point to.
@@ -1678,10 +1741,7 @@ impl<'a> Proof<'a> {
             },
             None => expression,
         };
-        let tactic = match action {
-            DefinitionAction::Reveal => "reveal",
-            DefinitionAction::RangeFoldEmpty | DefinitionAction::RangeFoldAppend => "apply",
-        };
+        let tactic = "reveal";
         let definition = spec_definitions
             .functions
             .get(&application.name)
@@ -1691,36 +1751,6 @@ impl<'a> Proof<'a> {
                     application.name
                 ))
             })?;
-        let written_application = application;
-        let expanded_application;
-        let application = if action == DefinitionAction::RangeFoldAppend {
-            let position = self.function_range_fold_endpoint_position(definition)?;
-            let mut arguments = application.arguments.clone();
-            let endpoint = arguments.get_mut(position).ok_or_else(|| {
-                self.step_error("named range-fold append is missing its endpoint argument")
-            })?;
-            let one = SyntaxTerm::IntegerLiteral("1".to_string());
-            let unsigned_one =
-                SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(1));
-            // The checked append law still requires the predecessor to
-            // lie below the carrier maximum. In that range, extending a
-            // written predecessor recovers the original endpoint exactly.
-            *endpoint = match &*endpoint {
-                SyntaxTerm::Subtract(original, offset)
-                    if **offset == one || **offset == unsigned_one =>
-                {
-                    original.as_ref().clone()
-                }
-                endpoint => SyntaxTerm::Add(Box::new(endpoint.clone()), Box::new(one)),
-            };
-            expanded_application = ClickFunctionApplication {
-                name: application.name.clone(),
-                arguments,
-            };
-            &expanded_application
-        } else {
-            application
-        };
         let checked_arguments = application
             .arguments
             .iter()
@@ -1822,104 +1852,44 @@ impl<'a> Proof<'a> {
             ))
         })?;
 
-        let fold_equation = match action {
-            DefinitionAction::Reveal => None,
-            DefinitionAction::RangeFoldEmpty | DefinitionAction::RangeFoldAppend => {
-                Some(self.derive_function_range_fold_equation(
-                    application,
-                    &definition,
-                    &equality,
-                    action == DefinitionAction::RangeFoldEmpty,
-                )?)
-            }
-        };
-        if let Some((derived, predecessor_equation)) = fold_equation {
-            let mut facts = self.facts().clone();
-            let mut added = Vec::new();
-            // The fold law consumes these checked definition instances.
-            // Keep them available too, so equivalent functions retain
-            // their common body rather than becoming unrelated opaque
-            // predecessor calls after unfolding.
-            for definition_equation in std::iter::once(equality.clone()).chain(predecessor_equation)
-            {
-                if !facts.contains_top_level(&definition_equation) {
-                    added.push(definition_equation.clone());
-                }
-                facts = facts.with_kernel_checked_fact(definition_equation);
-            }
-            if !facts.contains_top_level(&derived) {
-                added.push(derived.clone());
-            }
-            facts = facts.with_kernel_checked_fact(derived.clone());
-            let branch = self
-                .focused_branch()
-                .ok_or_else(|| self.step_error("range-fold application requires an open goal"))?
-                .with_state(self.refined_branch_state(facts));
-            let mut locals = self.state().locals().clone();
-            if let Some(spelling) = self.named_range_fold_equation_surface(
-                application,
-                written_application,
-                &definition,
-                action == DefinitionAction::RangeFoldAppend,
-            )? {
-                locals
-                    .checked_lowerings
-                    .record_lowering(&spelling, &derived)?;
-            }
-            let mut checked_facts = added.clone();
-            if checked_facts.last() != Some(&derived) {
-                checked_facts.push(derived);
-            }
-            return Ok(CheckedFocusedTransition {
-                locals,
-                branch: Some(branch),
-                added_facts: added,
-                checked_facts,
-            });
-        }
-
         let mut locals = self.state().locals().clone();
-        if action == DefinitionAction::Reveal {
-            let surface_substitutions = definition
-                .parameters()
-                .iter()
-                .zip(application.arguments.iter().zip(&checked_arguments))
-                .map(|(parameter, (written_argument, checked_argument))| {
-                    (
-                        parameter.binding_name(),
-                        crate::surface::lowering::pure_function_parameter_argument_of_type(
-                            parameter,
-                            written_argument,
-                            argument_type(checked_argument).as_ref(),
-                        ),
-                    )
-                })
-                .collect::<BTreeMap<_, _>>();
-            let surface_body =
-                substitute_contract_expression(definition_body, &surface_substitutions).map_err(
-                    |message| {
-                        self.step_error(format!(
-                            "could not instantiate function `{}` for `{tactic}`: {message}",
-                            application.name
-                        ))
-                    },
-                )?;
-            let surface_body = select_known_unfold_body(&surface_body)
-                .map_err(|message| self.step_error(message))?;
-            let surface_body =
-                crate::surface::lowering::pure_function_result_value(&definition, surface_body);
-            let surface_equality = SyntaxProposition::Comparison {
-                left: at_point(SyntaxTerm::Call {
-                    name: application.name.clone(),
-                    arguments: application.arguments.clone(),
-                }),
-                operator: ComparisonOperator::Equal,
-                right: at_point(surface_body),
-            };
-            locals
-                .checked_lowerings
-                .record_lowering(&surface_equality, &equality)?;
-        }
+        let surface_substitutions = definition
+            .parameters()
+            .iter()
+            .zip(application.arguments.iter().zip(&checked_arguments))
+            .map(|(parameter, (written_argument, checked_argument))| {
+                (
+                    parameter.binding_name(),
+                    crate::surface::lowering::pure_function_parameter_argument_of_type(
+                        parameter,
+                        written_argument,
+                        argument_type(checked_argument).as_ref(),
+                    ),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let surface_body = substitute_contract_expression(definition_body, &surface_substitutions)
+            .map_err(|message| {
+                self.step_error(format!(
+                    "could not instantiate function `{}` for `{tactic}`: {message}",
+                    application.name
+                ))
+            })?;
+        let surface_body =
+            select_known_unfold_body(&surface_body).map_err(|message| self.step_error(message))?;
+        let surface_body =
+            crate::surface::lowering::pure_function_result_value(&definition, surface_body);
+        let surface_equality = SyntaxProposition::Comparison {
+            left: at_point(SyntaxTerm::Call {
+                name: application.name.clone(),
+                arguments: application.arguments.clone(),
+            }),
+            operator: ComparisonOperator::Equal,
+            right: at_point(surface_body),
+        };
+        locals
+            .checked_lowerings
+            .record_lowering(&surface_equality, &equality)?;
         let mut facts = self.facts().clone();
         let added_facts = (!facts.contains_top_level(&equality))
             .then(|| equality.clone())
@@ -1978,153 +1948,6 @@ impl<'a> Proof<'a> {
             added_facts,
             checked_facts,
         })
-    }
-
-    /// State one fold equation over the selected call, exposing the chosen
-    /// law's guards to the ordinary obligation driver.
-    fn derive_function_range_fold_equation(
-        &self,
-        application: &ClickFunctionApplication,
-        definition: &ClickFunctionDefinition,
-        equality: &Proposition,
-        select_empty: bool,
-    ) -> Result<(Proposition, Option<Proposition>), ClickError> {
-        let name = &application.name;
-        let Some((crate::kernel::IntegerComparisonOperator::Equal, [whole, folded], true)) =
-            &equality.written_integer_comparison()
-        else {
-            return Err(self.step_error(format!(
-                "range-fold laws require an `Integer`-valued function with a range-fold body: `{name}`"
-            )));
-        };
-        let IntegerTerm::RangeFold {
-            index,
-            initial,
-            accumulator,
-            item,
-            body,
-        } = folded.as_ref()
-        else {
-            return Err(self.step_error(format!(
-                "range-fold laws require an Integer range-fold definition for `{name}`"
-            )));
-        };
-
-        if select_empty {
-            let empty = crate::kernel::prove_integer_range_fold_over_equal_terms(
-                index.clone(),
-                initial.as_ref().clone(),
-                *accumulator,
-                *item,
-                body.as_ref().clone(),
-                whole.as_ref().clone(),
-                None,
-            )
-            .map_err(|reason| {
-                self.step_error(format!(
-                    "the Integer fold empty law could not be stated over `{name}`: {reason}"
-                ))
-            })?;
-            let Proposition::Implies(guard, conclusion) = empty.proposition() else {
-                unreachable!("the selected empty law is guarded")
-            };
-            let mut required = Vec::new();
-            collect_conjunctive_premises(guard, &mut required);
-            for premise in required {
-                if premise != equality {
-                    self.require_function_fold_guard(premise)?;
-                }
-            }
-            return Ok((conclusion.as_ref().clone(), None));
-        }
-        let prior =
-            self.function_range_fold_predecessor_application(application, definition, whole)?;
-        let append = crate::kernel::prove_integer_range_fold_over_equal_terms(
-            index.clone(),
-            initial.as_ref().clone(),
-            *accumulator,
-            *item,
-            body.as_ref().clone(),
-            whole.as_ref().clone(),
-            Some(prior.clone()),
-        )
-        .map_err(|reason| {
-            self.step_error(format!(
-                "the Integer fold append law could not be stated over `{name}` at the predecessor endpoint: {reason}"
-            ))
-        })?;
-        let Proposition::Implies(append_guard, append_conclusion) = append.proposition() else {
-            return Err(self.step_error("the Integer fold law did not produce a guarded theorem"));
-        };
-        // The law carries two defining equations beside its guards. One is
-        // the equation this step just published; the other is that equation
-        // at the predecessor endpoint, which only the surface can supply
-        // because only it knows the declaration. Recognize it against the
-        // predecessor application, and publish it beside the conclusion.
-        let mut required = Vec::new();
-        collect_conjunctive_premises(append_guard, &mut required);
-        let mut predecessor_equality = None;
-        for premise in required {
-            if premise == equality {
-                continue;
-            }
-            if let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
-                premise.written_integer_comparison()
-                && left.as_ref() == &prior
-                && matches!(right.as_ref(), IntegerTerm::RangeFold { .. })
-            {
-                predecessor_equality = Some(premise.clone());
-                continue;
-            }
-            self.require_function_fold_guard(premise)?;
-        }
-        if predecessor_equality.is_none() {
-            return Err(self.step_error(format!(
-                "the Integer fold append law over `{name}` did not state its predecessor endpoint"
-            )));
-        }
-        Ok((append_conclusion.as_ref().clone(), predecessor_equality))
-    }
-
-    /// One explicit law guard, checked from its exact fact key or emitted
-    /// as an ordinary obligation. No premise or state history is searched.
-    fn require_function_fold_guard(&self, guard: &Proposition) -> Result<(), ClickError> {
-        if self.facts().listed_premise_available(guard, &[], false) {
-            return Ok(());
-        }
-        crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
-            self.step_error("range-fold law has an unproved guard")
-                .with_unresolved_requirement(
-                    &crate::kernel::ProofObligation::verification_condition(guard.clone()),
-                ),
-        )
-    }
-
-    /// `f(args)` with the argument that supplies the fold's end replaced by
-    /// its predecessor, as a kernel term.
-    ///
-    /// The append form states the shorter fold as this application, so the
-    /// fold's end must be a parameter of `f` and that parameter must not
-    /// appear anywhere else in the fold. Under those two conditions the
-    /// declared initial value and body are the same terms at both argument
-    /// lists, and the two applications differ only in the fold's end
-    /// endpoint. Nothing about the body is lowered again here: its reads
-    /// were already checked over the longer range, and the append guards
-    /// this step discharges keep the predecessor range inside it.
-    fn function_range_fold_predecessor_application(
-        &self,
-        application: &ClickFunctionApplication,
-        definition: &ClickFunctionDefinition,
-        whole: &SharedIntegerTerm,
-    ) -> Result<IntegerTerm, ClickError> {
-        let position = self.function_range_fold_endpoint_position(definition)?;
-        crate::kernel::integer_range_fold_predecessor_application(whole.as_ref(), position)
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "the append law requires an opaque call to `{}(...)` with a range-fold endpoint",
-                    application.name
-                ))
-            })
     }
 
     fn function_range_fold_endpoint_position(
@@ -2226,7 +2049,36 @@ impl<'a> Proof<'a> {
         } else {
             initial
         };
-        let replacement = substitute_contract_expression(replacement, &substitutions)
+        let mut replacement = replacement.as_ref().clone();
+        // The checked item substitution coalesces equal arms. Spell the
+        // resulting step the same way so the generated have closes directly.
+        // The original conditional still occurs in the raw fold we check.
+        if append {
+            let mut equal_arms = Vec::new();
+            crate::surface::proof::fixed_state_proofs::conversion_conditions::walk_written_expressions(
+                &replacement,
+                &mut |expression| {
+                    if let SyntaxTerm::If { then_branch, else_branch, .. } = expression
+                        && then_branch == else_branch
+                    {
+                        equal_arms.push(SyntaxProposition::Comparison {
+                            left: expression.clone(),
+                            operator: ComparisonOperator::Equal,
+                            right: then_branch.as_ref().clone(),
+                        });
+                    }
+                },
+            );
+            for equality in equal_arms {
+                if let Some(rewritten) = crate::surface::lowering::rewrite_term_by_surface_equality(
+                    &replacement,
+                    &equality,
+                ) {
+                    replacement = rewritten;
+                }
+            }
+        }
+        let replacement = substitute_contract_expression(&replacement, &substitutions)
             .map_err(|error| self.step_error(error))?;
         Ok(Some(SyntaxProposition::Comparison {
             left: call(whole),
@@ -2837,6 +2689,122 @@ impl<'a> Proof<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// An application may select an existing instance, but the actual
+    /// rewrite always uses that instance's identity.
+    pub(super) fn try_unfold_instance_by_arguments(
+        &self,
+        resource: &ResourceClause,
+        source_resource: &ResourceClause,
+        witness_names: &[(String, String)],
+    ) -> Result<Option<CheckedFocusedTransition>, ClickError> {
+        let ResourceClause::Declared {
+            name, arguments, ..
+        } = resource
+        else {
+            return Ok(None);
+        };
+        let Some(context) = self.execution_context() else {
+            return Ok(None);
+        };
+        let Some(view) = self.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let requires_instance = context
+            .resource_environment
+            .get(name)
+            .is_some_and(|definition| !definition.is_fieldless());
+        let state = view.fixed_state.state;
+        let candidates = state
+            .resources()
+            .owned_instances_of_shape(name, arguments.len());
+        let missing_instance = || {
+            self.step_error(format!(
+                "no owned instance matches `{}`",
+                crate::surface::printing::format_resource_call(source_resource),
+            ))
+        };
+        if candidates.is_empty() {
+            return if requires_instance {
+                Err(missing_instance())
+            } else {
+                Ok(None)
+            };
+        }
+
+        let assumptions = self.facts().assumptions();
+        let requested = lower_resource_clause_at_current_locals_with_entry_and_assumptions(
+            resource,
+            view.parameter_binding,
+            view.fixed_state.pre_state,
+            state,
+            view.fixed_state.result,
+            assumptions,
+        )?;
+        let Resource::Composite { arguments, .. } = requested.resource() else {
+            return Ok(None);
+        };
+        let references =
+            crate::surface::lowering::lower_resource_reference_arguments(resource, state)?;
+        let mut matching = candidates.into_iter().filter(|instance| {
+            crate::instrumentation::record_deterministic_work(1);
+            instance.resource_arguments() == references
+                && instance
+                    .arguments()
+                    .iter()
+                    .zip(arguments.iter())
+                    .all(|(held, asked)| {
+                        crate::kernel::resource_field_values_proven_equal(held, asked, assumptions)
+                    })
+        });
+        let Some(instance) = matching.next() else {
+            return if requires_instance {
+                Err(missing_instance())
+            } else {
+                Ok(None)
+            };
+        };
+        if matching.next().is_some()
+            || state
+                .resources()
+                .directly_supporting_fact(&requested, assumptions)
+                .is_some()
+            || state
+                .resources()
+                .directly_supporting_fact(
+                    &ResourceFact::View(requested.resource().clone()),
+                    assumptions,
+                )
+                .is_some()
+        {
+            return Err(self.step_error(format!(
+                "`unfold({})` matches more than one held resource; use the intended instance name",
+                crate::surface::printing::format_resource_call(source_resource),
+            )));
+        }
+
+        let name = self
+            .scope_name_of(instance.identity())
+            .or_else(|| instance.source_name().map(str::to_owned));
+        let binding = ResourceInstanceBinding {
+            unnamed: name.is_none(),
+            name: name
+                .unwrap_or_else(|| crate::surface::printing::format_resource_call(source_resource)),
+            identity: crate::kernel::ResourceBinder::Instance(instance.identity()),
+            children: Vec::new(),
+            schema: None,
+            fields: None,
+            fold_fields: None,
+            child_bindings: None,
+            from_call: false,
+        };
+        let named = ResourceClause::Named {
+            binding: binding.clone(),
+            resource: Box::new(source_resource.clone()),
+        };
+        self.apply_instance_rewrite(&binding, &named, true, Some(instance), witness_names)
+            .map(Some)
     }
 
     pub(super) fn apply_execution_resource_unfold(
@@ -3580,19 +3548,6 @@ fn fold_end_parameter_binding(end: &SyntaxTerm) -> Option<crate::kernel::Binding
             Some(binding.clone())
         }
         _ => None,
-    }
-}
-
-fn collect_conjunctive_premises<'a>(
-    proposition: &'a Proposition,
-    facts: &mut Vec<&'a Proposition>,
-) {
-    match proposition {
-        Proposition::And(left, right) => {
-            collect_conjunctive_premises(left, facts);
-            collect_conjunctive_premises(right, facts);
-        }
-        proposition => facts.push(proposition),
     }
 }
 

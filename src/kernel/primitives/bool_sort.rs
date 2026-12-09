@@ -196,7 +196,9 @@ impl super::StoredConditionTerm {
             return Some(guard);
         }
         let is_zero = match value {
-            ProgramValue::Bool(word) => return Some(Self::truth_of_bool_word(word.old_form())),
+            ProgramValue::Bool(word) => {
+                return Some(Self::from_root(word.truth()).expect("Boolean truth"));
+            }
             // An 8- or 16-bit integer is tested at its own format.
             narrow @ (ProgramValue::Int8(_)
             | ProgramValue::Int16(_)
