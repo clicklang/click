@@ -6544,7 +6544,7 @@ fn result_aware_fixed_state_context_apply_is_indexed_and_transactional() {
         assert!(!applied.is_complete());
         assert_eq!(
             applied.certificate().steps(),
-            &[ProofStep::ApplyTheorem(application)]
+            &[ProofStep::ApplyTheorem(application.clone())]
         );
         assert_eq!(applied.added_facts().len(), 1);
         assert!(root.certificate().steps().is_empty());
