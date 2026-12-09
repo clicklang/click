@@ -1490,11 +1490,11 @@ impl CreationEvents {
         &self,
         variable: crate::kernel::Variable,
     ) -> Option<crate::kernel::model_fields::PopulationEntryCount> {
-        let anchor_of = |description: &ResourceDescription| match description.arguments().first() {
-            Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(anchor))) => {
-                Some(anchor.address().clone())
-            }
-            _ => None,
+        let anchor_of = |description: &ResourceDescription| {
+            description
+                .arguments()
+                .pointer(0)
+                .map(|anchor| anchor.address().clone())
         };
         self.0
             .opaque_imports
@@ -2162,22 +2162,22 @@ impl CreationEvents {
     }
 
     fn has_concrete_indices(description: &ResourceDescription) -> bool {
-        description.arguments().iter().all(|value| match value {
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) => {
-                matches!(pointer.address().base, AddressBase::Heap(_))
-                    || pointer.address().base.is_local_block()
+        let arguments = description.arguments();
+        (0..arguments.len()).all(|index| {
+            if let Some(pointer) = arguments.pointer(index) {
+                let address = pointer.address();
+                return (matches!(address.base, AddressBase::Heap(_))
+                    || address.base.is_local_block())
+                    && address.offset.as_const().is_some();
             }
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(value)) => {
-                crate::kernel::MachineOperandView::Shared(value.operand_root())
-                    .word32_constant()
-                    .is_some()
+            match arguments.get(index) {
+                Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Int32(value))) => {
+                    crate::kernel::MachineOperandView::Shared(value.operand_root())
+                        .word32_constant()
+                        .is_some()
+                }
+                _ => false,
             }
-            _ => false,
-        }) && description.arguments().iter().all(|value| match value {
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) => {
-                pointer.address().offset.as_const().is_some()
-            }
-            _ => true,
         })
     }
 

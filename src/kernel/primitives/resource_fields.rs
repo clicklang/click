@@ -237,6 +237,10 @@ impl ResourceFieldValues {
             _ => None,
         }
     }
+    /// The pointer fields, in order, borrowed as by [`Self::pointer`].
+    pub(crate) fn pointers(&self) -> impl Iterator<Item = &Pointer> {
+        (0..self.len()).filter_map(|index| self.pointer(index))
+    }
     /// The pointer of a one-field list.
     pub(crate) fn only_pointer(&self) -> Option<&Pointer> {
         (self.len() == 1).then(|| self.pointer(0)).flatten()

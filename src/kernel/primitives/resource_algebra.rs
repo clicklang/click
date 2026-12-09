@@ -10378,10 +10378,7 @@ fn instance_pointer_arguments(instance: &ResourceInstance) -> impl Iterator<Item
 
 /// The C pointer arguments among `arguments`, in order.
 fn algebraic_pointer_arguments(arguments: &ResourceArguments) -> impl Iterator<Item = &Address> {
-    arguments.iter().filter_map(|argument| match argument {
-        ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) => Some(pointer.address()),
-        _ => None,
-    })
+    arguments.pointers().map(Pointer::address)
 }
 
 /// Coalesce an explicit description list without constructing ownership or
@@ -10459,8 +10456,8 @@ pub(crate) fn coalesce_written_resource_descriptions(
 /// different blocks can never have their first arguments proven equal and
 /// never normalize together.
 fn normalization_anchor(arguments: &ResourceArguments) -> Option<&AddressBase> {
-    match arguments.first() {
-        Some(ResourceFieldValue::Program(ProgramValue::Pointer(pointer)))
+    match arguments.pointer(0) {
+        Some(pointer)
             if matches!(
                 pointer.address().base,
                 AddressBase::Heap(_) | AddressBase::Temporary(_)
@@ -10476,11 +10473,7 @@ fn heap_anchored_composite_key(fact: &ResourceFact) -> Option<(String, ProgramTy
     let Resource::Composite { name, arguments } = fact.resource() else {
         return None;
     };
-    let [ResourceFieldValue::Program(ProgramValue::Pointer(pointer))] =
-        arguments.fixed_values::<1>()?
-    else {
-        return None;
-    };
+    let pointer = arguments.only_pointer()?;
     (fact.owned_quantity() == Some(1) && matches!(pointer.address().base, AddressBase::Heap(_)))
         .then(|| (name.clone(), pointer.program_type()))
 }
@@ -10597,12 +10590,7 @@ impl OwnedMemberKey {
 
 /// The first argument of a token or composite when it is a pointer.
 fn normalization_root_pointer(arguments: &ResourceArguments) -> Option<&Address> {
-    match arguments.first() {
-        Some(ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) => {
-            Some(pointer.address())
-        }
-        _ => None,
-    }
+    arguments.pointer(0).map(Pointer::address)
 }
 
 /// The blocks of `pointer`'s related roots and its own: the blocks of the
@@ -14410,22 +14398,27 @@ impl ResourceFact {
         if name != Self::ALLOCATION_RESOURCE_NAME || arguments.len() != 2 {
             return None;
         }
-        let ResourceFieldValue::Program(ProgramValue::Pointer(base)) = arguments.get(0)? else {
-            return None;
-        };
-        Some((base, arguments))
+        Some((arguments.pointer(0)?, arguments))
     }
 
     pub(in crate::kernel) fn may_refer_to_memory_block(&self, block: &AddressBase) -> bool {
         match self.resource() {
-        Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => true,
+            Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
+                true
+            }
             Resource::Memory(range) => &range.base().base == block,
-            Resource::Composite { arguments, .. } => arguments.iter().any(
-                |argument| matches!(argument, crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) if &pointer.base == block),
-            ),
+            Resource::Composite { arguments, .. } => {
+                arguments.pointers().any(|pointer| &pointer.base == block)
+            }
             Resource::Iterated(iterated) => iterated.blocks().contains(&block),
-            Resource::Token { .. } | Resource::PopulationAuthority(_)
-            | Resource::Instance(_) | Resource::ConditionalMutexGuard(_) | Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_) | Resource::Publication(_) => false,
+            Resource::Token { .. }
+            | Resource::PopulationAuthority(_)
+            | Resource::Instance(_)
+            | Resource::ConditionalMutexGuard(_)
+            | Resource::MutexGuard(_)
+            | Resource::MutexLive(_)
+            | Resource::MutexUse(_)
+            | Resource::Publication(_) => false,
         }
     }
 
