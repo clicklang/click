@@ -1092,8 +1092,8 @@ impl PureFactContext {
             Some((left_format, left_relation, [a, b])),
             Some((right_format, right_relation, [c, d])),
         ) = (
-            left.written_comparison_operands(),
-            right.written_comparison_operands(),
+            left.producer_view().comparison(),
+            right.producer_view().comparison(),
         )
         else {
             return false;
@@ -1111,18 +1111,21 @@ impl PureFactContext {
         if !matching_format || left_relation != right_relation {
             return false;
         }
-        let le_holds = |x: &OldMachineTerm, y: &OldMachineTerm| {
-            let condition = StoredConditionTerm::signed_less_equal(x.clone(), y.clone());
+        let holds = |relation, x: MachineOperandView<'_>, y: MachineOperandView<'_>| {
+            let condition = StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                relation,
+                [x, y],
+            );
             self.decide_boolean_operand(condition.producer_view()) == Some(true)
                 || self.condition_facts.stored_value(&condition) == Some(true)
         };
-        let terms_equal = |x: &OldMachineTerm, y: &OldMachineTerm| {
-            x == y
-                || self.decide_boolean_operand(StoredConditionTerm::int32_equal(x.clone(), y.clone()).producer_view()) == Some(true)
-                || self
-                    .condition_facts
-                    .stored_value(&StoredConditionTerm::int32_equal(x.clone(), y.clone()))
-                    == Some(true)
+        let le_holds = |x: MachineOperandView<'_>, y: MachineOperandView<'_>| {
+            holds(CompareRelation::LessEqual, x, y)
+        };
+        let terms_equal = |x: MachineOperandView<'_>, y: MachineOperandView<'_>| {
+            x.same_predicate_operand(y)
+                || holds(CompareRelation::Equal, x, y)
                 // Antisymmetry: mutual non-strict bounds prove equality.
                 || (le_holds(x, y) && le_holds(y, x))
         };
