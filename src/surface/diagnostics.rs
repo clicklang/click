@@ -2428,14 +2428,18 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             }
         }
         ResourceSubject::Declared {
-            name, arguments, ..
+            name,
+            arguments,
+            whole_iterated,
+            ..
         } => format!(
-            "{name}({})",
+            "{name}({}){}",
             arguments
                 .iter()
                 .map(describe_contract_expression)
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
+            if *whole_iterated { "[..]" } else { "" }
         ),
         ResourceSubject::Authority(protected) => match protected.as_ref() {
             crate::surface::ResourceClause::Declared { name, .. } => format!(

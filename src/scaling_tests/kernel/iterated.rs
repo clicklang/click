@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn iterated_projection_does_not_walk_the_range_or_unrelated_resources() {
+    use crate::kernel::{ExecutionValue, IteratedProjection, IteratedSpec, MemorySegment};
+
+    let data = Address::symbolic(Variable(9_965_000));
+    let guards = Address::symbolic(Variable(9_965_001));
+    let local = |name: &str| ProgramExpression::Variable(name.into());
+    let projection = IteratedProjection {
+        spec: IteratedSpec {
+            owner: "cells".into(),
+            element: MemorySegment::new(
+                local("data"),
+                ProgramExpression::value(crate::kernel::int32(0u32)),
+                local("count"),
+            )
+            .with_element_width(4),
+            stride: 1,
+            start_offset: 0,
+            end_offset: 1,
+            guard_base: local("guards"),
+            guard_cell_type: ProgramType::Int32,
+            guard_cell_width: 4,
+            holds_when_equal: true,
+            guard_value: ProgramExpression::value(crate::kernel::int32(0u32)),
+        },
+        parameters: ["data", "guards", "count"].map(Into::into).into(),
+    };
+    let mut samples = Vec::new();
+    for (width, unrelated) in [(4u32, 4), (256, 32), (16_384, 128)] {
+        let resources = ResourceContext::new().unchecked_with_facts((0..unrelated).map(|index| {
+            ResourceFact::own(Resource::Token {
+                name: format!("unrelated{index}"),
+                arguments: Vec::new().into(),
+            })
+        }));
+        let state = ExecutionState::new().with_resource_context(resources);
+        let arguments = vec![
+            ExecutionValue::from(ProgramValue::typed_pointer(
+                data.clone(),
+                ProgramType::Int32Pointer,
+            )),
+            ExecutionValue::from(ProgramValue::typed_pointer(
+                guards.clone(),
+                ProgramType::Int32Pointer,
+            )),
+            ExecutionValue::from(crate::kernel::int32(width)),
+        ];
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::functions::evaluate_iterated_projection(
+                &state,
+                &projection,
+                arguments,
+                &mut ExecutionBudget::default(),
+            )
+        });
+        let Some(Resource::Iterated(clause)) = result.unwrap() else {
+            panic!("expected the complete iterated clause");
+        };
+        assert_eq!(clause.upper(), &OldMachineTerm::constant(width));
+        assert!(clause.holes().is_empty());
+        samples.push(work);
+    }
+    assert_eq!(samples, [samples[0]; 3]);
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn iterated_exposure_preserves_the_frame_without_admission_or_normalization() {

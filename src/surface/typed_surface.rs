@@ -639,6 +639,7 @@ pub(crate) enum SurfaceResource {
         kind: super::ResourceKind,
         name: String,
         arguments: Vec<SurfaceTerm>,
+        whole_iterated: bool,
     },
     /// `authority(R(anchor, ...))`: the population authority of the checked
     /// resource family `family` at the native `anchor`, over populations of
@@ -1714,14 +1715,17 @@ fn resource_refines<'a>(
                     kind,
                     name,
                     arguments,
+                    whole_iterated,
                 },
                 SurfaceResource::Declared {
                     kind: context_kind,
                     name: context_name,
                     arguments: context_arguments,
+                    whole_iterated: context_whole_iterated,
                 },
             ) if kind == context_kind
                 && name == context_name
+                && whole_iterated == context_whole_iterated
                 && arguments.len() == context_arguments.len() =>
             {
                 terms.extend(arguments.iter().zip(context_arguments));

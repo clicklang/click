@@ -2406,7 +2406,38 @@ impl AnnotationLowerer<'_> {
                 kind,
                 name,
                 arguments,
+                whole_iterated,
             } => {
+                if *whole_iterated {
+                    let projection = self
+                        .spec_definitions
+                        .resources
+                        .and_then(|resources| resources.iterated_projections.get(name))
+                        .ok_or_else(|| {
+                            format!("`{name}` has no guarded iterated ownership clause")
+                        })?
+                        .clone();
+                    if projection.parameters.len() != arguments.len() {
+                        return Err(format!(
+                            "`{name}` expects {} arguments",
+                            projection.parameters.len()
+                        ));
+                    }
+                    let arguments = arguments
+                        .iter()
+                        .map(|argument| self.lower_surface_native(argument, environment))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let point = if environment.at_function_entry {
+                        SpecPoint::FunctionEntry
+                    } else {
+                        environment.current_point.clone()
+                    };
+                    return Ok(SpecResource::Iterated {
+                        projection,
+                        arguments,
+                        point,
+                    });
+                }
                 if name == "mutex_guard" {
                     let [mutex] = arguments.as_slice() else {
                         return Err("mutex_guard expects one mutex pointer".into());
@@ -5384,10 +5415,12 @@ impl Elaborator<'_> {
                 kind,
                 name,
                 arguments,
+                whole_iterated,
                 ..
             } => R::Declared {
                 kind: *kind,
                 name: name.clone(),
+                whole_iterated: *whole_iterated,
                 arguments: arguments
                     .iter()
                     .map(|argument| self.native_operand(argument, typing))

@@ -5507,6 +5507,38 @@ fn evaluate_spec_resource_at_state_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<EvaluatedSpecResource>> {
+    if let SpecResource::Iterated {
+        projection,
+        arguments,
+        point,
+    } = resource
+    {
+        let saved;
+        let state = match point {
+            SpecPoint::Current => scope.state,
+            SpecPoint::FunctionEntry | SpecPoint::LoopEntry => {
+                scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
+            }
+            SpecPoint::At(point) => {
+                saved = ExecutionState::at_point(point);
+                &saved
+            }
+        };
+        let mut paths = Vec::new();
+        for path in
+            evaluate_spec_retained_values_at_state_in(scope, arguments, assumptions, budget)?
+        {
+            if let Some(value) = super::functions::evaluate_iterated_projection(
+                state,
+                projection,
+                path.values,
+                budget.budget,
+            )? {
+                paths.push((value, path.facts, path.obligations));
+            }
+        }
+        return Ok(paths);
+    }
     if let SpecResource::PopulationAuthority {
         family,
         anchor,
@@ -5720,6 +5752,7 @@ fn evaluate_spec_resource_at_state_in(
             )
         }
         SpecResource::Composite { .. }
+        | SpecResource::Iterated { .. }
         | SpecResource::Token { .. }
         | SpecResource::PopulationAuthority { .. } => {
             unreachable!("retained resource arguments are evaluated above")
