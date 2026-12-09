@@ -9,10 +9,10 @@ fn a_loop_frame_normalizes_its_retained_views_once() {
         let state = ExecutionState::new();
         let views = (0..count)
             .map(|index| {
-                ResourceFact::view_memory(MemoryRange::new(
+                ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(9_360_000 + index)),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    0,
+                    1,
                 ))
             })
             .collect::<Vec<_>>();
@@ -222,9 +222,11 @@ fn explicit_loop_views_keep_scalar_owners_without_visiting_observations() {
         let assumptions = PureFactContext::new();
         let scalar = Address::symbolic(Variable(9_380_001));
         let heap = Address::symbolic(Variable(9_380_002));
-        let scalar_owner =
-            ResourceFact::own_memory(MemoryRange::new(scalar.clone(), 0u32.into(), 4u32.into()));
-        let heap_owner = ResourceFact::own_memory(MemoryRange::new(heap, 0u32.into(), 4u32.into()));
+        let scalar_owner = ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(scalar.clone(), 0, 4),
+        );
+        let heap_owner =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(heap, 0, 4));
         let state =
             ExecutionState::new().with_memory(SymbolicMemory::new().with_declared_scalar_block(
                 scalar.base.clone(),
@@ -235,11 +237,13 @@ fn explicit_loop_views_keep_scalar_owners_without_visiting_observations() {
             .unchecked_with_fact(scalar_owner.clone())
             .unchecked_with_fact(heap_owner.clone());
         for index in 0..count {
-            withheld = withheld.unchecked_with_fact(ResourceFact::view_memory(MemoryRange::new(
-                Address::symbolic(Variable(9_381_000 + index)),
-                0u32.into(),
-                4u32.into(),
-            )));
+            withheld = withheld.unchecked_with_fact(ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    Address::symbolic(Variable(9_381_000 + index)),
+                    0,
+                    4,
+                ),
+            ));
         }
         withheld.synchronize_memory_equalities(&assumptions);
         let ((body, work), maps) = crate::persistent::measure_persistent_work(|| {
@@ -278,8 +282,9 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
             Address::symbolic(Variable(9_390_002)),
             ProgramType::Int32Pointer,
         );
-        let scalar_owner =
-            ResourceFact::own_memory(MemoryRange::new(scalar.clone(), 0u32.into(), 4u32.into()));
+        let scalar_owner = ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(scalar.clone(), 0, 4),
+        );
         let view = ResourceFact::view_memory(MemoryRange::from_pointer_value(
             &viewed,
             0u32.into(),
@@ -304,10 +309,10 @@ fn explicit_loop_frame_ignores_rejected_heap_owners() {
         );
         let mut heaps = Vec::new();
         for index in 0..count {
-            let owner = ResourceFact::own_memory(MemoryRange::new(
+            let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 Address::symbolic(Variable(9_391_000 + index)),
-                0u32.into(),
-                4u32.into(),
+                0,
+                4,
             ));
             memory = memory.with_block(owner.memory_own_range().unwrap().base().base.clone(), 4);
             withheld = withheld.unchecked_with_fact(owner.clone());

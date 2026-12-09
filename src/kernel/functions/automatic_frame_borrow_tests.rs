@@ -13,11 +13,10 @@ fn automatic_frame_retirement_checks_its_live_borrows() {
     let slot = state.locals.slot("frame:holder").unwrap().clone();
     let memory = SymbolicMemory::new().with_block(slot.base.clone(), 8);
     let state = state.with_memory(memory.clone());
-    let backing = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let backing = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         slot.offset_by_bytes(4),
-        0u32.into(),
-        1u32.into(),
-        4,
+        0,
+        1,
     ));
     let support = ResourceContext::new()
         .unchecked_with_fact(backing.clone())

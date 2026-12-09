@@ -812,10 +812,10 @@ fn return_proposition_checks_resource_compositions_without_granting_ownership() 
     for overlaps in [false, true] {
         let pointer = crate::kernel::Address::symbolic(Variable(42));
         let fact = Proposition::ResourceComposition(ResourceContext::new().unchecked_with_facts([
-            ResourceFact::own_memory(crate::kernel::MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 pointer.clone(),
-                0.into(),
-                1.into(),
+                0,
+                1,
             )),
             ResourceFact::own_memory(crate::kernel::MemoryRange::new(
                 pointer,
@@ -1583,11 +1583,7 @@ fn condition_event(
 fn checked_call_event_must_name_a_call_introduced_by_its_statement() {
     let assumptions = PureFactContext::new();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let range = MemoryRange::new(
-        pointer,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(pointer, 0, 1);
     let before =
         ExecutionState::new().with_memory(SymbolicMemory::new().with_block("arg-memory", 4));
     let after = before
@@ -2429,13 +2425,13 @@ fn interface_successor_fact_checks_pay_for_exported_resources_once() {
     for size in [4usize, 16, 64] {
         let ranges = (0..size)
             .map(|index| {
-                MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::new(
                         crate::kernel::AddressBase::ExternalArgument,
                         AddressOffset::constant(index as i64 * 8),
                     ),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
+                    0,
+                    1,
                 )
             })
             .collect::<Vec<_>>();

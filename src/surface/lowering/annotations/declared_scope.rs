@@ -276,6 +276,19 @@ impl TypeScope for DeclaredScope<'_> {
             },
         )
     }
+    /// In the state this scope reads, the object lives where that state
+    /// binds it. With none, a postcondition outside any `at` is read at the
+    /// function's exit, where no call's copy lives.
+    fn is_aggregate_local(&self, name: &str) -> bool {
+        self.point_state()
+            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    }
+    fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
+        match self.point_state() {
+            Some(state) => state.locals().binds(object.clone()),
+            None => self.point.is_some() || !self.contract_result_in_scope,
+        }
+    }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.clone()))
     }
@@ -321,11 +334,12 @@ impl TypeScope for DeclaredScope<'_> {
             .program_type()
             .pointee_type()
     }
-    fn point_reference_pointee(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
-        self.point_state()?
+    fn point_reference_type(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
+        self.point_state()
+            .or(self.current_state)?
             .locals()
             .get(carrier)
-            .and_then(|value| value.program_type().pointee_type())
+            .map(|value| value.program_type())
     }
     fn point_local_array_element_type(&self, name: &str) -> Option<ProgramType> {
         if let Some(ty) = self

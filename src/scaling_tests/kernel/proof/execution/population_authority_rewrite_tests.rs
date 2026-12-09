@@ -28,8 +28,16 @@ fn private_member_facts_cannot_use_ambient_cell_ownership() {
             crate::kernel::int32(0),
         );
     let resources = ResourceContext::new().unchecked_with_facts([
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0.into(), 1.into())),
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 1.into(), 2.into())),
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer.clone(),
+            0,
+            1,
+        )),
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer.clone(),
+            1,
+            2,
+        )),
     ]);
     let definition = CompositeResourceDefinition::new(
         "reference",

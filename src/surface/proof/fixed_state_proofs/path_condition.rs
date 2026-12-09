@@ -26,22 +26,26 @@ pub(in crate::surface::proof) fn path_condition_equivalent(
     };
 
     match (
-        left_condition.written_comparison_operands(),
-        right_condition.written_comparison_operands(),
+        left_condition.producer_view().comparison(),
+        right_condition.producer_view().comparison(),
     ) {
         (
             Some((left_format @ (Int32 | UInt32), left_relation, [a, b])),
             Some((right_format @ (Int32 | UInt32), right_relation, [c, d])),
         ) => {
+            let same = |x: crate::kernel::MachineOperandView<'_>,
+                        y: crate::kernel::MachineOperandView<'_>| {
+                x.same_predicate_operand(y)
+            };
             return match (left_relation, right_relation) {
-                (Equal, Equal) => a == d && b == c && left_value == right_value,
+                (Equal, Equal) => same(a, d) && same(b, c) && left_value == right_value,
                 // A complemented or reversed order must keep its signedness.
                 _ if left_format != right_format => false,
                 (Lt, Ge) | (Ge, Lt) | (Le, Gt) | (Gt, Le) => {
-                    a == c && b == d && left_value != right_value
+                    same(a, c) && same(b, d) && left_value != right_value
                 }
                 (Lt, Gt) | (Gt, Lt) | (Le, Ge) | (Ge, Le) => {
-                    a == d && b == c && left_value == right_value
+                    same(a, d) && same(b, c) && left_value == right_value
                 }
                 _ => false,
             };

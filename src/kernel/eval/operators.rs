@@ -6211,14 +6211,10 @@ pub(super) fn apply_program_equality(
     // `Bool`s are, so `a == b` over `bool`s is their logical equality.
     if let (ProgramValue::Bool(left_word), ProgramValue::Bool(right_word)) =
         (left.numeric_value(), right.numeric_value())
-        && left_word.old_form().bool_cast_operand().is_some()
-        && right_word.old_form().bool_cast_operand().is_some()
+        && left_word.cast_operand().is_some()
+        && right_word.cast_operand().is_some()
     {
-        let mut import = KernelTermImport::for_exact_field_inputs();
-        let equality = KernelTerm::boolean_equal([
-            import.truth_of_bool_word(left_word.old_form()),
-            import.truth_of_bool_word(right_word.old_form()),
-        ]);
+        let equality = KernelTerm::boolean_equal([left_word.truth(), right_word.truth()]);
         return stored_condition_as_program_int32_paths(
             StoredConditionTerm::from_root(equality).expect("Boolean equality"),
             facts,

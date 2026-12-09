@@ -22,9 +22,7 @@ pub(super) fn pointer_index_displacement(
             KernelTermNode::Variable(variable) => Some(truth(&OldMachineTerm::var(*variable))),
             KernelTermNode::ImportedScalar(input) => Some(truth(input.value())),
             _ => match root.written_argument()? {
-                PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
-                    Some(truth(word.old_form()))
-                }
+                PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(word.truth()),
                 _ => None,
             },
         }

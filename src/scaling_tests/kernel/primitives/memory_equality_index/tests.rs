@@ -380,11 +380,10 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
                 true,
             );
         resources.synchronize_memory_equalities(&facts);
-        let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             cursor.clone(),
-            4u32.into(),
-            6u32.into(),
             4,
+            6,
         ));
         let (remaining, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources
@@ -559,14 +558,13 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
             .offset_by_elements(OldMachineTerm::var(Variable(955_931)), 4);
         let alias = Address::symbolic(Variable(955_932));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
-            MemoryRange::new_with_element_width(owner.clone(), 2u32.into(), 4u32.into(), 4),
+            crate::kernel::test_terms::int32_literal_range(owner.clone(), 2, 4),
         ));
         for i in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(956_000 + i)),
-                    0u32.into(),
-                    4u32.into(),
+                    0,
                     4,
                 ),
             ));

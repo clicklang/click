@@ -124,11 +124,7 @@ fn a_call_keeps_argument_direct_composites_in_work_independent_of_their_number()
         });
         let memory = SymbolicMemory::new();
         let assumptions = PureFactContext::new();
-        let written = MemoryRange::new(
-            object(size + 1),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        );
+        let written = crate::kernel::test_terms::int32_literal_range(object(size + 1), 0, 1);
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
             let kept = call_kept_ownership(&residual, &[boxed_definition()].into(), &assumptions);
             memory.with_call_memory_havoc(Variable(782_900), &[written], &assumptions, Some(&kept))
@@ -176,11 +172,7 @@ fn kept_call_reads_do_not_scan_same_block_owners_or_aliases() {
                 true,
             )
         });
-        let written = MemoryRange::new(
-            argument(1_001),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        );
+        let written = crate::kernel::test_terms::int32_literal_range(argument(1_001), 0, 1);
         let kept = call_kept_ownership(&residual, &[boxed_definition()].into(), &assumptions);
         let after = SymbolicMemory::new().with_call_memory_havoc(
             Variable(787_000),
@@ -228,11 +220,7 @@ fn a_transferred_flat_cell_does_not_open_unrelated_kept_composites() {
             ))
         });
         let cell = object(size + 1);
-        let written = MemoryRange::new(
-            cell.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        );
+        let written = crate::kernel::test_terms::int32_literal_range(cell.clone(), 0, 1);
         let original = residual
             .clone()
             .unchecked_with_fact(ResourceFact::own_memory(written.clone()));
@@ -371,7 +359,7 @@ fn call_frame_preparation_must_not_open_unrelated_composites() {
             let assumptions = PureFactContext::new();
             // The callee's effect and the observed retained cell are fixed at
             // all sizes. Every added wrapper is unrelated to either one.
-            let written = MemoryRange::new(object(2_000), 0u32.into(), 1u32.into());
+            let written = crate::kernel::test_terms::int32_literal_range(object(2_000), 0, 1);
             let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
                 call_kept_ownership(&residual, &definitions.into(), &assumptions)
             });

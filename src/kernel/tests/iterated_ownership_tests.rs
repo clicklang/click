@@ -30,11 +30,7 @@ fn cell(base: u64, index: u32) -> Address {
 }
 
 fn range(base: u64, start: u32, end: u32) -> MemoryRange {
-    MemoryRange::new(
-        heap_base(base),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
-    )
+    crate::kernel::test_terms::int32_literal_range(heap_base(base), start, end)
 }
 
 /// `forall k in 0..capacity where occupied[k] == 0 { owns data[k..k + 1]; }`.
@@ -357,10 +353,10 @@ fn indexed_slots_use_the_selected_clause_across_states() {
     ));
     let held_element = iterated.element_range(&0u32.into());
     let taken = unfold_at(iterated.element_base.clone()).unwrap();
-    let extra = ResourceFact::own_memory(MemoryRange::new(
+    let extra = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         iterated.element_base.clone(),
-        1u32.into(),
-        2u32.into(),
+        1,
+        2,
     ));
     let frame = taken
         .resources()

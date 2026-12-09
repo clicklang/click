@@ -3260,8 +3260,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "wrong_cleanup_order",
             sidecar_source.replacen(
-                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            mark before_second_destructor;\n            have first_cell == old(first_cell);\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            have first_cell == old(first_cell);\n            step();\n            have second_cell == old(second_cell);",
                 1,
             ),
             "the first guard cannot be restored before the second cleanup",
@@ -3269,8 +3269,8 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "omitted_cleanup",
             sidecar_source.replacen(
-                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
-                "            step();\n            mark before_second_destructor;\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            have second_cell == old(second_cell);",
                 1,
             ),
             "a proof cannot omit a required destructor",
@@ -3281,9 +3281,9 @@ fn scalar_int32_profile_rejects_hostile_cleanup_proofs() {
         (
             "duplicated_cleanup",
             sidecar_source.replacen(
-                "            step();\n            mark before_second_destructor;\n            step();\n            have second_cell == old(second_cell);",
+                "            step();\n            step();\n            have second_cell == old(second_cell);",
                 &format!(
-                    "            step();\n            mark before_second_destructor;\n{}            have second_cell == old(second_cell);",
+                    "            step();\n{}            have second_cell == old(second_cell);",
                     "            step();\n".repeat(8)
                 ),
                 1,
@@ -19407,7 +19407,15 @@ int32& probe(struct View& view, int32 n) {
  have view.size - 1 < view.size by deduce(1 <= view.size, view.size <= 1073741823);
  step_until(region(7).entry);
  have &back == old(view.data) + (old(view.size) - 1);
- have back == old(view.data[view.size - 1]);
+ have separate(call(resize, 0).footprint, memory((&back)[0..1]));
+ have back == at(call(resize, 0).entry, back) by {
+  preserve(memory((&back)[0..1]), call(resize, 0));
+ }
+ have back == old(view.data[view.size - 1]) by {
+  rewrite(back, at(call(resize, 0).entry, back));
+  rewrite(&back, old(view.data) + (old(view.size) - 1));
+  close();
+ }
  step();
  // The copy takes the size from the resized temporary.
  have view.size == at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8)));
@@ -19425,9 +19433,62 @@ int32& probe(struct View& view, int32 n) {
    to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1
   );
  }
- have separate(region(7).footprint, memory((&back)[0..1]));
+ have 0 <= to_integer(old(view.size) - 1) by deduce(
+  to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1,
+  1 <= old(view.size)
+ );
+ have to_integer(old(view.size) - 1) < to_integer(old(view.size)) by deduce(
+  to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1
+ );
+ have contains(memory(old(view.data)[0..old(view.size)]), memory((&back)[0..1])) by {
+  rewrite(&back, old(view.data) + (old(view.size) - 1));
+  apply(click::separation::contains_element(old(view.data), 0, old(view.size), old(view.size) - 1));
+  close();
+ }
+ have contains(memory((&view as (uint8 *))[0..16]), memory(view.data)) by { close(); }
+ have contains(memory((&view as (uint8 *))[0..16]), memory((&view.size)[0..1])) by { close(); }
+ have separate(memory(view.data), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory(view.data),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ have separate(memory((&view.size)[0..1]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((&view as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((&view.size)[0..1]),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ have separate(region(7).footprint, memory((&back)[0..1])) by {
+  deduce(
+   separate(memory(view.data), memory((&back)[0..1])),
+   separate(memory((&view.size)[0..1]), memory((&back)[0..1]))
+  );
+ }
  have back == at(region(7).entry, back) by {
   preserve(memory((&back)[0..1]), region(7));
+ }
+ have separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])) by {
+  apply(click::separation::separate_restrict(
+   memory((call(resize, 0).result as (uint8 *))[0..16]),
+   memory(old(view.data)[0..old(view.size)]),
+   memory((call(resize, 0).result as (uint8 *))[0..16]),
+   memory((&back)[0..1])
+  ));
+  close();
+ }
+ step();
+ have separate(region(8).footprint, memory((&back)[0..1])) by {
+  deduce(separate(memory((call(resize, 0).result as (uint8 *))[0..16]), memory((&back)[0..1])));
+ }
+ have back == at(region(8).entry, back) by {
+  preserve(memory((&back)[0..1]), region(8));
  }
  step_until(function.exit);
  close();

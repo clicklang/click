@@ -240,10 +240,10 @@ fn changing_the_contract_replaces_its_rule_and_does_not_infer_alias_or_guard_tra
 fn symbolic_summary_transfer_keeps_the_selected_slice_spelling_and_its_residual_frame() {
     let _session = crate::kernel::VerificationSession::enter();
     let (state, facts, original) = symbolic_state();
-    let whole = ResourceFact::own_memory(MemoryRange::new(
+    let whole = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         original.memory_own_range().unwrap().base().clone(),
-        0u32.into(),
-        32u32.into(),
+        0,
+        32,
     ));
     let expected = original;
     let state = state.with_resource_context(
@@ -412,7 +412,11 @@ fn constant_consumed_footprint_supplies_disjoint_fields_once() {
     let _session = crate::kernel::VerificationSession::enter();
     let p = Address::symbolic(Variable(8_945_000));
     let facts = PureFactContext::new();
-    let original = ResourceFact::own_memory(MemoryRange::new(p.clone(), 0u32.into(), 4u32.into()));
+    let original = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        p.clone(),
+        0,
+        4,
+    ));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(p.base.clone(), 16))

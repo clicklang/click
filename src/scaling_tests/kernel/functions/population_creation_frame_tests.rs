@@ -196,12 +196,9 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                         true,
                     );
                 } else {
-                    let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                        other,
-                        OldMachineTerm::constant(0),
-                        OldMachineTerm::constant(1),
-                        4,
-                    ));
+                    let owner = ResourceFact::own_memory(
+                        crate::kernel::test_terms::int32_literal_range(other, 0, 1),
+                    );
                     resources = resources.unchecked_with_fact(owner.clone());
                     retained.push(owner);
                 }
@@ -237,12 +234,7 @@ fn control_read_body_retains_its_held_frame_as_owners_and_aliases_grow() {
                 result
                     .resources()
                     .contains_exact_representation(&ResourceFact::own_memory(
-                        MemoryRange::new_with_element_width(
-                            pointer,
-                            OldMachineTerm::constant(0),
-                            OldMachineTerm::constant(1),
-                            4
-                        ),
+                        crate::kernel::test_terms::int32_literal_range(pointer, 0, 1),
                     ))
             );
             for (fact, occurrence) in retained {

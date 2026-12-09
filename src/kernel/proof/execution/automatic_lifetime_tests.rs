@@ -10,7 +10,11 @@ fn automatic_lifetime_event_rejects_active_local_borrow_and_forged_retirement() 
         .with_local("selected", int32(5))
         .with_memory(SymbolicMemory::new().with_block("local:selected", 4));
     let pointer = state.locals().slot("selected").unwrap().clone();
-    let viewed = ResourceFact::view_memory(MemoryRange::new(pointer.clone(), 0.into(), 1.into()));
+    let viewed = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
     let ledger = BorrowLedger::new();
     let caller = ledger.fresh_participant().unwrap();
     let callee = ledger.fresh_participant().unwrap();

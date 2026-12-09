@@ -1102,7 +1102,7 @@ fn wide_ranges_refuse_signed_fold_framing_rules() {
         OldMachineTerm::uint64_constant(1 << 33),
         4,
     );
-    let narrow = MemoryRange::new(base.clone(), 0u32.into(), 1u32.into());
+    let narrow = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1);
     let interval = FoldReadInterval {
         memory: SymbolicMemory::new(),
         base: base.clone(),

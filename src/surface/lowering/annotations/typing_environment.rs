@@ -72,6 +72,18 @@ pub(super) trait TypeScope {
     /// What the pointer a C name is directly bound to steps by: a resolved
     /// local's current pointer, or a pointer value the name is bound to.
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement>;
+    /// Whether the program object `object`, such as the copy a call
+    /// receives for a by-value parameter, lives where this scope reads: not
+    /// in a recorded state that does not bind it, nor in a function
+    /// contract or a postcondition, read at the function's entry or exit.
+    fn object_lives(&self, _object: &crate::kernel::BindingName) -> bool {
+        true
+    }
+    /// Whether `name` is an aggregate local, such as a struct, of the state
+    /// this scope reads: an object with no scalar value of its own.
+    fn is_aggregate_local(&self, _name: &str) -> bool {
+        false
+    }
     /// This scope at the function's entry, as `old(..)` reads its operand.
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String>;
     /// This scope at the recorded state `selector` names, as
@@ -107,12 +119,9 @@ pub(super) trait TypeScope {
     fn point_local_array_element_type(&self, _name: &str) -> Option<ProgramType> {
         None
     }
-    /// The type a C++ reference's carrier points at, from the state this
-    /// scope reads, where that state holds the carrier.
-    fn point_reference_pointee(
-        &self,
-        _carrier: &crate::kernel::BindingName,
-    ) -> Option<ProgramType> {
+    /// The declared pointer type of the C++ reference carrier `carrier`, from
+    /// the state this scope reads, where that state holds the carrier.
+    fn point_reference_type(&self, _carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
         None
     }
     /// The element type of the C string literal `identity`, from the state
@@ -128,6 +137,17 @@ pub(super) trait TypeScope {
 /// The lowering context answers from the values lowering bound each name to,
 /// with the lookups elaboration used before this boundary existed.
 impl TypeScope for SpecElaborationContext {
+    fn is_aggregate_local(&self, name: &str) -> bool {
+        self.reference_state
+            .as_ref()
+            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    }
+    fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
+        match &self.reference_state {
+            Some(state) => state.locals().binds(object.clone()),
+            None => !self.function_contract && !self.contract_result_in_scope,
+        }
+    }
     fn binding_click_type(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
@@ -219,6 +239,13 @@ impl TypeScope for SpecElaborationContext {
         state
             .local_object_type(name)
             .or_else(|| state.locals().held_value_local(name).map(|(ty, _)| ty))
+    }
+    fn point_reference_type(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
+        self.reference_state
+            .as_ref()?
+            .locals()
+            .get(carrier)
+            .map(|value| value.program_type())
     }
     fn contract_exception_type(&self) -> Option<ProgramType> {
         self.values
@@ -556,6 +583,17 @@ impl<'a> TypingEnvironment<'a> {
     }
 
     /// The call whose result `result` and region results name here.
+    /// Whether `name` is an aggregate local of the state this scope reads
+    /// (`TypeScope::is_aggregate_local`).
+    pub(super) fn is_aggregate_local(&self, name: &str) -> bool {
+        self.outer.is_aggregate_local(name)
+    }
+
+    /// Whether `object` lives where this scope reads (`TypeScope::object_lives`).
+    pub(super) fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
+        self.outer.object_lives(object)
+    }
+
     pub(super) fn call_result_point(&self) -> Option<&'a ProgramPointSelector> {
         self.call_result_point
             .or_else(|| self.outer.call_result_point())
@@ -602,14 +640,24 @@ impl<'a> TypingEnvironment<'a> {
         self.outer.point_local_array_element_type(name)
     }
 
-    /// The type the C++ reference carrier `carrier` points at in the state
+    /// The pointer type of the C++ reference carrier `carrier` in the state
     /// the scope reads. A carrier is a program binding, outside the lexical
     /// binder namespace, so no binder here hides it.
+    pub(super) fn point_reference_type(
+        &self,
+        carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        self.outer.point_reference_type(carrier)
+    }
+
+    /// The type the C++ reference carrier `carrier` points at in the state
+    /// the scope reads.
     pub(super) fn point_reference_pointee(
         &self,
         carrier: &crate::kernel::BindingName,
     ) -> Option<ProgramType> {
-        self.outer.point_reference_pointee(carrier)
+        self.point_reference_type(carrier)
+            .and_then(ProgramType::pointee_type)
     }
 
     /// The element type of the C string literal `identity` in the state the

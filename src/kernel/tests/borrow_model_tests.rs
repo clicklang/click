@@ -37,8 +37,8 @@ use crate::kernel::borrows::{
 };
 use crate::kernel::functions::CheckedResourceFact;
 use crate::kernel::{
-    Address, AddressOffset, MemoryRange, OldMachineTerm, PureFactContext, ResourceContext,
-    ResourceFact, ResourceOccurrenceId, ResourceStateSource, ResourceTransferRole,
+    Address, AddressOffset, PureFactContext, ResourceContext, ResourceFact, ResourceOccurrenceId,
+    ResourceStateSource, ResourceTransferRole,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -1243,10 +1243,10 @@ impl ThreadLocalCellModel {
 }
 
 fn production_memory_fact(start: u32, end: u32, own: bool) -> ResourceFact {
-    let range = MemoryRange::new(
+    let range = crate::kernel::test_terms::int32_literal_range(
         Address::new("v14-buffer".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
+        start,
+        end,
     );
     if own {
         ResourceFact::own_memory(range)

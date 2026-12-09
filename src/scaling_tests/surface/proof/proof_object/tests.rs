@@ -904,11 +904,9 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let function = parsed_function.to_kernel_function();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let state = ExecutionState::new().with_resource_context(
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ))),
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        )),
     );
     let arguments = vec![
         ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(60_002)))),

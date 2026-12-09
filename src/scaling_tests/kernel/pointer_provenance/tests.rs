@@ -233,16 +233,16 @@ fn recent_pointer_read_origin_avoids_older_alias_histories() {
         let missing = context.clone();
         let selected_fact = fact(&selected);
         context = context.assume_proposition(selected_fact);
-        let range = MemoryRange::new(selected.clone(), 0u32.into(), 2u32.into());
+        let range = crate::kernel::test_terms::int32_literal_range(selected.clone(), 0, 2);
         let kept = CallKeptOwnership::new(
             ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range.clone())),
             CallKeptRanges::new(ResourceContext::new(), vec![], None),
             &context,
         );
-        let writes = [MemoryRange::new(
+        let writes = [crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(994_002)),
-            0u32.into(),
-            1u32.into(),
+            0,
+            1,
         )];
         let after =
             memory.with_call_memory_havoc(Variable(994_003), &writes, &context, Some(&kept));

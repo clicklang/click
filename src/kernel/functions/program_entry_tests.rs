@@ -60,10 +60,10 @@ fn storage_function(name: &str, globals: Vec<Global>) -> ProgramFunction {
 }
 
 fn scalar_ownership(name: &str) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         SymbolicMemory::global_pointer(name),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ))
 }
 

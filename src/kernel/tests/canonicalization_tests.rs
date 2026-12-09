@@ -765,10 +765,10 @@ fn load_variables_are_congruent_through_ground_index_equalities() {
 
     let other_epoch = crate::kernel::intern_memory(memory.as_ref().clone().with_call_memory_havoc(
         Variable(8),
-        &[MemoryRange::new(
+        &[crate::kernel::test_terms::int32_literal_range(
             Address::new("data".into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         )],
         &PureFactContext::new(),
         None,
