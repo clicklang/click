@@ -46,6 +46,10 @@ impl<const WIDE: bool> RetainedFloat<WIDE> {
         &self.root
     }
 
+    pub(crate) fn float_view(&self) -> FloatOperandView<'_> {
+        FloatOperandView::Shared(&self.root)
+    }
+
     pub(crate) fn old_form(&self) -> &OldMachineTerm {
         self.root.float_written_word().expect("written float")
     }

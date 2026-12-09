@@ -527,8 +527,8 @@ fn program_value_declaration_variable(value: &ProgramValue) -> Option<Variable> 
             Some((_, condition)) => BooleanOperandView::Shared(condition).variable().copied(),
             None => word.written_variable().copied(),
         },
-        ProgramValue::Float32(word) => word.old_form().written_variable().copied(),
-        ProgramValue::Float64(word) => word.old_form().written_variable().copied(),
+        ProgramValue::Float32(word) => word.float_view().variable(),
+        ProgramValue::Float64(word) => word.float_view().variable(),
         ProgramValue::Pointer(pointer)
             if matches!(
                 &pointer.address().base,
@@ -594,10 +594,10 @@ fn replace_program_declaration_variable(value: &mut ProgramValue, variable: Vari
         ProgramValue::Bool(word) if word.written_variable().is_some() => {
             *word = crate::kernel::RetainedBool::from_written_word(OldMachineTerm::var(variable));
         }
-        ProgramValue::Float32(word) if word.old_form().written_variable().is_some() => {
+        ProgramValue::Float32(word) if word.float_view().variable().is_some() => {
             *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
         }
-        ProgramValue::Float64(word) if word.old_form().written_variable().is_some() => {
+        ProgramValue::Float64(word) if word.float_view().variable().is_some() => {
             *word = crate::kernel::RetainedFloat::from_written_word(OldMachineTerm::var(variable));
         }
         ProgramValue::Pointer(pointer)
