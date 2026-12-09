@@ -61,6 +61,25 @@ impl<'a> FloatOperandView<'a> {
         }
     }
 
+    /// A retained conversion's C name and source operand.
+    pub(crate) fn written_conversion(self) -> Option<(String, &'a KernelTerm)> {
+        let Self::Shared(root) = self else {
+            return None;
+        };
+        let KernelTermNode::FloatConvert {
+            source,
+            destination,
+            operand,
+        } = root.node()
+        else {
+            return None;
+        };
+        Some((
+            numeric_float_conversion_name(*source, *destination),
+            operand,
+        ))
+    }
+
     pub(crate) fn conversion(self) -> Option<FloatConversionOperand<'a>> {
         match self {
             Self::Native(format, OldMachineTerm::PureFunctionApplication { name, arguments }) => {
