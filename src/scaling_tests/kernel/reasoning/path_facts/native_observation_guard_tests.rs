@@ -49,8 +49,7 @@ fn growing_arithmetic_guards(truth: Option<bool>) {
             |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
         let mut root = variable(985001);
         let other = variable(985002);
-        let zero =
-            crate::kernel::KernelTermImport::default().machine(ty, &OldMachineTerm::constant(0));
+        let zero = crate::kernel::test_terms::machine_literal(ty, 0);
         let observe =
             |root| IntegerTerm::Machine(SharedMachineIntegerTerm::from_shared(ty, root).unwrap());
         let mut context = PureFactContext::new().defer_non_exact_condition_reasoning();

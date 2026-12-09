@@ -5,7 +5,7 @@
 
 use crate::kernel::{
     Address, AllocationSize, KernelTerm, KernelType, MachineIntegerType, MemoryRange, ProgramValue,
-    RangeIndexKind, RetainedInt32, StoredMachineTerm, Variable,
+    RangeIndexKind, RetainedInt32, RetainedUInt64, StoredMachineTerm, Variable,
 };
 
 /// A declared machine integer variable at `format`.
@@ -65,4 +65,9 @@ pub(crate) fn int32_allocation_size(bytes: KernelTerm) -> AllocationSize {
 /// bounds.
 pub(crate) fn int32_literal_range(base: Address, start: u32, end: u32) -> MemoryRange {
     int32_range(base, int32_literal(start), int32_literal(end))
+}
+
+/// A `uint64` program value holding `root`.
+pub(crate) fn uint64_value(root: KernelTerm) -> ProgramValue {
+    ProgramValue::UInt64(RetainedUInt64::from_exact_root(&root).expect("a uint64 producer"))
 }

@@ -5,11 +5,14 @@ use super::*;
 fn quantifier_capture_selection_visits_only_the_explicit_proposition() {
     for count in [16usize, 64, 256] {
         let mut proposition = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(crate::kernel::OldMachineTerm::var(
-                    Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
-                )),
-            ))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::test_terms::uint64_value(
+                    crate::kernel::test_terms::machine_variable(
+                        crate::kernel::MachineIntegerType::UInt64,
+                        Variable::produced(crate::kernel::Producer::ProofQuantifier, 0),
+                    ),
+                ),
+            )),
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("bound".into())),
         };
