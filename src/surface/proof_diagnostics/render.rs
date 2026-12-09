@@ -3093,9 +3093,27 @@ impl Renderer<'_> {
                 self.pointer(&address.export().expect("written read address"));
                 self.push(")");
             }
-            // Float arithmetic has no diagnostic spelling yet.
-            Node::FloatNegate { .. } | Node::FloatBinary { .. } => {
-                self.push("bitvector(<bounded opaque operation>)");
+            // Float arithmetic reads as `describe_float_diagnostic_operand`
+            // spells it.
+            Node::FloatNegate { .. } => {
+                self.push("-");
+                self.float_operand(operand.negate().expect("float negate"));
+            }
+            Node::FloatBinary { .. } => {
+                let (operator, [left, right]) = operand.binary().expect("float binary");
+                let operator = match operand.format() {
+                    crate::kernel::KernelFloatType::Float32 => {
+                        crate::kernel::BitvectorBinaryOp::Float32(operator)
+                    }
+                    crate::kernel::KernelFloatType::Float64 => {
+                        crate::kernel::BitvectorBinaryOp::Float64(operator)
+                    }
+                };
+                self.push("(");
+                self.float_operand(left);
+                self.fmt(format_args!(" {} ", operator.program_symbol()));
+                self.float_operand(right);
+                self.push(")");
             }
             Node::FloatConvert { .. } => {
                 let (name, source) = operand.written_conversion().expect("float conversion");
@@ -5173,27 +5191,25 @@ pub(in crate::surface) mod float_value_tests {
     #[test]
     fn float_values_render_from_their_retained_roots() {
         let _session = crate::kernel::VerificationSession::enter();
-        // Float arithmetic has no diagnostic spelling yet: these lines pin
-        // the opaque marker the written word rendered as.
         assert_eq!(
             rendered(false),
             [
                 "Float32/var: float32(value A)",
                 "Float32/literal: float32(1069547520)",
                 "Float32/read: float32(load(state#1, pointer=pointer(external+0)))",
-                "Float32/negate: float32(bitvector(<bounded opaque operation>))",
-                "Float32/add: float32(bitvector(<bounded opaque operation>))",
-                "Float32/multiply: float32(bitvector(<bounded opaque operation>))",
-                "Float32/add_literal: float32(bitvector(<bounded opaque operation>))",
+                "Float32/negate: float32(-value A)",
+                "Float32/add: float32((value A + value B))",
+                "Float32/multiply: float32((-value A * load(state#1, pointer=pointer(external+0))))",
+                "Float32/add_literal: float32((value A + 1069547520))",
                 "Float32/call: float32(sqrtf(float32(value A)))",
                 "Float32/convert: float32(c_int32_to_float32(value A))",
                 "Float64/var: float64(value A)",
                 "Float64/literal: float64(4609434218613702656u64)",
                 "Float64/read: float64(load(state#1, pointer=pointer(external+0)))",
-                "Float64/negate: float64(bitvector(<bounded opaque operation>))",
-                "Float64/add: float64(bitvector(<bounded opaque operation>))",
-                "Float64/multiply: float64(bitvector(<bounded opaque operation>))",
-                "Float64/add_literal: float64(bitvector(<bounded opaque operation>))",
+                "Float64/negate: float64(-value A)",
+                "Float64/add: float64((value A + value B))",
+                "Float64/multiply: float64((-value A * load(state#1, pointer=pointer(external+0))))",
+                "Float64/add_literal: float64((value A + 4609434218613702656u64))",
                 "Float64/call: float64(sqrtf(float64(value A)))",
                 "Float64/convert: float64(c_int32_to_float64(value A))",
                 "Float64/widen: float64(c_float32_to_float64(value A))",
@@ -5211,7 +5227,9 @@ pub(in crate::surface) mod float_value_tests {
             reads,
             [
                 "Float32/read: float32(read<Float32>(state#1, pointer=value#1))",
+                "Float32/multiply: float32((-value A * read<Float32>(state#1, pointer=value#1)))",
                 "Float64/read: float64(read<Float64>(state#1, pointer=value#1))",
+                "Float64/multiply: float64((-value A * read<Float64>(state#1, pointer=value#1)))",
             ]
         );
         let untraced = rendered(false);
