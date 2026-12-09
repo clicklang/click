@@ -1077,11 +1077,9 @@ fn synthesize_state_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
         }
         Some(SyntaxTerm::At {
             selector: selector.clone(),
-            expression: Box::new(if crate::surface::is_click_value_name(name) {
-                SyntaxTerm::ProgramBinding(name.to_string())
-            } else {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(name)))
-            }),
+            expression: Box::new(program_operand(ProgramExpression::Variable(
+                surface_local_name(name),
+            ))),
         })
     })
 }
@@ -1106,11 +1104,9 @@ fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
         }
         Some(SyntaxTerm::At {
             selector: selector.clone(),
-            expression: Box::new(if crate::surface::is_click_value_name(name) {
-                SyntaxTerm::ProgramBinding(name.to_string())
-            } else {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(name)))
-            }),
+            expression: Box::new(program_operand(ProgramExpression::Variable(
+                surface_local_name(name),
+            ))),
         })
     })
 }
@@ -7593,9 +7589,7 @@ fn synthesize_unsigned_comparison(
             })
             .map(|name| {
                 synthesize_call_capture(state, name).unwrap_or_else(|| {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(
-                        name,
-                    )))
+                    program_operand(ProgramExpression::Variable(surface_local_name(name)))
                 })
             })
             .or_else(|| {
@@ -9046,10 +9040,7 @@ fn synthesize_cell_place(
         let (name, ty) = owners.as_ref()?.storage_scalars.get(pointer)?;
         place_names_read_at(value_type, *ty).then(|| (name.clone(), *ty))
     }) {
-        return Some((
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
-            ty,
-        ));
+        return Some((program_operand(ProgramExpression::Variable(name)), ty));
     }
     if let Some(field) = synthesize_storage_field(pointer, value_type) {
         return Some(field);
@@ -9760,11 +9751,9 @@ fn synthesize_named_integer_local<'a>(
         {
             return synthesize_call_capture(state, name);
         }
-        return Some(if crate::surface::is_click_value_name(name) {
-            SyntaxTerm::ProgramBinding(name.to_string())
-        } else {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(name)))
-        });
+        return Some(program_operand(ProgramExpression::Variable(
+            surface_local_name(name),
+        )));
     }
     None
 }
@@ -10388,8 +10377,8 @@ fn synthesize_surface_bitvector_unaudited(
                         && crate::kernel::LoadKind::of_type(ty) == Some(*kind)
                 })
             {
-                Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    name.clone(),
+                Some(program_operand(ProgramExpression::Variable(
+                    surface_local_name(name),
                 )))
             } else if let Some(field) = synthesize_struct_field_load(
                 kernel_pointer,
@@ -10563,8 +10552,8 @@ fn synthesize_surface_bitvector_unaudited(
                 && let Some(name) =
                     state.local_name_holding_bitvector_variable_at(*variable, &pointer)
             {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    name.clone(),
+                return Some(program_operand(ProgramExpression::Variable(
+                    surface_local_name(name),
                 )));
             }
             // A memory-resident scalar local holding exactly this variable
@@ -10574,8 +10563,8 @@ fn synthesize_surface_bitvector_unaudited(
                 && !STRUCTURAL_GOAL_SYNTHESIS.with(|slot| slot.get())
                 && let Some(name) = state.local_name_holding_bitvector_variable(*variable)
             {
-                return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    name.clone(),
+                return Some(program_operand(ProgramExpression::Variable(
+                    surface_local_name(name),
                 )));
             }
             if let Some(load) = registered_load_in_state(variable, state) {

@@ -12,7 +12,7 @@ impl<T> Keep<T> for Echo {
     }
 }
 
-pub fn pick<T: Copy>(first: bool, a: T, b: T) -> T {
+pub fn pick<U: Copy>(first: bool, a: U, b: U) -> U {
     if first {
         a
     } else {

@@ -1595,18 +1595,42 @@ pub(crate) fn resource_context_has_symbolic_range_read(
     bytes: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> bool {
-    let end = match bytes {
-        MachineOperandView::Old(word) => StoredMachineTerm::from(word.clone()),
-        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(
-            root.with_machine_observation_type(MachineIntegerType::Int32),
-        )
-        .expect("int32 byte extent"),
+    let check = |kind: RangeIndexKind, start: StoredMachineTerm, end: StoredMachineTerm| {
+        let footprint = MemoryRange::from_bound_operands(base.clone(), start, end, 1, kind);
+        resources
+            .symbolic_range_read_supported(&footprint, assumptions, None)
+            .unwrap_or(false)
+            || resources.permits_object_access(&footprint, false, assumptions)
     };
-    let footprint =
-        MemoryRange::from_bound_operands(base.clone(), 0u32.into(), end, 1, RangeIndexKind::Int32);
-    resources
-        .symbolic_range_read_supported(&footprint, assumptions, None)
-        .unwrap_or(false)
+    let zero_u64 =
+        || StoredMachineTerm::new(MachineIntegerType::UInt64, OldMachineTerm::constant(0));
+    match bytes {
+        MachineOperandView::Old(word) => {
+            check(
+                RangeIndexKind::Int32,
+                0u32.into(),
+                StoredMachineTerm::from(word.clone()),
+            ) || check(
+                RangeIndexKind::UInt64,
+                zero_u64(),
+                StoredMachineTerm::new(MachineIntegerType::UInt64, word.clone()),
+            )
+        }
+        MachineOperandView::Shared(root) => {
+            if let Some(end) = StoredMachineTerm::from_root(
+                root.with_machine_observation_type(MachineIntegerType::UInt64),
+            ) && check(RangeIndexKind::UInt64, zero_u64(), end)
+            {
+                return true;
+            }
+            let Some(end) = StoredMachineTerm::from_root(
+                root.with_machine_observation_type(MachineIntegerType::Int32),
+            ) else {
+                return false;
+            };
+            check(RangeIndexKind::Int32, 0u32.into(), end)
+        }
+    }
 }
 
 impl LocalEnvironment {

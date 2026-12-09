@@ -8301,8 +8301,13 @@ impl ResourceContext {
         } else {
             resource.memory_range()
         };
-        (!write || resource.has_proven_positive_quantity(assumptions))
-            && held.is_some_and(|held| memory_range_covers(held, required, assumptions))
+        let positive = if write {
+            resource.has_proven_positive_quantity(assumptions)
+        } else {
+            matches!(resource, ResourceFact::View(_))
+                || resource.has_proven_positive_quantity(assumptions)
+        };
+        positive && held.is_some_and(|held| memory_range_covers(held, required, assumptions))
     }
 
     pub(in crate::kernel) fn memory_write_range(
