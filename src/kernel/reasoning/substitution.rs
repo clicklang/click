@@ -4251,10 +4251,7 @@ fn collect_written_call_bound_variables(
                             if let Some(root) = slot.retained_compound_machine_argument() {
                                 collect_shared_bound_variables(root, variables);
                             } else {
-                                collect_program_value_bound_variables(
-                                    producer.old_form(),
-                                    variables,
-                                );
+                                collect_scalar_producer_bound_variables(producer, variables);
                             }
                         }
                         ApplicationSlot::Input(argument) => {
@@ -4332,6 +4329,18 @@ fn collect_call_argument_bound_variables(
         PureFunctionArgument::ArrayRef { pointer, .. } => {
             collect_program_value_bound_variables(pointer, variables);
         }
+    }
+}
+
+/// A scalar call argument's bound variables, read from its retained value
+/// without exporting a shared root to its native form.
+fn collect_scalar_producer_bound_variables(
+    producer: &crate::kernel::RetainedProgramValue,
+    variables: &mut BTreeSet<Variable>,
+) {
+    match producer.value() {
+        ExecutionValue::Native(value) => collect_program_value_bound_variables(value, variables),
+        ExecutionValue::Shared(root) => collect_shared_bound_variables(root, variables),
     }
 }
 
@@ -4437,6 +4446,12 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 collect_application_bound_variables(&count.application, variables);
             }
             KernelTermNode::MachineWordCall { arguments, .. } => pending.extend(arguments),
+            // As a native call argument, an Integer argument binds nothing.
+            KernelTermNode::FloatCall(call) => pending.extend(
+                call.arguments
+                    .iter()
+                    .filter(|argument| argument.ty() != &crate::kernel::KernelType::Integer),
+            ),
             KernelTermNode::MachineObservationInput { observation, .. }
                 if let Some(application) = observation.captured_machine_application() =>
             {
@@ -12222,4 +12237,125 @@ fn term_substitution_keeps_shared_word_and_program_value_operands() {
         }
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[cfg(test)]
+mod scalar_producer_bound_variable_tests {
+    use super::*;
+    use crate::kernel::{
+        ApplicationSlot, PointerIntegerKind, PointerIntegerValue, RetainedProgramValue,
+    };
+
+    /// Non-compound scalar call arguments whose values carry bound variables.
+    fn scalar_arguments() -> Vec<ProgramValue> {
+        let ty = TypeParameterName::intern("ScalarProducerT").algebraic_type();
+        let seed = |variable| AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: "scalar_seed".into(),
+                arguments: vec![PureFunctionArgument::Integer(
+                    IntegerTerm::Variable(Variable(variable)).into(),
+                )],
+            },
+        };
+        let call = |name: &str, variable| OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments: vec![
+                PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(variable)).into()),
+                PureFunctionArgument::algebraic(seed(variable + 1)),
+            ],
+        };
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1_012_900)),
+            ProgramType::Int32Pointer,
+        );
+        let numeric = ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(call(
+            "scalar_numeric",
+            1_012_910,
+        )));
+        let bound = OldMachineTerm::ClickFunctionApplication {
+            name: "scalar_bound".into(),
+            arguments: vec![PureFunctionArgument::algebraic(AlgebraicTerm {
+                algebraic_type: ty.clone(),
+                node: AlgebraicTermNode::Variable(Variable(1_012_950)),
+            })],
+        };
+        vec![
+            crate::kernel::float32(bound),
+            crate::kernel::float32(call("scalar_float32", 1_012_920)),
+            crate::kernel::float64(call("scalar_float64", 1_012_930)),
+            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
+                OldMachineTerm::var(Variable(1_012_940)),
+            )),
+            ProgramValue::PointerInteger(PointerIntegerValue {
+                numeric: Box::new(numeric.clone()),
+                pointer: Box::new(pointer.clone()),
+                kind: PointerIntegerKind::Exact,
+            }),
+            ProgramValue::PointerInteger(PointerIntegerValue {
+                numeric: Box::new(numeric),
+                pointer: Box::new(pointer.with_type(ProgramType::VoidPointer)),
+                kind: PointerIntegerKind::Tagged,
+            }),
+        ]
+    }
+
+    /// The retained walk of a scalar call argument visits exactly the bound
+    /// variables its compatibility export visited, for shared producers built
+    /// by the call-slot constructor and as reached through a mixed call.
+    #[test]
+    fn a_scalar_call_argument_keeps_its_exported_bound_variables() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let arguments = scalar_arguments();
+        let mut shared = 0;
+        let mut bound_found = false;
+        for value in &arguments {
+            let slot = ApplicationSlot::new(PureFunctionArgument::Value(value.clone()));
+            let ApplicationSlot::Scalar { producer, .. } = &slot else {
+                panic!("scalar slot {value:?}");
+            };
+            assert!(
+                slot.retained_compound_machine_argument().is_none(),
+                "{value:?}"
+            );
+            shared += usize::from(producer.value().shared().is_some());
+            let mut retained = BTreeSet::new();
+            collect_scalar_producer_bound_variables(producer, &mut retained);
+            let mut exported = BTreeSet::new();
+            collect_program_value_bound_variables(producer.old_form(), &mut exported);
+            assert_eq!(retained, exported, "{value:?}");
+            bound_found |= retained.contains(&Variable(1_012_950));
+        }
+        assert!(shared > 0, "no shared scalar producer was built");
+        assert!(
+            bound_found,
+            "the algebraic variable argument was not visited"
+        );
+
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "scalar_observe".into(),
+            arguments: arguments
+                .into_iter()
+                .map(PureFunctionArgument::Value)
+                .collect(),
+        };
+        let stored = RetainedProgramValue::from(ProgramValue::UInt8(
+            crate::kernel::RetainedUInt8::from_written_word(call),
+        ));
+        let root = stored.root().expect("retained mixed call");
+        let Some(crate::kernel::WrittenWordSlot::MixedCall(call)) = root.node().written_word_slot()
+        else {
+            panic!("selected mixed call");
+        };
+        let mut exported = BTreeSet::new();
+        for slot in call.parts().1 {
+            let ApplicationSlot::Scalar { producer, .. } = slot else {
+                panic!("scalar slot");
+            };
+            collect_program_value_bound_variables(producer.old_form(), &mut exported);
+        }
+        let mut retained = BTreeSet::new();
+        collect_shared_bound_variables(root, &mut retained);
+        assert_eq!(retained, exported);
+    }
 }
