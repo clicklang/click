@@ -223,9 +223,18 @@ impl Elaborator<'_> {
                 // A C function's contract is checked against its C types
                 // only here: a classification of an operand of another
                 // type is refused as the checker refuses one in a theorem.
+                // A load the front end left untyped, `*p`, reads its
+                // pointer's pointee.
                 Some(operand)
-                    if let Some(actual) = stated_program_type(&operand)
-                        && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
+                    if let Some(actual) = stated_program_type(&operand).or_else(|| {
+                        let SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) =
+                            expression
+                        else {
+                            return None;
+                        };
+                        self.declarations
+                            .program_expression_array_element_type(pointer, typing)
+                    }) && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
                 {
                     SurfaceProposition::Refused {
                         message: format!(
