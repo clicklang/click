@@ -5318,14 +5318,8 @@ impl<'a> TermRewrite<'a> {
                 .map(|(index, argument)| match argument {
                     Argument::Unchanged => Some(application.argument(index).clone()),
                     Argument::Written(argument) => Some(argument),
-                    Argument::MachineMatch(root, MachineIntegerType::UInt64) => {
-                        let value = RetainedUInt64::from_operator_result(root).ok()?;
-                        Some(PureFunctionArgument::Value(ProgramValue::UInt64(value)))
-                    }
                     Argument::MachineMatch(root, format) => {
-                        let word = KernelTermExport::machine(&root).ok()?;
-                        crate::kernel::wrap_exact_machine_value(format, word)
-                            .map(PureFunctionArgument::Value)
+                        machine_match_argument(format, root).map(PureFunctionArgument::Value)
                     }
                 })
                 .collect::<Option<_>>()?;
@@ -9692,6 +9686,43 @@ fn canonicalize_integer_to_machine_constant(value: OldMachineTerm) -> OldMachine
 #[path = "term_rewrite/registered_load_tests.rs"]
 mod registered_load_tests;
 
+/// The application argument a rewritten machine `match` producer occupies,
+/// admitted at its written format from the rewritten root itself.
+fn machine_match_argument(format: MachineIntegerType, root: KernelTerm) -> Option<ProgramValue> {
+    match format {
+        MachineIntegerType::Int64 => crate::kernel::RetainedInt64::from_operator_result(root)
+            .ok()
+            .map(ProgramValue::Int64),
+        MachineIntegerType::UInt64 => RetainedUInt64::from_operator_result(root)
+            .ok()
+            .map(ProgramValue::UInt64),
+        MachineIntegerType::Int8 => {
+            crate::kernel::RetainedInt8::from_match_root(root).map(ProgramValue::Int8)
+        }
+        MachineIntegerType::UInt8 => {
+            crate::kernel::RetainedUInt8::from_match_root(root).map(ProgramValue::UInt8)
+        }
+        MachineIntegerType::Int16 => {
+            crate::kernel::RetainedInt16::from_match_root(root).map(ProgramValue::Int16)
+        }
+        MachineIntegerType::UInt16 => {
+            crate::kernel::RetainedUInt16::from_match_root(root).map(ProgramValue::UInt16)
+        }
+        MachineIntegerType::Int32 => {
+            crate::kernel::RetainedInt32::from_match_root(root).map(ProgramValue::Int32)
+        }
+        MachineIntegerType::UInt32 => {
+            crate::kernel::RetainedUInt32::from_match_root(root).map(ProgramValue::UInt32)
+        }
+        MachineIntegerType::Int128 => {
+            crate::kernel::RetainedInt128::from_match_root(root).map(ProgramValue::Int128)
+        }
+        MachineIntegerType::UInt128 => {
+            crate::kernel::RetainedUInt128::from_match_root(root).map(ProgramValue::UInt128)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -12605,6 +12636,92 @@ mod tests {
             })
         });
         result
+    }
+
+    #[test]
+    fn rewritten_machine_match_arguments_keep_their_written_values() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = Variable(996_131);
+        let source_word = OldMachineTerm::var(source);
+        let target = OldMachineTerm::constant(5);
+        let arms = || {
+            vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(source),
+            }]
+        };
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let mut applications = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let root =
+                KernelMatch::from_written_machine_arms(format, &scrutinee, arms()).into_term();
+            let rewritten = TermRewrite::for_bits(&source_word, MachineOperandView::Old(&target))
+                .shared_machine_operand(&root)
+                .expect("rewritten match");
+            assert_ne!(rewritten.id(), root.id(), "{format:?}");
+            // The value the argument held when the rewritten match was
+            // written back through its exported word.
+            let written = crate::kernel::wrap_exact_machine_value(
+                format,
+                KernelTermExport::machine(&rewritten).unwrap(),
+            );
+            assert!(written.is_some(), "{format:?}");
+            assert_eq!(
+                machine_match_argument(format, rewritten),
+                written,
+                "{format:?}"
+            );
+
+            // Formats whose argument slot retains the match root take this
+            // path from a rewritten application.
+            let argument = crate::kernel::wrap_exact_machine_value(
+                format,
+                OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.clone()),
+                    arms: arms(),
+                },
+            )
+            .unwrap();
+            let application = SharedPureApplication::intern(
+                "matched_argument".into(),
+                vec![PureFunctionArgument::Value(argument)],
+            );
+            let Some(retained) = application.retained_match_argument(0).cloned() else {
+                continue;
+            };
+            applications += 1;
+            let rewritten = TermRewrite::for_bits(&source_word, MachineOperandView::Old(&target))
+                .shared_machine_operand(&retained)
+                .expect("rewritten argument");
+            let written = crate::kernel::wrap_exact_machine_value(
+                format,
+                KernelTermExport::machine(&rewritten).unwrap(),
+            );
+            let mut rewrite = TermRewrite::for_bits(&source_word, MachineOperandView::Old(&target));
+            let result = rewrite
+                .rewrite_application(&application)
+                .expect("rewritten application");
+            assert!(rewrite.changed, "{format:?}");
+            assert_eq!(
+                Some(result.argument(0)),
+                written.map(PureFunctionArgument::Value).as_ref(),
+                "{format:?}"
+            );
+        }
+        assert!(applications >= 6, "{applications}");
     }
 
     #[test]
