@@ -6189,12 +6189,16 @@ fn fixed_overlap_keeps_signed_widths_and_nonoverlap_authority() {
             )
         );
     }
-    let boundary = OldMachineTerm::var(Variable(9_895_001));
-    let left = MemoryRange::new(base.clone(), 0u32.into(), boundary.clone());
-    let right = MemoryRange::new(
+    let boundary = crate::kernel::test_terms::int32_variable(9_895_001);
+    let left = crate::kernel::test_terms::int32_range(
+        base.clone(),
+        crate::kernel::test_terms::int32_literal(0),
+        boundary.clone(),
+    );
+    let right = crate::kernel::test_terms::int32_range(
         base,
         boundary.clone(),
-        OldMachineTerm::add(boundary, 1u32.into()),
+        crate::kernel::test_terms::int32_add(boundary, crate::kernel::test_terms::int32_literal(1)),
     );
     let facts = PureFactContext::new().assume_proposition(separation(&left, &right));
     assert!(
@@ -6831,11 +6835,14 @@ fn kept_call_frame_with_loaded_owner_survives_equivalent_input_lineages() {
 fn unkeyed_range_separation_ignores_unrelated_propositions() {
     let base = Address::new("unkeyed-buffer".into(), AddressOffset::constant(0));
     let range_at = |variable| {
-        let start = OldMachineTerm::var(Variable(variable));
-        MemoryRange::new(
+        let start = crate::kernel::test_terms::int32_variable(variable);
+        crate::kernel::test_terms::int32_range(
             base.clone(),
             start.clone(),
-            OldMachineTerm::add(start, OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_add(
+                start,
+                crate::kernel::test_terms::int32_literal(1),
+            ),
         )
     };
     let (left, right) = (range_at(93_200), range_at(93_201));

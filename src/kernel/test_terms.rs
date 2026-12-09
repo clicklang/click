@@ -93,3 +93,14 @@ pub(crate) fn uint64_range(
         RangeIndexKind::UInt64,
     )
 }
+
+/// The `int32` sum `left + right`, retained without folding. Use it only for
+/// operands the old smart `add` would not fold: neither a zero, nor two
+/// literals, nor a subtraction whose subtrahend is `right`.
+pub(crate) fn int32_add(left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        crate::kernel::MachineBinaryOp::Add,
+        [left, right],
+    )
+}
