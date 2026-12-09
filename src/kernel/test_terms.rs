@@ -71,3 +71,25 @@ pub(crate) fn int32_literal_range(base: Address, start: u32, end: u32) -> Memory
 pub(crate) fn uint64_value(root: KernelTerm) -> ProgramValue {
     ProgramValue::UInt64(RetainedUInt64::from_exact_root(&root).expect("a uint64 producer"))
 }
+
+/// A `uint64` literal producer.
+pub(crate) fn uint64_literal(bits: u64) -> KernelTerm {
+    machine_literal(MachineIntegerType::UInt64, bits.into())
+}
+
+/// The range `base[start..end)` with `uint64` bounds and `element_width`-byte
+/// elements, the range `MemoryRange::new_wide` builds.
+pub(crate) fn uint64_range(
+    base: Address,
+    start: KernelTerm,
+    end: KernelTerm,
+    element_width: u32,
+) -> MemoryRange {
+    MemoryRange::from_bound_operands(
+        base,
+        stored(start),
+        stored(end),
+        element_width,
+        RangeIndexKind::UInt64,
+    )
+}

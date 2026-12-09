@@ -20,11 +20,9 @@ fn alias_free_work(selected: u32, unrelated: u32) -> usize {
                 ),
                 true,
             ));
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                base,
-                0.into(),
-                1.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base, 0, 1),
+            ));
             state = state.with_local(format!("q{index}"), ProgramValue::pointer(alias));
         }
     }

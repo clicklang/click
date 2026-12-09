@@ -1500,7 +1500,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
 fn automatic_object_separation_ignores_ambient_address_facts() {
     use crate::kernel::{
         Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, LocalStorageInstance,
-        MemoryRange, Resource, StoredConditionTerm, Variable,
+        Resource, StoredConditionTerm, Variable,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -1518,12 +1518,9 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
     let incoming = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let alias = Address::symbolic(Variable(1));
     let resource = |pointer| {
-        Box::new(Resource::Memory(MemoryRange::new_with_element_width(
-            pointer,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-            4,
-        )))
+        Box::new(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(pointer, 0, 1),
+        ))
     };
     let separate = |left, right| Proposition::ResourceSeparate {
         left: resource(left),

@@ -256,7 +256,9 @@ fn named_instances_carry_exact_fields_occurrences_and_projection_without_definit
         projected[0].expansion,
         bodies.get(outputs.occurrences[0].source).unwrap().expansion
     );
-    let held = ResourceFact::own_memory(MemoryRange::new(pointer, 0u32.into(), 1u32.into()));
+    let held = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 0, 1,
+    ));
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
     frame.synchronize_memory_equalities(&facts);
     let error = produced_composite_frontier_conflict(
@@ -356,9 +358,10 @@ fn named_fixed_memory_preserves_the_consumed_input_selected_at_entry() {
     )
     .with_resource_summary(vec![input], vec![output])
     .with_composite_resource_definitions(vec![definition]);
-    let caller = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into())),
-    );
+    let caller =
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        ));
     let transfer = super::tests::prepare_scalar_transfer(&function, pointer, caller, &facts);
     assert_eq!(transfer.consumed_cell_returns.children.len(), 1);
     let selected = transfer.consumed_cell_returns.children[&vec![0, 0]];

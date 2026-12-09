@@ -228,10 +228,10 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
     );
     assert!(execute(&state, &write)[0].obligations.is_empty());
 
-    let overlapping = active_memory_borrow(MemoryRange::new(
+    let overlapping = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let with_active_borrow = state.clone().with_borrow_ledger(Some(overlapping));
     let direct = execute(&with_active_borrow, &write);
@@ -250,10 +250,10 @@ fn active_stable_borrow_requires_separation_for_local_assignment_and_alias_store
     assert!(!PureFactContext::new().proves_resource_separate(written, protected));
     assert_borrow_write_rejected(&execute(&with_active_borrow, &declaration)[0].outcome);
 
-    let disjoint = active_memory_borrow(MemoryRange::new(
+    let disjoint = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         state.locals().slot("y").unwrap().clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let with_active_borrow = state.with_borrow_ledger(Some(disjoint));
     let unowned = with_active_borrow
@@ -339,10 +339,10 @@ fn active_stable_borrow_allows_a_disjoint_local_store() {
     .expect("array declaration should execute");
     let state = normal_state(&declared);
     let base = state.locals().slot("a").cloned().expect("array pointer");
-    let borrow = active_memory_borrow(MemoryRange::new(
+    let borrow = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let state = state.with_borrow_ledger(Some(borrow)).with_local(
         "p",
@@ -477,11 +477,9 @@ fn loop_back_edge_rejects_heap_and_resource_state_changes() {
         .with_resource_context(
             ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_allocation(allocation.clone(), 16))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    allocation,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(4),
-                ))),
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(allocation, 0, 4),
+                )),
         );
     let freed = execute_execution_statement_paths(
         &top,

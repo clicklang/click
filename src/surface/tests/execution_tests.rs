@@ -1389,12 +1389,9 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
             },
         )]),
     );
-    let initial_resources =
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            base.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(3),
-        )));
+    let initial_resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 3),
+    ));
     let final_memory = initial_memory
         .clone()
         .with_block(local_i_block.clone(), 4)
@@ -1499,11 +1496,13 @@ fn verifies_fill3_c_source_with_sidecar_specification() {
                                                 "loop 0 inherited owned resource frame".to_string(),
                                             ),
                                         )
-                                        .with_validated_ranges(vec![MemoryRange::new(
-                                            base.clone(),
-                                            OldMachineTerm::constant(0),
-                                            OldMachineTerm::constant(3),
-                                        )]),
+                                        .with_validated_ranges(vec![
+                                            crate::kernel::test_terms::int32_literal_range(
+                                                base.clone(),
+                                                0,
+                                                3,
+                                            ),
+                                        ]),
                                     ],
                                     body.as_ref().clone(),
                                 ),

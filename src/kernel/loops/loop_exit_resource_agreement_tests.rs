@@ -1,14 +1,13 @@
 use super::*;
 
 fn range(block: &str) -> MemoryRange {
-    MemoryRange::new_with_element_width(
+    crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::Concrete(block.to_string()),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
+        0,
+        1,
     )
 }
 

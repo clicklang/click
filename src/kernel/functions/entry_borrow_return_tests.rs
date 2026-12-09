@@ -243,8 +243,11 @@ fn run_mixed_call(
     overlap: bool,
 ) -> (ExecutionState, Vec<FunctionPath>) {
     let pointer = Address::symbolic(Variable(8_800_000));
-    let held =
-        ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into()));
+    let held = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
     let state = ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 8))
@@ -349,7 +352,8 @@ fn return_roles_follow_skipped_guards_and_deferred_output_emission() {
     };
     let field = at(0);
     let target = at(1);
-    let held = ResourceFact::own_memory(MemoryRange::new(at(2), 0u32.into(), 1u32.into()));
+    let held =
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(at(2), 0, 1));
     let target_read = ProgramExpression::TypedLoad {
         pointer: Box::new(pointer_value(field.clone())),
         value_type: ProgramType::Int32Pointer,
@@ -483,7 +487,7 @@ fn borrowed_composite_bodies_still_check_post_memory_against_the_retained_frame(
     let facts = PureFactContext::new();
     let frame =
         ResourceContext::new_with_equalities(&facts).unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new(retained_child.clone(), 0u32.into(), 1u32.into()),
+            crate::kernel::test_terms::int32_literal_range(retained_child.clone(), 0, 1),
         ));
     let memory = SymbolicMemory::new()
         .with_block(field.base.clone(), C_POINTER_BYTE_WIDTH)
@@ -562,7 +566,11 @@ fn unmatched_entry_borrow_descriptions_do_not_authorize_restoration() {
     let p = Address::symbolic(Variable(8_860_000));
     let q = Address::symbolic(Variable(8_860_001));
     let facts = PureFactContext::new();
-    let held = ResourceFact::own_memory(MemoryRange::new(p.clone(), 0u32.into(), 1u32.into()));
+    let held = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        p.clone(),
+        0,
+        1,
+    ));
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held);
     frame.synchronize_memory_equalities(&facts);
     let state = ExecutionState::new()

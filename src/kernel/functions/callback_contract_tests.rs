@@ -329,11 +329,7 @@ fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
         AddressBase::Concrete("local:borrow-role:data".to_string()),
         AddressOffset::constant(0),
     );
-    let range = MemoryRange::new(
-        pointer.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     let requirement = ResourceSpec::owned_memory(MemorySegment::new(
         ProgramExpression::Variable("p".into()),
         ProgramExpression::value(int32(0)),
@@ -387,13 +383,8 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
         )
     };
     let (owned, viewed) = (block("owned"), block("viewed"));
-    let range = |pointer: &Address| {
-        MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )
-    };
+    let range =
+        |pointer: &Address| crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1);
     let segment = |name: &str| {
         MemorySegment::new(
             ProgramExpression::Variable(name.into()),
@@ -842,10 +833,10 @@ fn direct_and_named_callback_resource_interfaces_agree_across_families() {
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(memory_pointer.base.clone(), 4))
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 memory_pointer,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             )),
         ));
     let memory_contract = FunctionContract::new("ParityMemory", memory_function.clone()).unwrap();
@@ -2084,8 +2075,11 @@ fn named_contract_fact(contract: &FunctionContract, pointer: Address) -> Proposi
 
 fn opaque_callback_state(count: u64) -> (ExecutionState, ProgramExpression, ResourceFact) {
     let p = Address::symbolic(Variable(8_960_000));
-    let owner =
-        |pointer| ResourceFact::own_memory(MemoryRange::new(pointer, 0u32.into(), 1u32.into()));
+    let owner = |pointer| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 1,
+        ))
+    };
     let held = owner(Address::symbolic(Variable(8_960_100)));
     let resources = ResourceContext::new()
         .unchecked_with_fact(owner(p.clone()))

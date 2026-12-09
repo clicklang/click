@@ -386,11 +386,12 @@ fn scalar_array_write_borrow_requirement_ignores_alias_and_borrow_counts() {
             let lender = ledger.fresh_participant().unwrap();
             let reader = ledger.fresh_participant().unwrap();
             for i in 0..if grow_aliases { 1 } else { count } {
-                let backing = ResourceFact::own_memory(MemoryRange::new(
-                    Address::symbolic(Variable(914_000 + i)),
-                    0u32.into(),
-                    1u32.into(),
-                ));
+                let backing =
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                        Address::symbolic(Variable(914_000 + i)),
+                        0,
+                        1,
+                    ));
                 let occurrence = ResourceContext::new()
                     .unchecked_with_fact(backing.clone())
                     .unique_owned_occurrence_for_fact(&backing)

@@ -24,10 +24,10 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
         &PureFactContext::new(),
     ));
     let slot = state.locals().slot("x").unwrap().clone();
-    let borrow = active_memory_borrow(MemoryRange::new(
+    let borrow = active_memory_borrow(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(930_000)),
-        0u32.into(),
-        1u32.into(),
+        0,
+        1,
     ));
     let state = state.with_borrow_ledger(Some(borrow));
     let write = program_assign("x", crate::kernel::program_expression::int32_literal(1));
@@ -397,11 +397,13 @@ fn loop_freshness_ignores_unrelated_live_state() {
             if grow_owners {
                 state = state.with_resource_context(ResourceContext::new().unchecked_with_facts(
                     (0..size).map(|index| {
-                        ResourceFact::own(Resource::Memory(MemoryRange::new(
-                            Address::symbolic(Variable(base + index)),
-                            0u32.into(),
-                            1u32.into(),
-                        )))
+                        ResourceFact::own(Resource::Memory(
+                            crate::kernel::test_terms::int32_literal_range(
+                                Address::symbolic(Variable(base + index)),
+                                0,
+                                1,
+                            ),
+                        ))
                     }),
                 ));
             } else {

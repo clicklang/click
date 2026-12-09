@@ -17,7 +17,7 @@ fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
     let base = Address::new(AddressBase::Heap(981_000), AddressOffset::constant(0));
     let stored = Pointer::new(base.clone(), ProgramType::Int32Pointer);
     let read = read_pointer(981_001);
-    let held = MemoryRange::new(base.clone(), 0u32.into(), 8u32.into());
+    let held = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 8);
     let before = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&read.address().clone(), &base),
         true,
@@ -32,7 +32,7 @@ fn a_full_pointer_equality_connects_a_read_bounds_to_owned_root_storage() {
     let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(held));
     resources.synchronize_memory_equalities(&after);
     let required = ResourceFact::own_memory(
-        MemoryRange::new(read.address().clone(), 0u32.into(), 8u32.into())
+        crate::kernel::test_terms::int32_literal_range(read.address().clone(), 0, 8)
             .with_pointer_carrier(&read),
     );
     assert!(resources.satisfies_fact(&required, &after));
@@ -54,7 +54,7 @@ fn a_known_subobject_bounds_does_not_grant_root_storage_access() {
         StoredConditionTerm::reduced_pointer_equal(&read.clone(), &bounded),
         true,
     );
-    let held = MemoryRange::new(base, 0u32.into(), 8u32.into());
+    let held = crate::kernel::test_terms::int32_literal_range(base, 0, 8);
     assert!(facts.provenance_equal(read.provenance(), &held.provenance));
     assert!(
         !facts

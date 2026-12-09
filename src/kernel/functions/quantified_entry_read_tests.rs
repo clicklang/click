@@ -131,10 +131,10 @@ fn composite_read_projection_requires_positive_ownership() {
         ProgramValue::Pointer(value) => value.address().clone(),
         _ => unreachable!(),
     };
-    let target = ResourceFact::view_memory(MemoryRange::new(
+    let target = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer.clone(),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
+        1,
+        2,
     ));
     for quantity in [0, 1] {
         let supplied = ResourceFact::Own(
@@ -190,10 +190,10 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(38_500)), 4),
     );
     let capacity = pool.offset_by_bytes(4);
-    let view = ResourceFact::view_memory(MemoryRange::new(
+    let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pool.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
     let entry = ExecutionState::new()
         .with_local("pool", ProgramValue::pointer(pool))

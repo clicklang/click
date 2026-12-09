@@ -2597,8 +2597,8 @@ fn read_defined_and_separation_selection_try_indexed_sources_first() {
     use crate::kernel::OffsetTree;
     use crate::kernel::search::proposition_search::{candidate_visits, reset_candidate_visits};
     use crate::kernel::{
-        Address, AddressOffset, MemoryRange, OldMachineTerm, ProgramType, Proposition,
-        PureFactContext, Resource, StoredConditionTerm, SymbolicMemory, Variable,
+        Address, AddressOffset, ProgramType, Proposition, PureFactContext, Resource,
+        StoredConditionTerm, SymbolicMemory, Variable,
     };
 
     let memory = SymbolicMemory::new().with_block("goal", 64);
@@ -2616,10 +2616,8 @@ fn read_defined_and_separation_selection_try_indexed_sources_first() {
         )
     };
     let range = |base: Address, start: u32, end: u32| {
-        Resource::Memory(MemoryRange::new(
-            base,
-            OldMachineTerm::constant(start),
-            OldMachineTerm::constant(end),
+        Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+            base, start, end,
         ))
     };
     let separate =
