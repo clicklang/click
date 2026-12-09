@@ -406,3 +406,85 @@ fn execution_cast_keeps_the_registered_word_slot_cold() {
     ));
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
+
+/// The retained execution cast builds the language conversion table's term
+/// for every pair of formats up to 64 bits, and folds a literal as the
+/// native conversion does.
+#[test]
+fn execution_cast_builds_the_conversion_table_term() {
+    use crate::kernel::{ExecutionValue, KernelTermExport};
+    use MachineIntegerType as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let formats = [
+        T::Int8,
+        T::Int16,
+        T::Int32,
+        T::Int64,
+        T::UInt8,
+        T::UInt16,
+        T::UInt32,
+        T::UInt64,
+    ];
+    let patterns = [
+        0u64,
+        1,
+        0x7f,
+        0x80,
+        0xff,
+        0x7fff,
+        0x8000,
+        0xffff,
+        0x7fff_ffff,
+        0x8000_0000,
+        0xffff_ffff,
+        u64::MAX,
+    ];
+    let mut index = 997_700;
+    for source in formats {
+        for destination in formats {
+            index += 1;
+            let root =
+                KernelTerm::variable(KernelType::Program(source.program_type()), Variable(index));
+            let reference = crate::kernel::machine_integer::conversion::convert_term(
+                source,
+                destination,
+                KernelTermExport::machine(&root).unwrap(),
+            );
+            let retained = execution_machine_cast(
+                &ExecutionValue::Shared(root),
+                destination,
+                IntegerCastMode::Modulo,
+            )
+            .unwrap();
+            assert_eq!(
+                retained.ty(),
+                &KernelType::Program(destination.program_type())
+            );
+            assert_eq!(
+                KernelTermExport::machine(&retained).unwrap(),
+                reference,
+                "{source:?} to {destination:?}"
+            );
+            let width = source.format().bits();
+            for bits in patterns {
+                let bits = if width >= 64 {
+                    bits
+                } else {
+                    bits & ((1u64 << width) - 1)
+                };
+                let literal = KernelTerm::machine_word(source, u128::from(bits));
+                let folded = crate::kernel::machine_integer::conversion::convert_value(
+                    ExecutionValue::Shared(literal.clone()).into_native(),
+                    destination,
+                );
+                let retained = execution_machine_cast(
+                    &ExecutionValue::Shared(literal),
+                    destination,
+                    IntegerCastMode::Modulo,
+                )
+                .map(|root| ExecutionValue::Shared(root).into_native());
+                assert_eq!(retained, folded, "{source:?} {bits:#x} to {destination:?}");
+            }
+        }
+    }
+}

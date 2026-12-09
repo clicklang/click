@@ -729,6 +729,34 @@ impl OldMachineTerm {
     }
 }
 
+impl KernelTerm {
+    /// `left * right` at the 32-bit `format` over operand views, with the
+    /// folds of `OldMachineTerm::multiply_at`: constants, `x * 1` and
+    /// `x * 0`. An unfolded product keeps each operand's written root.
+    pub(in crate::kernel) fn machine_multiply_folded32(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        debug_assert!(matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ));
+        let constant = |bits: u32| Self::machine_word(format, u128::from(bits));
+        let [left, right] = operands;
+        match (left.written_word32(), right.written_word32()) {
+            (Some(left), Some(right)) => constant(left.wrapping_mul(right)),
+            (_, Some(1)) => Self::written_machine_operand_view(format, left),
+            (Some(1), _) => Self::written_machine_operand_view(format, right),
+            (_, Some(0)) | (Some(0), _) => constant(0),
+            _ => Self::machine_binary_shared(
+                format,
+                MachineBinaryOp::Multiply,
+                operands.map(|operand| Self::written_machine_operand_view(format, operand)),
+            ),
+        }
+    }
+}
+
 impl OldMachineTerm {
     /// Keep pointer-to-integer casts canonical when checked rewriting turns
     /// a symbolic pointer into null, just as C cast evaluation does.
@@ -5668,14 +5696,19 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
         }
         Proposition::ConditionIs(condition, value)
             if let Some((format, relation, [left, right])) =
-                condition.written_comparison_operands() =>
+                condition.producer_view().comparison() =>
         {
-            let actual = if format.constant_from_term(left).is_some()
-                && format.constant_from_term(right).is_some()
-            {
+            let constant = |operand: MachineOperandView<'_>| {
+                operand
+                    .written_literal()
+                    .and_then(|literal| literal.constant_at(format))
+                    .is_some()
+            };
+            let actual = if constant(left) && constant(right) {
                 PureFactContext::decide_intrinsic_operand(condition.producer_view())
             } else {
-                (left == right).then(|| relation.holds(0, 0))
+                left.same_predicate_operand(right)
+                    .then(|| relation.holds(0, 0))
             };
             actual == Some(*value)
         }
@@ -5874,23 +5907,7 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         let reversed = op.written_lookup(&right, &left);
         return Some(Proposition::condition_is(reversed, *value));
     }
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
-        return (relation == CompareRelation::Equal
-            && matches!(
-                format,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
-            ))
-        .then(|| {
-            Proposition::condition_is(
-                StoredConditionTerm::from_written_machine_comparison(
-                    format,
-                    relation,
-                    [right, left],
-                ),
-                *value,
-            )
-        });
-    }
+    // A machine equality was mirrored by `mirrored_shared_equality` above.
     None
 }
 
@@ -6568,6 +6585,191 @@ mod word32_compare_view_parity_tests {
                             "{format:?} {relation:?} {left:?} {right:?}"
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod folded_arithmetic_tests {
+    use super::*;
+
+    /// The view constructor builds the stored word that the written
+    /// constructor builds, for every fold and for the unfolded product, at
+    /// both 32-bit formats and for variable, literal and read operands.
+    #[test]
+    fn multiply_over_views_matches_the_written_constructor() {
+        use MachineIntegerType::{Int32, UInt32};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new().with_block("folded-product", 8);
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+            Box::new(Address::new(
+                "folded-product".into(),
+                AddressOffset::constant(0),
+            )),
+            crate::kernel::LoadKind::Int32,
+        );
+        let x = OldMachineTerm::var(Variable(1_017_001));
+        let y = OldMachineTerm::var(Variable(1_017_002));
+        let c = OldMachineTerm::constant;
+        let operands = [
+            (c(6), c(7)),
+            (c(0xffff_ffff), c(3)),
+            (x.clone(), c(1)),
+            (c(1), x.clone()),
+            (x.clone(), c(0)),
+            (c(0), read.clone()),
+            (x.clone(), c(4)),
+            (read.clone(), c(4)),
+            (x.clone(), y.clone()),
+            (read, x),
+        ];
+        for format in [Int32, UInt32] {
+            for (left, right) in &operands {
+                let written = StoredMachineTerm::new(
+                    format,
+                    OldMachineTerm::multiply_at(format, left.clone(), right.clone()),
+                );
+                let [left, right] = [left, right].map(|operand| {
+                    StoredMachineTerm::new(
+                        format,
+                        OldMachineTerm::operand32(format, operand.clone()),
+                    )
+                });
+                let root = KernelTerm::machine_multiply_folded32(
+                    format,
+                    [left.operand_view(), right.operand_view()],
+                );
+                let viewed = StoredMachineTerm::from_root(root).expect("32-bit product");
+                assert_eq!(viewed, written, "{format:?}: {left:?} * {right:?}");
+                assert_eq!(format!("{viewed:?}"), format!("{written:?}"));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod comparison_view_reader_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
+
+    fn roots(format: MachineIntegerType) -> [KernelTerm; 6] {
+        let ty = KernelType::Program(format.program_type());
+        let x = KernelTerm::variable(ty.clone(), Variable(993_520));
+        let y = KernelTerm::variable(ty, Variable(993_521));
+        [
+            x.clone(),
+            y.clone(),
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]),
+            KernelTerm::machine_word(format, 0),
+            KernelTerm::machine_word(format, 5),
+            KernelTerm::machine_word(format, format.format().mask()),
+        ]
+    }
+
+    const FORMATS: [MachineIntegerType; 5] = [
+        MachineIntegerType::Int8,
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ];
+    const RELATIONS: [CompareRelation; 5] = [
+        CompareRelation::LessThan,
+        CompareRelation::LessEqual,
+        CompareRelation::GreaterThan,
+        CompareRelation::GreaterEqual,
+        CompareRelation::Equal,
+    ];
+
+    /// A comparison holds without facts on the typed operands exactly when it
+    /// did on the exported written operands.
+    #[test]
+    fn typed_fact_free_comparisons_match_the_exported_route() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exported = |condition: &StoredConditionTerm, value: bool| {
+            let (format, relation, [left, right]) = condition.written_comparison_operands()?;
+            let actual = if format.constant_from_term(left).is_some()
+                && format.constant_from_term(right).is_some()
+            {
+                PureFactContext::decide_intrinsic_operand(condition.producer_view())
+            } else {
+                (left == right).then(|| relation.holds(0, 0))
+            };
+            Some(actual == Some(value))
+        };
+        let mut holding = 0;
+        for format in FORMATS {
+            let roots = roots(format);
+            for left in &roots {
+                for right in &roots {
+                    for relation in RELATIONS {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        for value in [true, false] {
+                            let Some(expected) = exported(&condition, value) else {
+                                continue;
+                            };
+                            holding += usize::from(expected);
+                            let proposition = Proposition::condition_is(condition.clone(), value);
+                            assert_eq!(
+                                proposition_holds_without_facts(&proposition),
+                                expected,
+                                "{format:?} {relation:?} {value} {left:?} {right:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(holding > 0);
+    }
+
+    /// Every machine equality the exported fallback accepted is mirrored by
+    /// its typed root.
+    #[test]
+    fn machine_equalities_mirror_through_their_typed_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in FORMATS {
+            let roots = roots(format);
+            for left in &roots {
+                for right in &roots {
+                    let condition = StoredConditionTerm::machine_compare_views(
+                        format,
+                        CompareRelation::Equal,
+                        [
+                            MachineOperandView::Shared(left),
+                            MachineOperandView::Shared(right),
+                        ],
+                    );
+                    let Some((_, _, [a, b])) = condition.producer_view().comparison() else {
+                        continue;
+                    };
+                    let mirrored =
+                        mirrored_equality(&Proposition::condition_is(condition.clone(), true));
+                    let accepted = matches!(
+                        format,
+                        MachineIntegerType::Int32
+                            | MachineIntegerType::UInt32
+                            | MachineIntegerType::Int64
+                    );
+                    if !accepted {
+                        continue;
+                    }
+                    let Some(Proposition::ConditionIs(mirrored, true)) = mirrored else {
+                        panic!("{format:?} equality is mirrored: {left:?} {right:?}");
+                    };
+                    let (_, _, [c, d]) = mirrored.producer_view().comparison().unwrap();
+                    assert!(c.same_predicate_operand(b) && d.same_predicate_operand(a));
                 }
             }
         }

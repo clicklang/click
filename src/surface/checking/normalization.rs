@@ -161,10 +161,12 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
 }
 
 fn normalize_stored_bitvector(term: &StoredMachineTerm) -> StoredMachineTerm {
-    if let Some(normalized) = term.producer_root().as_ref().and_then(machine::normalize) {
-        return StoredMachineTerm::from_root(normalized).expect("machine conversion");
-    }
-    term.map_native(normalize_bitvector)
+    // A root that `machine::normalize` leaves alone is already normal.
+    term.producer_root()
+        .as_ref()
+        .and_then(machine::normalize)
+        .map(|normalized| StoredMachineTerm::from_root(normalized).expect("machine conversion"))
+        .unwrap_or_else(|| term.clone())
 }
 
 pub(in crate::surface) fn normalize_term(term: &Term) -> Term {

@@ -3188,6 +3188,58 @@ fn bitvector_variable_atom_key(variable: &Variable) -> BitvectorEqualityAtomKey 
     }
 }
 
+/// The atom of a typed call, keyed by its name and argument identities.
+fn click_function_atom_key(
+    name: &str,
+    arguments: &[PureFunctionArgument],
+) -> BitvectorEqualityAtomKey {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut machine_identities = Vec::new();
+    for argument in arguments {
+        if let Some(value) = argument.machine_identity() {
+            4u8.hash(&mut hasher);
+            value.hash(&mut hasher);
+            machine_identities.push(value);
+            continue;
+        }
+        match argument {
+            PureFunctionArgument::SharedMachine(_) => {
+                unreachable!("machine argument identity")
+            }
+            PureFunctionArgument::Value(value) => {
+                0u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::Algebraic(value) => {
+                1u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::Integer(value) => {
+                3u8.hash(&mut hasher);
+                value.hash(&mut hasher);
+            }
+            PureFunctionArgument::ArrayRef {
+                point: memory,
+                pointer,
+                element_type,
+            } => {
+                2u8.hash(&mut hasher);
+                memory
+                    .as_ref()
+                    .map(ProgramPoint::read_key)
+                    .hash(&mut hasher);
+                pointer.hash(&mut hasher);
+                element_type.hash(&mut hasher);
+            }
+        }
+    }
+    BitvectorEqualityAtomKey::ClickFunctionApplication {
+        name: name.into(),
+        arguments_hash: hasher.finish(),
+        machine_identities,
+    }
+}
+
 fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualityAtomKey> {
     match term {
         // A `uint32` constant is its word's `Constant` (rule K1).
@@ -3198,51 +3250,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             Some(bitvector_variable_atom_key(variable.variable()))
         }
         OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            let mut machine_identities = Vec::new();
-            for argument in arguments {
-                if let Some(value) = argument.machine_identity() {
-                    4u8.hash(&mut hasher);
-                    value.hash(&mut hasher);
-                    machine_identities.push(value);
-                    continue;
-                }
-                match argument {
-                    PureFunctionArgument::SharedMachine(_) => {
-                        unreachable!("machine argument identity")
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        0u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::Algebraic(value) => {
-                        1u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::Integer(value) => {
-                        3u8.hash(&mut hasher);
-                        value.hash(&mut hasher);
-                    }
-                    PureFunctionArgument::ArrayRef {
-                        point: memory,
-                        pointer,
-                        element_type,
-                    } => {
-                        2u8.hash(&mut hasher);
-                        memory
-                            .as_ref()
-                            .map(ProgramPoint::read_key)
-                            .hash(&mut hasher);
-                        pointer.hash(&mut hasher);
-                        element_type.hash(&mut hasher);
-                    }
-                }
-            }
-            Some(BitvectorEqualityAtomKey::ClickFunctionApplication {
-                name: name.clone(),
-                arguments_hash: hasher.finish(),
-                machine_identities,
-            })
+            Some(click_function_atom_key(name, arguments))
         }
         OldMachineTerm::MemoryLoad(point, pointer, kind) => Some(bitvector_read_atom_key(
             point.point(),
