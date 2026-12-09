@@ -608,3 +608,34 @@ fn address_index_fingerprints_do_not_depend_on_index_addresses() {
     );
     drop(ballast);
 }
+
+#[test]
+fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
+    let build = || {
+        let import = KernelTerm::owned_imported_scalar(
+            ProgramType::Int32,
+            OldMachineTerm::var(Variable(995_808)),
+        );
+        let descriptor = KernelTerm::native_descriptor(PureFunctionArgument::Integer(
+            IntegerTerm::constant_i64(7).into(),
+        ));
+        (import, descriptor)
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first session's inputs stay alive, so the second session's inputs
+    // are new allocations at other addresses.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = build();
+    assert!(matches!(first.0.node(), KernelTermNode::ImportedScalar(_)));
+    assert!(matches!(first.1.node(), KernelTermNode::NativeDescriptor(_)));
+    assert_ne!(first.0, second.0, "each exact import stays distinct");
+    assert_ne!(first.1, second.1, "each descriptor stays distinct");
+    assert_eq!(
+        [first.0.fingerprint(), first.1.fingerprint()],
+        [second.0.fingerprint(), second.1.fingerprint()],
+        "a fingerprint depends on content and creation order, never on an address"
+    );
+}

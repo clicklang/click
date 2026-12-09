@@ -331,12 +331,42 @@ pub struct KernelImportedScalar {
 
 #[derive(Clone, Debug)]
 enum ImportedScalarSource {
-    Exact(Arc<WrittenWordInput>),
-    Observed(Arc<WrittenWordInput>),
+    Exact(Arc<ExactWordInput>),
+    Observed(Arc<ExactWordInput>),
     Call {
         argument: KernelCallArgument,
         observed: bool,
     },
+}
+
+/// An exact imported word and its creation number
+/// ([`crate::kernel::creation_sequence`]). Equality compares the allocation;
+/// hashing writes the creation number, which does not change between runs.
+struct ExactWordInput {
+    creation: u64,
+    input: WrittenWordInput,
+}
+
+impl ExactWordInput {
+    fn new(input: WrittenWordInput) -> Self {
+        Self {
+            creation: crate::kernel::creation_sequence::next(),
+            input,
+        }
+    }
+}
+
+impl std::fmt::Debug for ExactWordInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.input.fmt(formatter)
+    }
+}
+
+impl std::ops::Deref for ExactWordInput {
+    type Target = WrittenWordInput;
+    fn deref(&self) -> &WrittenWordInput {
+        &self.input
+    }
 }
 
 impl KernelImportedScalar {
@@ -366,7 +396,7 @@ impl KernelImportedScalar {
         let ImportedScalarSource::Exact(input) = &self.source else {
             return None;
         };
-        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = input.as_ref() else {
+        let WrittenWordInput::Word(WrittenWordSlot::Read(read, _)) = &input.input else {
             return None;
         };
         Some((MachineIntegerType::from_program_type(self.carrier)?, read))
@@ -375,7 +405,7 @@ impl KernelImportedScalar {
     #[cfg(test)]
     pub(in crate::kernel) fn has_cached_exact_read_word(&self) -> bool {
         matches!(&self.source, ImportedScalarSource::Exact(input)
-            if matches!(input.as_ref(), WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
+            if matches!(&input.input, WrittenWordInput::Word(WrittenWordSlot::Read(_, word))
                 if word.get().is_some()))
     }
 
@@ -385,7 +415,7 @@ impl KernelImportedScalar {
         else {
             return None;
         };
-        Some(match word.as_ref() {
+        Some(match &word.input {
             WrittenWordInput::Word(slot) => ScalarStorageKey::for_written_slot(slot),
             WrittenWordInput::Call(call) => {
                 let (name, slots) = call.parts();
@@ -443,7 +473,7 @@ impl Hash for KernelImportedScalar {
             return;
         }
         match &self.source {
-            ImportedScalarSource::Exact(value) => Arc::as_ptr(value).hash(state),
+            ImportedScalarSource::Exact(value) => value.creation.hash(state),
             ImportedScalarSource::Call {
                 argument,
                 observed: false,
@@ -569,7 +599,7 @@ impl Hash for KernelCallArgument {
 
 /// Opaque descriptors whose native envelopes carry identity or refusal data.
 #[derive(Clone, Debug)]
-pub struct KernelNativeDescriptor(Arc<PureFunctionArgument>);
+pub struct KernelNativeDescriptor(Arc<PureFunctionArgument>, u64);
 
 impl PartialEq for KernelNativeDescriptor {
     fn eq(&self, other: &Self) -> bool {
@@ -579,7 +609,9 @@ impl PartialEq for KernelNativeDescriptor {
 impl Eq for KernelNativeDescriptor {}
 impl Hash for KernelNativeDescriptor {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
+        // Equality compares the allocation; the hash writes the descriptor's
+        // creation number, which does not change between runs.
+        self.1.hash(state);
     }
 }
 
@@ -2345,7 +2377,9 @@ impl KernelTerm {
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
                 machine_key: None,
-                source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value))),
+                source: ImportedScalarSource::Exact(Arc::new(ExactWordInput::new(
+                    WrittenWordInput::new(value),
+                ))),
             }),
         )
     }
@@ -2454,7 +2488,10 @@ impl KernelTerm {
     fn native_descriptor(descriptor: PureFunctionArgument) -> Self {
         Self::intern(
             Self::native_argument_type(&descriptor),
-            KernelTermNode::NativeDescriptor(KernelNativeDescriptor(Arc::new(descriptor))),
+            KernelTermNode::NativeDescriptor(KernelNativeDescriptor(
+                Arc::new(descriptor),
+                crate::kernel::creation_sequence::next(),
+            )),
         )
     }
 
