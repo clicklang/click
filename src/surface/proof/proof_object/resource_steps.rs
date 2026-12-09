@@ -1153,7 +1153,7 @@ impl<'a> Proof<'a> {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value)
                 {
-                    after.record_folded_model_field(
+                    after.record_moved_model_field(
                         variable,
                         crate::kernel::model_fields::ModelFieldHolder {
                             identity: instance.identity(),

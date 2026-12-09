@@ -12618,10 +12618,10 @@ impl ExecutionState {
         self.mint_log.origin(variable)
     }
 
-    /// Records that a fold placed a minted field variable in another
+    /// Records that a fold or loop rebind placed a named field variable in another
     /// instance's field. The value keeps its mint's reason; its spelling now
     /// names the instance that holds it. One lookup and one insert.
-    pub(crate) fn record_folded_model_field(
+    pub(crate) fn record_moved_model_field(
         &mut self,
         variable: Variable,
         holder: crate::kernel::model_fields::ModelFieldHolder,

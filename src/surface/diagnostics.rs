@@ -4483,6 +4483,9 @@ fn describe_model_field_version_stop(
                      `{owner}` a fresh model. If the body keeps the field, carry it through as \
                      `invariant {field} == old({field});`."
                 ),
+                Some(crate::kernel::model_fields::ModelMint::LoopRebind) => format!(
+                    "the loop rebound `{owner}` to a different instance with its own model."
+                ),
                 Some(crate::kernel::model_fields::ModelMint::Join) => format!(
                     "a join's `ensuring` names `{owner}`, and its arms may leave it with \
                      different models, so the join gives `{owner}` a fresh one. State what the \

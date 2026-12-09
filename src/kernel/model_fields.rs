@@ -106,6 +106,8 @@ pub(crate) enum ModelMint {
     /// A loop head havocked the model of a binder the loop declares, so the
     /// body starts from an arbitrary model of it.
     LoopHead,
+    /// A loop binder took ownership of another instance and now names its model.
+    LoopRebind,
     /// Contract/implementation refinement drew one arbitrary model for both
     /// sides of the comparison.
     Refinement,
