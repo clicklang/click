@@ -11,6 +11,11 @@ pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
 struct ScalarKeyData {
     shape: ScalarShape,
     fingerprint: u64,
+    /// The interner epoch this key is canonical in, or 0. A key is canonical
+    /// when it was interned in that epoch and every scalar child is canonical
+    /// in it too. Two canonical keys of one epoch are equal exactly when they
+    /// are the same allocation. The epoch never orders, hashes or prints a key.
+    epoch: u64,
 }
 #[derive(Debug, Hash)]
 enum ScalarShape {
@@ -540,14 +545,48 @@ impl ScalarStorageKey {
             .then(Ordering::Greater)
     }
 
+    /// Hash-conses `shape` in the current session's interner. Its children
+    /// were built before it, so a shape whose scalar children are all
+    /// canonical in the current epoch equals an interned shape exactly when
+    /// its other fields are equal and its scalar children are the same
+    /// allocations: one shallow comparison per candidate with the same
+    /// fingerprint, never a walk of the scalar subtrees.
     fn new(shape: ScalarShape) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         shape.hash(&mut hash);
-        Self(Arc::new(ScalarKeyData {
-            shape,
-            fingerprint: hash.finish(),
-        }))
+        let fingerprint = hash.finish();
+        INTERNED.with(|interned| {
+            let mut interned = interned.borrow_mut();
+            let epoch = interned.epoch;
+            let mut canonical = true;
+            shape.for_each_scalar_child(|child| canonical &= child.0.epoch == epoch);
+            if !canonical {
+                return Self(Arc::new(ScalarKeyData {
+                    shape,
+                    fingerprint,
+                    epoch: 0,
+                }));
+            }
+            let bucket = interned.nodes.entry(fingerprint).or_default();
+            // The probe is part of building the key, already charged above;
+            // only fingerprint collisions add work.
+            for (index, candidate) in bucket.iter().enumerate() {
+                if index > 0 {
+                    crate::instrumentation::record_deterministic_work(1);
+                }
+                if candidate.0.shape.shallow_equal(&shape) {
+                    return candidate.clone();
+                }
+            }
+            let key = Self(Arc::new(ScalarKeyData {
+                shape,
+                fingerprint,
+                epoch,
+            }));
+            bucket.push(key.clone());
+            key
+        })
     }
     pub(in crate::kernel) fn matches_written_read(&self, read: &WrittenMachineRead) -> bool {
         let (load, kind) = read.borrowed_identity();
@@ -1064,6 +1103,9 @@ impl Hash for ScalarStorageKey {
 }
 impl PartialEq for ScalarStorageKey {
     fn eq(&self, other: &Self) -> bool {
+        if self.0.epoch != 0 && self.0.epoch == other.0.epoch {
+            return Arc::ptr_eq(&self.0, &other.0);
+        }
         self.0.fingerprint == other.0.fingerprint && self.cmp(other).is_eq()
     }
 }
@@ -1287,6 +1329,124 @@ thread_local! {
 }
 pub(super) fn clear_session_key_memos() {
     SCALAR_KEYS.with(|keys| keys.borrow_mut().clear());
+    let previous = INTERNED.with(|interned| std::mem::take(&mut *interned.borrow_mut()));
+    drop(previous);
+}
+
+/// The canonical scalar keys of one epoch, by fingerprint. Epochs come from a
+/// process-wide counter, so keys interned on another thread or before a
+/// clear are never mistaken for canonical keys of this one.
+struct Interner {
+    epoch: u64,
+    nodes: crate::id_hash::U64Map<Vec<ScalarStorageKey>>,
+}
+
+impl Default for Interner {
+    fn default() -> Self {
+        static NEXT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            epoch: NEXT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            nodes: Default::default(),
+        }
+    }
+}
+
+thread_local! {
+    static INTERNED: std::cell::RefCell<Interner> = Default::default();
+}
+
+impl ScalarShape {
+    fn for_each_scalar_child(&self, mut visit: impl FnMut(&ScalarStorageKey)) {
+        match self {
+            Self::Negate(_, child) | Self::WordUnary(_, _, child) | Self::Cast(_, child, _, _) => {
+                visit(child)
+            }
+            Self::Binary(_, _, children)
+            | Self::WordBinary(_, _, children)
+            | Self::If(_, children) => children.iter().for_each(visit),
+            Self::Fold(children, ..) => children.iter().for_each(visit),
+            Self::Match(_, arms) => arms.iter().for_each(|arm| visit(&arm.body)),
+            Self::Application(_, children) => children.iter().for_each(visit),
+            Self::Call(_, arguments) => {
+                for argument in arguments {
+                    if let ArgumentKey::Program(ProgramStorageKey::Scalar(_, child)) = argument {
+                        visit(child);
+                    }
+                }
+            }
+            Self::Atom(_) | Self::Address(_) | Self::IntegerConversion(..) | Self::BoolCast(..) => {
+            }
+        }
+    }
+
+    /// One shallow comparison, field for field as `Ord` compares: the same
+    /// rank, equal non-scalar fields, and the same allocation for each
+    /// scalar child.
+    fn shallow_equal(&self, other: &Self) -> bool {
+        if self.rank() != other.rank() {
+            return false;
+        }
+        fn same(left: &ScalarStorageKey, right: &ScalarStorageKey) -> bool {
+            Arc::ptr_eq(&left.0, &right.0)
+        }
+        fn all_same<'a>(
+            left: impl ExactSizeIterator<Item = &'a ScalarStorageKey>,
+            right: impl ExactSizeIterator<Item = &'a ScalarStorageKey>,
+        ) -> bool {
+            left.len() == right.len() && left.zip(right).all(|(left, right)| same(left, right))
+        }
+        fn same_argument(left: &ArgumentKey, right: &ArgumentKey) -> bool {
+            match (left, right) {
+                (
+                    ArgumentKey::Program(ProgramStorageKey::Scalar(left_type, left)),
+                    ArgumentKey::Program(ProgramStorageKey::Scalar(right_type, right)),
+                ) => left_type == right_type && same(left, right),
+                (ArgumentKey::Program(ProgramStorageKey::Scalar(..)), ArgumentKey::Program(_))
+                | (ArgumentKey::Program(_), ArgumentKey::Program(ProgramStorageKey::Scalar(..))) => {
+                    false
+                }
+                _ => left == right,
+            }
+        }
+        match (self, other) {
+            (Self::Atom(a), Self::Atom(b)) => a == b,
+            (Self::WordBinary(ao, af, a), Self::WordBinary(bo, bf, b)) => {
+                ao == bo && af == bf && all_same(a.iter(), b.iter())
+            }
+            (Self::WordUnary(af, ao, a), Self::WordUnary(bf, bo, b)) => {
+                af == bf && ao == bo && same(a, b)
+            }
+            (Self::If(ac, a), Self::If(bc, b)) => ac == bc && all_same(a.iter(), b.iter()),
+            (Self::Fold(a, ax, ay), Self::Fold(b, bx, by)) => {
+                ax == bx && ay == by && all_same(a.iter(), b.iter())
+            }
+            (Self::Match(ak, a), Self::Match(bk, b)) => {
+                ak == bk
+                    && a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| {
+                        a.variant == b.variant && a.bindings == b.bindings && same(&a.body, &b.body)
+                    })
+            }
+            (Self::Address(a), Self::Address(b)) => a == b,
+            (Self::IntegerConversion(a, af), Self::IntegerConversion(b, bf)) => a == b && af == bf,
+            (Self::Cast(asp, a, af, at), Self::Cast(bsp, b, bf, bt)) => {
+                asp == bsp && af == bf && at == bt && same(a, b)
+            }
+            (Self::BoolCast(af, a), Self::BoolCast(bf, b)) => af == bf && a == b,
+            // Like `Ord`, the width flag is read only through the rank.
+            (Self::Negate(_, a), Self::Negate(_, b)) => same(a, b),
+            (Self::Binary(_, ao, a), Self::Binary(_, bo, b)) => {
+                ao == bo && all_same(a.iter(), b.iter())
+            }
+            (Self::Application(an, a), Self::Application(bn, b)) => {
+                an == bn && all_same(a.iter(), b.iter())
+            }
+            (Self::Call(an, a), Self::Call(bn, b)) => {
+                an == bn && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_argument(a, b))
+            }
+            _ => false,
+        }
+    }
 }
 /// The children whose keys a root's key is built from.
 fn scalar_key_children(root: &KernelTerm) -> Vec<&KernelTerm> {
@@ -1364,4 +1524,9 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
             .0
             .clone()
     })
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/kernel/execution_value/storage_keys/scalar.rs");
 }
