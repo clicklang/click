@@ -12728,6 +12728,9 @@ fn local_block_object_name(block: &AddressBase) -> Option<BindingName> {
     if let AddressBase::AutomaticLocal { binding, .. } = block {
         return Some(binding.clone().into());
     }
+    if let AddressBase::ReferenceCarrier { referent, .. } = block {
+        return Some(BindingName::ReferenceCarrier(Arc::clone(referent)));
+    }
     let rest = block.strip_prefix("local:")?;
     match rest.split_once(':') {
         None => Some(rest.into()),
@@ -12797,6 +12800,20 @@ mod hidden_local_distinctness_tests {
         assert!(!AddressBase::Symbolic(Variable(7)).proven_distinct(&taken));
         clear_never_address_taken_locals();
         assert!(!AddressBase::Symbolic(Variable(7)).proven_distinct(&hidden));
+    }
+
+    #[test]
+    fn a_pointer_value_never_reaches_a_never_address_taken_reference_carrier() {
+        let carrier_name = BindingName::reference_carrier("ref_local");
+        set_never_address_taken_locals(BTreeSet::from([carrier_name]));
+        let carrier = AddressBase::ReferenceCarrier {
+            referent: Arc::new(BindingName::from("ref_local")),
+            instance: LocalStorageInstance::Implicit,
+        };
+        assert!(AddressBase::Symbolic(Variable(7)).proven_distinct(&carrier));
+        assert!(carrier.proven_distinct(&AddressBase::Symbolic(Variable(7))));
+        clear_never_address_taken_locals();
+        assert!(!AddressBase::Symbolic(Variable(7)).proven_distinct(&carrier));
     }
 }
 
