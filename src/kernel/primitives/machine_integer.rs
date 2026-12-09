@@ -979,7 +979,7 @@ mod tests {
             .with_memory(SymbolicMemory::new().with_block(slot.base.clone(), 8));
         let written = start.clone().with_memory(start.memory().clone().store(
             slot.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let point = written.program_point();
         let exact = point.clone().for_exact_read();

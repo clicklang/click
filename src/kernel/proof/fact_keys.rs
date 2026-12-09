@@ -3843,7 +3843,7 @@ mod proposition_identity_tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "count".to_string(),
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
-                        crate::kernel::int32(OldMachineTerm::var(Variable(bound))),
+                        crate::kernel::test_terms::int32_variable_value(bound),
                     )],
                 },
                 OldMachineTerm::constant(1),
@@ -3864,7 +3864,7 @@ mod proposition_identity_tests {
         let before = SymbolicMemory::new().with_block("alpha-array", 8);
         let after = before.clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let make = |binder: u64, argument: u64, memory: SymbolicMemory| {
             crate::kernel::quantifiers::test_exists(
@@ -4095,7 +4095,7 @@ mod proposition_identity_tests {
         let left_memory = SymbolicMemory::new().with_block("identity-version", 8);
         let right_memory = left_memory.clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         );
         let left = Proposition::MemoryLoadable {
             point: Default::default(),
@@ -4158,7 +4158,7 @@ mod proposition_identity_tests {
 
         let changed_memory = before.memory().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         );
         let after = before.with_memory(changed_memory);
         let (changed_spelled, changed_named) = read_pair(&after.program_point());
@@ -5417,7 +5417,7 @@ mod memory_state_alpha_tests {
             before
                 .as_ref()
                 .clone()
-                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(7))),
+                .store(pointer, crate::kernel::test_terms::int32_literal_value(7)),
         );
 
         let source = integer_equality_alpha_key(&equality(fold(
@@ -5478,7 +5478,7 @@ mod memory_state_alpha_tests {
         );
         let after = crate::kernel::intern_memory(before.as_ref().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(11)),
+            crate::kernel::test_terms::int32_literal_value(11),
         ));
         let before_load = crate::kernel::load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at(before.memory()),
@@ -5640,7 +5640,7 @@ mod memory_state_alpha_tests {
             before
                 .as_ref()
                 .clone()
-                .store(pointer, crate::kernel::int32(OldMachineTerm::constant(13))),
+                .store(pointer, crate::kernel::test_terms::int32_literal_value(13)),
         );
         let make = |memory: &SharedMemory, accumulator: Variable, item: Variable| {
             let term = fold_body(memory, item);
@@ -5677,7 +5677,7 @@ mod memory_state_alpha_tests {
         );
         let after = crate::kernel::intern_memory(before.as_ref().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(5)),
+            crate::kernel::test_terms::int32_literal_value(5),
         ));
         let nested = |memory: &SharedMemory, accumulator: Variable, item: Variable| {
             let inner = fold(memory, Variable(316_000), Variable(316_001));

@@ -4,10 +4,7 @@ use super::checked_scalar_facts::ScalarOperandKey;
 use super::*;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{
-        ComparisonOperand, NativeComparisonView, machine_comparison_view, native_comparison_view,
-        retained_operand_comparison,
-    },
+    comparison::{NativeComparisonView, native_comparison_view, retained_operand_comparison},
 };
 use crate::persistent::{PersistentMap, PersistentSet};
 
@@ -417,7 +414,7 @@ impl ObservationComparisons {
         let Some((format, CompareRelation::Equal, operands)) = producer.comparison() else {
             return;
         };
-        let view = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
+        let key = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
             .is_some()
         {
             let Some(view) =
@@ -425,19 +422,35 @@ impl ObservationComparisons {
             else {
                 return;
             };
-            view
-        } else {
+            key(&view)
+        } else if format.format().bits() == 32 {
+            // Transitional: a typed 32-bit key costs int32 and uint32
+            // differently (a uint32 root is retyped to the Int32 key format,
+            // interning its signed twin, while an int32 root is not), and the
+            // written operands cost both alike. Keep them until the key reads a
+            // root at the other signedness without a retyped term.
             let Some((format, relation, operands)) = condition.written_comparison_operands() else {
                 return;
             };
-            machine_comparison_view(
-                format,
-                relation,
-                operands.map(ComparisonOperand::Written),
-                truth,
+            key(
+                &crate::kernel::machine_integer::comparison::machine_comparison_view(
+                    format,
+                    relation,
+                    operands.map(
+                        crate::kernel::machine_integer::comparison::ComparisonOperand::Written,
+                    ),
+                    truth,
+                ),
             )
+        } else {
+            let (relation, operands) =
+                crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                    CompareRelation::Equal,
+                    operands,
+                    truth,
+                );
+            operand_key(format, relation, operands)
         };
-        let key = key(&view);
         let sources = self
             .selected_native_equalities
             .get(&key)
@@ -623,21 +636,6 @@ impl ObservationComparisons {
         })
     }
 
-    pub(super) fn written_machine_source(
-        &self,
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
-        truth: bool,
-    ) -> Option<&Proposition> {
-        self.machine_source(
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-            truth,
-        )
-    }
-
     pub(super) fn machine_source(
         &self,
         format: MachineIntegerType,
@@ -663,8 +661,8 @@ impl ObservationComparisons {
         if self.sources.is_empty() {
             return None;
         }
-        let (format, relation, operands) = condition.written_comparison_operands()?;
-        self.written_machine_source(format, relation, operands, truth)
+        let (format, relation, operands) = condition.producer_view().comparison()?;
+        self.machine_source(format, relation, operands, truth)
     }
 
     pub(super) fn integer_source(
@@ -1147,9 +1145,89 @@ impl PureFactContext {
 #[cfg(test)]
 mod resource_relation_tests {
     use super::*;
-    use crate::kernel::Variable;
 
     mod scaling_tests {
         include!("../../scaling_tests/kernel/assumptions/observation_resource_relations.rs");
+    }
+}
+
+#[cfg(test)]
+mod machine_source_view_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, Variable};
+
+    /// The observation key of a comparison is the same from its typed operand
+    /// views as from their exported written words.
+    #[test]
+    fn typed_observation_key_matches_the_exported_key() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut checked = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(993_740));
+            let y = KernelTerm::variable(ty, Variable(993_741));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y]),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Remainder,
+                    [x, KernelTerm::machine_word(format, 10)],
+                ),
+                KernelTerm::machine_word(format, 0),
+                KernelTerm::machine_word(format, 7),
+                KernelTerm::machine_word(format, format.format().mask()),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in [
+                        CompareRelation::LessThan,
+                        CompareRelation::LessEqual,
+                        CompareRelation::GreaterThan,
+                        CompareRelation::GreaterEqual,
+                        CompareRelation::Equal,
+                    ] {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        let Some((format, relation, views)) =
+                            condition.producer_view().comparison()
+                        else {
+                            continue;
+                        };
+                        let (_, _, words) = condition.written_comparison_operands().unwrap();
+                        for truth in [true, false] {
+                            let directed = |operands| {
+                                let (relation, operands) =
+                                    crate::kernel::machine_integer::comparison::directed_machine_comparison(
+                                        relation, operands, truth,
+                                    );
+                                operand_key(format, relation, operands)
+                            };
+                            assert_eq!(
+                                directed(views),
+                                directed(words.map(MachineOperandView::Old)),
+                                "{format:?} {relation:?} {truth} {left:?} {right:?}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
     }
 }

@@ -2247,7 +2247,8 @@ fn evaluate_retained_memory_load_case(
                 let mut visited = 0;
                 let newly_equal = memory
                     .cells
-                    .retained_iter()
+                    .concrete()
+                    .iter()
                     .find_map(|(stored_pointer, _)| {
                         visited += 1;
                         (!alias_cache.resolution_distinct(&pointer, stored_pointer, split))
@@ -2751,64 +2752,76 @@ fn evaluate_retained_memory_load_case(
     // slots are one family of cells the facts did not place the index on; a
     // case per slot would only enumerate the array, and the load term over
     // this state is already the value every such case agrees on.
-    let symbolically_indexed_runs = memory
-        .cells
-        .candidate_runs(&AliasCandidates::of_block(&pointer.base))
-        .filter(|run| {
-            matches!(
-                crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
-                crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
-            )
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let in_symbolically_indexed_run = |stored_pointer: &Address| {
-        symbolically_indexed_runs
-            .iter()
-            .any(|run| run.live_slot_index(stored_pointer).is_some())
-    };
     // A load that does not split has nothing to learn from an undecided
     // alias, so it does not pay for the scan that looks for one either.
-    let unresolved =
-        branches_on_unresolved_aliases
-            .then(|| {
-                crate::instrumentation::measure_operation(
-                    "kernel",
-                    "memory load",
-                    "memory load: unresolved-cell scan",
-                    || {
-                        // The reduction above left only candidate cells (see
-                        // `AliasCandidates`), so this scan is already local.
-                        let mut visited = 0;
-                        let found = memory.cells.retained_iter().find_map(
-                            |(stored_pointer, stored_value)| {
-                                visited += 1;
-                                (stored_pointer != &pointer
-                                    && !in_symbolically_indexed_run(stored_pointer)
-                                    && !entry_observation_of_other_storage(
-                                        &pointer,
-                                        stored_pointer,
-                                        &stored_value.native(),
-                                    )
-                                    && !alias_cache.resolution_distinct(
-                                        &pointer,
-                                        stored_pointer,
-                                        split,
-                                    )
-                                    && !alias_cache.resolution_equal(
-                                        &pointer,
-                                        stored_pointer,
-                                        split,
-                                    ))
-                                .then(|| (stored_pointer.clone(), stored_value.clone()))
-                            },
-                        );
-                        crate::instrumentation::record_deterministic_work(visited);
-                        found
-                    },
-                )
-            })
-            .flatten();
+    let unresolved = branches_on_unresolved_aliases
+        .then(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "memory load",
+                "memory load: unresolved-cell scan",
+                || {
+                    // The reduction above left only candidate cells (see
+                    // `AliasCandidates`), so this scan is already local. Skip
+                    // symbolically indexed runs directly without materializing
+                    // their logical slots.
+                    let mut visited = 0;
+                    let mut is_unresolved =
+                        |stored_pointer: &Address, stored_value: &ExecutionValue| {
+                            stored_pointer != &pointer
+                                && !entry_observation_of_other_storage(
+                                    &pointer,
+                                    stored_pointer,
+                                    &stored_value.native(),
+                                )
+                                && !alias_cache.resolution_distinct(
+                                    &pointer,
+                                    stored_pointer,
+                                    split,
+                                )
+                                && !alias_cache.resolution_equal(
+                                    &pointer,
+                                    stored_pointer,
+                                    split,
+                                )
+                        };
+                    let mut best: Option<(Address, ExecutionValue)> =
+                        memory.cells.concrete().iter().find_map(|(stored_pointer, stored_value)| {
+                            visited += 1;
+                            let value = stored_value.value();
+                            is_unresolved(stored_pointer, value)
+                                .then(|| (stored_pointer.clone(), value.clone()))
+                        });
+                    for run in memory.cells.runs() {
+                        visited += 1;
+                        if matches!(
+                            crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
+                            crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
+                                | crate::kernel::reasoning::memory_resolution::RunAccess::ScaledWide { .. }
+                        ) {
+                            continue;
+                        }
+                        for index in run.live_indexes() {
+                            let stored_pointer = run.slot_pointer(index);
+                            if best
+                                .as_ref()
+                                .is_some_and(|(best_pointer, _)| *best_pointer <= stored_pointer)
+                            {
+                                continue;
+                            }
+                            visited += 1;
+                            let stored_value = ExecutionValue::from(run.value(index));
+                            if is_unresolved(&stored_pointer, &stored_value) {
+                                best = Some((stored_pointer, stored_value));
+                            }
+                        }
+                    }
+                    crate::instrumentation::record_deterministic_work(visited);
+                    best
+                },
+            )
+        })
+        .flatten();
     if let Some((stored_pointer, stored_value)) = unresolved {
         let mut paths = Vec::new();
         // General equality can resolve an indexed address that the narrower
@@ -2977,7 +2990,7 @@ fn finish_unresolved_load(
         let value = match value_type {
             ProgramType::Int8 => int8(OldMachineTerm::constant(0)),
             ProgramType::Int16 => int16(OldMachineTerm::constant(0)),
-            ProgramType::Int32 => int32(OldMachineTerm::constant(0)),
+            ProgramType::Int32 => ProgramValue::int32_literal(0),
             ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
             ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
             ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
@@ -9768,7 +9781,7 @@ mod tests {
         );
         let written = next.clone().with_memory(next.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         assert!(
             written
@@ -10737,7 +10750,7 @@ mod tests {
                 AddressOffset::constant(16),
             ),
         );
-        let expected = crate::kernel::int32(OldMachineTerm::constant(7));
+        let expected = crate::kernel::test_terms::int32_literal_value(7);
         let memory = SymbolicMemory::new().store(pointer.clone(), expected.clone());
         let paths = evaluate_logical_memory_load_paths(
             &memory,
@@ -11898,7 +11911,7 @@ mod tests {
             for bits in 0..count {
                 state = state.clone().with_memory(state.memory().clone().store(
                     other.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(bits)),
+                    crate::kernel::test_terms::int32_literal_value(bits),
                 ));
             }
             let load = read(&state, value_type);
@@ -12446,10 +12459,7 @@ mod tests {
             crate::kernel::LoadKind::Int32,
         );
         let (variable, _) = load_variable_for_term(&source_word).unwrap();
-        let cached = base.store(
-            destination.clone(),
-            crate::kernel::int32(OldMachineTerm::var(variable)),
-        );
+        let cached = base.store(destination.clone(), ProgramValue::int32_variable(variable));
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
         else {
@@ -12525,7 +12535,7 @@ mod tests {
             LoadKind::Int32,
             8,
         );
-        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
+        let cached = ProgramValue::int32_variable(variable);
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -12598,7 +12608,7 @@ mod tests {
             LoadKind::Int32,
         );
         let variable = load_variable_for_term(&read).unwrap().0;
-        let value = crate::kernel::int32(OldMachineTerm::var(variable));
+        let value = ProgramValue::int32_variable(variable);
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&source, &destination.clone()),
@@ -12795,7 +12805,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
                 &slot,
-                &crate::kernel::int32(OldMachineTerm::var(variable)),
+                &ProgramValue::int32_variable(variable),
                 ProgramType::Int64Pointer,
                 &mut facts,
                 &context,
@@ -12898,7 +12908,7 @@ mod tests {
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &crate::kernel::int32(OldMachineTerm::var(variable)),
+            &ProgramValue::int32_variable(variable),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12960,7 +12970,7 @@ mod tests {
             LoadKind::Int32,
         ))
         .unwrap();
-        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
+        let cached = ProgramValue::int32_variable(variable);
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
                 &address,
@@ -13048,7 +13058,7 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &crate::kernel::int32(OldMachineTerm::var(variable)),
+            &ProgramValue::int32_variable(variable),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -13277,7 +13287,7 @@ mod tests {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &empty)
             .store(
                 address.offset_by_bytes(4),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
             );
         let changed = read(changed, &address, 99_104, 8);
         assert!(
@@ -13848,10 +13858,8 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
             ..
         }
     ));
-    let changed = SymbolicMemory::new().store(
-        pointer(index.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(17)),
-    );
+    let changed =
+        SymbolicMemory::new().store(pointer(index.clone()), ProgramValue::int32_literal(17));
     let different_state = equality(original, read(crate::kernel::intern_memory(changed), index));
     assert!(!crate::kernel::proposition_holds_without_facts(
         &comparison_form(&different_state).unwrap_or(different_state)
@@ -13888,7 +13896,7 @@ mod structural_read_connective_tests {
                 .with_block("canonical-condition-read", 4)
                 .store(
                     cell.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(13)),
+                    crate::kernel::test_terms::int32_literal_value(13),
                 ),
         );
         let read = KernelTermImport::default().machine(
@@ -14127,7 +14135,7 @@ mod structural_read_connective_tests {
             name: "opaque_read".into(),
             arguments: vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
             ],
         };
         assert!(term_mentions_a_memory_load(&word));

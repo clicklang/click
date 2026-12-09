@@ -68,7 +68,7 @@ fn variable_collection_after_a_store_costs_the_store() {
         for index in 0..cells {
             memory = memory.store(
                 at(4 * index as i64),
-                crate::kernel::int32(OldMachineTerm::var(Variable(7_000_000 + index as u64))),
+                crate::kernel::test_terms::int32_variable_value(7_000_000 + index as u64),
             );
         }
         let before = crate::kernel::intern_memory(memory.clone());
@@ -81,7 +81,7 @@ fn variable_collection_after_a_store_costs_the_store() {
         assert_eq!(variables.len(), cells);
         let after = memory.store(
             at(0),
-            crate::kernel::int32(OldMachineTerm::var(Variable(7_900_000))),
+            crate::kernel::test_terms::int32_variable_value(7_900_000),
         );
         let after = crate::kernel::intern_memory(after);
         let (variables, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -125,7 +125,7 @@ fn canonical_form_memo_charges_do_not_depend_on_earlier_entries() {
                         format!("{prefix}{index}").as_str().into(),
                         AddressOffset::constant(0),
                     ),
-                    crate::kernel::int32(OldMachineTerm::constant(0)),
+                    crate::kernel::test_terms::int32_literal_value(0),
                 ));
                 let load = OldMachineTerm::read_named(
                     ProgramPoint::at(&memory),

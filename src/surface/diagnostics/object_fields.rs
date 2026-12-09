@@ -63,31 +63,27 @@ pub(crate) fn enter_ambient_object_fields(
         ..ObjectFields::default()
     };
     for aggregate in function.global_aggregates().values() {
+        let Some(size) = aggregate.layout().size().bytes() else {
+            continue;
+        };
         let block = crate::kernel::SymbolicMemory::global_pointer(aggregate.kernel_name())
             .base
             .clone();
         let mut fields = Vec::new();
         collect_struct_fields(function, aggregate.layout(), "", 0, &mut fields, 0);
-        objects.globals.insert(
-            block,
-            (
-                aggregate.name().to_string(),
-                aggregate.layout().size_bytes(),
-                fields,
-            ),
-        );
+        objects
+            .globals
+            .insert(block, (aggregate.name().to_string(), size, fields));
     }
     let mut pending = vec![function.body()];
     while let Some(statement) = pending.pop() {
-        if let syntax::CStatement::DeclareStructValue { name, layout, .. } = statement {
+        if let syntax::CStatement::DeclareStructValue { name, layout, .. } = statement
+            && let Some(size) = layout.size().bytes()
+        {
             let mut fields = Vec::new();
             collect_struct_fields(function, layout, "", 0, &mut fields, 0);
             let source = name.source_name().to_owned();
-            declare_local(
-                &mut objects,
-                name.binding().clone(),
-                (source, layout.size_bytes(), fields),
-            );
+            declare_local(&mut objects, name.binding().clone(), (source, size, fields));
         }
         let mut expressions = Vec::new();
         crate::languages::c::address_taken::child_statements(
@@ -102,14 +98,13 @@ pub(crate) fn enter_ambient_object_fields(
         let Some(layout) = function.record_layout(record) else {
             continue;
         };
+        let Some(size) = layout.size().bytes() else {
+            continue;
+        };
         let mut fields = Vec::new();
         collect_struct_fields(function, layout, "", 0, &mut fields, 0);
         let source = binding.source_name().to_owned();
-        declare_local(
-            &mut objects,
-            binding.clone(),
-            (source, layout.size_bytes(), fields),
-        );
+        declare_local(&mut objects, binding.clone(), (source, size, fields));
     }
     AMBIENT_OBJECT_FIELDS.with(|slot| *slot.borrow_mut() = Some(std::sync::Arc::new(objects)));
 }
@@ -218,7 +213,10 @@ fn collect_struct_fields(
     }
     for (name, field) in layout.fields() {
         let path = format!("{prefix}{name}");
-        let Some(offset) = base.checked_add(field.offset_bytes()) else {
+        let Some(field_offset) = field.offset().bytes() else {
+            continue;
+        };
+        let Some(offset) = base.checked_add(field_offset) else {
             continue;
         };
         if field.array_shape().is_some() || field.array_element_width().is_some() {

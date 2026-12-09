@@ -602,7 +602,7 @@ mod tests {
         let pointer = Address::symbolic(Variable(101));
         let later = memory.clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         );
         let fold = |memory: &crate::kernel::SymbolicMemory| {
             let native = machine_fold(

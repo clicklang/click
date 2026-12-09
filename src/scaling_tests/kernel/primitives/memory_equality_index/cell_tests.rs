@@ -243,7 +243,9 @@ fn normalization_keeps_fork_pairing_without_deferred_input_scans() {
                 4u32.into(),
                 1,
             )),
-            Box::new(OldMachineTerm::constant(0).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(0),
+            )),
         ));
         for i in (0..size).rev() {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(

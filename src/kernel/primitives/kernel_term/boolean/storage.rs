@@ -90,7 +90,7 @@ impl RetainedBool {
         self.operand_view().variable()
     }
 
-    pub(in crate::kernel) fn truth(&self) -> KernelTerm {
+    pub(crate) fn truth(&self) -> KernelTerm {
         if let Some((_, condition)) = self.cast_operand() {
             return condition.clone();
         }

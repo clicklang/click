@@ -78,7 +78,7 @@ fn restricted_facts_keep_ambient_memory_reservations() {
         let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
             memory.store(
                 pointer(index),
-                crate::kernel::int32(OldMachineTerm::var(Variable(9_200_000 + index))),
+                crate::kernel::test_terms::int32_variable_value(9_200_000 + index),
             )
         });
         crate::kernel::intern_memory(memory.clone());

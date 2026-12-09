@@ -205,7 +205,7 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
             let base = SymbolicMemory::new();
             let [first, sibling] = words.map(|word| base.clone().store(target.clone(), word));
             assert_eq!(first, sibling);
-            let sibling = sibling.store(extra, crate::kernel::int32(OldMachineTerm::constant(0)));
+            let sibling = sibling.store(extra, crate::kernel::test_terms::int32_literal_value(0));
             for (branch, exact) in [(&sibling, !exact_first), (&first, exact_first)] {
                 let point = ProgramPoint::starting_at(branch);
                 let seen_memory = point.seen_memory();
@@ -698,9 +698,9 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
             .unwrap(),
         OldMachineTerm::PureApplicationCount(SharedPureApplication::intern(
             "bytes_of".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::constant(8),
-            ))],
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_literal_value(8),
+            )],
         )),
     ];
     let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
@@ -1873,7 +1873,7 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
         let unrelated = Address::symbolic(Variable(998_615));
         let base = SymbolicMemory::new();
         let [first, second] = inputs.map(|value| base.clone().store(location.clone(), value));
-        let second = second.store(unrelated, crate::kernel::int32(OldMachineTerm::constant(1)));
+        let second = second.store(unrelated, crate::kernel::test_terms::int32_literal_value(1));
         for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
             let seen_memory = point.seen_memory();

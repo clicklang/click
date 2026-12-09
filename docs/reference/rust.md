@@ -79,7 +79,7 @@ Build pinned Charon and install its separate compiler with
 `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```console
-cargo run --bin click -- import lock examples/basic-rust/borrow.click
+cargo run --bin click -- capture examples/basic-rust/borrow.click
 cargo run --bin click -- verify examples/basic-rust/borrow.click
 cargo run --bin click -- profile examples/basic-rust/borrow.click
 cargo run --bin click -- audit examples/basic-rust/borrow.click
@@ -95,8 +95,8 @@ cargo run --bin click -- verify --trace-proof update examples/basic-rust/borrow.
 
 Use a function or theorem name declared in the sidecar. `--trace-to LINE[:COLUMN]`
 selects a written tactic within that proof. Only the named proof is checked;
-other function contracts remain interfaces. Tracing validates the ordinary
-import lock and does not rerun the compiler.
+other function contracts remain interfaces. Tracing validates the recorded
+capture and does not rerun the compiler.
 
 Every Rust example is a project: its `click.project.json` declares one Rust
 unit per source, and a sidecar selects a unit with its ordinary `verifying`
@@ -772,10 +772,10 @@ of a generic trait
 Generic code is verified once for every type. An implementation whose type
 parameters are its trait's arguments, `impl<T> Keep<T> for Echo`, and a
 function generic over a type parameter bound by nothing but `Copy` or
-`Clone`, `fn pick<T: Copy>(first: bool, a: T, b: T) -> T`, are imported once
-with `T` an abstract type, and the sidecar writes them so, `impl<T>
+`Clone`, `fn pick<U: Copy>(first: bool, a: U, b: U) -> U`, are imported once
+with an abstract type, and the sidecar writes them so, `impl<T>
 generic_impls::Keep<T> for generic_impls::Echo { ... }` and `fn
-generic_impls::pick<T: Copy>(...)`. A value of `T` is passed, returned,
+generic_impls::pick<U: Copy>(...)`. A value of `T` is passed, returned,
 held in a local and compared with `==` and `!=`; the body is proved once,
 and the implementation refines the generic block's interface. A call at
 scalar types, `echo.keep(x)` with `x: i32`, calls the instance
@@ -1153,7 +1153,7 @@ split. Arbitrary saved words need not satisfy the canonical-seed preconditions
 for an update.
 
 ```console
-cargo run --bin click -- import lock examples/rust-unsigned/arithmetic.click
+cargo run --bin click -- capture examples/rust-unsigned/arithmetic.click
 cargo run --bin click -- verify examples/rust-unsigned/arithmetic.click
 ```
 
@@ -1430,7 +1430,7 @@ only the indexed word, allowing the caller to retain the remaining storage.
 
 ```console
 scripts/build-charon.sh --install-toolchain
-cargo run --bin click -- import lock examples/rust-arrays/arrays.click
+cargo run --bin click -- capture examples/rust-arrays/arrays.click
 cargo run --bin click -- verify examples/rust-arrays/arrays.click
 cargo run --bin click -- audit examples/rust-arrays/arrays.click
 ```
@@ -1565,7 +1565,7 @@ to one. These are synthetic loop regressions, not a checksum-library proof.
 Verification, profiling, auditing, and proof expansion use the shared engine.
 
 ```console
-cargo run --bin click -- import lock examples/rust-loops/loops.click
+cargo run --bin click -- capture examples/rust-loops/loops.click
 cargo run --bin click -- verify examples/rust-loops/loops.click
 ```
 
@@ -1913,9 +1913,9 @@ unwinding. Arithmetic, owned values, and loops use the
 same native body representation; there is no whole-function coverage switch.
 
 ```console
-cargo run --bin click -- import lock examples/rust-move-drop/guard.click
+cargo run --bin click -- capture examples/rust-move-drop/guard.click
 cargo run --bin click -- verify examples/rust-move-drop/guard.click
-cargo run --bin click -- import lock examples/rust-field-borrow/guard.click
+cargo run --bin click -- capture examples/rust-field-borrow/guard.click
 cargo run --bin click -- verify examples/rust-field-borrow/guard.click
 ```
 

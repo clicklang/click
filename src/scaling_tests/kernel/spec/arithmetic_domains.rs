@@ -93,9 +93,8 @@ fn native_existential_domains_scale_with_claims_not_ambient_facts() {
             );
         }
         let claim = |i| {
-            let value = SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
-                694_000 + i,
-            ))));
+            let value =
+                SpecExpression::value(crate::kernel::test_terms::int32_variable_value(694_000 + i));
             SpecProposition::ExistsInt32 {
                 name: "k".into(),
                 variable: Variable(694_000 + i),
@@ -391,7 +390,7 @@ fn an_unrestricted_integer_observation_owes_no_domain_over_ambient_facts() {
         }
         let context = context.retaining_argument_obligations();
         let observed = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::value(
-            crate::kernel::int32(OldMachineTerm::var(Variable(698_000))),
+            crate::kernel::test_terms::int32_variable_value(698_000),
         )));
         let paths = evaluate_spec_integer_expression_paths_in(
             SpecScope::unbound(&ExecutionState::new(), None),

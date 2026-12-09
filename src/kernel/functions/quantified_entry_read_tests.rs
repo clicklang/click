@@ -142,7 +142,9 @@ fn composite_read_projection_requires_positive_ownership() {
                 name: "zz_control".into(),
                 arguments: vec![ProgramValue::pointer(pointer.clone()).into()].into(),
             },
-            Box::new(OldMachineTerm::constant(quantity).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(quantity),
+            )),
         );
         let supply = resource_clause_section_supply(
             &state,

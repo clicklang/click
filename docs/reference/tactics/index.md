@@ -2806,7 +2806,9 @@ when the `match` ran before any C step. Proposition proof arms use fresh,
 typed payload bindings and the constructor equation. In a bare match,
 the arms that still owe the enclosing proposition rejoin before the
 continuation. With `ensuring`, they prove the listed facts and export
-their common facts to the enclosing proof.
+their common facts to the enclosing proof. A `finish()` arm proves the
+enclosing proposition and leaves the join. When the match ends the block,
+the ordinary implicit closer handles any remaining goal after the join.
 
 Payload names are local to the written arm, including when tactics follow the
 match. The kernel reduces the goal to universally quantified constructor
@@ -3054,8 +3056,10 @@ proved by both arms. A bare split rejoins the arms that still owe the
 enclosing proposition. An arm that finishes the proposition leaves the
 join. In a function proof, arms that reach the same live
 program point rejoin. Their common facts survive, and Click checks the
-continuation once. With `ensuring { ... } then`, each joining arm also
-establishes the interface.
+continuation once. Live arms must reach the same program point even when the
+split is last in the script. Use `finish()` inside an arm to prove the enclosing
+goal separately. With `ensuring { ... } then`, each joining arm also establishes
+the interface.
 
 A returning arm can prove the function's postconditions while a sibling
 continues. Only the continuing arm owes the interface. See
@@ -3086,7 +3090,9 @@ See [the checked thrown-outcome example](https://github.com/clicklang/click/blob
 
 A direct function-proof arm can use `finish()` to prove the function's
 own claims and leave the join, including after C execution returns. In a proposition proof,
-`finish()` makes the arm prove the enclosing proposition. An explicit
+`finish()` switches the arm to the enclosing proposition at that point.
+Earlier tactics work on the arm’s interface goal if it has one. At the
+switch, facts established for the whole arm remain available. An explicit
 interface still applies to the arms that rejoin. Expansion retains the
 routing, and profiling reports smart descendants.
 
@@ -3141,8 +3147,9 @@ arm. Profiling reports the descendant tactics.
 For an exposed iterated clause, `with(r[i])` temporarily opens a slot and
 `with(r[..])` temporarily opens the whole clause. Family calls can also
 select the clause. The closing fold uses the clause and index selected on
-entry, and checks the ordinary fold conditions at the exit. This works
-before and after function exit.
+entry, and checks the ordinary fold conditions at the exit. If the block
+already restored that slot or whole clause, the scope closes without another
+fold. This works before and after function exit.
 
 **Specialized.** A `with` block gives temporary access to one layer of a
 composite resource's body and checks that the resource is restored on every

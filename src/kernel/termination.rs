@@ -437,7 +437,7 @@ fn branch_establishes_structural_guard(
             expression => {
                 let (left, right) = ordered(
                     expression,
-                    &ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                    &ProgramExpression::value(ProgramValue::int32_literal(0)),
                 );
                 (ConditionAtom::Equal(left, right), !value)
             }
@@ -5960,9 +5960,9 @@ mod ranking_member_tests {
 
     fn four_minus_x() -> ProgramExpression {
         ProgramExpression::Subtract(
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(4),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(4),
+            )),
             Box::new(ProgramExpression::Variable(("x".to_string()).into())),
         )
     }
@@ -6726,6 +6726,7 @@ mod local_descent_tests {
             .contract_requires
             .push(SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: FunctionContract::predicate_name_for("Spinner"),
                 arguments: vec![SpecPredicateArgument::Value(
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(

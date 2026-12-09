@@ -159,7 +159,7 @@ fn fact_transport_uses_registered_load_congruence_only_in_one_state() {
     let (a, b) = (var(11), var(12));
     let after = intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let left = load(&before, a.clone());
     let right = load(&before, b.clone());
@@ -193,7 +193,7 @@ fn resolved_four_byte_load_uses_graph_value_equality_but_keeps_state_scope() {
     );
     let after = intern_memory(before.memory().clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let byte_memory = intern_memory(SymbolicMemory::new().with_block("resolved-int32", 1).store(
         pointer.clone(),
@@ -266,7 +266,7 @@ fn two_resolved_four_byte_loads_compare_values_with_state_scope() {
     );
     let after = intern_memory(before.memory().clone().store(
         right_pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let byte_memory = intern_memory(
         SymbolicMemory::new()
@@ -334,7 +334,7 @@ fn direct_composite_int32_argument_uses_graph_with_state_scope() {
     let (a, b) = (var(51), var(52));
     let after = intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let resource = |value| Resource::Composite {
         name: "indexed-value".into(),
@@ -382,7 +382,7 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
     let (a, b) = (var(61), var(62));
     let after = intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let schema = ResourceFieldSchema::new(vec![(
         "value".into(),
@@ -394,7 +394,7 @@ fn resource_instance_int32_field_uses_graph_with_state_scope() {
             ResourceInstance::new(
                 InstanceId::from_variable(Variable(6100)),
                 "instance-value".into(),
-                vec![crate::kernel::int32(OldMachineTerm::constant(3)).into()].into(),
+                vec![crate::kernel::test_terms::int32_literal_value(3).into()].into(),
                 schema.clone(),
                 vec![crate::kernel::int32(value).into()].into(),
             )
@@ -443,7 +443,7 @@ fn certification_uses_graph_int32_equality_with_state_scope() {
     let (a, b) = (var(81), var(82));
     let after = intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
     let left = sum(load(&before, a.clone()));
@@ -481,7 +481,7 @@ fn reordered_sum_matches_graph_equal_load_addends_in_one_state() {
     let (a, b) = (var(21), var(22));
     let after = intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let sum = |value, other| OldMachineTerm::add(value, other);
     let fixed = var(23);
@@ -564,7 +564,7 @@ fn int32_load_identity_keeps_states_separate() {
     let pointer = Address::symbolic(Variable(40));
     let after = intern_memory(before.memory().clone().store(
         pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let load = |memory: &SharedMemory| {
         OldMachineTerm::read_named(

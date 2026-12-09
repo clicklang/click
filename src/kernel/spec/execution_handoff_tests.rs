@@ -87,12 +87,12 @@ fn program_expression_handoff_preserves_values_and_errors() {
         )),
         ProgramExpression::Variable("missing".into()),
         ProgramExpression::Divide(
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(1),
-            ))),
-            Box::new(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(0),
-            ))),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(1),
+            )),
+            Box::new(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(0),
+            )),
         ),
     ] {
         let expected = {

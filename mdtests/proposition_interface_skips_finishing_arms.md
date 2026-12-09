@@ -47,6 +47,51 @@ theorem via_match(item: Item) {
         deduce(continues(item));
     }
 }
+
+spec enum Side { Left, Right }
+theorem terminal_match(side: Side, n: int32) {
+    requires side == Side::Left implies n == 0;
+    requires side == Side::Right implies n == 1;
+    ensures n == 0 or n == 1 by {
+        match side ensuring { fact n == 1; } {
+            Side::Left => { finish(); close(); },
+            Side::Right => {},
+        }
+    }
+}
+
+function identity(n: int32) -> int32 { n }
+
+theorem finish_after_a_checked_prefix(side: Side, n: int32) {
+    requires side == Side::Left implies n == 0;
+    requires side == Side::Right implies n == 1;
+    ensures identity(n) == 0 or n == 1 by {
+        match side ensuring { fact n == 1; } {
+            Side::Left => {
+                reveal(identity(n));
+                have identity(n) == 0 by close();
+                finish();
+                close();
+            },
+            Side::Right => {},
+        }
+    }
+}
+
+theorem finish_after_the_interface_is_proved(n: int32, m: int32) {
+    requires n == m;
+    ensures n == 0 or n != 0 by {
+        if n == 0 ensuring { fact m == 0 or n != 0; } then {
+            rewrite(m, n);
+            close();
+            finish();
+            close();
+        } else {
+            close();
+        }
+        close();
+    }
+}
 ```
 ```expect
 pass

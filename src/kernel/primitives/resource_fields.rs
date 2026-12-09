@@ -112,6 +112,28 @@ impl StoredResourceField {
     }
 }
 
+/// A retained program value's pointer without its compatibility export
+/// when the handle is already its own written pointer.
+fn retained_pointer(value: &RetainedProgramValue) -> Option<&Pointer> {
+    let root = match value.value() {
+        ExecutionValue::Native(ProgramValue::Pointer(pointer)) => return Some(pointer),
+        ExecutionValue::Native(_) => return None,
+        ExecutionValue::Shared(root) => root,
+    };
+    let payload = root.pointer_payload();
+    if let Some(pointer) = payload.and_then(crate::kernel::SharedPointer::written_view) {
+        return Some(pointer);
+    }
+    let ty = value.program_type();
+    if payload.is_none() && !ty.is_pointer() && !ty.is_slice_pointer() {
+        return None;
+    }
+    match value.old_form() {
+        ProgramValue::Pointer(pointer) => Some(pointer),
+        _ => None,
+    }
+}
+
 #[derive(Clone)]
 pub struct ResourceFieldValues(Arc<FieldData>);
 struct FieldData {
@@ -197,6 +219,31 @@ impl ResourceFieldValues {
     pub(crate) fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
         self.retained_program_slot(index)
             .map(RetainedProgramValue::value)
+    }
+    /// The pointer in program field `index`, borrowed: a native pointer, or a
+    /// retained handle that is its own written pointer. Only a retained
+    /// pointer whose export builds a new handle reads the compatibility output.
+    pub(crate) fn pointer(&self, index: usize) -> Option<&Pointer> {
+        let value = match &self.0.values {
+            FieldStorage::Input(values) => values.get(index)?,
+            FieldStorage::Retained(values) => match values.get(index)? {
+                StoredResourceField::Input(value) => value,
+                StoredResourceField::Program(value) => return retained_pointer(value),
+                _ => return None,
+            },
+        };
+        match value {
+            AlgebraicValue::Program(ProgramValue::Pointer(pointer)) => Some(pointer),
+            _ => None,
+        }
+    }
+    /// The pointer fields, in order, borrowed as by [`Self::pointer`].
+    pub(crate) fn pointers(&self) -> impl Iterator<Item = &Pointer> {
+        (0..self.len()).filter_map(|index| self.pointer(index))
+    }
+    /// The pointer of a one-field list.
+    pub(crate) fn only_pointer(&self) -> Option<&Pointer> {
+        (self.len() == 1).then(|| self.pointer(0)).flatten()
     }
     pub(crate) fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
         match &self.0.values {
@@ -694,5 +741,93 @@ mod tests {
     mod scaling_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_fields.rs");
+    }
+}
+
+#[cfg(test)]
+mod pointer_view_tests {
+    use super::*;
+    use crate::kernel::{KernelTermImport, Pointer};
+
+    fn pointers() -> Vec<Pointer> {
+        let address = |variable| Address::symbolic(Variable(variable));
+        let plain = Pointer::new(address(1_099_400), ProgramType::Int32Pointer);
+        vec![
+            plain.clone(),
+            plain.clone().with_type(ProgramType::VoidPointer),
+            plain.clone().with_test_provenance(address(1_099_401)),
+            plain.clone().with_address(Address::new(
+                AddressBase::Symbolic(Variable(1_099_402)),
+                AddressOffset::constant(8),
+            )),
+            plain.with_element_count(OldMachineTerm::var(Variable(1_099_403))),
+        ]
+    }
+
+    /// A shared pointer handle is borrowed as its written pointer exactly
+    /// when its export returns the handle itself, and the borrow is that
+    /// handle.
+    #[test]
+    fn a_written_pointer_view_is_the_handle_its_export_keeps() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut borrowed = 0;
+        for pointer in pointers() {
+            let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(
+                ProgramValue::Pointer(pointer.clone()),
+            ));
+            let shared = root.pointer_payload().expect("retained pointer");
+            let exported = shared.export();
+            let keeps = exported
+                .as_ref()
+                .is_ok_and(|exported| exported.shared() == shared);
+            let view = shared.written_view();
+            assert_eq!(view.is_some(), keeps, "{pointer:?}");
+            if let Some(view) = view {
+                borrowed += 1;
+                assert!(view.shared() == shared, "{pointer:?}");
+                assert_eq!(view, &pointer, "{pointer:?}");
+            }
+        }
+        assert!(borrowed > 0, "no written pointer was borrowed");
+    }
+
+    /// A pointer field reads the same pointer as its compatibility output,
+    /// for native inputs and retained shared roots alike.
+    #[test]
+    fn a_pointer_field_reads_the_compatibility_pointer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for pointer in pointers() {
+            let native = ProgramValue::Pointer(pointer.clone());
+            let root =
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+            for fields in [
+                ResourceFieldValues::from(vec![AlgebraicValue::Program(native.clone())]),
+                ResourceFieldValues::from_stored([StoredResourceField::from_program(
+                    ExecutionValue::Shared(root.clone()),
+                )]),
+            ] {
+                let Some(ResourceFieldValue::Program(ProgramValue::Pointer(expected))) =
+                    fields.get(0)
+                else {
+                    panic!("pointer field {pointer:?}");
+                };
+                assert_eq!(fields.pointer(0), Some(expected), "{pointer:?}");
+                assert_eq!(fields.only_pointer(), Some(expected), "{pointer:?}");
+                assert_eq!(fields.pointer(1), None);
+            }
+            let two = ResourceFieldValues::from(vec![
+                AlgebraicValue::Program(native.clone()),
+                AlgebraicValue::Program(native),
+            ]);
+            assert_eq!(two.only_pointer(), None);
+            assert!(two.pointer(1).is_some());
+        }
+        let integer = ResourceFieldValues::from_stored([StoredResourceField::from_program(
+            ExecutionValue::Shared(KernelTerm::machine_word(
+                crate::kernel::MachineIntegerType::Int32,
+                7,
+            )),
+        )]);
+        assert_eq!(integer.pointer(0), None);
     }
 }

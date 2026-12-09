@@ -960,7 +960,7 @@ fn execute_modeled_pthread_mutex_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            crate::kernel::int32(OldMachineTerm::constant(0)),
+                            ProgramValue::int32_literal(0),
                             &mut path.obligations,
                             &current,
                         )
@@ -977,7 +977,7 @@ fn execute_modeled_pthread_mutex_paths(
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: matches!(outcome, StatementOutcome::Normal(_))
-                .then(|| crate::kernel::int32(OldMachineTerm::constant(0)).into()),
+                .then(|| ProgramValue::int32_literal(0).into()),
             outcome,
             facts: path.facts,
             obligations: path.obligations,
@@ -1356,7 +1356,7 @@ fn execute_modeled_pthread_join_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            crate::kernel::int32(OldMachineTerm::constant(0)),
+                            ProgramValue::int32_literal(0),
                             &mut path.obligations,
                             &current,
                         )
@@ -1374,7 +1374,7 @@ fn execute_modeled_pthread_join_paths(
         };
         paths.push(
             StatementExecutionPath::new(outcome, path.facts, path.obligations)
-                .with_call_result(Some(crate::kernel::int32(OldMachineTerm::constant(0)))),
+                .with_call_result(Some(ProgramValue::int32_literal(0))),
         );
     }
     budget.check_path_width(paths.len())?;
@@ -3078,8 +3078,8 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
         ))
     };
     let left = read(897_410);
-    let same = int32(OldMachineTerm::var(Variable(897_411)));
-    let different = int32(OldMachineTerm::var(Variable(897_412)));
+    let same = ProgramValue::int32_variable(Variable(897_411));
+    let different = ProgramValue::int32_variable(Variable(897_412));
     let unrelated = read(897_413);
     let equality = |left, right| {
         let Proposition::ConditionIs(condition, true) =
@@ -4157,7 +4157,7 @@ fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> 
                 .expect("retained 32-bit operand");
             match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
-                    ProgramValue::Int32(_) => int32(OldMachineTerm::constant(constant as u32)),
+                    ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
                     _ => uint32(OldMachineTerm::constant(constant as u32)),
                 },
                 None => value.clone(),
@@ -4211,7 +4211,7 @@ fn fresh_loop_local_value(
         ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
         ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
         ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
-        ProgramType::Int32 => int32(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => ProgramValue::int32_variable(variable),
         ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
         ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
         ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),
@@ -7550,7 +7550,58 @@ fn rebind_one_loop_binder_instance(
     else {
         return Err(format!("loop binder `{binder}` could not take the instance it names").into());
     };
-    Ok(state.clone().with_resource_context(
+    let mut successor = state.clone();
+    let mut rebound = rebound;
+    if identity != selected.identity() {
+        use crate::kernel::model_fields::{
+            MintId, ModelFieldHolder, ModelMint, algebraic_value_variable, minted_field_origins,
+        };
+        let point = state.program_point_id();
+        let mut origins = minted_field_origins(
+            identity,
+            rebound
+                .schema()
+                .fields()
+                .iter()
+                .map(|(name, _)| name.as_str()),
+            rebound.fields().iter().map(algebraic_value_variable),
+            &ModelMint::LoopRebind,
+            point,
+            None,
+        );
+        // Preserve a value's original spelling if it already had one. The
+        // new binder also names fields exposed from a child by unfolding,
+        // whose variables may have had no registered model field.
+        origins.retain(|(variable, origin)| {
+            crate::instrumentation::record_deterministic_work(1);
+            if successor.model_field_origin(*variable).is_none() {
+                return true;
+            }
+            successor.record_moved_model_field(
+                *variable,
+                ModelFieldHolder {
+                    identity,
+                    field: origin.field.clone(),
+                    field_index: origin.field_index,
+                    owner: Some(std::sync::Arc::from(binder)),
+                },
+            );
+            false
+        });
+        if !origins.is_empty() {
+            let mint_id = Some(MintId::next());
+            for (_, origin) in &mut origins {
+                origin.mint_id = mint_id;
+            }
+            rebound = rebound.introduced(crate::kernel::InstanceIntroduction::at(
+                point,
+                &ModelMint::LoopRebind,
+                mint_id,
+            ));
+            successor.record_mint(mint_id, origins);
+        }
+    }
+    Ok(successor.with_resource_context(
         resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(rebound))),
     ))
 }

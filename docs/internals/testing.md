@@ -373,14 +373,14 @@ The nightly workflow runs five jobs in parallel:
 | `expansion-audit` | `scripts/check.sh --audit expansion` | every smart tactic expands to a simple proof that verifies |
 | `raise-lower-audit` | `scripts/check.sh --audit raise-lower` | every fact and goal round-trips through Surface |
 | `fact-stability-audit` | `scripts/check.sh --audit fact-stability` | lowering never depends on facts |
-| `integrations` | `scripts/integrations.sh` | the [upstream integrations](../../integrations/README.md) verify against their pinned upstream source |
+| `integrations` | `scripts/integrations.sh` | the upstream integrations (`integrations/README.md`) verify against their pinned upstream source |
 
 The three audits are `click audit <audit>` over the whole repository, the
 examples and the mdtests, on a release build (`scripts/audit.sh`,
 [`click audit`](../reference/cli/audit.md)). Each ends with one headline:
 how many of the items it checked fail. `scripts/check.sh --audit` alone runs
 all three. The expansion audit takes about twenty minutes. Every example's
-import lock and prepared artifacts are checked in, so the examples need no
+capture and prepared artifacts are checked in, so the examples need no
 compiler or front end; only the C++ mdtests use the pinned exporter.
 A proof container with a known audit failure is left out with `--exclude` in
 `scripts/check.sh`, each beside the issue that tracks it; remove the

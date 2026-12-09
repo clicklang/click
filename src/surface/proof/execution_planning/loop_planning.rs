@@ -1651,6 +1651,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             root,
             &program,
             &[],
+            None,
             expansion_capture.as_deref_mut(),
             proof_site_for_driver.as_ref(),
             owning_source_index,

@@ -102,6 +102,14 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         Self::from_admitted_root(root)
     }
 
+    /// A machine `match` producer at this format, admitted as written: its
+    /// arms already carry their typed bodies.
+    pub(in crate::kernel) fn from_match_root(root: KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+            && matches!(root.node(), KernelTermNode::Match(_)))
+        .then(|| Self::from_admitted_root(root))
+    }
+
     /// The conversion table already checked this nonliteral operand.
     pub(in crate::kernel) fn from_checked_cast(
         source: MachineIntegerType,
@@ -1402,12 +1410,6 @@ impl StoredMachineTerm {
             None => self.operand_view().word32_constant(),
         }
     }
-    pub(crate) fn map_native(
-        &self,
-        rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-    ) -> Self {
-        Self::new(self.format(), rewrite(self.old_form()))
-    }
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match self.0.written_operand_root() {
             Some(root) => MachineOperandView::Shared(root),
@@ -1456,6 +1458,11 @@ impl StoredMachineTerm {
     /// Recover an exact retained producer, including a cold input read.
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
+    }
+
+    /// The root a rewrite of this word starts from.
+    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
+        self.0.rewrite_root()
     }
 
     #[cfg(test)]
@@ -1729,6 +1736,29 @@ mod tests {
         let identity = count.identity();
         let rejected = RetainedUInt64::from_read(count).unwrap_err();
         assert_eq!(rejected.identity(), identity);
+    }
+
+    #[test]
+    fn retained_uint64_variable_and_literal_roots_match_written_words() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (word, root) in [
+            (
+                OldMachineTerm::var(crate::kernel::Variable(996_301)),
+                crate::kernel::test_terms::machine_variable(
+                    MachineIntegerType::UInt64,
+                    crate::kernel::Variable(996_301),
+                ),
+            ),
+            (
+                OldMachineTerm::uint64_constant(u64::MAX - 7),
+                crate::kernel::test_terms::uint64_literal(u64::MAX - 7),
+            ),
+        ] {
+            let from_word = RetainedUInt64::from_exact_word(word).unwrap();
+            let from_root = RetainedUInt64::from_exact_root(&root).unwrap();
+            assert_eq!(from_word, from_root);
+            assert_eq!(from_word.operand_root(), &root);
+        }
     }
 
     #[test]
@@ -3652,7 +3682,7 @@ mod protocol_value_tests {
     fn protocol_native_values_keep_exact_identity_and_scalar_conditions_round_trip() {
         let _session = crate::kernel::VerificationSession::enter();
         let values = [
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(7),
             )),

@@ -925,7 +925,8 @@ int32 f(int32 n) {
             "{tail_miss}"
         );
         assert!(
-            tail_miss.contains("goal: to_integer(x + 1) == 5"),
+            tail_miss.contains("goal: successor(x) == 5")
+                && tail_miss.contains("successor(x) == to_integer(x + 1)"),
             "{tail_miss}"
         );
         assert!(!tail_miss.contains("refused by: `unfold`"), "{tail_miss}");

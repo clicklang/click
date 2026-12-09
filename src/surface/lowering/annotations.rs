@@ -2209,6 +2209,7 @@ fn annotate_function(
         parsed_function,
         spec_definitions,
         parsed_kernel_function,
+        source_layout,
     )?;
     // Startup already provides the memory frame for main. Its stream
     // resource carries a logical history without transferring C memory.
@@ -2339,6 +2340,7 @@ fn annotate_function(
         parsed_function,
         resource_environment,
         &mut lowerer,
+        source_layout,
     )?;
     lowerer.loop_resources = loop_resources;
     let prelowered = parsed_function.prelowered_kernel_function().is_some();
@@ -3719,7 +3721,9 @@ fn elaborate_range_type(
     let cell = element_type.is_pointer()
         || matches!(
             element_type,
-            ProgramType::Int8
+            ProgramType::Bool
+                | ProgramType::Parameter(_)
+                | ProgramType::Int8
                 | ProgramType::Int16
                 | ProgramType::Int32
                 | ProgramType::Int64
@@ -3764,6 +3768,7 @@ pub(in crate::surface) fn function_contract_summary(
         parsed_function,
         spec_definitions,
         &parsed_function.to_kernel_function(),
+        None,
     )
 }
 
@@ -3772,6 +3777,7 @@ fn function_contract_summary_with_source(
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
     parsed_kernel_function: &ProgramFunction,
+    source_layout: Option<&SourceExecutionLayout>,
 ) -> Result<FunctionContractSummary, ClickError> {
     let resolved_block = resolved_function_block(function_block)?;
     let function_block: &FunctionBlock = &resolved_block;
@@ -3842,7 +3848,11 @@ fn function_contract_summary_with_source(
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
-    let declared = elaborator::Elaborator::of_function(parsed_function, spec_definitions);
+    let declared = elaborator::Elaborator::of_function_with_layout(
+        parsed_function,
+        spec_definitions,
+        source_layout,
+    );
     let mut context = SpecElaborationContext::for_function_contract();
     // Parameters shadow file-scope spellings in both current and old clauses.
     // Keep them as C bindings, not loads from same-named global storage.
@@ -4616,9 +4626,10 @@ fn loop_resource_declarations(
     parsed_function: &crate::languages::interface::ImportedFunction,
     resource_environment: &ResourceEnvironment,
     lowerer: &mut AnnotationLowerer<'_>,
+    shared_layout: Option<&SourceExecutionLayout>,
 ) -> Result<BTreeMap<usize, LoopResourceDeclaration>, ClickError> {
     let mut declarations: BTreeMap<usize, LoopResourceDeclaration> = BTreeMap::new();
-    let mut source_layout = None;
+    let mut source_layout = shared_layout.cloned();
     for clause in function_block.structural_clauses() {
         let CodeRegion::Loop(loop_index) = clause.region() else {
             continue;
@@ -6615,12 +6626,28 @@ impl AnnotationLowerer<'_> {
                 _ => unreachable!("a user predicate elaborates only array and native arguments"),
             });
         }
+        let resource_state_dependent = self
+            .spec_definitions
+            .predicates
+            .resource_state_dependent
+            .contains(definition.name());
+        let resource_snapshot = if resource_state_dependent {
+            use crate::kernel::SpecPredicateSnapshot;
+            if let Some(recorded) = &environment.reference_state {
+                Some(SpecPredicateSnapshot::Recorded(std::sync::Arc::new(
+                    recorded.resource_state_source(),
+                )))
+            } else {
+                environment
+                    .at_function_entry
+                    .then_some(SpecPredicateSnapshot::FunctionEntry)
+            }
+        } else {
+            None
+        };
         Ok(SpecProposition::Predicate {
-            resource_state_dependent: self
-                .spec_definitions
-                .predicates
-                .resource_state_dependent
-                .contains(definition.name()),
+            resource_state_dependent,
+            resource_snapshot,
             name: definition.name().to_string(),
             arguments: lowered_arguments,
         })
@@ -12766,8 +12793,14 @@ pub(super) fn region_parameter_field_read(
                 || field.name().strip_prefix('_') == Some(field_name.as_str())
         })
         .ok_or_else(|| format!("`{}` has no field `{field_name}`", spelled()))?;
-    let (offset, value_type) = match rest {
-        [] => (field.offset_bytes(), field.program_type()),
+    let (pointer, value_type) = match rest {
+        [] => (
+            crate::kernel::program_expression::pointer_offset_bytes(
+                ProgramExpression::Variable(object.clone()),
+                field.offset(),
+            ),
+            field.program_type(),
+        ),
         [RegionParameterAccess::Index(index)] => {
             let (element, length) =
                 super::resource_lowering::array_field_elements(field.program_type())
@@ -12784,8 +12817,15 @@ pub(super) fn region_parameter_field_read(
                     spelled()
                 ));
             }
+            let base = crate::kernel::program_expression::pointer_offset_bytes(
+                ProgramExpression::Variable(object.clone()),
+                field.offset(),
+            );
             (
-                field.offset_bytes() + position * element.byte_width(),
+                crate::kernel::program_expression::pointer_offset_bytes(
+                    base,
+                    position * element.byte_width(),
+                ),
                 element,
             )
         }
@@ -12800,10 +12840,7 @@ pub(super) fn region_parameter_field_read(
         return Err(format!("read an element of `{}.{field_name}`", spelled()));
     }
     Ok(ProgramExpression::TypedLoad {
-        pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-            ProgramExpression::Variable(object.clone()),
-            offset,
-        )),
+        pointer: Box::new(pointer),
         value_type,
         volatile: false,
         pointee_constant: false,

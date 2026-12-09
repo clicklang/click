@@ -70,7 +70,7 @@ pub use resource_description::{ResourceDescription, ResourceReference};
 pub(crate) use thread_confinement::propagate_population_reach;
 mod iterated;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;
-pub(crate) use iterated::{IteratedStep, apply_iterated_step};
+pub(crate) use iterated::{IteratedStep, apply_iterated_step, iterated_scope_is_restored};
 // V0-V6 of the stable-view migration build the checked semantic spine before
 // V7 routes ordinary calls through it.
 mod borrows;
@@ -89,6 +89,7 @@ pub use borrows::{
     BorrowRefusalOperation, BorrowRefusalSubject,
 };
 mod byte_representation_laws;
+mod creation_sequence;
 mod integer_truncation_laws;
 mod resource_conjunction;
 pub(crate) use byte_representation_laws::prove_uint32_from_le_bytes;
@@ -447,6 +448,7 @@ impl VerificationSession {
                 .with(|generation| generation.set(generation.get().wrapping_add(1)));
 
             resource_conjunction::clear();
+            creation_sequence::restart();
             spec::required_constructions::clear_required_constructions();
             primitives::start_fresh_memory_arena();
             primitives::program_point::session_nodes::clear();

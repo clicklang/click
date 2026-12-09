@@ -497,6 +497,12 @@ pub(super) fn check_retyping(from: ProgramType, to: ProgramType) {
 #[derive(Clone)]
 pub struct Pointer(SharedPointer);
 
+// `SharedPointer::written_view` borrows a handle as its written pointer.
+const _: () = assert!(
+    std::mem::size_of::<Pointer>() == std::mem::size_of::<SharedPointer>()
+        && std::mem::align_of::<Pointer>() == std::mem::align_of::<SharedPointer>()
+);
+
 impl Pointer {
     pub(in crate::kernel) fn from_parts(
         address: Address,
@@ -904,17 +910,68 @@ impl SharedPointer {
         })
     }
 
+    /// Whether [`Self::export`] returns this handle itself, or why one of
+    /// its parts has no written form. It checks the parts in the order the
+    /// export builds them, so both report the same first refusal.
+    fn export_keeps_handle(&self) -> Result<bool, &'static str> {
+        let value = self.node();
+        let mut same = true;
+        let mut address = |address: &SharedAddress| -> Result<(), &'static str> {
+            address.written()?;
+            same &= address.export_keeps_handle();
+            Ok(())
+        };
+        address(&value.address)?;
+        address(&value.provenance)?;
+        match &value.array {
+            KernelArrayObject::Allocation | KernelArrayObject::Opaque(None) => {}
+            KernelArrayObject::Opaque(Some(owner)) => address(owner)?,
+            KernelArrayObject::Member(member) => {
+                if let Some(bounds) = &member.bounds {
+                    address(&bounds.start)?;
+                    bounds.width.try_written()?;
+                }
+                if let Some(within) = &member.within {
+                    address(within)?;
+                }
+            }
+        }
+        if let Some(metadata) = &value.metadata {
+            match metadata.as_ref() {
+                KernelPointerMetadata::ElementCount(count) => {
+                    if !count.kernel.get().is_some_and(borrowed_application_count) {
+                        count.try_written()?;
+                    }
+                }
+            }
+        }
+        Ok(same)
+    }
+
+    /// Borrow this handle as its written pointer when [`Self::export`]
+    /// would return the handle itself; `None` when the export builds a new
+    /// handle or refuses.
+    pub(crate) fn written_view(&self) -> Option<&Pointer> {
+        self.export_keeps_handle().ok()?.then(|| {
+            // SAFETY: `Pointer` is a `#[repr(transparent)]` wrapper of
+            // `SharedPointer` (asserted below), and `export_keeps_handle`
+            // just showed that this handle is its own written pointer:
+            // `export` would return `Pointer(self.clone())`.
+            unsafe { &*(self as *const SharedPointer as *const Pointer) }
+        })
+    }
+
     /// The written view of this handle, or why one of its parts has no
     /// written form. A handle whose parts are written is shared, not copied;
     /// otherwise an address whose block has an observation key's identity
     /// is given a written address's identity ([`SharedAddress::export`]).
     pub(crate) fn export(&self) -> Result<Pointer, &'static str> {
+        if self.export_keeps_handle()? {
+            return Ok(Pointer(self.clone()));
+        }
         let value = self.node();
-        let mut same = true;
         let mut address = |address: &SharedAddress| -> Result<SharedAddress, &'static str> {
-            let written = address.export()?.into_shared();
-            same &= written.same_handle(address);
-            Ok(written)
+            Ok(address.export()?.into_shared())
         };
         let pointer = address(&value.address)?;
         let provenance = address(&value.provenance)?;
@@ -949,9 +1006,6 @@ impl SharedPointer {
                     }
                 }
             }
-        }
-        if same {
-            return Ok(Pointer(self.clone()));
         }
         Ok(Pointer(SharedPointer(Arc::new(KernelPointer {
             address: pointer,

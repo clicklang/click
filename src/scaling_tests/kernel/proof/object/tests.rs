@@ -103,9 +103,9 @@ fn invariant_body_evidence_requires_exact_complete_root_and_context() {
     let checks = [0, 1].map(|value| {
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value))),
+                left: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value)),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value))),
+                right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value)),
             },
             None,
             None,
@@ -266,9 +266,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
     let checks = vec![
         LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                left: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0))),
+                right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0)),
             },
             None,
             None,
@@ -276,6 +276,7 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         LoopInvariantCheck::new(
             SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "invariant".into(),
                 arguments: vec![],
             },
@@ -351,9 +352,9 @@ fn invariant_bundle_closure_checks_retained_evidence_and_context_locally() {
         );
         let changed_checks = vec![LoopInvariantCheck::new(
             SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
+                left: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(1)),
                 operator: ComparisonOperator::LessEqual,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
+                right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(1)),
             },
             None,
             None,
@@ -1295,10 +1296,10 @@ fn known_quantified_identity_uses_selected_keys() {
                 name: "quantified_identity".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
+                        (crate::kernel::test_terms::int32_variable_value(binder)).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::constant(index))).into(),
+                        (crate::kernel::test_terms::int32_literal_value(index)).into(),
                     ),
                 ],
             },
@@ -1373,10 +1374,10 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                 name: "selected_body".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::var(Variable(binder)))).into(),
+                        (crate::kernel::test_terms::int32_variable_value(binder)).into(),
                     ),
                     Term::ProgramValue(
-                        (crate::kernel::int32(OldMachineTerm::constant(value))).into(),
+                        (crate::kernel::test_terms::int32_literal_value(value)).into(),
                     ),
                 ],
             },

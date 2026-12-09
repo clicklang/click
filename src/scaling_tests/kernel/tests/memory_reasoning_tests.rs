@@ -424,7 +424,7 @@ fn load_equality_resolves_through_stored_cell_chains_of_any_length() {
     for length in [32usize, 64, 96, 128] {
         let mut memory = SymbolicMemory::new().store(
             cell(length),
-            crate::kernel::int32(OldMachineTerm::constant(42)),
+            crate::kernel::test_terms::int32_literal_value(42),
         );
         for index in (0..length).rev() {
             let next = OldMachineTerm::read_named(

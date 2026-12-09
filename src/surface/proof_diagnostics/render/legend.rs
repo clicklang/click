@@ -832,7 +832,7 @@ mod tests {
                 .with_block("local:origin-test", 4)
                 .store(
                     Address::new("local:origin-test".into(), AddressOffset::constant(0)),
-                    crate::kernel::int32(OldMachineTerm::constant(9)),
+                    crate::kernel::test_terms::int32_literal_value(9),
                 )
         })
         .join()
@@ -925,7 +925,7 @@ mod tests {
         let address = Address::symbolic(Variable(986_402));
         let memory = SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let mut labels = MemoryStateLabels::default();
         labels.immutable_pointer_name(&address, "p");

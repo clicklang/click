@@ -757,6 +757,7 @@ impl AnnotationLowerer<'_> {
                     }
                     lowered.push(SpecProposition::Predicate {
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                         name: predicate.clone(),
                         arguments,
                     })
@@ -813,6 +814,7 @@ impl AnnotationLowerer<'_> {
                         name: predicate.clone(),
                         arguments: vec![],
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                     })
                 }
                 // As the Syntax lowering reads the built-in predicates.
@@ -823,12 +825,14 @@ impl AnnotationLowerer<'_> {
                 }
                 SurfaceProposition::LittleEndian => lowered.push(SpecProposition::Predicate {
                     resource_state_dependent: false,
+                    resource_snapshot: None,
                     name: crate::kernel::LITTLE_ENDIAN_PREDICATE_NAME.into(),
                     arguments: vec![],
                 }),
                 SurfaceProposition::SameAllocation { left, right } => {
                     lowered.push(SpecProposition::Predicate {
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                         name: crate::kernel::SAME_ALLOCATION_PREDICATE_NAME.to_string(),
                         arguments: vec![
                             crate::kernel::SpecPredicateArgument::Value(
@@ -876,6 +880,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_surface_native(pointer, environment)?,
                         )],
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                     })
                 }
                 // The body is lowered in the context of the state it is read
@@ -2453,39 +2458,46 @@ impl AnnotationLowerer<'_> {
                         point,
                     });
                 }
-                if name == "mutex_guard" {
+                use crate::kernel::SpecMutexResourceKind;
+                let mutex_kind = match name.as_str() {
+                    "mutex_guard" => Some(SpecMutexResourceKind::Guard),
+                    "mutex_live" => Some(SpecMutexResourceKind::Live),
+                    _ => None,
+                };
+                if let Some(kind) = mutex_kind {
                     let [mutex] = arguments.as_slice() else {
-                        return Err("mutex_guard expects one mutex pointer".into());
+                        return Err(format!("{name} expects one mutex pointer"));
                     };
                     let mutex = self.lower_surface_native(mutex, environment)?;
                     if let Some(state) = &environment.reference_state {
                         let path = crate::kernel::evaluate_speprogram_expression_path(
                             state,
                             &mutex,
-                            Some(&self.entry_state),
+                            Some(self.entry_state),
                             &PureFactContext::new(),
                         )?;
                         if !path.obligations.is_empty() {
-                            return Err(
-                                "mutex_guard at a recorded state must not owe obligations".into()
-                            );
+                            return Err(format!(
+                                "{name} at a recorded state must not owe obligations"
+                            ));
                         }
                         let pointer = path
                             .value
                             .pointer()
-                            .ok_or("mutex_guard expects a mutex pointer")?;
-                        let guard = crate::kernel::program_mutex_guard_resource(
-                            state,
-                            pointer.address(),
-                            false,
-                        )
-                        .ok_or("mutex_guard requires an acquisition at the recorded state")?;
-                        return Ok(SpecResource::Value(guard.resource().clone()));
+                            .ok_or_else(|| format!("{name} expects a mutex pointer"))?;
+                        let resource =
+                            kind.resource_at(state, pointer.address()).ok_or_else(|| {
+                                match kind {
+                                SpecMutexResourceKind::Guard =>
+                                    "mutex_guard requires an acquisition at the recorded state",
+                                SpecMutexResourceKind::Live =>
+                                    "mutex_live requires an initialization at the recorded state",
+                            }
+                            .to_string()
+                            })?;
+                        return Ok(SpecResource::Value(resource.resource().clone()));
                     }
-                    return Ok(SpecResource::MutexGuard {
-                        mutex: Box::new(mutex),
-                        at_entry: environment.at_function_entry,
-                    });
+                    return Ok(kind.subject(Box::new(mutex), environment.at_function_entry));
                 }
                 let arguments = arguments
                     .iter()
@@ -2610,6 +2622,7 @@ impl AnnotationLowerer<'_> {
                     ),
                 ],
                 resource_state_dependent: false,
+                resource_snapshot: None,
             }),
             ComparisonKind::Integer => unreachable!("lowered above"),
             ComparisonKind::Algebraic => unreachable!("lowered above"),
@@ -6021,6 +6034,14 @@ impl Elaborator<'_> {
                 Err(message) => SurfaceTerm::Refused { message },
             };
         }
+        // A region's result whose selector does not resolve is refused with
+        // that selector error, as `native_surface_term` refuses it.
+        if let SyntaxTerm::RegionResult(region) = &term
+            && let Some(states) = self.retained_states
+            && let Err(message) = states.region_result_value_at(region, typing.call_result_point())
+        {
+            return SurfaceTerm::Refused { message };
+        }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
         // bindings.
@@ -6411,6 +6432,16 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if !AnnotationLowerer::is_slice_operation(name)
+            && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
+            && arguments.len() != definition.parameters().len()
+        {
+            return Some(format!(
+                "function `{name}` expects {} argument(s), got {}",
+                definition.parameters().len(),
+                arguments.len()
+            ));
+        }
         (definition.type_parameters().is_empty()
             && !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))

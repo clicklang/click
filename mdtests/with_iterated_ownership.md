@@ -1,5 +1,7 @@
 # Indexed resource scopes restore the selection made on entry
 
+The body can restore the captured slot or whole clause explicitly.
+
 ```c filename=with_iterated.c
 void change_index(int *data, int *free_slots, int capacity, int i) { i = 1; }
 int return_while_open(int *data, int *free_slots, int capacity) { return 0; }
@@ -24,6 +26,7 @@ void change_index(int32* data, int32* free_slots, int32 capacity, int32 i) {
     requires i == 0 and capacity == 1 and free_slots[0] == 1;
 } by {
     unfold(arena);
+    with(arena[i]) { fold(arena[i]); }
     with(arena[i]) {
         step();
         have i == 1 by close();
@@ -53,6 +56,7 @@ int32 open_after_return(int32* data, int32* free_slots, int32 capacity) {
     unfold(arena);
     step();
     with(arena[..]) {}
+    with(arena[..]) { fold(arena[..]); }
     fold(arena);
     close();
 }

@@ -20,7 +20,7 @@ checksum libraries.
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-split-at/split.click
+cargo run --bin click -- capture examples/rust-split-at/split.click
 cargo run --bin click -- verify examples/rust-split-at/split.click
 cargo run --bin click -- profile examples/rust-split-at/split.click
 cargo run --bin click -- audit examples/rust-split-at/split.click

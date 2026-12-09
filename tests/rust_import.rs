@@ -4831,14 +4831,14 @@ fn charon_a_library_call_is_selected_as_a_diagnostic_prints_it() {
     fs::write(p.root.join("borrow.click"), BOX_FIELD_SIDECAR).unwrap();
     let prepared = p.prepared().unwrap();
     let clauses = "        ensures self.slot.value == x;\n    }";
-    assert!(BOX_FIELD_SIDECAR.contains(clauses));
+    let start = BOX_FIELD_SIDECAR
+        .find(clauses)
+        .expect("put ensures clause in holder.click");
     let proof = |selector: &str| {
-        BOX_FIELD_SIDECAR.replacen(
+        format!(
+            "{}{} by {{\n        step_until(call({selector}).entry);\n    }}\n}}\n",
+            &BOX_FIELD_SIDECAR[..start],
             clauses,
-            &format!(
-                "        ensures self.slot.value == x;\n    }} by {{\n        step_until(call({selector}).entry);\n    }}"
-            ),
-            1,
         )
     };
     for selector in [
@@ -5359,7 +5359,7 @@ fn charon_generic_boxes_verify_once_for_every_type() {
         (
             "    consumes Box<T>(b);\n",
             "",
-            "    ensures result == old(*b);",
+            "ensures result == old(*b);",
         ),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
@@ -9225,9 +9225,12 @@ fn rust_slice_values_read_with_rust_methods() {
     );
     ProgramVerificationSession::new_program_prepared(&accepted, &prepared).unwrap();
     // The subslice bound follows from the function definition and the entry
-    // length, without a preceding `have half(bytes).len() == 2u64`.
+    // length once `half(bytes)` is revealed, without a preceding
+    // `have half(bytes).len() == 2u64`.
     ProgramVerificationSession::new_program_prepared(
-        &rust_slice_values_sidecar("have half(bytes)[1..].len() == 1u64;"),
+        &rust_slice_values_sidecar(
+            "    reveal(half(bytes));\n    have half(bytes)[1..].len() == 1u64;",
+        ),
         &prepared,
     )
     .unwrap();

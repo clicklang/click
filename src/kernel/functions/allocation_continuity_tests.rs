@@ -388,7 +388,7 @@ fn allocation_size_continuity_uses_graph_with_state_scope() {
     );
     let after = crate::kernel::intern_memory(before.memory().clone().store(
         pointer(b.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(9)),
+        crate::kernel::test_terms::int32_literal_value(9),
     ));
     let size = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
     let input_size = size(load(&before, a.clone()));
@@ -571,7 +571,7 @@ fn a_contract_uint64_allocation_size_needs_the_no_wrap_decision() {
         .expect("written allocation product");
     assert_eq!(
         uint64_allocation_size_argument(&ProgramValue::uint64_literal(16), &unbounded),
-        Ok(crate::kernel::int32(OldMachineTerm::constant(16))),
+        Ok(crate::kernel::test_terms::int32_literal_value(16)),
     );
     assert!(matches!(
         uint64_allocation_size_argument(&product, &unbounded),

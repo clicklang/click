@@ -508,7 +508,20 @@ impl TermRewrite<'_> {
                                 child
                             }
                         });
-                        KernelTerm::machine_binary_shared(*operation_format, *operator, arguments)
+                        let [left, right] = arguments;
+                        if matches!(
+                            operation_format,
+                            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                        ) && *operator == MachineBinaryOp::BitwiseXor
+                        {
+                            KernelTerm::checked_word32_xor(*operation_format, left, right)
+                        } else {
+                            KernelTerm::machine_binary_shared(
+                                *operation_format,
+                                *operator,
+                                [left, right],
+                            )
+                        }
                     }
                 }
                 KernelTermNode::MachineUnary {
@@ -1078,6 +1091,9 @@ fn comparison_binary_uncached(
     let raw = |left, right| KernelTerm::machine_binary_shared(format, op, [left, right]);
     if op == O::Subtract && left == right {
         return constant(format, 0);
+    }
+    if word32 && op == O::BitwiseXor {
+        return KernelTerm::checked_word32_xor(format, left, right);
     }
     if !matches!(
         op,

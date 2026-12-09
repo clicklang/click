@@ -191,7 +191,7 @@ fn charon_generic_object_state_is_verified_once_for_every_type() {
 const IMPL_SIDECAR: &str = include_str!("../../design/charon-trial/generic-impls/shapes.click");
 
 // A generic implementation, `impl<T> Keep<T> for Echo`, and a generic
-// function, `pick<T: Copy>`, are each verified once with `T` an abstract
+// function, `pick<U: Copy>`, are each verified once with an abstract
 // type. A call at a scalar type calls that instance, whose contract is the
 // generic one at its types.
 #[test]

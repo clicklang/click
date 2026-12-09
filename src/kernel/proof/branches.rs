@@ -100,6 +100,7 @@ pub(crate) struct ProofBranches<B> {
     /// exactly which judgment the completed proof discharged.
     root: Arc<B>,
     next_id: u64,
+    has_closed_branch: bool,
 }
 
 impl<B: Clone> ProofBranches<B> {
@@ -109,6 +110,7 @@ impl<B: Clone> ProofBranches<B> {
             open: PersistentMap::default().with_inserted(BranchId::ROOT, branch.clone()),
             root: Arc::new(branch),
             next_id: BranchId::ROOT.0 + 1,
+            has_closed_branch: false,
         }
     }
 
@@ -149,6 +151,7 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.with_inserted(at, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
@@ -162,6 +165,7 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.without_key(&at),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
@@ -175,12 +179,21 @@ impl<B: Clone> ProofBranches<B> {
             open: self.open.with_inserted(at, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         }
     }
 
     /// Closes a branch. Its identity remains retired in this lineage.
     pub(crate) fn close_at(&self, at: BranchId) -> Self {
-        self.without_at(at)
+        Self {
+            has_closed_branch: true,
+            ..self.without_at(at)
+        }
+    }
+
+    /// Whether any judgment in this lineage has already been discharged.
+    pub(crate) fn has_closed_branch(&self) -> bool {
+        self.has_closed_branch
     }
 
     /// Replaces one branch with a fixed number of labeled sibling branches.
@@ -229,6 +242,7 @@ impl<B: Clone> ProofBranches<B> {
                 open,
                 root: self.root.clone(),
                 next_id,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -260,6 +274,7 @@ impl<B: Clone> ProofBranches<B> {
                 open,
                 root: self.root.clone(),
                 next_id: self.next_id + 1 + ARMS as u64,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -287,6 +302,7 @@ impl<B: Clone> ProofBranches<B> {
                 open: self.open.without_key(&at),
                 root: self.root.clone(),
                 next_id: self.next_id + 1 + ARMS as u64,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -300,6 +316,7 @@ impl<B: Clone> ProofBranches<B> {
                 open: self.open.with_inserted(id, branch),
                 root: self.root.clone(),
                 next_id: self.next_id + 1,
+                has_closed_branch: self.has_closed_branch,
             },
         )
     }
@@ -331,6 +348,7 @@ impl<B: Clone> ProofBranches<B> {
             open: open.with_inserted(parent, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         })
     }
 
@@ -357,6 +375,7 @@ impl<B: Clone> ProofBranches<B> {
             open: open.with_inserted(parent, branch),
             root: self.root.clone(),
             next_id: self.next_id,
+            has_closed_branch: self.has_closed_branch,
         })
     }
 

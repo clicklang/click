@@ -667,6 +667,7 @@ fn collect_spec_resource_carriers(
         | SpecResource::Token { arguments, .. }
         | SpecResource::Iterated { arguments, .. } => arguments.as_slice(),
         SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
     for argument in arguments {
@@ -1079,8 +1080,10 @@ impl<'a> TermRewrite<'a> {
                 name,
                 arguments,
                 resource_state_dependent,
+                resource_snapshot,
             } => SpecProposition::Predicate {
                 resource_state_dependent: *resource_state_dependent,
+                resource_snapshot: resource_snapshot.clone(),
                 name: name.clone(),
                 arguments: arguments
                     .iter()
@@ -1795,6 +1798,10 @@ impl<'a> TermRewrite<'a> {
                 mutex: Box::new(self.rewrite_spec_expression(mutex)?),
                 at_entry: *at_entry,
             },
+            SpecResource::MutexLive { mutex, at_entry } => SpecResource::MutexLive {
+                mutex: Box::new(self.rewrite_spec_expression(mutex)?),
+                at_entry: *at_entry,
+            },
             SpecResource::PopulationAuthority {
                 family,
                 anchor,
@@ -2129,7 +2136,7 @@ mod tests {
                 destination: MachineIntegerType::Int32,
             },
             operator: ComparisonOperator::Equal,
-            right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(7))),
+            right: SpecExpression::value(crate::kernel::test_terms::int32_literal_value(7)),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, IntegerTerm::constant_i64(7), &proposition)
@@ -2222,11 +2229,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(
-                    free_source,
-                ))),
+                right: SpecExpression::value(ProgramValue::int32_variable(free_source)),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2253,11 +2258,11 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(binder)))
+            SpecExpression::value(ProgramValue::int32_variable(binder))
         );
         assert_eq!(
             right,
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(free_source)))
+            SpecExpression::value(ProgramValue::int32_variable(free_source))
         );
     }
 
@@ -2289,9 +2294,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(load))),
+                right: SpecExpression::value(ProgramValue::int32_variable(load)),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2381,12 +2386,12 @@ mod tests {
             left: SpecIntegerExpression::RangeFold {
                 names: Default::default(),
                 index: SpecIntegerRangeFoldIndex::Int32 {
-                    start: Box::new(SpecExpression::value(crate::kernel::int32(
-                        OldMachineTerm::constant(0),
-                    ))),
-                    end: Box::new(SpecExpression::value(crate::kernel::int32(
-                        OldMachineTerm::constant(1),
-                    ))),
+                    start: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(0),
+                    )),
+                    end: Box::new(SpecExpression::value(
+                        crate::kernel::test_terms::int32_literal_value(1),
+                    )),
                 },
                 initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                 accumulator: Variable(46),
@@ -2394,7 +2399,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(fold_item))),
+                        SpecExpression::value(ProgramValue::int32_variable(fold_item)),
                     ))),
                 )),
             },

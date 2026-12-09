@@ -41,6 +41,16 @@ impl PartialEq for ExecutionValue {
 }
 
 impl ProgramValue {
+    /// The `int32` value of the declared variable `variable`.
+    pub(in crate::kernel) fn int32_variable(variable: Variable) -> Self {
+        Self::Int32(crate::kernel::RetainedInt32::variable(variable))
+    }
+
+    /// The `int32` value of the literal `bits`.
+    pub(in crate::kernel) fn int32_literal(bits: u32) -> Self {
+        Self::Int32(crate::kernel::RetainedInt32::literal(bits.into()))
+    }
+
     pub(in crate::kernel) fn from_word32_read(read: WrittenMachineRead) -> Option<Self> {
         match read.borrowed_identity().1 {
             LoadKind::Int32 => crate::kernel::RetainedInt32::from_read(read).map(Self::Int32),
@@ -1902,7 +1912,7 @@ mod tests {
 
     #[test]
     fn execution_outcomes_preserve_native_values_and_refusals() {
-        let value = crate::kernel::int32(OldMachineTerm::constant(7));
+        let value = crate::kernel::test_terms::int32_literal_value(7);
         let outcome = ExpressionOutcome::Value(value.clone()).map_value(ExecutionValue::from);
         assert_eq!(
             outcome.map_value(ExecutionValue::into_native),
@@ -2996,6 +3006,20 @@ impl RetainedProgramValue {
                     KernelTerm::numeric_address_term(*carrier, address, class.clone()),
                 ),
             },
+        }
+    }
+
+    /// The root a rewrite of a rootless machine payload starts from. Only
+    /// integer conversions have one yet: a mixed call's root would carry a
+    /// different storage key from its payload until the two forms key their
+    /// arguments alike, so its rewrite stays on the written path.
+    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::IntegerConversion(..),
+                ..
+            } => self.producer_root(),
+            _ => None,
         }
     }
 

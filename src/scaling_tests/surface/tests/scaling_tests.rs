@@ -2733,7 +2733,7 @@ fn scaling_assertion_rejects_a_quadratic_curve() {
 #[test]
 fn writing_region_index_upkeep_is_constant_per_region() {
     use crate::instrumentation::measure_deterministic_work;
-    use crate::kernel::{Address, OldMachineTerm, SymbolicMemory, Variable};
+    use crate::kernel::{Address, SymbolicMemory, Variable};
     let point = |index, kind| {
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -2747,7 +2747,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         *memory = memory.clone().store(
             Address::symbolic(Variable(900_000 + index as u64)),
-            crate::kernel::int32(OldMachineTerm::constant(index as u32)),
+            crate::kernel::test_terms::int32_literal_value(index as u32),
         );
         states.insert(
             point(index, ProgramPointKind::Exit),
@@ -2766,7 +2766,7 @@ fn writing_region_index_upkeep_is_constant_per_region() {
         );
         let memory = memory.store(
             Address::symbolic(Variable(900_000 + size as u64)),
-            crate::kernel::int32(OldMachineTerm::constant(size as u32)),
+            crate::kernel::test_terms::int32_literal_value(size as u32),
         );
         let state = ExecutionState::new().with_memory(memory.clone());
         let exit = crate::kernel::intern_memory_ref(&memory);
@@ -7025,9 +7025,9 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
             syntax::parse_function(&format!("void f({parameters}) {{ }}")).unwrap();
         let arguments = (0..count as u64)
             .map(|index| {
-                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(
+                ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(
                     9_100_000 + index,
-                ))))
+                ))
             })
             .collect::<Vec<_>>();
         let (context, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -11995,21 +11995,19 @@ fn compound_implication_transport_scales_with_reads_and_logical_depth() {
 
 #[test]
 fn volatile_read_results_use_selected_event_indexes() {
-    use crate::kernel::{OldMachineTerm, Variable};
     let mut samples = Vec::new();
     let mut repeated_samples = Vec::new();
     for size in [16usize, 64, 256, 1024] {
         let mut points = RecordedStates::new();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
-                let value =
-                    crate::kernel::int32(OldMachineTerm::var(Variable(800000 + index as u64)));
+                let value = crate::kernel::test_terms::int32_variable_value(800000 + index as u64);
                 points.record_read_event_values(index, std::iter::once(&value));
                 assert!(points.read_event_naming_value(&value).is_some());
             }
         });
         samples.push(work);
-        let first = crate::kernel::int32(OldMachineTerm::var(Variable(800000)));
+        let first = crate::kernel::test_terms::int32_variable_value(800000);
         let branch = points.clone();
         points.record_read_event_values(0, std::iter::empty());
         assert!(points.read_event_naming_value(&first).is_none());
@@ -12874,6 +12872,37 @@ fn a_loop_head_recorded_before_its_entry_names_its_mint_and_origins_stay_on_thei
                 .map(|(selector, _)| selector),
             Some(head_point)
         );
+    }
+}
+
+#[test]
+fn predicate_snapshot_lookup_uses_the_recorded_ledger() {
+    let key_state = ExecutionState::new().with_population_creation_tracking();
+    let key = key_state.predicate_snapshot_key();
+    let first = ProgramPointSelector::Mark("first".into());
+    let saved = ProgramPointSelector::Mark("saved".into());
+
+    for size in [16, 64, 256, 1024] {
+        let mut points = RecordedStates::new();
+        points.insert(first.clone(), key_state.clone());
+        points.insert(saved.clone(), key_state.clone());
+        for index in 0..size {
+            let other = ExecutionState::new().with_population_creation_tracking();
+            points.insert(ProgramPointSelector::Mark(format!("other_{index}")), other);
+            points.insert(
+                ProgramPointSelector::Mark(format!("z_alias_{index}")),
+                key_state.clone(),
+            );
+        }
+        points.remove(&first);
+
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            points
+                .predicate_snapshot_point(key)
+                .map(|(selector, _)| selector)
+        });
+        assert_eq!(found, Some(&saved));
+        assert_eq!(work, 1, "lookup work with {size} other marks and aliases");
     }
 }
 

@@ -1282,7 +1282,6 @@ impl FunctionContractInterface {
             && self.resource_constructors.is_empty()
             && (self.contract_mutable.is_empty() || self.resource_derived_mutable_frame)
             && !self.resource_derived_frame_mixed
-            && self.composite_resource_definitions.is_empty()
             && self.predicate_unfoldings.is_empty()
     }
 
@@ -5512,6 +5511,7 @@ mod predicate_unfolding_clause_tests {
             name: name.into(),
             arguments: vec![],
             resource_state_dependent: false,
+            resource_snapshot: None,
         }
     }
 

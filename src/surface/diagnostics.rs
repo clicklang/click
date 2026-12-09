@@ -1893,6 +1893,10 @@ pub(super) fn describe_runtime_error(
         crate::kernel::RuntimeError::SliceTypeMismatch { operation } => {
             crate::kernel::RuntimeError::slice_type_mismatch_message(operation)
         }
+        crate::kernel::RuntimeError::InternalRefusal { operation, reason } => format!(
+            "internal error: {}",
+            crate::kernel::RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         crate::kernel::RuntimeError::UnsupportedPointerSubtractionOffsets
         | crate::kernel::RuntimeError::UnsupportedPointerComparisonOffsets
         | crate::kernel::RuntimeError::UnsupportedFunctionPointerOffset => error.kernel_summary(),
@@ -2141,7 +2145,8 @@ pub(super) fn runtime_refusal_kind(error: &crate::kernel::RuntimeError) -> Click
         | crate::kernel::RuntimeError::MutexStorageScopeEnd {
             may_alias: true, ..
         } => ClickErrorKind::Internal,
-        crate::kernel::RuntimeError::ContractEntryInvariant(_) => ClickErrorKind::Internal,
+        crate::kernel::RuntimeError::ContractEntryInvariant(_)
+        | crate::kernel::RuntimeError::InternalRefusal { .. } => ClickErrorKind::Internal,
         crate::kernel::RuntimeError::UnsupportedOpaqueFunctionContract(_)
         | crate::kernel::RuntimeError::UnsupportedContractEntry(_) => ClickErrorKind::Unsupported,
         _ => ClickErrorKind::Proof,
@@ -4477,6 +4482,9 @@ fn describe_model_field_version_stop(
                     "the loop owns `{owner}`, and a loop head is an arbitrary visit, so it gives \
                      `{owner}` a fresh model. If the body keeps the field, carry it through as \
                      `invariant {field} == old({field});`."
+                ),
+                Some(crate::kernel::model_fields::ModelMint::LoopRebind) => format!(
+                    "the loop rebound `{owner}` to a different instance with its own model."
                 ),
                 Some(crate::kernel::model_fields::ModelMint::Join) => format!(
                     "a join's `ensuring` names `{owner}`, and its arms may leave it with \
@@ -9483,6 +9491,22 @@ fn describe_machine_operand(
     {
         return "match <algebraic value> { ... }".to_string();
     }
+    // A typed machine operation reads from its own operands; only the
+    // shapes below that have no typed arm yet go through the export.
+    if let MachineOperandView::Shared(root) = operand
+        && let crate::kernel::KernelTermNode::MachineBinary {
+            operator,
+            arguments,
+            ..
+        } = root.node()
+    {
+        return format!(
+            "({} {} {})",
+            describe_machine_operand(MachineOperandView::Shared(&arguments[0]), parameter_binding),
+            operator.program_symbol(),
+            describe_machine_operand(MachineOperandView::Shared(&arguments[1]), parameter_binding)
+        );
+    }
     let written;
     let term = match operand {
         MachineOperandView::Old(term) => term,
@@ -11162,5 +11186,71 @@ mod member_array_element_tests {
         let printed = describe_contract_expression(&read);
         assert!(printed.ends_with("_0[1]"), "{printed}");
         assert!(!printed.contains("load<"), "{printed}");
+    }
+}
+
+#[cfg(test)]
+mod typed_machine_operand_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp as Op, MachineIntegerType as Ty};
+
+    /// A typed machine operation reads as its export reads, operand by
+    /// operand, without exporting the operation.
+    #[test]
+    fn a_typed_machine_binary_reads_as_its_export_reads() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binding = ParameterBinding::default();
+        let word = |ty: Ty, id: u64| {
+            let program = match ty {
+                Ty::Int32 => ProgramType::Int32,
+                Ty::UInt32 => ProgramType::UInt32,
+                Ty::Int64 => ProgramType::Int64,
+                _ => ProgramType::UInt64,
+            };
+            KernelTerm::variable(KernelType::Program(program), Variable(id))
+        };
+        let written = KernelTerm::written_machine_operand_view(
+            Ty::Int32,
+            MachineOperandView::Old(&OldMachineTerm::legacy_cast(
+                crate::kernel::MachineCastSpelling::UInt64From32,
+                Box::new(OldMachineTerm::var(Variable(998_801))),
+            )),
+        );
+        let mut roots = Vec::new();
+        for (ty, op) in [
+            (Ty::Int32, Op::Add),
+            (Ty::Int32, Op::Subtract),
+            (Ty::Int32, Op::Multiply),
+            (Ty::UInt32, Op::Add),
+            (Ty::Int64, Op::Multiply),
+            (Ty::UInt64, Op::Subtract),
+            (Ty::UInt64, Op::Add),
+        ] {
+            let leaf = KernelTerm::machine_binary_shared(
+                ty,
+                op,
+                [
+                    word(ty, 998_802),
+                    KernelTerm::written_machine_literal(ty, 3),
+                ],
+            );
+            let nested =
+                KernelTerm::machine_binary_shared(ty, Op::Add, [leaf.clone(), word(ty, 998_803)]);
+            roots.extend([leaf, nested]);
+        }
+        roots.push(KernelTerm::machine_binary_shared(
+            Ty::Int32,
+            Op::Subtract,
+            [written, word(Ty::Int32, 998_804)],
+        ));
+        for root in roots {
+            let operand = MachineOperandView::Shared(&root);
+            let exported = operand.written_predicate_operand();
+            assert_eq!(
+                describe_machine_operand(operand, binding),
+                describe_machine_operand(MachineOperandView::Old(&exported), binding),
+                "{root:?}"
+            );
+        }
     }
 }

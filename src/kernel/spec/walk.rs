@@ -310,6 +310,7 @@ impl<'a> SpecNode<'a> {
                         .for_each(|argument| visit(N::Expression(argument)));
                 }
                 SpecResource::MutexGuard { mutex: anchor, .. }
+                | SpecResource::MutexLive { mutex: anchor, .. }
                 | SpecResource::PopulationAuthority { anchor, .. } => {
                     visit(N::Expression(anchor));
                 }
@@ -411,7 +412,7 @@ mod tests {
     use super::*;
 
     fn int(value: u32) -> SpecExpression {
-        SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value)))
+        SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value))
     }
 
     fn comparison(left: SpecExpression, right: SpecExpression) -> SpecProposition {

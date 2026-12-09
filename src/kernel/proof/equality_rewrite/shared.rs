@@ -1399,7 +1399,7 @@ mod tests {
         let pointer = SymbolicMemory::global_pointer("opaque-canonical");
         let later = intern_memory(memory.memory().clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::var(Variable(1006433))),
+            crate::kernel::test_terms::int32_variable_value(1006433),
         ));
         let sum = |memory: SharedMemory, literal| {
             OldMachineTerm::written_binary(

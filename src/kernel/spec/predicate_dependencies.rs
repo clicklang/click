@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     fn literal() -> SpecExpression {
-        SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(0)))
+        SpecExpression::value(crate::kernel::test_terms::int32_literal_value(0))
     }
 
     fn count() -> SpecExpression {
@@ -105,6 +105,7 @@ mod tests {
             name: "wrapper".into(),
             arguments: vec![],
             resource_state_dependent: dependent,
+            resource_snapshot: None,
         }
     }
 
@@ -128,6 +129,7 @@ mod tests {
                 registered.predicate(),
                 SpecProposition::Predicate {
                     resource_state_dependent: true,
+                    resource_snapshot: None,
                     ..
                 }
             ));

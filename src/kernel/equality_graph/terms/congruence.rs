@@ -836,41 +836,11 @@ impl TermClasses {
                     }
                     match term {
                         I::Constant(value) => {
-                            use crate::kernel::{MachineIntegerConstant, MachineIntegerType as M};
                             let literal = self.intern_node(Node::IntegerAtom(shared));
                             if value == &0.into() {
                                 self.record_integer_unit_literal(literal, IntegerUnit::Zero);
                             } else if value == &1.into() {
                                 self.record_integer_unit_literal(literal, IntegerUnit::One);
-                            }
-                            // Literal observations are folded by Integer constructors.
-                            // Install their bounded typed spellings so a late machine
-                            // equality reaches that same canonical Integer literal.
-                            for ty in [
-                                M::Int8,
-                                M::UInt8,
-                                M::Int16,
-                                M::UInt16,
-                                M::Int32,
-                                M::UInt32,
-                                M::Int64,
-                                M::UInt64,
-                                M::Int128,
-                                M::UInt128,
-                            ] {
-                                let Some(bits) =
-                                    MachineIntegerConstant::from_integer(ty.format(), value)
-                                        .and_then(|constant| ty.constant_term(constant))
-                                else {
-                                    continue;
-                                };
-                                let operand =
-                                    self.intern_typed_machine(&bits, W::of_machine_type(ty));
-                                let head = self.intern_node(Node::IntegerOperation(
-                                    IntegerOperation::Observe(ty),
-                                ));
-                                let observed = self.intern_node(Node::Apply(head, operand));
-                                self.close(vec![(literal, observed)]);
                             }
                             values.push(literal);
                             continue;

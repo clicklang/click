@@ -741,10 +741,14 @@ pub(super) struct TermClasses {
     root_cache: RootLookupCache,
     int32_constants: PersistentMap<u64, i32>,
     uint64_constants: PersistentMap<u64, u64>,
+    machine128_constants: PersistentMap<u64, u128>,
     // Integer zero/unit literals per class and the Integer operations that
     // use each class: the Integer counterpart of `int32_constants` and
     // `constant_uses` for the zero/unit identities.
     integer_identities: integer_identities::IntegerIdentities,
+    // Interned `IntegerOperation::Observe(ty)` head nodes, keyed by node ID,
+    // so `Observe(ty)(operand)` can fold a constant `0`/`1` operand on demand.
+    integer_observe_heads: PersistentMap<u64, MachineIntegerType>,
     // Each interned match filed under its scrutinee's class, joined with its
     // taken arm once that class holds a constructor witness.
     constructor_matches: constructor_matches::ConstructorMatches,
@@ -1832,12 +1836,23 @@ impl TermClasses {
                 }
                 None
             }
+            Node::Machine128(atom) => {
+                if let Some((MachineIntegerType::Int128 | MachineIntegerType::UInt128, bits)) =
+                    atom.operand_view().written_literal_bits()
+                {
+                    self.machine128_constants.insert(id, bits);
+                }
+                None
+            }
             _ => None,
         };
         self.enqueue_int32_load(id, &node);
         self.enqueue_narrow_load(id, &node);
         self.enqueue_signed_read(id, &node);
         self.retain_machine_head(id, &node);
+        if let Node::IntegerOperation(IntegerOperation::Observe(ty)) = &node {
+            self.integer_observe_heads.insert(id, *ty);
+        }
         self.nodes.insert(node, id);
         self.markers.insert(id, Arc::new(()));
         if let Some(application) = application {
@@ -2468,6 +2483,7 @@ impl TermClasses {
                     | Application::Int32Scaled(..)
                     | Application::Int64Scaled(..)
             ) || self.is_word32_widening(application)
+                || self.is_integer_observation(application)
             {
                 let uses = self.constant_uses.get(&root).cloned().unwrap_or_default();
                 self.constant_uses.insert(root, uses.with_value(id));
@@ -2768,6 +2784,37 @@ impl TermClasses {
         ))
     }
 
+    fn is_integer_observation(&self, application: Application) -> bool {
+        matches!(
+            application,
+            Application::Apply(function, _) if self.integer_observe_heads.contains_key(&function)
+        )
+    }
+
+    fn observed_machine_constant(
+        &self,
+        ty: MachineIntegerType,
+        operand: u64,
+    ) -> Option<num_bigint::BigInt> {
+        use MachineIntegerType as M;
+        Some(match ty {
+            M::Int8 => num_bigint::BigInt::from(*self.narrow_constants.get(&operand)? as u8 as i8),
+            M::UInt8 => num_bigint::BigInt::from(*self.narrow_constants.get(&operand)? as u8),
+            M::Int16 => {
+                num_bigint::BigInt::from(*self.narrow_constants.get(&operand)? as u16 as i16)
+            }
+            M::UInt16 => num_bigint::BigInt::from(*self.narrow_constants.get(&operand)? as u16),
+            M::Int32 => num_bigint::BigInt::from(*self.int32_constants.get(&operand)?),
+            M::UInt32 => num_bigint::BigInt::from(*self.int32_constants.get(&operand)? as u32),
+            M::Int64 => num_bigint::BigInt::from(*self.uint64_constants.get(&operand)? as i64),
+            M::UInt64 => num_bigint::BigInt::from(*self.uint64_constants.get(&operand)?),
+            M::Int128 => {
+                num_bigint::BigInt::from(*self.machine128_constants.get(&operand)? as i128)
+            }
+            M::UInt128 => num_bigint::BigInt::from(*self.machine128_constants.get(&operand)?),
+        })
+    }
+
     fn reindex_application(&mut self, id: u64, pending: &mut PendingUnions) {
         crate::instrumentation::record_deterministic_work(1);
         if let Some(old) = self.application_signatures.get(&id).copied()
@@ -3034,6 +3081,30 @@ impl TermClasses {
             )));
             pending.push((id, literal));
         }
+        // An Integer observation of a machine class holding a constant joins
+        // that canonical Integer literal on demand, without eagerly interning
+        // typed spellings for every machine width.
+        if let Application::Apply(function, operand) = signature
+            && let Some(ty) = self.integer_observe_heads.get(&function).copied()
+            && let Some(value) = self.observed_machine_constant(ty, operand)
+        {
+            let unit = if value == 0.into() {
+                Some(IntegerUnit::Zero)
+            } else if value == 1.into() {
+                Some(IntegerUnit::One)
+            } else {
+                None
+            };
+            let literal = self.intern_node(Node::IntegerAtom(
+                crate::kernel::IntegerTerm::Constant(value).into(),
+            ));
+            if let Some(unit) = unit {
+                self.record_integer_unit_literal(literal, unit);
+            }
+            if self.root(id) != self.root(literal) {
+                pending.push((id, literal));
+            }
+        }
         if let Some(other) = self.signatures.get(&signature) {
             if *other != id {
                 pending.push((id, *other));
@@ -3263,6 +3334,20 @@ impl TermClasses {
                     }
                 }
                 self.uint64_constants.remove(&moved);
+            }
+            if let Some(value) = self.machine128_constants.get(&moved).copied() {
+                if let Some(previous) = self.machine128_constants.get(&kept) {
+                    if *previous != value {
+                        self.mark_scalar_conflict(kept);
+                    }
+                } else {
+                    self.machine128_constants.insert(kept, value);
+                    let uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
+                    for id in uses.iter() {
+                        self.reindex_application(*id, &mut pending);
+                    }
+                }
+                self.machine128_constants.remove(&moved);
             }
             match (
                 self.narrow_constants.get(&kept).copied(),
@@ -3675,7 +3760,7 @@ mod tests {
         let address = Address::symbolic(Variable(12));
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(9)),
+            crate::kernel::test_terms::int32_literal_value(9),
         ));
         let load = |memory: &crate::kernel::SharedMemory| {
             OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(

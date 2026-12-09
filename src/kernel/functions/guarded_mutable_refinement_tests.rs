@@ -36,7 +36,10 @@ fn function_with_segment(name: &str, segment: MemorySegment) -> ProgramFunction 
 
 fn entry_state() -> ExecutionState {
     ExecutionState::new()
-        .with_local("active", int32(OldMachineTerm::var(Variable(980_001))))
+        .with_local(
+            "active",
+            crate::kernel::test_terms::int32_variable_value(980_001),
+        )
         .with_local(
             "cells",
             ProgramValue::pointer(Address::new(

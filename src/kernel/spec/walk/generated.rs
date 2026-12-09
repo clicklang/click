@@ -98,18 +98,16 @@ impl Gen {
         match self.pick(5) {
             4 => ProgramExpression::Negate(Box::new(ProgramExpression::Variable("n".into()))),
             0 => ProgramExpression::Variable(NAMES[self.pick(6) as usize].into()),
-            1 => ProgramExpression::value(crate::kernel::int32(OldMachineTerm::constant(1))),
-            2 => {
-                ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(self.variable())))
-            }
+            1 => ProgramExpression::value(ProgramValue::int32_literal(1)),
+            2 => ProgramExpression::value(ProgramValue::int32_variable(self.variable())),
             _ => ProgramExpression::Load(Box::new(ProgramExpression::Variable("p".into()))),
         }
     }
 
     fn expr_leaf(&mut self) -> SpecExpression {
         match self.pick(5) {
-            0 => SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(7))),
-            1 => SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(self.variable()))),
+            0 => SpecExpression::value(ProgramValue::int32_literal(7)),
+            1 => SpecExpression::value(ProgramValue::int32_variable(self.variable())),
             2 => SpecExpression::ResourceField {
                 projection: self.projection(),
                 program_type: ProgramType::Int32,
@@ -125,9 +123,7 @@ impl Gen {
             0 => parameter,
             1 => SpecExpression::PointerOffset {
                 pointer: Box::new(parameter),
-                elements: Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(2),
-                ))),
+                elements: Box::new(SpecExpression::value(ProgramValue::int32_literal(2))),
                 byte_width: 4,
             },
             _ => self.expr(depth),
@@ -476,6 +472,7 @@ impl Gen {
                     },
                 ],
                 resource_state_dependent: self.pick(2) == 0,
+                resource_snapshot: None,
             },
             12 => SpecProposition::ResourceSeparate {
                 left: self.resource(d),

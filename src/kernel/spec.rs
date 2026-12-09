@@ -2151,11 +2151,13 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
             name,
             arguments,
             resource_state_dependent,
+            resource_snapshot,
         } => lower_spec_predicate_proposition_at_state_in(
             scope,
             name,
             arguments,
             *resource_state_dependent,
+            resource_snapshot.as_ref(),
             assumptions,
             budget,
         ),
@@ -2246,6 +2248,17 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                 &context,
                 &mut checked,
             )?;
+            // A path the kernel refused for its own reasons is neither
+            // defined nor undefined C. Lower no proposition, so lowering
+            // reports the internal error instead of `false`.
+            if paths.is_empty()
+                && matches!(
+                    checked.budget.dropped_runtime_error,
+                    Some(RuntimeError::InternalRefusal { .. })
+                )
+            {
+                return Ok(Vec::new());
+            }
             Ok(vec![SpecPropositionPath {
                 conjuncts: None,
                 introductions: Vec::new(),
@@ -5675,15 +5688,22 @@ fn evaluate_spec_resource_at_state_in(
     }
     let (expressions, build): (Vec<SpecExpression>, SpecResourceBuilder) = match resource {
         SpecResource::Star(..) => unreachable!(),
-        SpecResource::MutexGuard { mutex, at_entry } => {
+        SpecResource::MutexGuard { mutex, at_entry }
+        | SpecResource::MutexLive { mutex, at_entry } => {
+            use crate::kernel::SpecMutexResourceKind;
+            let kind = if matches!(resource, SpecResource::MutexGuard { .. }) {
+                SpecMutexResourceKind::Guard
+            } else {
+                SpecMutexResourceKind::Live
+            };
             let state = if *at_entry {
                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
             } else {
                 scope.state
             };
-            let guard_scope = SpecScope { state, ..scope };
+            let mutex_scope = SpecScope { state, ..scope };
             return Ok(evaluate_spec_retained_values_at_state_in(
-                guard_scope,
+                mutex_scope,
                 std::slice::from_ref(mutex.as_ref()),
                 assumptions,
                 budget,
@@ -5693,9 +5713,8 @@ fn evaluate_spec_resource_at_state_in(
                 let [mutex] = path.values.as_slice() else {
                     unreachable!("one mutex operand")
                 };
-                let guard =
-                    super::mutexes::guard_resource(state, mutex.pointer()?.address(), false)?;
-                Some((guard.resource().clone(), path.facts, path.obligations))
+                let resource = kind.resource_at(state, mutex.pointer()?.address())?;
+                Some((resource.resource().clone(), path.facts, path.obligations))
             })
             .collect());
         }
@@ -6437,6 +6456,7 @@ fn lower_spec_predicate_proposition_at_state_in(
     name: &str,
     arguments: &[SpecPredicateArgument],
     resource_state_dependent: bool,
+    resource_snapshot: Option<&crate::kernel::SpecPredicateSnapshot>,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
@@ -6511,7 +6531,17 @@ fn lower_spec_predicate_proposition_at_state_in(
     ) {
         ExecutionState::new()
     } else {
-        state.resource_state_source()
+        use crate::kernel::SpecPredicateSnapshot;
+        match resource_snapshot {
+            None => state.resource_state_source(),
+            Some(SpecPredicateSnapshot::FunctionEntry) => {
+                let Some(entry) = loop_entry_state else {
+                    return Ok(Vec::new());
+                };
+                entry.resource_state_source()
+            }
+            Some(SpecPredicateSnapshot::Recorded(recorded)) => recorded.as_ref().clone(),
+        }
     };
     let mut paths = vec![SpecPropositionPath {
         conjuncts: None,
@@ -7049,7 +7079,7 @@ fn evaluate_resource_count_paths(
         .as_ref()
         .map(|permissions| {
             let mut observed = state.clone();
-            observed.resources = permissions.0.as_ref().clone();
+            observed.resources = permissions.resources.as_ref().clone();
             std::sync::Arc::make_mut(&mut observed.population_effects)
                 .predicate_count_permissions = None;
             observed
@@ -7163,10 +7193,7 @@ fn evaluate_resource_count_paths(
                 let canonical = owned_description(&description);
                 let description =
                     canonical.unwrap_or_else(|| creation.population_type_description(&description));
-                let Some(
-                    [crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))],
-                ) = (description.arguments()).fixed_values::<1>()
-                else {
+                let Some(pointer) = description.arguments().only_pointer() else {
                     return Err(ExecutionLimit::AuthorityCountNeedsExactPointer);
                 };
                 let anchor = pointer.address();
@@ -7175,7 +7202,7 @@ fn evaluate_resource_count_paths(
                 // does not restore ownership or permission to change members.
                 if creation.checked_empty_population(&description) {
                     return Ok(SpecExpressionPath {
-                        value: crate::kernel::int32(OldMachineTerm::constant(0)).into(),
+                        value: ProgramValue::int32_literal(0).into(),
                         facts,
                         obligations,
                     });
@@ -11062,15 +11089,11 @@ fn symbolic_int32_fold_scope<'a>(
     let mut body_scope = bindings::Scope::new(scope, [accumulator, item]);
     body_scope.bind_program_local(
         accumulator,
-        int32(OldMachineTerm::var(spec_fold_bound_variable(
-            accumulator,
-            0,
-        )))
-        .into(),
+        ProgramValue::int32_variable(spec_fold_bound_variable(accumulator, 0)).into(),
     );
     body_scope.bind_program_local(
         item,
-        int32(OldMachineTerm::var(spec_fold_bound_variable(item, 1))).into(),
+        ProgramValue::int32_variable(spec_fold_bound_variable(item, 1)).into(),
     );
     body_scope
 }
@@ -12156,8 +12179,8 @@ mod assumed_arithmetic_domain_tests {
         let evaluate = |assumptions: &PureFactContext| {
             apply_spec_arithmetic(
                 crate::kernel::MachineBinaryOp::Multiply,
-                crate::kernel::int32(OldMachineTerm::var(Variable(994_020))),
-                crate::kernel::int32(OldMachineTerm::constant(4)),
+                crate::kernel::test_terms::int32_variable_value(994_020),
+                crate::kernel::test_terms::int32_literal_value(4),
                 ExecutionFacts::default(),
                 vec![inherited.clone()],
                 assumptions,

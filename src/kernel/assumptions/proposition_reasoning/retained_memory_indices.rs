@@ -18,18 +18,12 @@ fn reads() -> [OldMachineTerm; 3] {
     let pointer = Address::new("retained-retained_state".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new()
         .with_block(pointer.base.clone(), 64)
-        .store(
-            pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(2)),
-        );
+        .store(pointer.clone(), ProgramValue::int32_literal(2));
     let other = pointer.with_offset(AddressOffset::constant(32));
-    let separate = memory
+    let separate = memory.clone().store(other, ProgramValue::int32_literal(3));
+    let overlap = memory
         .clone()
-        .store(other, crate::kernel::int32(OldMachineTerm::constant(3)));
-    let overlap = memory.clone().store(
-        pointer.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(3)),
-    );
+        .store(pointer.clone(), ProgramValue::int32_literal(3));
     [memory, separate, overlap].map(|memory| {
         OldMachineTerm::read_named(
             ProgramPoint::unplaced(&(crate::kernel::intern_memory(memory))),

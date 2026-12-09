@@ -936,9 +936,7 @@ fn checks_population_member_exchange(
         arguments.clone(),
         crate::kernel::ResourceFieldSchema::new(vec![]).expect("empty resource schema"),
     );
-    let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))) =
-        description.arguments().first()
-    else {
+    let Some(pointer) = description.arguments().pointer(0) else {
         return Err("population member rewrite requires one pointer anchor".into());
     };
     let anchor = pointer.address();

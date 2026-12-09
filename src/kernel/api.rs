@@ -2113,10 +2113,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                         &mut variables,
                         &mut budget,
                     )?)),
-                    ProgramType::Int32 => int32(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
+                    ProgramType::Int32 => {
+                        ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
+                    }
                     ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
                         .symbolic_value(join_variable(&mut variables, &mut budget)?),
                     ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(
@@ -3597,6 +3596,10 @@ fn no_single_path_message<T>(what: &str, paths: &[T], budget: &ExecutionBudget) 
         };
     }
     match (paths.len(), budget.dropped_runtime_error()) {
+        (0, Some(RuntimeError::InternalRefusal { operation, reason })) => format!(
+            "internal error during kernel {what}: {}",
+            RuntimeError::internal_refusal_detail(operation, reason)
+        ),
         (0, Some(error)) => format!(
             "the kernel {what} produced no path: every evaluation path ended in a runtime error: {}",
             error.kernel_summary()
@@ -8343,6 +8346,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 // A function-contract predicate denotes its closed interface,
                 // independently of the caller's current population model.
                 resource_state_dependent: false,
+                resource_snapshot: None,
                 name: source.predicate_name(),
                 arguments: std::iter::once(SpecPredicateArgument::Value(
                     SpecExpression::ProgramExpression(ProgramExpression::Variable(
@@ -9313,12 +9317,12 @@ mod retained_lowering_result_tests {
         let assumptions = PureFactContext::new();
         let expressions = [
             SpecExpression::Add(
-                Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(999992)),
-                ))),
-                Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::constant(1),
-                ))),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int32_variable_value(999992),
+                )),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int32_literal_value(1),
+                )),
             ),
             SpecExpression::IntegerToMachine {
                 value: Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(

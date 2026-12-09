@@ -1903,7 +1903,7 @@ fn records_checked_surface_forms_for_lowered_propositions() {
     let surface = SyntaxProposition::And(Box::new(left.clone()), Box::new(right.clone()));
     let values = ProgramValueBindings::from([(
         "x".to_string(),
-        crate::kernel::int32(OldMachineTerm::var(Variable(42))),
+        crate::kernel::test_terms::int32_variable_value(42),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -5525,7 +5525,7 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
     for (ty, one, operator, authored) in [
         (
             "int32",
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
             "-",
             "to_integer(hi - 1) < to_integer(hi)",
         ),
@@ -5827,9 +5827,9 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
             pointee_volatile: false,
             constant: false,
             pointee_constant: false,
-            initializer: Some(ProgramExpression::value(crate::kernel::int32(
-                OldMachineTerm::constant(7),
-            ))),
+            initializer: Some(ProgramExpression::value(
+                crate::kernel::test_terms::int32_literal_value(7),
+            )),
             zero_fill: None,
             declared_class: None,
         },
@@ -5862,7 +5862,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
         .unwrap();
     let values = ProgramValueBindings::from([(
         "i".to_string(),
-        crate::kernel::int32(OldMachineTerm::constant(7)),
+        crate::kernel::test_terms::int32_literal_value(7),
     )]);
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);

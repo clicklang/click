@@ -946,7 +946,7 @@ fn return_proposition_accepts_the_store_loadability_of_a_pointer_cell() {
 #[test]
 fn return_argument_facts_require_an_ordinary_positive_or_viewed_resource() {
     use crate::kernel::{ComparisonOperator, SpecExpression, SpecProposition, program_parameter};
-    let value = crate::kernel::int32(OldMachineTerm::var(Variable(42)));
+    let value = crate::kernel::test_terms::int32_variable_value(42);
     let fact = Proposition::condition_is(
         StoredConditionTerm::signed_less_equal(1.into(), OldMachineTerm::var(Variable(42))),
         true,
@@ -1811,7 +1811,7 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
     let caller = ExecutionState::new()
         .with_memory(SymbolicMemory::new().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ))
         .with_observed_population_family("item");
     let entry_state = crate::kernel::program_function_entry_state(&caller, &function, &[])
@@ -1832,7 +1832,7 @@ fn checked_function_entry_rebase_rejects_semantic_memory_and_population_changes(
     );
 
     let changed_memory = caller.clone().with_memory(
-        SymbolicMemory::new().store(pointer, crate::kernel::int32(OldMachineTerm::constant(2))),
+        SymbolicMemory::new().store(pointer, crate::kernel::test_terms::int32_literal_value(2)),
     );
     assert!(
         checked
@@ -2716,6 +2716,7 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
             name: "entry_requirement".into(),
             arguments: vec![],
             resource_state_dependent: false,
+            resource_snapshot: None,
         }],
         vec![],
         vec![],
@@ -3070,7 +3071,7 @@ fn interface_load_definition_checks_the_selected_read_without_exporting_the_pred
         .clone()
         .with_memory(state.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(17)),
+            crate::kernel::test_terms::int32_literal_value(17),
         ))
         .program_point()
         .for_exact_read();

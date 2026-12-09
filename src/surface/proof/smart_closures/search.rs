@@ -1846,12 +1846,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
             CompareRelation::Equal,
             [left, right],
-        )) = condition.written_comparison_operands()
+        )) = condition.producer_view().comparison()
         else {
             return false;
         };
         let assumptions = search_input.facts().assumptions();
-        let literal = |term: &OldMachineTerm| {
+        let literal = |term: MachineOperandView<'_>| {
             matches!(
                 term.written_literal_bits(),
                 Some((
@@ -3694,6 +3694,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
+        if scope.body().goal() == search_input.goal() {
+            return Ok(None);
+        }
         let observed_closure = if let Some(observed) = observed
             && let Some(established) = attempt::candidate_outcome(scope.driver().apply_step(
                 super::super::wide_arithmetic::have(observed, vec![ProofStep::CloseByFact]),
@@ -3889,19 +3892,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 CompareRelation::Equal,
                 [left_word, left_literal],
             )),
-            Some((right_format, CompareRelation::Equal, [right_word, right_literal], false)),
+            Some((right_format, CompareRelation::Equal, [right_word, right_literal])),
         ) = (
-            left_equality.written_comparison_operands(),
-            right.written_machine_comparison(),
+            left_equality.producer_view().comparison(),
+            match right {
+                Proposition::ConditionIs(right_equality, false) => {
+                    right_equality.producer_view().comparison()
+                }
+                _ => None,
+            },
         )
         else {
             return Ok(None);
         };
+        let constant =
+            |literal: MachineOperandView<'_>| literal.written_literal()?.constant_at(format);
         if format != right_format
-            || left_word != right_word
-            || !format
-                .constant_from_term(left_literal)
-                .zip(format.constant_from_term(right_literal))
+            || !left_word.same_predicate_operand(right_word)
+            || !constant(left_literal)
+                .zip(constant(right_literal))
                 .is_some_and(|(left, right)| left != right)
         {
             return Ok(None);
@@ -11094,6 +11103,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
+            let is_pointer_value = matches!(&equality, Proposition::ConditionIs(field, true)
+                if field.operand_view().pointer_values().is_some());
+            let reverse_kernel = reverse_kernel_equality(equality.clone());
+            let forward_applies =
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, &equality);
+            let reverse_applies = reverse_kernel.as_ref().is_some_and(|reverse| {
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, reverse)
+            });
+            if !is_pointer_value && !forward_applies && !reverse_applies {
+                continue;
+            }
             // A held equality is cited as the fact it is; a goal-operand
             // equality is proved in its own `have` and rewritten as written.
             let (surface, candidate_proof, held) =
@@ -11117,10 +11137,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // equality at function entry when the written form stopped
             // denoting it, so only the orientation is open here.
             let reverse = reverse_surface_equality(&surface)
-                .zip(reverse_kernel_equality(equality.clone()))
-                .map(|(spelling, kernel)| (spelling, kernel, false));
-            for (oriented, oriented_kernel, forward) in
-                std::iter::once((surface, equality.clone(), true)).chain(reverse)
+                .zip(reverse_kernel)
+                .map(|(spelling, kernel)| (spelling, kernel, false, reverse_applies));
+            for (oriented, oriented_kernel, forward, kernel_applies) in
+                std::iter::once((surface, equality.clone(), true, forward_applies)).chain(reverse)
             {
                 // Automatic refinement reduces symbolic operands to known
                 // literals. Expanding a literal into an alias creates
@@ -11154,11 +11174,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if crate::instrumentation::deadline_exceeded() {
                     return Continue(());
                 }
-                if matches!(&equality, Proposition::ConditionIs(field, true)
-                    if field.operand_view().pointer_values().is_some())
+                if is_pointer_value
                     && let Some(closed) = Self::try_masked_read_alias(proof, &oriented)
                 {
                     return Break(Some(closed));
+                }
+                if held && !kernel_applies {
+                    continue;
                 }
                 let rewrite = if held {
                     proof.driver().apply_cited_rewrite(&CitedPremise {
@@ -14368,8 +14390,20 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("check_typed_atomic_solve_candidate");
         // Fixed-state obligations can lack a source presentation. Retain a
         // spelled have first; its ordinary child proof has a source goal and
-        // follows the same selected-premise path as an authored proof.
+        // follows the same selected-premise path as an authored proof. Skip
+        // this detour when the derivation already recorded a direct single-
+        // theorem definedness rule, which replays without a surface goal.
+        let has_direct_definedness_theorem = derivation
+            .int32_increment_below_max_is_defined_premise()
+            .is_some()
+            || derivation
+                .int32_one_plus_below_max_is_defined_premise()
+                .is_some()
+            || derivation
+                .int32_nonnegative_add_within_max_premises()
+                .is_some();
         if search_input.surface_goal().is_none()
+            && !has_direct_definedness_theorem
             && crate::kernel::proof::arithmetic_special::signed_definedness_query(goal).is_some()
             && let Some(spelled) = spell_signed_goal(goal, premise_pairs)
         {

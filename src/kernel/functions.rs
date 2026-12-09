@@ -4817,9 +4817,7 @@ fn execute_verified_function_applications_with_suspension(
                 arguments,
                 ResourceFieldSchema::new(vec![]).expect("empty schema"),
             );
-            let Some([crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer))]) =
-                (description.arguments()).fixed_values::<1>()
-            else {
+            let Some(pointer) = description.arguments().only_pointer() else {
                 paths.push(resource_call_failure(
                     "final release needs one pointer anchor",
                 ));
@@ -4919,10 +4917,7 @@ fn execute_verified_function_applications_with_suspension(
                 }
                 let retirement = if retired.recognizes_imported_population(additional) {
                     retired.checked_retire_imported(additional, &effective_assumptions)
-                } else if let Some(crate::kernel::ResourceFieldValue::Program(
-                    ProgramValue::Pointer(anchor),
-                )) = additional.arguments().first()
-                {
+                } else if let Some(anchor) = additional.arguments().pointer(0) {
                     retired.checked_retire(&anchor.address().base, additional)
                 } else {
                     paths.push(resource_call_failure(
@@ -5080,10 +5075,7 @@ fn execute_verified_function_applications_with_suspension(
                     arguments.clone(),
                     ResourceFieldSchema::new(vec![]).expect("empty schema"),
                 );
-                let Some(crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(
-                    pointer,
-                ))) = description.arguments().first()
-                else {
+                let Some(pointer) = description.arguments().pointer(0) else {
                     paths.push(resource_call_failure(
                         "population helper needs one pointer anchor",
                     ));
@@ -12237,7 +12229,7 @@ fn string_literal_instance_constant(
             OldMachineTerm::uint64_constant(u64::from(value)),
         )?,
         ProgramType::UInt32 => crate::kernel::uint32(OldMachineTerm::uint32_constant(value)),
-        ProgramType::Int32 => crate::kernel::int32(OldMachineTerm::constant(value)),
+        ProgramType::Int32 => ProgramValue::int32_literal(value),
         _ => return None,
     })
 }
@@ -17192,8 +17184,13 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // the caller's facts. Once the entire exchange succeeds, carry its
     // checked read definitions to the caller's graph too. These are the
     // existing producer equations, not new public body facts.
+    let had_child_read_definitions = !child_read_definitions.is_empty();
     for fact in child_read_definitions {
         fact.retain_pointer_read_definition(entry_assumptions);
+    }
+    if had_child_read_definitions {
+        next.resources
+            .advance_prepared_memory_equalities(entry_assumptions);
     }
     if retained_witnesses.is_some() && entry_assumptions.retains_required_obligations() {
         // A checked refold can use its opening's facts by exact lookup. Only
@@ -22000,7 +21997,7 @@ fn uint64_allocation_size_argument(
     if let Some(constant) = bytes.uint64_constant()
         && (1..=i32::MAX as u64).contains(&constant)
     {
-        return Ok(int32(OldMachineTerm::constant(constant as u32)));
+        return Ok(ProgramValue::int32_literal(constant as u32));
     }
     // A type's own size, `sizeof(T)` or a symbolic layout's: at most
     // `isize::MAX`, `PTRDIFF_MAX`, and possibly 0. A zero-sized type's

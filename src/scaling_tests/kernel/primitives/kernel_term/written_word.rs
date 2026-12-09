@@ -203,9 +203,9 @@ fn written_match_leaves_import_their_scrutinee_once_and_hash_by_its_root() {
     }
     let match_word = |size: u64, variant: &str| {
         let field = |index: u64| {
-            AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(Variable(
+            AlgebraicValue::Program(crate::kernel::test_terms::int32_variable_value(
                 988_000 + index,
-            ))))
+            ))
         };
         let mut scrutinee =
             KernelMatch::test_scrutinee(vec![

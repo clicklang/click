@@ -203,10 +203,8 @@ fn mixed_arithmetic_evaluator_preserves_nested_results_and_refusals() {
     }
     let mut execution = ExecutionBudget::new();
     let budget = SpecEvaluation::logical(&mut execution);
-    let left = SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995455))));
-    let right = SpecValue::Native(ProgramValue::UInt64(
-        crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(995456))),
-    ));
+    let left = SpecValue::Native(crate::kernel::test_terms::int32_variable_value(995455));
+    let right = SpecValue::Native(crate::kernel::test_terms::uint64_variable_value(995456));
     assert!(apply_values(Some(MachineBinaryOp::ShiftLeft), &left, &right, &budget).is_some());
     let wide = SpecValue::Native(
         crate::kernel::MachineIntegerType::Int128.symbolic_value(Variable(995457)),

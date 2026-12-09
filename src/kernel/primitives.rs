@@ -5777,6 +5777,20 @@ pub enum SpecPredicateArgument {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum SpecPredicateSnapshot {
+    FunctionEntry,
+    /// The projected resource state of a recorded proof point.
+    Recorded(Arc<ExecutionState>),
+}
+
+/// The source point and exact population ledger a predicate observation names.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct PredicateSnapshotKey {
+    point: Option<program_point::ProgramPointId>,
+    ledger: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum SpecProposition {
     IntegerComparison {
         left: SpecIntegerExpression,
@@ -5877,6 +5891,8 @@ pub enum SpecProposition {
         /// Whether the definition observes the resource model. SymbolicMemory states
         /// remain explicit predicate arguments independently of this flag.
         resource_state_dependent: bool,
+        /// A historical resource state selected by an enclosing `at`.
+        resource_snapshot: Option<SpecPredicateSnapshot>,
     },
     ResourceSeparate {
         left: SpecResource,
@@ -5979,6 +5995,10 @@ pub enum SpecResource {
         mutex: Box<SpecExpression>,
         at_entry: bool,
     },
+    MutexLive {
+        mutex: Box<SpecExpression>,
+        at_entry: bool,
+    },
     /// `authority(family(anchor, _, ...))`, built at evaluation by
     /// `ResourceDescription::population_authority` from the evaluated anchor.
     PopulationAuthority {
@@ -5987,6 +6007,41 @@ pub enum SpecResource {
         schema: ResourceFieldSchema,
         population_arity: Option<usize>,
     },
+}
+
+/// A mutex resource description used as the subject of a proof proposition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) enum SpecMutexResourceKind {
+    Guard,
+    Live,
+}
+
+impl SpecMutexResourceKind {
+    pub(crate) fn subject(self, mutex: Box<SpecExpression>, at_entry: bool) -> SpecResource {
+        match self {
+            Self::Guard => SpecResource::MutexGuard { mutex, at_entry },
+            Self::Live => SpecResource::MutexLive { mutex, at_entry },
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Guard => "mutex_guard",
+            Self::Live => "mutex_live",
+        }
+    }
+
+    /// Read the identity named by this state without granting ownership.
+    pub(crate) fn resource_at(
+        self,
+        state: &ExecutionState,
+        mutex: &Address,
+    ) -> Option<ResourceFact> {
+        match self {
+            Self::Guard => super::mutexes::guard_resource(state, mutex, false),
+            Self::Live => super::mutexes::live_resource(state, mutex, false),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -8662,6 +8717,13 @@ pub enum RuntimeError {
         operation: &'static str,
     },
     IndeterminatePointeeType,
+    /// Evaluation refused an operation for a reason in Click's own term
+    /// representation, not in the program or proof: an internal error.
+    /// `operation` names the C operation and `reason` what was refused.
+    InternalRefusal {
+        operation: &'static str,
+        reason: &'static str,
+    },
     UnsupportedPointerSubtractionOffsets,
     UnsupportedPointerComparisonOffsets,
     UnsupportedFunctionPointerOffset,
@@ -9094,6 +9156,13 @@ impl RuntimeError {
     }
 
     /// The sentence a [`Self::SliceTypeMismatch`] refusal says.
+    /// What an [`RuntimeError::InternalRefusal`] says, without the stage that
+    /// reached it; callers that know their stage prefix `internal error
+    /// during <stage>`.
+    pub fn internal_refusal_detail(operation: &str, reason: &str) -> String {
+        format!("kernel evaluation refused {operation}: {reason}")
+    }
+
     pub fn slice_type_mismatch_message(operation: &str) -> String {
         format!("type mismatch: {operation} takes a slice, not a thin pointer or a scalar")
     }
@@ -12604,10 +12673,10 @@ impl ExecutionState {
         self.mint_log.origin(variable)
     }
 
-    /// Records that a fold placed a minted field variable in another
+    /// Records that a fold or loop rebind placed a named field variable in another
     /// instance's field. The value keeps its mint's reason; its spelling now
     /// names the instance that holds it. One lookup and one insert.
-    pub(crate) fn record_folded_model_field(
+    pub(crate) fn record_moved_model_field(
         &mut self,
         variable: Variable,
         holder: crate::kernel::model_fields::ModelFieldHolder,
@@ -12674,7 +12743,11 @@ impl ExecutionState {
 }
 
 #[derive(Clone)]
-pub(super) struct PredicateCountPermissions(pub(super) std::sync::Arc<ResourceContext>);
+pub(super) struct PredicateCountPermissions {
+    pub(super) resources: Arc<ResourceContext>,
+    /// Where the snapshot was taken. This is source provenance only.
+    pub(super) point: Option<program_point::ProgramPointId>,
+}
 
 // Permissions justify observing the count but do not change its value. The
 // enclosing ExecutionState compares the captured creation root independently.
@@ -18880,3 +18953,89 @@ mod scaling_tests {
 }
 
 pub(crate) use bindings::NamedBindingMap;
+
+#[cfg(test)]
+mod comparison_identity_view_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
+
+    /// A comparison's fact identity is the same whether it is built from the
+    /// typed operand views or from their exported written words, so a typed
+    /// query finds every fact an exported query found.
+    #[test]
+    fn typed_comparison_identity_matches_the_exported_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+            CompareRelation::Equal,
+        ];
+        let mut checked = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(993_630));
+            let y = KernelTerm::variable(ty, Variable(993_631));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y]),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Remainder,
+                    [x, KernelTerm::machine_word(format, 10)],
+                ),
+                KernelTerm::machine_word(format, 0),
+                KernelTerm::machine_word(format, 7),
+                KernelTerm::machine_word(format, format.format().mask()),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in relations {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        let Some((format, relation, views)) =
+                            condition.producer_view().comparison()
+                        else {
+                            continue;
+                        };
+                        let (_, _, [a, b]) = condition.written_comparison_operands().unwrap();
+                        let exported = ConditionIdentity::comparison(format, relation, a, b);
+                        let typed = ConditionIdentity::retained_machine_predicate(
+                            BitvectorComparisonOp::Compare(format, relation),
+                            views,
+                        );
+                        assert_eq!(
+                            typed.cmp(&exported),
+                            std::cmp::Ordering::Equal,
+                            "{format:?} {relation:?} {left:?} {right:?}"
+                        );
+                        let hash = |identity: &ConditionIdentity<'_>| {
+                            use std::hash::{Hash, Hasher};
+                            let mut state = std::hash::DefaultHasher::new();
+                            identity.hash(&mut state);
+                            state.finish()
+                        };
+                        assert_eq!(hash(&typed), hash(&exported));
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+}

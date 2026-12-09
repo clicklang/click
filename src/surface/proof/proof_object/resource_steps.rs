@@ -1153,7 +1153,7 @@ impl<'a> Proof<'a> {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(variable) = crate::kernel::model_fields::algebraic_value_variable(value)
                 {
-                    after.record_folded_model_field(
+                    after.record_moved_model_field(
                         variable,
                         crate::kernel::model_fields::ModelFieldHolder {
                             identity: instance.identity(),
@@ -2252,6 +2252,17 @@ impl<'a> Proof<'a> {
         &self,
         step: &crate::kernel::IteratedStep,
     ) -> Result<Self, ClickError> {
+        let state = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(&*goal.data.core.state),
+            _ => self
+                .execution()
+                .map(|execution| execution.core.reached_state()),
+        };
+        if state.is_some_and(|state| {
+            crate::kernel::iterated_scope_is_restored(state, step, self.facts().assumptions())
+        }) {
+            return Ok(self.clone());
+        }
         let transition =
             self.apply_selected_iterated_step(step.clone(), || "closing indexed with".into())?;
         Ok(Self {

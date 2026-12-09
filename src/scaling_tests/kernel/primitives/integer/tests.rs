@@ -12,9 +12,9 @@ fn preparing_a_selected_machine_slot_ignores_other_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let arguments = (0..size)
             .map(|i| {
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(Variable(
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(
                     998900 + i,
-                ))))
+                ))
             })
             .collect();
         let application = SharedPureApplication::intern("selected_word".into(), arguments);

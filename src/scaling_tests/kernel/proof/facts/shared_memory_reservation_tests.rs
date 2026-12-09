@@ -21,7 +21,7 @@ fn facts_over_one_memory_reserve_its_variables_once() {
         let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
             memory.store(
                 pointer(index),
-                crate::kernel::int32(OldMachineTerm::var(Variable(7_200_000 + index))),
+                crate::kernel::test_terms::int32_variable_value(7_200_000 + index),
             )
         });
         crate::kernel::intern_memory(memory.clone());
@@ -62,7 +62,7 @@ fn facts_over_one_memory_walk_its_bound_variables_once() {
         let memory = (0..size).fold(SymbolicMemory::new(), |memory, index| {
             memory.store(
                 pointer(index),
-                crate::kernel::int32(OldMachineTerm::var(Variable(7_400_000 + index))),
+                crate::kernel::test_terms::int32_variable_value(7_400_000 + index),
             )
         });
         crate::kernel::intern_memory(memory.clone());

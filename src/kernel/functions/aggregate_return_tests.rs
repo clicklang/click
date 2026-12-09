@@ -264,7 +264,7 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
         &ledger.memory_access_requirement(&range).unwrap(),
     );
     assert!(!PureFactContext::new().proves_atomic_without_search(obligation.proposition()));
-    let arguments = [int32(OldMachineTerm::constant(37))];
+    let arguments = [crate::kernel::test_terms::int32_literal_value(37)];
     let mut direct_obligations = Vec::new();
     assert!(
         bind_program_function_arguments_retained(
@@ -649,7 +649,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
         .store(source.clone(), self_pointer.clone())
         .store(
             source.offset_by_bytes(8),
-            crate::kernel::int32(OldMachineTerm::constant(37)),
+            crate::kernel::test_terms::int32_literal_value(37),
         );
     let mut state = ExecutionState::new()
         .with_population_creation_tracking()
@@ -674,7 +674,7 @@ fn aggregate_copy_return_preserves_self_pointer_through_two_materializations() {
         assert_ne!(pointer(&self_pointer), result.offset_by_bytes(8));
         assert_eq!(
             state.memory().known_value(&result.offset_by_bytes(8)),
-            Some(crate::kernel::int32(OldMachineTerm::constant(37))),
+            Some(crate::kernel::test_terms::int32_literal_value(37)),
         );
     }
 }
@@ -692,7 +692,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
             .with_block(backing.base.clone(), 4)
             .store(
                 backing.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(23)),
+                crate::kernel::test_terms::int32_literal_value(23),
             );
         let referent = if points_to_self {
             source.offset_by_bytes(8)
@@ -706,7 +706,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
             .store(source.clone(), field.clone())
             .store(
                 source.offset_by_bytes(8),
-                crate::kernel::int32(OldMachineTerm::constant(23)),
+                crate::kernel::test_terms::int32_literal_value(23),
             );
         let mut state = ExecutionState::new()
             .with_population_creation_tracking()
@@ -735,7 +735,7 @@ fn aggregate_copy_return_retirement_preserves_only_independently_live_backing() 
         assert_eq!(memory.has_block(&referent.base), !points_to_self);
         assert_eq!(
             memory.known_value(&backing),
-            Some(crate::kernel::int32(OldMachineTerm::constant(23))),
+            Some(crate::kernel::test_terms::int32_literal_value(23)),
         );
     }
 }
@@ -802,7 +802,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
     };
     assert_eq!(
         value.native().as_ref(),
-        &crate::kernel::int32(OldMachineTerm::var(Variable(base + 2))),
+        &crate::kernel::test_terms::int32_variable_value(base + 2),
     );
     assert_eq!(budget.next_kernel_variable(), 3);
 }
@@ -914,7 +914,7 @@ fn symbolic_construction_storage_requires_written_fields_before_copy_return() {
     );
     state.set_memory(state.memory().clone().store(
         source.offset_by_bytes(8),
-        crate::kernel::int32(OldMachineTerm::constant(37)),
+        crate::kernel::test_terms::int32_literal_value(37),
     ));
     assert!(complete_aggregate_return(&mut state, &copy_function(), value).is_ok());
 }
@@ -939,7 +939,7 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
             let memory = if written {
                 raw.clone().store(
                     source.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(37)),
+                    crate::kernel::test_terms::int32_literal_value(37),
                 )
             } else {
                 raw.clone()

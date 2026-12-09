@@ -672,7 +672,7 @@ fn checked_fold_collectors_bound_mixed_carrier_payloads_and_opaque_states() {
         for offset in 0..depth {
             memory = memory.store(
                 Address::new(block.clone(), AddressOffset::constant(offset as i64)),
-                crate::kernel::int32(OldMachineTerm::constant(offset as u32)),
+                crate::kernel::test_terms::int32_literal_value(offset as u32),
             );
         }
         crate::kernel::intern_memory(memory)
@@ -2507,9 +2507,9 @@ fn conditional_reduction_work_scales_with_selected_expression() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "many".into(),
                 arguments: vec![
-                    PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::constant(7),
-                    ));
+                    PureFunctionArgument::Value(
+                        crate::kernel::test_terms::int32_literal_value(7)
+                    );
                     size
                 ],
             }

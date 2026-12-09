@@ -12,6 +12,7 @@ fn whole_contract_retirement_is_indexed_and_preserves_candidate_forks() {
                         name: format!("unrelated_{index}"),
                         arguments: vec![],
                         resource_state_dependent: false,
+                        resource_snapshot: None,
                     })
                     .collect(),
                 vec![ensure; clauses],

@@ -128,11 +128,7 @@ fn closed_comparison_conditionals_ignore_unrelated_facts() {
                 ));
             }
             let expression = closed_comparison_if(
-                SpecExpression::value(ProgramValue::UInt64(
-                    crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                        999710,
-                    ))),
-                )),
+                SpecExpression::value(crate::kernel::test_terms::uint64_variable_value(999710)),
                 SpecExpression::value(ProgramValue::uint64_literal(3)),
                 operator,
                 truth,
@@ -452,11 +448,8 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
                     crate::kernel::RetainedUInt64::literal(n),
                 ))
             };
-            let guard_value = SpecExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    999960,
-                ))),
-            ));
+            let guard_value =
+                SpecExpression::value(crate::kernel::test_terms::uint64_variable_value(999960));
             let mut layer = (1..=size).map(|n| value(n as u64)).collect::<Vec<_>>();
             // Grow the explicit source, keeping nesting logarithmic.
             while layer.len() > 1 {

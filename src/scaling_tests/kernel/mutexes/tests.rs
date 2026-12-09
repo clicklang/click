@@ -5,6 +5,32 @@
 use super::*;
 
 #[test]
+fn proof_mutex_live_lookup_ignores_unrelated_initializations() {
+    let kind = crate::kernel::SpecMutexResourceKind::Live;
+    let address = mutex(0);
+    let missing = mutex(1024);
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut context = MutexContext::new(ExecutionState::new());
+        for index in 0..size {
+            context = context.initialize_empty(mutex(index), 40).unwrap();
+        }
+        let ((present, absent), work) = crate::persistent::measure_persistent_work(|| {
+            (
+                kind.resource_at(context.state(), &address),
+                kind.resource_at(context.state(), &missing),
+            )
+        });
+        assert!(present.is_some());
+        assert!(absent.is_none());
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] + 16, "{samples:?}");
+    }
+}
+
+#[test]
 fn assumed_guard_lookup_does_not_scan_unrelated_resources() {
     let assumptions = PureFactContext::new();
     let address = mutex(0);

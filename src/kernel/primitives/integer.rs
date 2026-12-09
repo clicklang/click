@@ -150,6 +150,8 @@ impl Hash for PureApplicationIdentity {
 
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
+    /// This payload's creation number ([`crate::kernel::creation_sequence`]).
+    creation: u64,
     name: String,
     arguments: ApplicationArguments,
     native_output: OnceLock<OldMachineTerm>,
@@ -473,6 +475,7 @@ impl SharedPureApplication {
     ) -> Self {
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
+            creation: crate::kernel::creation_sequence::next(),
             name,
             arguments,
             native_output: OnceLock::new(),
@@ -766,6 +769,11 @@ impl SharedPureApplication {
     /// A retained application keeps this allocation alive while its key is used.
     pub(crate) fn payload_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
+    }
+    /// The payload's creation number: what a content fingerprint hashes to
+    /// tell exact producers apart, where equality compares [`Self::payload_id`].
+    pub(crate) fn payload_creation(&self) -> u64 {
+        self.0.creation
     }
     pub(crate) fn name(&self) -> &str {
         &self.0.name
@@ -3840,7 +3848,7 @@ mod tests {
                     MachineIntegerType::UInt64,
                     OldMachineTerm::uint64_constant(1 << 63),
                 )),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(5))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(5)),
             ],
         );
         let keep = source
@@ -5229,17 +5237,17 @@ mod tests {
             );
             let call = SharedPureApplication::intern(
                 "stable_hash_call".into(),
-                vec![PureFunctionArgument::Value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(912_002)),
-                ))],
+                vec![PureFunctionArgument::Value(
+                    crate::kernel::test_terms::int32_variable_value(912_002),
+                )],
             );
             let observed = SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int32,
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stable_hash_call".into(),
-                    arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
-                        OldMachineTerm::var(Variable(912_002)),
-                    ))],
+                    arguments: vec![PureFunctionArgument::Value(
+                        crate::kernel::test_terms::int32_variable_value(912_002),
+                    )],
                 },
             );
             let index = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, index);

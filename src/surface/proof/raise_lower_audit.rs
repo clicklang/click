@@ -1412,32 +1412,32 @@ int32 short_sum(int32 seed) {
         );
     }
 
-    /// Every unraised fact records a reason. One that no route noted a
-    /// reason for records the innermost term it failed on: here an
-    /// algebraic value from an earlier loop pass that no source construct
-    /// names.
+    /// The loop's exit binder names the model of the child exposed by the
+    /// body and carried out by the false post-test.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
-        let lines = round_trip_reasons(
+    fn rebound_do_while_model_round_trips() {
+        let records = round_trip_records(
             "do_while_returns_rebound_resources.md",
             include_str!("../../../mdtests/do_while_returns_rebound_resources.md"),
         );
-        let unraised = lines
-            .iter()
-            .filter(|(outcome, _, _)| outcome == "unraised")
-            .collect::<Vec<_>>();
-        assert!(!unraised.is_empty(), "{lines:#?}");
         assert!(
-            unraised.iter().all(|(_, _, reasons)| !reasons.is_empty()),
-            "{unraised:#?}"
+            records.iter().any(|fields| {
+                fields[0] == "same"
+                    && fields[2] == "not/equal:algebraic"
+                    && fields[4] == "have"
+                    && fields[7].contains("t.model")
+                    && fields[7].contains("Chain::Empty")
+            }),
+            "{records:#?}"
         );
         assert!(
-            unraised.iter().any(|(_, _, reasons)| reasons
-                .split("; ")
-                .any(|reason| reason == "unspelled: algebraic AlgebraicTerm")),
-            "{unraised:#?}"
+            records
+                .iter()
+                .filter(|fields| fields[0] == "unraised")
+                .all(|fields| !fields[10].is_empty()),
+            "{records:#?}"
         );
     }
 
@@ -1819,6 +1819,43 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn revealed_predicates_round_trip_the_captured_population() {
+        let records = round_trip_records(
+            "authority_predicate_precondition_preserves_count.md",
+            include_str!("../../../mdtests/authority_predicate_precondition_preserves_count.md"),
+        );
+        let predicate_facts = records
+            .iter()
+            .filter(|fields| fields[4] == "reveal" && fields[6].contains("valid_pool"))
+            .collect::<Vec<_>>();
+        assert_eq!(predicate_facts.len(), 3, "{records:#?}");
+        assert!(
+            predicate_facts.iter().all(|fields| fields[0] == "same"),
+            "{predicate_facts:#?}"
+        );
+    }
+
+    #[test]
+    fn predicates_round_trip_across_marks_at_the_same_program_point() {
+        let records = round_trip_records(
+            "predicate_at_mark_reads_saved_population_count.md",
+            include_str!("../../../mdtests/predicate_at_mark_reads_saved_population_count.md"),
+        );
+        assert!(
+            records.iter().any(|fields| {
+                fields[0] == "same"
+                    && fields[4] == "have"
+                    && fields[7].contains("at(one_ticket, observes_count")
+            }),
+            "{records:#?}"
+        );
+        assert!(
+            records.iter().all(|fields| fields[0] == "same"),
+            "{records:#?}"
+        );
+    }
+
+    #[test]
     fn declared_iterated_clause_containment_round_trips() {
         let name = "iterated_ownership_released_cells_feed_an_external_claim.md";
         let records = round_trip_records(
@@ -1866,6 +1903,29 @@ void caller(struct node* child, int32* slot) {
                 "{name}: {guards:?}"
             );
         }
+    }
+
+    #[test]
+    fn mutex_live_footprints_round_trip_after_destruction() {
+        let records = round_trip_records(
+            "mutex_use_mixed.md",
+            include_str!("../../../mdtests/mutex_use_mixed.md"),
+        );
+        let lifetimes = records
+            .iter()
+            .filter(|fields| fields[2] == "ResourceContains" && fields[6].contains("mutex_live("))
+            .collect::<Vec<_>>();
+        assert!(lifetimes.len() >= 3, "{records:?}");
+        assert!(
+            lifetimes.iter().all(|fields| fields[0] == "same"),
+            "{lifetimes:?}"
+        );
+        assert!(
+            lifetimes
+                .iter()
+                .any(|fields| { fields[4] == "have" && fields[7].contains(".entry, mutex_live(") }),
+            "{lifetimes:?}"
+        );
     }
 
     #[test]

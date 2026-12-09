@@ -41,7 +41,7 @@ This fixture covers immutable shared bytes. The pinned checksum libraries remain
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-iterators/sum.click
+cargo run --bin click -- capture examples/rust-iterators/sum.click
 cargo run --bin click -- verify examples/rust-iterators/sum.click
 cargo run --bin click -- profile examples/rust-iterators/sum.click
 cargo run --bin click -- audit examples/rust-iterators/sum.click

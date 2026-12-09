@@ -33,6 +33,7 @@ fn target_fact_lowering_ignores_unrelated_state_and_store_history() {
         let state = ExecutionState::new().with_memory(memory);
         let proposition = SpecProposition::Predicate {
             resource_state_dependent: false,
+            resource_snapshot: None,
             name: LITTLE_ENDIAN_PREDICATE_NAME.into(),
             arguments: vec![],
         };

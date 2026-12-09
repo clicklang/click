@@ -7,11 +7,8 @@ fn unsigned_production_and_single_export_are_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(980000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut expression = SpecExpression::value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    981000,
-                ))),
-            ));
+            let mut expression =
+                SpecExpression::value(crate::kernel::test_terms::uint64_variable_value(981000));
             for _ in 0..size {
                 expression = SpecExpression::Add(
                     Box::new(expression),
@@ -139,9 +136,8 @@ fn nested_signed_preparation_retains_obligations_without_prefix_exports() {
 #[test]
 fn a_deferred_operand_rejects_one_preparation_without_importing_prefixes() {
     for size in [16, 64, 256] {
-        let mut expression = SpecExpression::value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(983000))),
-        ));
+        let mut expression =
+            SpecExpression::value(crate::kernel::test_terms::uint64_variable_value(983000));
         for _ in 0..size {
             expression = SpecExpression::Add(
                 Box::new(expression),
@@ -241,9 +237,7 @@ fn deferred_results_and_integer_observations_retain_growing_prefixes() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().with_local(
             "x",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(992200)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(992200),
         );
         let mut expression =
             SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
@@ -339,11 +333,7 @@ fn deferred_opaque_shift_domains_keep_shared_prefixes() {
             );
             let mut value =
                 SpecValue::Shared(KernelTerm::retained_native_machine_operand(format, &leaf));
-            let right = SpecValue::Native(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    992241,
-                ))),
-            ));
+            let right = SpecValue::Native(crate::kernel::test_terms::uint64_variable_value(992241));
             let mut execution = ExecutionBudget::new();
             let mut budget = SpecEvaluation::logical(&mut execution);
             budget.program_definedness = true;
@@ -375,9 +365,7 @@ fn same_format_casts_keep_deferred_prefixes_and_obligations() {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().with_local(
             "x",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(992200)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(992200),
         );
         let mut expression =
             SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));

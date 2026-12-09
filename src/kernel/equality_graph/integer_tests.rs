@@ -132,13 +132,13 @@ fn integer_observations_keep_machine_types_and_read_states() {
     assert!(!graph.are_integer_equal(&signed, &unsigned));
     let p = Address::symbolic(Variable(920_132));
     let before = intern_memory(
-        SymbolicMemory::new().store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(7))),
+        SymbolicMemory::new().store(p.clone(), crate::kernel::test_terms::int32_literal_value(7)),
     );
     let after = intern_memory(
         before
             .memory()
             .clone()
-            .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(9))),
+            .store(p.clone(), crate::kernel::test_terms::int32_literal_value(9)),
     );
     let read = |memory| {
         I::from_machine(
@@ -621,9 +621,9 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
     let _session = crate::kernel::VerificationSession::enter();
     let length = |name: &str| OldMachineTerm::ClickFunctionApplication {
         name: name.into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-            crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(982811))),
-        ))],
+        arguments: vec![PureFunctionArgument::Value(
+            crate::kernel::test_terms::uint64_variable_value(982811),
+        )],
     };
     let subtract = |left, right| {
         OldMachineTerm::written_binary(

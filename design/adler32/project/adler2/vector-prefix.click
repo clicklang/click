@@ -20,6 +20,7 @@ theorem adler_four_lane_a_prefix_step(bytes: uint8[], n: int32, a_seed: Integer,
   have n <= 2147483644 by deduce(n <= 2147483643);
   have 0 <= adler_lane_a(a, a0, a1, a2, a3) by {
    reveal(adler_lane_a(a, a0, a1, a2, a3));
+   rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3);
    deduce(0 <= a, 0 <= a0, 0 <= a1, 0 <= a2, 0 <= a3);
   }
   apply(adler_four_lane_state_step(a, 0, a0, a1, a2, a3, 0, 0, 0, 0, to_integer(bytes[n] as int32), to_integer(bytes[n + 1] as int32), to_integer(bytes[n + 2] as int32), to_integer(bytes[n + 3] as int32)));
@@ -95,6 +96,7 @@ theorem adler_four_lane_prefix_step(bytes: uint8[], n: int32, a_seed: Integer, b
   have n <= 2147483644 by deduce(n <= 2147483643);
   have 0 <= adler_lane_a(a, a0, a1, a2, a3) by {
    reveal(adler_lane_a(a, a0, a1, a2, a3));
+   rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3);
    deduce(0 <= a, 0 <= a0, 0 <= a1, 0 <= a2, 0 <= a3);
   }
   apply(adler_four_lane_state_step(a, b, a0, a1, a2, a3, b0, b1, b2, b3, to_integer(bytes[n] as int32), to_integer(bytes[n + 1] as int32), to_integer(bytes[n + 2] as int32), to_integer(bytes[n + 3] as int32)));

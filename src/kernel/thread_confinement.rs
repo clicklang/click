@@ -201,6 +201,7 @@ mod tests {
             vec![],
             vec![SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "population_invariant".into(),
                 arguments: vec![],
             }],
@@ -280,6 +281,7 @@ mod tests {
             vec![],
             vec![SpecProposition::Predicate {
                 resource_state_dependent: true,
+                resource_snapshot: None,
                 name: "population_invariant".into(),
                 arguments: vec![],
             }],

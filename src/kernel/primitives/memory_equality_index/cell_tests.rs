@@ -422,7 +422,9 @@ fn cell_footprints_follow_merges_removals_and_normalization() {
             12u32.into(),
             1,
         )),
-        Box::new(OldMachineTerm::constant(0).into()),
+        Box::new(crate::kernel::test_terms::stored(
+            crate::kernel::test_terms::int32_literal(0),
+        )),
     );
     let resources = ResourceContext::new()
         .unchecked_with_fact(short.clone())

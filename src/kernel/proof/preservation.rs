@@ -716,11 +716,11 @@ mod tests {
             // Grow both related history and unrelated memory.
             memory = memory.store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::test_terms::int32_literal_value(i as u32),
             );
             memory = memory.store(
                 Address::symbolic(Variable(8_420_000 + i)),
-                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::test_terms::int32_literal_value(i as u32),
             );
         }
         let before = ExecutionState::new().with_memory(memory.clone());
@@ -1085,7 +1085,7 @@ mod tests {
         for i in 0..history {
             before = before.store(
                 Address::symbolic(Variable(8_320_000 + i)),
-                crate::kernel::int32(OldMachineTerm::constant(i as u32)),
+                crate::kernel::test_terms::int32_literal_value(i as u32),
             );
         }
         if cached {
@@ -1102,7 +1102,7 @@ mod tests {
             .without_possible_aliasing_cells(&changed, 4, &PureFactContext::new())
             .store(
                 changed.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(1)),
+                crate::kernel::test_terms::int32_literal_value(1),
             );
         let resource = |p, bytes| {
             Box::new(Resource::Memory(MemoryRange::new_with_element_width(
@@ -1399,7 +1399,7 @@ mod tests {
             before
                 .memory()
                 .clone()
-                .store(other, crate::kernel::int32(OldMachineTerm::constant(1))),
+                .store(other, crate::kernel::test_terms::int32_literal_value(1)),
         );
         let read = |state: &ExecutionState| {
             let version = state
