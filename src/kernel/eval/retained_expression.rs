@@ -603,6 +603,9 @@ fn evaluate_binary_paths(
                 continue;
             }
             if let Binary::CShift(op) = operation {
+                let left_value =
+                    promoted_bool_operand(&left_value).unwrap_or_else(|| left_value.clone());
+                let right_value = promoted_bool_operand(&right_value).unwrap_or(right_value);
                 let operands = left_value.machine().zip(right_value.machine()).and_then(
                     |((left_format, left), (right_format, right))| {
                         crate::kernel::spec::ShiftOperands::new(
@@ -1507,6 +1510,17 @@ pub(super) fn float_negate_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// C's integer promotion of a native `Bool` shift operand to `int`.
+fn promoted_bool_operand(value: &ExecutionValue) -> Option<ExecutionValue> {
+    let ExecutionValue::Native(ProgramValue::Bool(value)) = value else {
+        return None;
+    };
+    Some(ExecutionValue::Shared(KernelTerm::boolean_cast(
+        MachineIntegerType::Int32,
+        value.truth(),
+    )))
 }
 
 pub(super) fn c_shift_paths(
@@ -4004,6 +4018,58 @@ mod tests {
                         "{expression:?}"
                     );
                 }
+            }
+        }
+    }
+
+    /// A `Bool` shift operand is promoted to `int` and shifted as a retained
+    /// word, with the native shift's result and refusals.
+    #[test]
+    fn a_promoted_bool_shift_operand_keeps_the_native_shift() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let bools = [
+            ProgramValue::bool_constant(true),
+            ProgramValue::bool_constant(false),
+            ProgramValue::from_written_bool(OldMachineTerm::var(Variable(998_380))),
+        ];
+        let counts = [0, 1, 30, 31, 32, u32::MAX]
+            .map(crate::kernel::test_terms::int32_literal_value)
+            .into_iter()
+            .chain(bools.clone());
+        for (left, right) in bools
+            .iter()
+            .flat_map(|left| counts.clone().map(move |right| (left.clone(), right)))
+            .chain([(
+                crate::kernel::test_terms::int32_literal_value(1),
+                ProgramValue::bool_constant(true),
+            )])
+        {
+            for build in [ProgramExpression::ShiftLeft, ProgramExpression::ShiftRight] {
+                let expression = build(
+                    Box::new(ProgramExpression::value(left.clone())),
+                    Box::new(ProgramExpression::value(right.clone())),
+                );
+                let paths = evaluate(&expression);
+                for path in &paths {
+                    if let ExpressionOutcome::Value(value) = &path.outcome {
+                        assert!(value.shared().is_some(), "{expression:?}");
+                    }
+                }
+                let native = super::super::expression::evaluate_native_expression_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert_eq!(
+                    paths
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    native,
+                    "{expression:?}"
+                );
             }
         }
     }
