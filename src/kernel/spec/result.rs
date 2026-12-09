@@ -194,7 +194,7 @@ impl SpecValue {
                 let ProgramValue::Bool(word) = native.as_ref() else {
                     return None;
                 };
-                Some(KernelTermImport::for_exact_field_inputs().truth_of_bool_word(word.old_form()))
+                Some(word.truth())
             };
             let (Some(left), Some(right)) = (truth(then_value), truth(else_value)) else {
                 return Ok(None);

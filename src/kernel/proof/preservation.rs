@@ -470,11 +470,7 @@ fn observation_equality(
     }
     let condition = match (kind, after, before) {
         (ReadType::Boolean, ProgramValue::Bool(a), ProgramValue::Bool(b)) => {
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            let root = KernelTerm::boolean_equal([
-                import.truth_of_bool_word(a.old_form()),
-                import.truth_of_bool_word(b.old_form()),
-            ]);
+            let root = KernelTerm::boolean_equal([a.truth(), b.truth()]);
             StoredConditionTerm::from_root(root).expect("Boolean equality")
         }
         (ReadType::Pointer(_), ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
