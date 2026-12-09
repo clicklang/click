@@ -6929,16 +6929,19 @@ fn raise_kernel_term_dispatch(
                     )
                 })
                 .flatten();
-            let expression = live.or_else(|| {
-                let retained = term.retained_machine_leaf();
-                synthesize_surface_bitvector(
-                    retained
-                        .as_ref()
-                        .or_else(|| term.machine_conversion_leaf())?,
+            let expression = live.or_else(|| match term.node() {
+                Node::IntegerAddress { address, .. } => raise_integer_address(
+                    &address.export().ok()?,
                     parameter_binding,
                     state,
                     bound_variables,
-                )
+                ),
+                _ => synthesize_surface_bitvector(
+                    &term.retained_machine_leaf()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ),
             })?;
             if term.ty() == &crate::kernel::KernelType::Program(ProgramType::Int64) {
                 synthesize_observation_operand(expression, ProgramType::Int64)?
@@ -9811,6 +9814,44 @@ fn synthesize_surface_sequence(
     })
 }
 
+/// An integer read of a pointer, `p as uint64`.
+fn raise_integer_address(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    // `p as uint64`. The pointer may have only a Surface spelling,
+    // such as a call's `region(N).result`; then the cast wraps it.
+    let cast = |expression| ProgramExpression::Cast {
+        expression: Box::new(expression),
+        target_type: ProgramType::UInt64,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: None,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    };
+    Some(
+        match synthesize_surface_pointer_expression(
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        )? {
+            SyntaxTerm::ProgramExpression(pointer) => SyntaxTerm::ProgramExpression(cast(pointer)),
+            operand => SyntaxTerm::CUnary {
+                operand: Box::new(operand),
+                op: CUnaryOp::Cast(CastShape::new(
+                    ProgramType::UInt64,
+                    crate::kernel::IntegerCastMode::Standard,
+                )),
+            },
+        },
+    )
+}
+
 fn synthesize_surface_bitvector(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
@@ -10094,37 +10135,7 @@ fn synthesize_surface_bitvector_unaudited(
         // callers that need them retain the original C expression instead.
         OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::IntegerAddress(pointer, _) => {
-            // `p as uint64`. The pointer may have only a Surface spelling,
-            // such as a call's `region(N).result`; then the cast wraps it.
-            let cast = |expression| ProgramExpression::Cast {
-                expression: Box::new(expression),
-                target_type: ProgramType::UInt64,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            };
-            Some(
-                match synthesize_surface_pointer_expression(
-                    pointer,
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )? {
-                    SyntaxTerm::ProgramExpression(pointer) => {
-                        SyntaxTerm::ProgramExpression(cast(pointer))
-                    }
-                    operand => SyntaxTerm::CUnary {
-                        operand: Box::new(operand),
-                        op: CUnaryOp::Cast(CastShape::new(
-                            ProgramType::UInt64,
-                            crate::kernel::IntegerCastMode::Standard,
-                        )),
-                    },
-                },
-            )
+            raise_integer_address(pointer, parameter_binding, state, bound_variables)
         }
         OldMachineTerm::MemoryLoad(memory, kernel_pointer, kind) => {
             // A slice's count raises as `s.len()` of the slice read, never as

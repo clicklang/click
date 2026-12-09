@@ -14274,3 +14274,42 @@ fn a_bool_value_too_large_to_open_declines_with_its_reason() {
         "{reasons}"
     );
 }
+
+/// An integer read of a pointer raises from its typed address, as the
+/// written `p as uint64` word it replaces did.
+#[test]
+fn an_integer_address_root_raises_as_its_pointer_cast() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::symbolic(Variable(910_301));
+    let state = ExecutionState::new().with_local(
+        "p",
+        ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
+    );
+    let word =
+        OldMachineTerm::IntegerAddress(Box::new(address), crate::kernel::AddressObjectClass::NONE);
+    let root =
+        crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+    assert!(matches!(
+        root.node(),
+        crate::kernel::KernelTermNode::IntegerAddress { .. }
+    ));
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
+        .expect("the pointer is named");
+    let written = synthesize_surface_bitvector(
+        root.machine_conversion_leaf()
+            .expect("written integer address"),
+        ParameterBinding::default(),
+        &state,
+        &BTreeMap::new(),
+    )
+    .expect("the written word is named");
+    assert_eq!(raised, written);
+    assert!(
+        matches!(
+            &raised,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Cast { expression, target_type: ProgramType::UInt64, .. })
+                if matches!(expression.as_ref(), ProgramExpression::Variable(name) if *name == "p".into())
+        ),
+        "{raised:?}"
+    );
+}
