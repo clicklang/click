@@ -960,7 +960,7 @@ fn execute_modeled_pthread_mutex_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            crate::kernel::int32(OldMachineTerm::constant(0)),
+                            ProgramValue::int32_literal(0),
                             &mut path.obligations,
                             &current,
                         )
@@ -977,7 +977,7 @@ fn execute_modeled_pthread_mutex_paths(
         paths.push(StatementExecutionPath {
             loop_invariant_correspondence: Default::default(),
             call_result: matches!(outcome, StatementOutcome::Normal(_))
-                .then(|| crate::kernel::int32(OldMachineTerm::constant(0)).into()),
+                .then(|| ProgramValue::int32_literal(0).into()),
             outcome,
             facts: path.facts,
             obligations: path.obligations,
@@ -1356,7 +1356,7 @@ fn execute_modeled_pthread_join_paths(
                         assign_call_result(
                             &mut next,
                             target,
-                            crate::kernel::int32(OldMachineTerm::constant(0)),
+                            ProgramValue::int32_literal(0),
                             &mut path.obligations,
                             &current,
                         )
@@ -1374,7 +1374,7 @@ fn execute_modeled_pthread_join_paths(
         };
         paths.push(
             StatementExecutionPath::new(outcome, path.facts, path.obligations)
-                .with_call_result(Some(crate::kernel::int32(OldMachineTerm::constant(0)))),
+                .with_call_result(Some(ProgramValue::int32_literal(0))),
         );
     }
     budget.check_path_width(paths.len())?;
@@ -3078,8 +3078,8 @@ fn indexed_loop_exit_comparison_keeps_selected_word_reads_cold() {
         ))
     };
     let left = read(897_410);
-    let same = int32(OldMachineTerm::var(Variable(897_411)));
-    let different = int32(OldMachineTerm::var(Variable(897_412)));
+    let same = ProgramValue::int32_variable(Variable(897_411));
+    let different = ProgramValue::int32_variable(Variable(897_412));
     let unrelated = read(897_413);
     let equality = |left, right| {
         let Proposition::ConditionIs(condition, true) =
@@ -4157,7 +4157,7 @@ fn loop_exit_cell_pin_value(value: &ProgramValue, context: &PureFactContext) -> 
                 .expect("retained 32-bit operand");
             match crate::kernel::assumptions::exact_signed_constant_view(word, context) {
                 Some(constant) => match value {
-                    ProgramValue::Int32(_) => int32(OldMachineTerm::constant(constant as u32)),
+                    ProgramValue::Int32(_) => ProgramValue::int32_literal(constant as u32),
                     _ => uint32(OldMachineTerm::constant(constant as u32)),
                 },
                 None => value.clone(),
@@ -4211,7 +4211,7 @@ fn fresh_loop_local_value(
         ProgramType::Bool => ProgramValue::from_written_bool(OldMachineTerm::var(variable)),
         ProgramType::Int8 => int8(OldMachineTerm::var(variable)),
         ProgramType::Int16 => int16(OldMachineTerm::var(variable)),
-        ProgramType::Int32 => int32(OldMachineTerm::var(variable)),
+        ProgramType::Int32 => ProgramValue::int32_variable(variable),
         ProgramType::UInt8 => uint8(OldMachineTerm::var(variable)),
         ProgramType::UInt16 => uint16(OldMachineTerm::var(variable)),
         ProgramType::UInt32 => uint32(OldMachineTerm::var(variable)),

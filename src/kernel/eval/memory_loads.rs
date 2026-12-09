@@ -2977,7 +2977,7 @@ fn finish_unresolved_load(
         let value = match value_type {
             ProgramType::Int8 => int8(OldMachineTerm::constant(0)),
             ProgramType::Int16 => int16(OldMachineTerm::constant(0)),
-            ProgramType::Int32 => int32(OldMachineTerm::constant(0)),
+            ProgramType::Int32 => ProgramValue::int32_literal(0),
             ProgramType::UInt8 => uint8(OldMachineTerm::constant(0)),
             ProgramType::UInt16 => uint16(OldMachineTerm::constant(0)),
             ProgramType::UInt32 => ProgramValue::UInt32(crate::kernel::RetainedUInt32::literal(0)),
@@ -12446,10 +12446,7 @@ mod tests {
             crate::kernel::LoadKind::Int32,
         );
         let (variable, _) = load_variable_for_term(&source_word).unwrap();
-        let cached = base.store(
-            destination.clone(),
-            crate::kernel::int32(OldMachineTerm::var(variable)),
-        );
+        let cached = base.store(destination.clone(), ProgramValue::int32_variable(variable));
         let ProgramValue::Pointer(prefix) =
             cached.symbolic_pointer_load_here(&destination, ProgramType::Int32Pointer)
         else {
@@ -12525,7 +12522,7 @@ mod tests {
             LoadKind::Int32,
             8,
         );
-        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
+        let cached = ProgramValue::int32_variable(variable);
         let own = |pointer| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 pointer,
@@ -12598,7 +12595,7 @@ mod tests {
             LoadKind::Int32,
         );
         let variable = load_variable_for_term(&read).unwrap().0;
-        let value = crate::kernel::int32(OldMachineTerm::var(variable));
+        let value = ProgramValue::int32_variable(variable);
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&source, &destination.clone()),
@@ -12795,7 +12792,7 @@ mod tests {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
                 &slot,
-                &crate::kernel::int32(OldMachineTerm::var(variable)),
+                &ProgramValue::int32_variable(variable),
                 ProgramType::Int64Pointer,
                 &mut facts,
                 &context,
@@ -12898,7 +12895,7 @@ mod tests {
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &crate::kernel::int32(OldMachineTerm::var(variable)),
+            &ProgramValue::int32_variable(variable),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -12960,7 +12957,7 @@ mod tests {
             LoadKind::Int32,
         ))
         .unwrap();
-        let cached = crate::kernel::int32(OldMachineTerm::var(variable));
+        let cached = ProgramValue::int32_variable(variable);
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
                 &address,
@@ -13048,7 +13045,7 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
             &address,
-            &crate::kernel::int32(OldMachineTerm::var(variable)),
+            &ProgramValue::int32_variable(variable),
             ProgramType::Int64Pointer,
             &mut facts,
             &context,
@@ -13848,10 +13845,8 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
             ..
         }
     ));
-    let changed = SymbolicMemory::new().store(
-        pointer(index.clone()),
-        crate::kernel::int32(OldMachineTerm::constant(17)),
-    );
+    let changed =
+        SymbolicMemory::new().store(pointer(index.clone()), ProgramValue::int32_literal(17));
     let different_state = equality(original, read(crate::kernel::intern_memory(changed), index));
     assert!(!crate::kernel::proposition_holds_without_facts(
         &comparison_form(&different_state).unwrap_or(different_state)

@@ -10,12 +10,24 @@ pub(super) fn machine_scope_summary(
     matched: &KernelMatch,
     summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
+    scope_summary(matched, summaries, |body, summaries| {
+        collect_machine_operand_scope_summary(MachineOperandView::Shared(body), summaries)
+    })
+}
+
+/// The scope summary of a match whose arm bodies `read_body` reads: the
+/// scrutinee, each arm's bindings, and each body.
+pub(super) fn scope_summary(
+    matched: &KernelMatch,
+    summaries: &mut ScopeSummaries,
+    read_body: fn(&KernelTerm, &mut ScopeSummaries) -> IntegerScopeSummary,
+) -> IntegerScopeSummary {
     let mut export = KernelTermExport::default();
     let scrutinee = export
         .algebraic(&matched.arguments[0])
         .expect("match scrutinee");
     let mut result = collect_algebraic_scope_summary(&scrutinee, summaries);
-    for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+    for (arm, arm_body) in matched.arms.iter().zip(&matched.arguments[1..]) {
         for binding in &arm.bindings {
             if checked_collection_checkpoint() {
                 return IntegerScopeSummary::default();
@@ -41,10 +53,7 @@ pub(super) fn machine_scope_summary(
         if checked_collection_checkpoint() {
             return IntegerScopeSummary::default();
         }
-        result.merge(collect_machine_operand_scope_summary(
-            MachineOperandView::Shared(body),
-            summaries,
-        ));
+        result.merge(read_body(arm_body, summaries));
     }
     result
 }
