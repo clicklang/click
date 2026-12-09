@@ -454,9 +454,11 @@ fn call_parameter_objects_resolve_through_the_region_and_object_indexes() {
                 (region, object.clone(), (prepared.0, prepared.1.to_owned()))
             });
         assert_eq!(object, objects[selected]);
-        // A prelowered body records no call target to spell a source path
-        // from, so the object's call is named by its region.
-        assert_eq!(prepared, (CodeRegionRef::Region(region), "p".to_owned()));
+        // The object's call is named by the source path that reaches it.
+        assert_eq!(
+            prepared,
+            (CodeRegionRef::Path(steps.to_vec()), "p".to_owned())
+        );
         assert!(layout.call_parameter_object(region, "q").is_none());
         counts.push(work);
     }
