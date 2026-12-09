@@ -305,7 +305,10 @@ mod tests {
                 work
             })
             .collect::<Vec<_>>();
-        assert!(charges.iter().all(|work| *work == charges[0]), "{charges:?}");
+        assert!(
+            charges.iter().all(|work| *work == charges[0]),
+            "{charges:?}"
+        );
     }
 
     #[test]
