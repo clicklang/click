@@ -1412,32 +1412,32 @@ int32 short_sum(int32 seed) {
         );
     }
 
-    /// Every unraised fact records a reason. One that no route noted a
-    /// reason for records the innermost term it failed on: here an
-    /// algebraic value from an earlier loop pass that no source construct
-    /// names.
+    /// The loop's exit binder names the model of the child exposed by the
+    /// body and carried out by the false post-test.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
-    fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
-        let lines = round_trip_reasons(
+    fn rebound_do_while_model_round_trips() {
+        let records = round_trip_records(
             "do_while_returns_rebound_resources.md",
             include_str!("../../../mdtests/do_while_returns_rebound_resources.md"),
         );
-        let unraised = lines
-            .iter()
-            .filter(|(outcome, _, _)| outcome == "unraised")
-            .collect::<Vec<_>>();
-        assert!(!unraised.is_empty(), "{lines:#?}");
         assert!(
-            unraised.iter().all(|(_, _, reasons)| !reasons.is_empty()),
-            "{unraised:#?}"
+            records.iter().any(|fields| {
+                fields[0] == "same"
+                    && fields[2] == "not/equal:algebraic"
+                    && fields[4] == "have"
+                    && fields[7].contains("t.model")
+                    && fields[7].contains("Chain::Empty")
+            }),
+            "{records:#?}"
         );
         assert!(
-            unraised.iter().any(|(_, _, reasons)| reasons
-                .split("; ")
-                .any(|reason| reason == "unspelled: algebraic AlgebraicTerm")),
-            "{unraised:#?}"
+            records
+                .iter()
+                .filter(|fields| fields[0] == "unraised")
+                .all(|fields| !fields[10].is_empty()),
+            "{records:#?}"
         );
     }
 
