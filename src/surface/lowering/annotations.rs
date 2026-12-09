@@ -10178,6 +10178,17 @@ impl AnnotationLowerer<'_> {
                 pointer_type,
             )));
         }
+        // `&name` of a local at a recorded point is that point's place for
+        // it, as a read of `name` there is its value there: the object can
+        // have left scope by the state the clause is checked in.
+        if let ProgramExpression::AddressOf(target) = expression
+            && let ProgramExpression::Variable(name) = target.as_ref()
+            && name.static_id().is_none()
+            && let Some(state) = environment.reference_state.as_ref()
+            && let Some(address) = crate::kernel::recorded_local_address(state, name)
+        {
+            return Ok(SpecExpression::value(address));
+        }
         if !environment.checking_definedness
             && let ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) = expression

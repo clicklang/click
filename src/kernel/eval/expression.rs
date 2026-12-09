@@ -4228,6 +4228,38 @@ fn read_retained_lvalue_paths_without_ranges(
     })
 }
 
+/// The address `&name` evaluates to in `state`, for a local or parameter
+/// object `state` binds: the place a recorded point holds, which a
+/// specification read `at(point, &name)` names after the object has left
+/// scope. `None` unless the evaluation is one path to a pointer with no
+/// obligation.
+pub(crate) fn recorded_local_address(
+    state: &ExecutionState,
+    name: &BindingName,
+) -> Option<ProgramValue> {
+    if !state.locals().binds(name.clone()) {
+        return None;
+    }
+    let paths = address_of_lvalue_paths(
+        state,
+        &ProgramExpression::Variable(name.clone()),
+        &PureFactContext::new(),
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .ok()?;
+    let [path] = paths.as_slice() else {
+        return None;
+    };
+    match &path.outcome {
+        ExpressionOutcome::Value(value @ ProgramValue::Pointer(_))
+            if path.obligations.is_empty() =>
+        {
+            Some(value.clone())
+        }
+        _ => None,
+    }
+}
+
 pub(in crate::kernel) fn address_of_lvalue_paths(
     state: &ExecutionState,
     target: &ProgramExpression,

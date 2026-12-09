@@ -223,9 +223,18 @@ impl Elaborator<'_> {
                 // A C function's contract is checked against its C types
                 // only here: a classification of an operand of another
                 // type is refused as the checker refuses one in a theorem.
+                // A load the front end left untyped, `*p`, reads its
+                // pointer's pointee.
                 Some(operand)
-                    if let Some(actual) = stated_program_type(&operand)
-                        && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
+                    if let Some(actual) = stated_program_type(&operand).or_else(|| {
+                        let SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) =
+                            expression
+                        else {
+                            return None;
+                        };
+                        self.declarations
+                            .program_expression_array_element_type(pointer, typing)
+                    }) && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
                 {
                     SurfaceProposition::Refused {
                         message: format!(
@@ -1663,8 +1672,14 @@ impl AnnotationLowerer<'_> {
                         body_environment.array_refs.remove(name);
                         body_environment.values.insert(name.clone(), value);
                     }
-                    crate::surface::SurfaceLetValue::Algebraic(_) => {
-                        unreachable!("an Integer let elaborates no algebraic value")
+                    crate::surface::SurfaceLetValue::Algebraic(value) => {
+                        let value = self.lower_surface_algebraic(value, environment)?;
+                        body_environment.integer_values.remove(name);
+                        body_environment.values.remove(name);
+                        body_environment.array_refs.remove(name);
+                        body_environment
+                            .algebraic_values
+                            .insert(name.clone(), value);
                     }
                 }
                 self.lower_surface_integer(body, &body_environment)
@@ -2793,6 +2808,44 @@ impl Elaborator<'_> {
                 )),
                 name,
             },
+            // A `let` of an algebraic value binds it, at its algebraic type,
+            // for its Integer body, as a proposition's `let` does.
+            SyntaxTerm::Let {
+                name,
+                click_type,
+                value,
+                body,
+            } if matches!(click_type, Some(ClickType::Algebraic(_)))
+                || (click_type.is_none()
+                    && contract_expression_is_algebraic(
+                        &value,
+                        self.definitions.functions,
+                        typing,
+                        &mut Vec::new(),
+                    )) =>
+            {
+                let declared = match click_type {
+                    Some(declared @ ClickType::Algebraic(_)) => Some(declared),
+                    _ => self
+                        .contract_expression_click_type_in_scope(&value, typing, &mut Vec::new())
+                        .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
+                };
+                match declared {
+                    Some(declared) => SurfaceTerm::IntegerLet {
+                        value: Box::new(crate::surface::SurfaceLetValue::Algebraic(
+                            self.algebraic_surface_term(*value, typing),
+                        )),
+                        body: Box::new(self.integer_surface_term(
+                            *body,
+                            &typing.with_declared(name.clone(), declared),
+                        )),
+                        name,
+                    },
+                    None => SurfaceTerm::Refused {
+                        message: ALGEBRAIC_AS_NATIVE.to_string(),
+                    },
+                }
+            }
             // A `let` of a C value around Integer arithmetic binds the native
             // value for its Integer body, at a type known here.
             SyntaxTerm::Let {
