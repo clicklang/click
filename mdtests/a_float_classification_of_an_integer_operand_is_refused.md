@@ -20,5 +20,5 @@ uint32 f(uint32 x) {
 ```
 
 ```expect
-fail: float classification expects a float expression, got uint32
+fail: float classification expects a float expression in ensures clause in `f`, got uint32
 ```

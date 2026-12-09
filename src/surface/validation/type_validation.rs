@@ -4530,9 +4530,12 @@ fn validate_pointer_cast_operands(
                     // conversion does (C11 6.3.2.3p7).
                     let actual = infer_program_expression_type(operand, variables);
                     // A `Pointer` operand keeps its value at the new type.
+                    // An array, such as a by-value struct's byte carrier,
+                    // converts to a pointer to its first element.
                     if actual.is_some()
                         && actual != Some(InterfaceType::VoidPointer)
                         && actual != Some(InterfaceType::Pointer)
+                        && !actual.is_some_and(|ty| ty.array_length().is_some())
                         && !actual.is_some_and(|ty| {
                             ty.to_kernel_type().pointee_type().is_some_and(|element| {
                                 !element.is_pointer() && element.byte_width() > 0
