@@ -729,6 +729,8 @@ impl OldMachineTerm {
     }
 }
 
+mod folded_roots;
+
 /// The bits of a 32-bit literal root, either spelling.
 #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
 fn word32(root: &KernelTerm) -> Option<u32> {
@@ -773,8 +775,7 @@ impl KernelTerm {
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let [left, right] =
-            operands.map(|operand| Self::written_machine_operand_view(format, operand));
+        let [left, right] = operands.map(|operand| folded_roots::operand32(format, operand));
         if let (Some(a), Some(b)) = (word32(&left), word32(&right)) {
             return Self::machine_word(format, u128::from(a.wrapping_add(b)));
         }
@@ -820,8 +821,7 @@ impl KernelTerm {
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        let [left, right] =
-            operands.map(|operand| Self::written_machine_operand_view(format, operand));
+        let [left, right] = operands.map(|operand| folded_roots::operand32(format, operand));
         Self::subtract_folded32_roots(format, left, right)
     }
 
@@ -888,13 +888,13 @@ impl KernelTerm {
         let [left, right] = operands;
         match (left.written_word32(), right.written_word32()) {
             (Some(left), Some(right)) => constant(left.wrapping_mul(right)),
-            (_, Some(1)) => Self::written_machine_operand_view(format, left),
-            (Some(1), _) => Self::written_machine_operand_view(format, right),
+            (_, Some(1)) => folded_roots::operand32(format, left),
+            (Some(1), _) => folded_roots::operand32(format, right),
             (_, Some(0)) | (Some(0), _) => constant(0),
             _ => Self::machine_binary_shared(
                 format,
                 MachineBinaryOp::Multiply,
-                operands.map(|operand| Self::written_machine_operand_view(format, operand)),
+                operands.map(|operand| folded_roots::operand32(format, operand)),
             ),
         }
     }
