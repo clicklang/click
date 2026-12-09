@@ -146,21 +146,68 @@ fn plan_from_selected_claims(
     // exists, a direct one-premise derivation would already cover the
     // proportional case; there is no unbounded Diophantine search here.
     let mut attempts = 0usize;
-    for left in 0..claims.len() {
-        for right in (left + 1)..claims.len() {
-            if attempts == MAX_PAIR_ATTEMPTS {
-                return None;
+    let claim_refs = claims.iter().collect::<Vec<_>>();
+    if let Some(certificate) = plan_from_claim_pairs(&claim_refs, expected, &mut attempts) {
+        return Some(certificate);
+    }
+    plan_from_three_premises(claims, expected)
+}
+
+/// Search only pairs whose non-goal atoms match (so non-goal atoms can cancel
+/// when both coefficients are nonzero, as [`combination_certificate`] requires)
+/// and whose union covers every atom of `expected`.
+fn plan_from_claim_pairs(
+    claims: &[&(usize, IntegerAffineClaim)],
+    expected: &IntegerAffineClaim,
+    attempts: &mut usize,
+) -> Option<IntegerArithmeticPlan> {
+    let mut buckets: BTreeMap<Vec<&IntegerAffineAtom>, Vec<usize>> = BTreeMap::new();
+    let mut covered_goal_atoms = BTreeSet::new();
+    for (position, (_, claim)) in claims.iter().enumerate() {
+        if expected.relation == IntegerAffineRelation::Equal
+            && claim.relation != IntegerAffineRelation::Equal
+        {
+            continue;
+        }
+        let mut extras = Vec::new();
+        for atom in claim.terms.keys() {
+            if expected.terms.contains_key(atom) {
+                covered_goal_atoms.insert(atom);
+            } else {
+                extras.push(atom);
             }
-            attempts += 1;
-            charge_planner_work(1)?;
-            if let Some(certificate) =
-                plan_from_two_premises(&claims[left], &claims[right], expected)
-            {
-                return Some(certificate);
+        }
+        buckets.entry(extras).or_default().push(position);
+    }
+    if covered_goal_atoms.len() < expected.terms.len() {
+        return None;
+    }
+    for positions in buckets.values() {
+        for (i, &left) in positions.iter().enumerate() {
+            let left_terms = &claims[left].1.terms;
+            for &right in &positions[i + 1..] {
+                let right_terms = &claims[right].1.terms;
+                if !expected
+                    .terms
+                    .keys()
+                    .all(|atom| left_terms.contains_key(atom) || right_terms.contains_key(atom))
+                {
+                    continue;
+                }
+                if *attempts == MAX_PAIR_ATTEMPTS {
+                    return None;
+                }
+                *attempts += 1;
+                charge_planner_work(1)?;
+                if let Some(certificate) =
+                    plan_from_two_premises(claims[left], claims[right], expected)
+                {
+                    return Some(certificate);
+                }
             }
         }
     }
-    plan_from_three_premises(claims, expected)
+    None
 }
 
 /// A third order premise taken whole beside a pair: an order chain
@@ -201,32 +248,21 @@ fn plan_from_three_premises(
             .filter(|(position, _)| *position != whole)
             .map(|(_, claim)| claim)
             .collect::<Vec<_>>();
-        for left in 0..rest.len() {
-            for right in (left + 1)..rest.len() {
-                if attempts == MAX_PAIR_ATTEMPTS {
-                    return None;
-                }
-                attempts += 1;
-                charge_planner_work(1)?;
-                let Some(mut certificate) =
-                    plan_from_two_premises(rest[left], rest[right], &residual)
-                else {
-                    continue;
-                };
-                let pair = certificate.conclusion;
-                certificate.nodes.push(IntegerArithmeticNode::Premise {
-                    index: *whole_index,
-                    result: whole_claim.clone(),
-                });
-                certificate.nodes.push(IntegerArithmeticNode::Add {
-                    left: pair,
-                    right: certificate.nodes.len() - 1,
-                    result: expected.clone(),
-                });
-                certificate.conclusion = certificate.nodes.len() - 1;
-                return Some(certificate);
-            }
-        }
+        let Some(mut certificate) = plan_from_claim_pairs(&rest, &residual, &mut attempts) else {
+            continue;
+        };
+        let pair = certificate.conclusion;
+        certificate.nodes.push(IntegerArithmeticNode::Premise {
+            index: *whole_index,
+            result: whole_claim.clone(),
+        });
+        certificate.nodes.push(IntegerArithmeticNode::Add {
+            left: pair,
+            right: certificate.nodes.len() - 1,
+            result: expected.clone(),
+        });
+        certificate.conclusion = certificate.nodes.len() - 1;
+        return Some(certificate);
     }
     None
 }

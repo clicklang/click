@@ -2247,7 +2247,8 @@ fn evaluate_retained_memory_load_case(
                 let mut visited = 0;
                 let newly_equal = memory
                     .cells
-                    .retained_iter()
+                    .concrete()
+                    .iter()
                     .find_map(|(stored_pointer, _)| {
                         visited += 1;
                         (!alias_cache.resolution_distinct(&pointer, stored_pointer, split))
@@ -2751,64 +2752,76 @@ fn evaluate_retained_memory_load_case(
     // slots are one family of cells the facts did not place the index on; a
     // case per slot would only enumerate the array, and the load term over
     // this state is already the value every such case agrees on.
-    let symbolically_indexed_runs = memory
-        .cells
-        .candidate_runs(&AliasCandidates::of_block(&pointer.base))
-        .filter(|run| {
-            matches!(
-                crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
-                crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
-            )
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let in_symbolically_indexed_run = |stored_pointer: &Address| {
-        symbolically_indexed_runs
-            .iter()
-            .any(|run| run.live_slot_index(stored_pointer).is_some())
-    };
     // A load that does not split has nothing to learn from an undecided
     // alias, so it does not pay for the scan that looks for one either.
-    let unresolved =
-        branches_on_unresolved_aliases
-            .then(|| {
-                crate::instrumentation::measure_operation(
-                    "kernel",
-                    "memory load",
-                    "memory load: unresolved-cell scan",
-                    || {
-                        // The reduction above left only candidate cells (see
-                        // `AliasCandidates`), so this scan is already local.
-                        let mut visited = 0;
-                        let found = memory.cells.retained_iter().find_map(
-                            |(stored_pointer, stored_value)| {
-                                visited += 1;
-                                (stored_pointer != &pointer
-                                    && !in_symbolically_indexed_run(stored_pointer)
-                                    && !entry_observation_of_other_storage(
-                                        &pointer,
-                                        stored_pointer,
-                                        &stored_value.native(),
-                                    )
-                                    && !alias_cache.resolution_distinct(
-                                        &pointer,
-                                        stored_pointer,
-                                        split,
-                                    )
-                                    && !alias_cache.resolution_equal(
-                                        &pointer,
-                                        stored_pointer,
-                                        split,
-                                    ))
-                                .then(|| (stored_pointer.clone(), stored_value.clone()))
-                            },
-                        );
-                        crate::instrumentation::record_deterministic_work(visited);
-                        found
-                    },
-                )
-            })
-            .flatten();
+    let unresolved = branches_on_unresolved_aliases
+        .then(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "memory load",
+                "memory load: unresolved-cell scan",
+                || {
+                    // The reduction above left only candidate cells (see
+                    // `AliasCandidates`), so this scan is already local. Skip
+                    // symbolically indexed runs directly without materializing
+                    // their logical slots.
+                    let mut visited = 0;
+                    let mut is_unresolved =
+                        |stored_pointer: &Address, stored_value: &ExecutionValue| {
+                            stored_pointer != &pointer
+                                && !entry_observation_of_other_storage(
+                                    &pointer,
+                                    stored_pointer,
+                                    &stored_value.native(),
+                                )
+                                && !alias_cache.resolution_distinct(
+                                    &pointer,
+                                    stored_pointer,
+                                    split,
+                                )
+                                && !alias_cache.resolution_equal(
+                                    &pointer,
+                                    stored_pointer,
+                                    split,
+                                )
+                        };
+                    let mut best: Option<(Address, ExecutionValue)> =
+                        memory.cells.concrete().iter().find_map(|(stored_pointer, stored_value)| {
+                            visited += 1;
+                            let value = stored_value.value();
+                            is_unresolved(stored_pointer, value)
+                                .then(|| (stored_pointer.clone(), value.clone()))
+                        });
+                    for run in memory.cells.runs() {
+                        visited += 1;
+                        if matches!(
+                            crate::kernel::reasoning::memory_resolution::run_access(run, &pointer),
+                            crate::kernel::reasoning::memory_resolution::RunAccess::Scaled { .. }
+                                | crate::kernel::reasoning::memory_resolution::RunAccess::ScaledWide { .. }
+                        ) {
+                            continue;
+                        }
+                        for index in run.live_indexes() {
+                            let stored_pointer = run.slot_pointer(index);
+                            if best
+                                .as_ref()
+                                .is_some_and(|(best_pointer, _)| *best_pointer <= stored_pointer)
+                            {
+                                continue;
+                            }
+                            visited += 1;
+                            let stored_value = ExecutionValue::from(run.value(index));
+                            if is_unresolved(&stored_pointer, &stored_value) {
+                                best = Some((stored_pointer, stored_value));
+                            }
+                        }
+                    }
+                    crate::instrumentation::record_deterministic_work(visited);
+                    best
+                },
+            )
+        })
+        .flatten();
     if let Some((stored_pointer, stored_value)) = unresolved {
         let mut paths = Vec::new();
         // General equality can resolve an indexed address that the narrower

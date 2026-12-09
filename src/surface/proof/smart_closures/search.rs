@@ -3694,6 +3694,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
+        if scope.body().goal() == search_input.goal() {
+            return Ok(None);
+        }
         let observed_closure = if let Some(observed) = observed
             && let Some(established) = attempt::candidate_outcome(scope.driver().apply_step(
                 super::super::wide_arithmetic::have(observed, vec![ProofStep::CloseByFact]),
@@ -11100,6 +11103,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
+            let is_pointer_value = matches!(&equality, Proposition::ConditionIs(field, true)
+                if field.operand_view().pointer_values().is_some());
+            let reverse_kernel = reverse_kernel_equality(equality.clone());
+            let forward_applies =
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, &equality);
+            let reverse_applies = reverse_kernel.as_ref().is_some_and(|reverse| {
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, reverse)
+            });
+            if !is_pointer_value && !forward_applies && !reverse_applies {
+                continue;
+            }
             // A held equality is cited as the fact it is; a goal-operand
             // equality is proved in its own `have` and rewritten as written.
             let (surface, candidate_proof, held) =
@@ -11123,10 +11137,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // equality at function entry when the written form stopped
             // denoting it, so only the orientation is open here.
             let reverse = reverse_surface_equality(&surface)
-                .zip(reverse_kernel_equality(equality.clone()))
-                .map(|(spelling, kernel)| (spelling, kernel, false));
-            for (oriented, oriented_kernel, forward) in
-                std::iter::once((surface, equality.clone(), true)).chain(reverse)
+                .zip(reverse_kernel)
+                .map(|(spelling, kernel)| (spelling, kernel, false, reverse_applies));
+            for (oriented, oriented_kernel, forward, kernel_applies) in
+                std::iter::once((surface, equality.clone(), true, forward_applies)).chain(reverse)
             {
                 // Automatic refinement reduces symbolic operands to known
                 // literals. Expanding a literal into an alias creates
@@ -11160,11 +11174,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if crate::instrumentation::deadline_exceeded() {
                     return Continue(());
                 }
-                if matches!(&equality, Proposition::ConditionIs(field, true)
-                    if field.operand_view().pointer_values().is_some())
+                if is_pointer_value
                     && let Some(closed) = Self::try_masked_read_alias(proof, &oriented)
                 {
                     return Break(Some(closed));
+                }
+                if held && !kernel_applies {
+                    continue;
                 }
                 let rewrite = if held {
                     proof.driver().apply_cited_rewrite(&CitedPremise {

@@ -2559,12 +2559,6 @@ impl CellStore {
         self.get_retained(pointer).map(ExecutionValue::into_native)
     }
 
-    pub(crate) fn retained_iter(&self) -> impl Iterator<Item = (&Address, &ExecutionValue)> {
-        self.logical()
-            .iter()
-            .map(|(pointer, value)| (pointer, value.value()))
-    }
-
     pub(crate) fn get_retained(&self, pointer: &Address) -> Option<ExecutionValue> {
         if let Some(value) = self.concrete.get(pointer) {
             return Some(value.clone().into_value());

@@ -518,25 +518,44 @@ fn rewrite_with_admitted_equality(
     if let Proposition::ConditionIs(condition, truth) = equality
         && condition.operand_view().is_integer_comparison()
     {
+        // A residue projection requires every machine observation in the
+        // equality to have the target width, so 32-bit and 64-bit projections
+        // are mutually exclusive: stop after the matching width.
         for width in [MachineIntegerType::UInt32, MachineIntegerType::UInt64] {
             if let Some(wrapped) = crate::kernel::machine_integer::modular::wrapped_equality_at(
                 width,
                 condition.producer_view(),
                 *truth,
-            ) && let Ok(rewritten) = rewrite_with_admitted_equality_reading(
-                goal,
-                &Proposition::condition_is(wrapped, true),
-                true,
             ) {
-                return Ok(rewritten);
+                if let Ok(rewritten) = rewrite_with_admitted_equality_reading(
+                    goal,
+                    &Proposition::condition_is(wrapped, true),
+                    true,
+                ) {
+                    return Ok(rewritten);
+                }
+                break;
             }
         }
     }
-    for reading in
-        crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(goal)
-    {
-        if let Ok(rewritten) = rewrite_with_admitted_equality_as_written(&reading, equality) {
-            return Ok(native_reading(rewritten));
+    // An Integer equality `ConditionIs` already checked the goal's Integer
+    // readings inside `rewrite_with_admitted_equality_as_written`, and a native
+    // machine equality already tried rewriting the native comparison directly.
+    let skip_integer_readings = matches!(
+        equality,
+        Proposition::ConditionIs(cond, true)
+            if cond.operand_view().is_integer_comparison()
+                || cond.operand_view().comparison().is_some()
+    );
+    if !skip_integer_readings {
+        for reading in
+            crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
+                goal,
+            )
+        {
+            if let Ok(rewritten) = rewrite_with_admitted_equality_as_written(&reading, equality) {
+                return Ok(native_reading(rewritten));
+            }
         }
     }
     exact
@@ -625,6 +644,52 @@ fn rewrite_with_admitted_equality_as_written(
     equality: &Proposition,
 ) -> Result<Proposition, String> {
     rewrite_with_admitted_equality_reading(goal, equality, false)
+}
+
+/// Cheap O(1) filter for whether either operand of a native machine comparison
+/// can observe as `source` (an `IntegerTerm::Machine` or `IntegerTerm::Constant`).
+/// Returns `true` conservatively whenever conversion/cast/old syntax might fold.
+fn native_comparison_may_observe_as(atomic: &Proposition, source: &IntegerTerm) -> bool {
+    let Proposition::ConditionIs(condition, _) = atomic else {
+        return false;
+    };
+    let Some((_, _, operands)) = condition.producer_view().comparison() else {
+        return false;
+    };
+    let is_opaque_or_cast = |node: &KernelTermNode| {
+        matches!(
+            node,
+            KernelTermNode::MachineCast { .. }
+                | KernelTermNode::WrittenMachine(_)
+                | KernelTermNode::ImportedScalar(_)
+                | KernelTermNode::MachineObservationInput { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::BoolCast { .. }
+        )
+    };
+    operands.into_iter().any(|operand| match operand {
+        MachineOperandView::Old(_) => true,
+        MachineOperandView::Shared(term) => {
+            if is_opaque_or_cast(term.node()) {
+                return true;
+            }
+            match source {
+                IntegerTerm::Constant(_) => {
+                    matches!(term.node(), KernelTermNode::MachineLiteral(_))
+                }
+                IntegerTerm::Machine(machine) => match machine.shared_operand() {
+                    Some(src_root) if !is_opaque_or_cast(src_root.node()) => {
+                        match (term.node(), src_root.node()) {
+                            (KernelTermNode::Variable(a), KernelTermNode::Variable(b)) => a == b,
+                            (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+                        }
+                    }
+                    _ => true,
+                },
+                _ => true,
+            }
+        }
+    })
 }
 
 // A projected residue equality substitutes words inside machine expressions,
@@ -753,17 +818,21 @@ fn rewrite_with_admitted_equality_reading(
                     // including when another leaf already rewrote directly.
                     // The source's complete interned observation identity
                     // selects its carrier and proves a root occurrence.
-                    let reading = integer_source.as_ref().filter(|_| !machine_equality).and_then(|source| {
-                        crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
-                            atomic,
-                        )
-                        .into_iter()
-                        .find(|reading| {
-                            reading.written_integer_comparison().is_some_and(
-                                |(_, operands, _)| operands.contains(source),
+                    let reading = integer_source
+                        .as_ref()
+                        .filter(|_| !machine_equality)
+                        .filter(|source| native_comparison_may_observe_as(atomic, source))
+                        .and_then(|source| {
+                            crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(
+                                atomic,
                             )
-                        })
-                    });
+                            .into_iter()
+                            .find(|reading| {
+                                reading.written_integer_comparison().is_some_and(
+                                    |(_, operands, _)| operands.contains(source),
+                                )
+                            })
+                        });
                     let selected = reading.as_ref().unwrap_or(atomic);
                     let rewritten = if machine_equality {
                         rewrite_atomic_by_word_equality(selected, equality)
@@ -2246,7 +2315,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     pointer.with_offset(rewrite_offset(&pointer.offset, left, right))
                 };
                 let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                    rewrite_shared_pointer_reads(value, &rewrite_pointer, &rewrite_term)
+                    rewrite_shared_pointer_reads(value, &rewrite_pointer, rewrite_term)
                         .unwrap_or_else(|| value.clone())
                 };
                 Proposition::Equal(
@@ -2546,7 +2615,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 let rewrite_term =
                     |term: &OldMachineTerm| rewrite_load_pointers(term, &rewrite_pointer);
                 let rewrite_shared = |value: &SharedMachineIntegerTerm| {
-                    rewrite_shared_pointer_reads(value, &rewrite_pointer, &rewrite_term)
+                    rewrite_shared_pointer_reads(value, &rewrite_pointer, rewrite_term)
                         .unwrap_or_else(|| value.clone())
                 };
                 Proposition::Equal(

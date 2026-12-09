@@ -882,13 +882,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // selector is removed. A retained source pair can still cite
             // the historical fact without that selector in memory, where
             // a reparsed rewrite would lower the unanchored read afresh.
-            if let Some(unanchored) = unanchored_equality(&surface)
-                && search_input
-                    .lower_proposition_spelling(&unanchored)
-                    .is_ok_and(|lowered| lowered == kernel)
-            {
-                candidates.push(forms(kernel.clone(), unanchored));
-            }
+            let surface = match unanchored_equality(&surface) {
+                Some(unanchored)
+                    if search_input
+                        .lower_proposition_spelling(&unanchored)
+                        .is_ok_and(|lowered| lowered == kernel) =>
+                {
+                    unanchored
+                }
+                _ => surface,
+            };
             candidates.push(forms(kernel, surface));
         }
         if candidates.is_empty() {
@@ -1719,6 +1722,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(current) = search_input.goal() else {
             return Ok(None);
         };
+        if budget.attempts == 0 {
+            return Ok(None);
+        }
         // Which rewrites apply here, computed without a checked step. A goal
         // that one leaves computing false holds only in a contradictory
         // context, as in a case arm that cannot occur. If there is one, only
@@ -1730,29 +1736,41 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // a goal already explored at this depth is skipped without its
         // checked step.
         let mut predicted = Vec::with_capacity(candidates.len());
+        let mut kernel_results: std::collections::HashMap<
+            &Proposition,
+            (bool, bool, Option<RewriteGoalKey>),
+        > = std::collections::HashMap::new();
         for (index, forms) in candidates.iter().enumerate() {
             let mut form_applies = Vec::with_capacity(forms.len());
             let mut form_refutes = Vec::with_capacity(forms.len());
             let mut form_predicted = Vec::with_capacity(forms.len());
             for (kernel, _) in forms {
                 check_verification_deadline()?;
-                let rewritten = (!used[index])
-                    .then(|| {
-                        crate::kernel::proof::equality_rewrite::equality_rewrite_result(
-                            current, kernel,
-                        )
-                    })
-                    .flatten();
-                form_refutes.push(
-                    budget.stops_at_refutation
+                let (does_apply, does_refute, key) = if used[index] {
+                    (false, false, None)
+                } else if let Some(cached) = kernel_results.get(kernel) {
+                    cached.clone()
+                } else {
+                    let rewritten = crate::kernel::proof::equality_rewrite::equality_rewrite_result(
+                        current, kernel,
+                    );
+                    let does_refute = budget.stops_at_refutation
                         && rewritten.as_ref().is_some_and(|rewritten| {
                             crate::kernel::proof::fact_reasoning::computes_leaf(&Proposition::Not(
                                 Box::new(rewritten.clone()),
                             ))
-                        }),
-                );
-                form_applies.push(rewritten.is_some());
-                form_predicted.push(rewritten.as_ref().map(RewriteGoalKey::new));
+                        });
+                    let entry = (
+                        rewritten.is_some(),
+                        does_refute,
+                        rewritten.as_ref().map(RewriteGoalKey::new),
+                    );
+                    kernel_results.insert(kernel, entry.clone());
+                    entry
+                };
+                form_refutes.push(does_refute);
+                form_applies.push(does_apply);
+                form_predicted.push(key);
             }
             applies.push(form_applies);
             refutes.push(form_refutes);
@@ -1766,7 +1784,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if used[index] {
                 continue;
             }
-            for (((_, surface), applies), predicted) in
+            for (((kernel, surface), applies), predicted) in
                 forms.iter().zip(&applies[index]).zip(&predicted[index])
             {
                 check_verification_deadline()?;
@@ -1786,10 +1804,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     continue;
                 }
-                let Ok(rewritten) = search_input
-                    .driver()
-                    .apply_step(ProofStep::Rewrite(surface.clone()))
-                else {
+                let Ok(rewritten) = search_input.driver().apply_cited_rewrite(
+                    &crate::surface::proof::smart_closures::CitedPremise {
+                        kernel: kernel.clone(),
+                        spelling: surface.clone(),
+                    },
+                ) else {
                     continue;
                 };
                 let Some(goal) = rewritten.goal().cloned() else {
@@ -1938,6 +1958,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let closed =
                 crate::kernel::search::ProofSearch::try_direct_logical_closure(search_input)?
                     .or_else(|| {
+                        if budget.solve_closures == 0 {
+                            return None;
+                        }
+                        budget.solve_closures -= 1;
                         crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(
                             search_input,
                         )

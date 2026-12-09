@@ -310,8 +310,12 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             stored_condition_width_mismatch(condition).map_or(Ok(()), Err)?;
             let width = unify("If arms", term_width(then_term)?, term_width(else_term)?)?;
             if let Some(width) = width {
-                expect("If arms", width, then_term)?;
-                expect("If arms", width, else_term)?;
+                if let Some(variable) = then_term.written_variable() {
+                    note_variable(*variable, width)?;
+                }
+                if let Some(variable) = else_term.written_variable() {
+                    note_variable(*variable, width)?;
+                }
             }
             Ok(width)
         }

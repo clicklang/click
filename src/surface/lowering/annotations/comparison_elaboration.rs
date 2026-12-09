@@ -2447,7 +2447,7 @@ impl AnnotationLowerer<'_> {
                         let path = crate::kernel::evaluate_speprogram_expression_path(
                             state,
                             &mutex,
-                            Some(&self.entry_state),
+                            Some(self.entry_state),
                             &PureFactContext::new(),
                         )?;
                         if !path.obligations.is_empty() {
