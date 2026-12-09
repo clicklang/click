@@ -361,38 +361,59 @@ impl SpecValue {
                 op != ComparisonOperator::NotEqual,
             )));
         }
-        // Compare an unsuffixed literal with a retained UInt64 through the
-        // same unsigned promotion as the native comparison. The wider operand
-        // may contain a logical read that has no public UInt64 admission.
-        let promoted_literal =
-            |wide: &Self, literal: Option<(MachineIntegerType, MachineOperandView<'_>)>| {
-                if wide.shared().is_none()
-                    || wide.program_type() != ProgramType::UInt64
-                    || wide.is_pointer_integer()
-                {
-                    return None;
+        // Compare a narrower or signed integer with a retained UInt64 through
+        // the same unsigned promotion as `program_value_uint64_term`. The wider
+        // operand may contain a logical read that has no public UInt64 admission.
+        let promoted_to_uint64 = |wide: &Self,
+                                  other: Option<(MachineIntegerType, MachineOperandView<'_>)>|
+         -> Option<KernelTerm> {
+            if wide.shared().is_none()
+                || wide.program_type() != ProgramType::UInt64
+                || wide.is_pointer_integer()
+            {
+                return None;
+            }
+            let (format, operand) = other?;
+            if format == MachineIntegerType::UInt64 || format.format().bits() > 64 {
+                return None;
+            }
+            if format == MachineIntegerType::Int32
+                && let Some((MachineIntegerType::Int32, bits)) = operand.written_literal_bits()
+            {
+                return Some(KernelTerm::retained_machine_operand(
+                    MachineIntegerType::UInt64,
+                    MachineOperandView::Old(&OldMachineTerm::uint64_from_int32(
+                        OldMachineTerm::constant(bits as u32),
+                    )),
+                ));
+            }
+            let term = KernelTerm::retained_machine_operand(format, operand);
+            Some(match format {
+                MachineIntegerType::Int64
+                | MachineIntegerType::Int32
+                | MachineIntegerType::UInt32 => {
+                    term.checking_legacy_machine_conversion(format, MachineIntegerType::UInt64)
                 }
-                let (MachineIntegerType::Int32, literal) = literal? else {
-                    return None;
-                };
-                let (MachineIntegerType::Int32, bits) = literal.written_literal_bits()? else {
-                    return None;
-                };
-                Some(OldMachineTerm::uint64_from_int32(OldMachineTerm::constant(
-                    bits as u32,
-                )))
-            };
+                MachineIntegerType::Int8
+                | MachineIntegerType::UInt8
+                | MachineIntegerType::Int16
+                | MachineIntegerType::UInt16 => {
+                    term.checking_machine_cast(format, MachineIntegerType::UInt64)
+                }
+                _ => return None,
+            })
+        };
         let left_operand = self.machine();
         let right_operand = right.machine();
-        let promoted_left = promoted_literal(right, left_operand);
-        let promoted_right = promoted_literal(self, right_operand);
+        let promoted_left = promoted_to_uint64(right, left_operand);
+        let promoted_right = promoted_to_uint64(self, right_operand);
         let left_operand = promoted_left
             .as_ref()
-            .map(|word| (MachineIntegerType::UInt64, MachineOperandView::Old(word)))
+            .map(|root| (MachineIntegerType::UInt64, MachineOperandView::Shared(root)))
             .or(left_operand);
         let right_operand = promoted_right
             .as_ref()
-            .map(|word| (MachineIntegerType::UInt64, MachineOperandView::Old(word)))
+            .map(|root| (MachineIntegerType::UInt64, MachineOperandView::Shared(root)))
             .or(right_operand);
         if let (Some((format, left)), Some((right_format, right))) = (left_operand, right_operand)
             && format == right_format

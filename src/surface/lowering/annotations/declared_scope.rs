@@ -321,11 +321,12 @@ impl TypeScope for DeclaredScope<'_> {
             .program_type()
             .pointee_type()
     }
-    fn point_reference_pointee(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
-        self.point_state()?
+    fn point_reference_type(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
+        self.point_state()
+            .or(self.current_state)?
             .locals()
             .get(carrier)
-            .and_then(|value| value.program_type().pointee_type())
+            .map(|value| value.program_type())
     }
     fn point_local_array_element_type(&self, name: &str) -> Option<ProgramType> {
         if let Some(ty) = self

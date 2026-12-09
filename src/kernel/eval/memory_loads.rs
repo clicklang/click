@@ -2083,9 +2083,18 @@ fn evaluate_retained_memory_load_case(
         && pointer.has_symbolic_block()
         && allow_symbolic_external_load;
     let selected_through_alias = std::cell::Cell::new(false);
-    // A run slot only the facts select keeps the written read in any block:
-    // the read without the facts names that address too.
+    // A cell or run slot only the facts select keeps the written read in any
+    // block: the read without the facts names that address too.
     let selected_by_facts = std::cell::Cell::new(false);
+    let keeps_written_type = value_type.pointee_type().is_some()
+        || MachineIntegerType::from_program_type(value_type)
+            .is_some_and(|format| format.format().bits() < 64);
+    let keeps_fact_selected_concrete_cell = purpose != LoadPurpose::Logical
+        && allow_symbolic_external_load
+        && (assumptions.should_prefer_symbolic_external_loads() || reads_written_state)
+        && (keeps_written_type
+            || (reads_written_state
+                && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)));
     let mut alias_selected: Option<ExecutionValue> = None;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
@@ -2253,16 +2262,47 @@ fn evaluate_retained_memory_load_case(
                 &candidates,
                 point,
                 runs_only,
-                |stored_pointer, _| {
-                    let context = if in_runs.get() { assumptions } else { split };
-                    let equal = alias_cache.resolution_equal(&pointer, stored_pointer, context);
+                |stored_pointer, stored_value| {
+                    if in_runs.get() {
+                        let equal =
+                            alias_cache.resolution_equal(&pointer, stored_pointer, assumptions);
+                        return equal
+                            && !alias_cache.resolution_distinct(
+                                &pointer,
+                                stored_pointer,
+                                assumptions,
+                            );
+                    }
+                    let equal = alias_cache.resolution_equal(&pointer, stored_pointer, split);
                     // A bounded equality query can retain an alias guard before its
                     // nested separation search reaches a compact resource composition.
                     // Recheck separation at the top-level query before treating that
                     // materialized cell as authoritative. If both hold, the alias guard
                     // describes an unreachable branch and must not manufacture a typed
                     // load from the disjoint cell.
-                    equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, context)
+                    if equal && !alias_cache.resolution_distinct(&pointer, stored_pointer, split) {
+                        return true;
+                    }
+                    // A symbolic external read returns before the alias split below,
+                    // so a concrete cell only the facts equate (such as `requires q == b`
+                    // beside `b->v = 1`) must enter as a side equation here, matching
+                    // how fact-selected run slots are handled.
+                    if keeps_fact_selected_concrete_cell
+                        && (keeps_written_type
+                            || plain_wide_cell_operand(
+                                &ExecutionValue::from(stored_value.clone()),
+                                value_type,
+                            )
+                            .is_some())
+                        && !alias_cache.resolution_distinct(&pointer, stored_pointer, split)
+                        && alias_cache.resolution_equal(&pointer, stored_pointer, assumptions)
+                        && !alias_cache.resolution_distinct(&pointer, stored_pointer, assumptions)
+                    {
+                        selected_through_alias.set(true);
+                        selected_by_facts.set(true);
+                        return true;
+                    }
+                    false
                 },
                 |run| {
                     use crate::kernel::reasoning::memory_resolution::{
@@ -2305,7 +2345,7 @@ fn evaluate_retained_memory_load_case(
         // address for an ordinary word and publish the slot's numeric value
         // as an equation, without transferring its representation record.
         if reads_written_state
-            && selected_alias_slot
+            && (selected_alias_slot || selected_by_facts.get())
             && let Some(selected) = plain_wide_cell_operand(&value, value_type)
         {
             let mut path = if let Some(origin) = origin
@@ -2363,9 +2403,6 @@ fn evaluate_retained_memory_load_case(
                 return vec![path];
             }
         }
-        let keeps_written_type = value_type.pointee_type().is_some()
-            || MachineIntegerType::from_program_type(value_type)
-                .is_some_and(|format| format.format().bits() < 64);
         let keeps_written_cell =
             keeps_written_cell || (selected_by_facts.get() && purpose != LoadPurpose::Logical);
         if selected_through_alias.get() && keeps_written_cell && keeps_written_type {

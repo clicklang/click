@@ -450,6 +450,23 @@ fn observation_equality(
 ) -> Option<Proposition> {
     let after = typed_reads::get_at(&footprint.after_point, &address, kind)?;
     let before = typed_reads::get_at(&footprint.before_point, &address, kind)?;
+    if let ReadType::Integer(format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64)) =
+        kind
+        && comparison == kind
+        && (after.value().shared().is_some() || before.value().shared().is_some())
+        && let (Some((after_format, after_word)), Some((before_format, before_word))) =
+            (after.value().machine(), before.value().machine())
+        && after_format.format().bits() == 64
+        && before_format.format().bits() == 64
+    {
+        let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
+            format,
+            CompareRelation::Equal,
+            [after_word, before_word],
+            false,
+        );
+        return Some(Proposition::condition_is(condition, true));
+    }
     let [after, before] = [after.old_form(), before.old_form()];
     // A promoted comparison compares the narrow reads' widenings.
     if let (ReadType::Integer(narrow), ReadType::Integer(MachineIntegerType::Int32)) =
