@@ -1742,6 +1742,11 @@ int32 check(struct link* node) {
                 "Click could not express the requirement for implicit proof search",
             ),
             (
+                "a_resource_on_a_variable_itself_is_a_contract_error.md",
+                "contract error",
+                "alone names the variable itself",
+            ),
+            (
                 "cpp_virtual_override_rejects_narrower_requires.md",
                 "contract error",
                 "`0 <= scale and scale <= 10`",

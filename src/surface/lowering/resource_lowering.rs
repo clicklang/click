@@ -3174,9 +3174,12 @@ fn lower_resource_segment_with_values(
         if let ProgramExpression::AddressOf(variable) = &segment.base
             && let ProgramExpression::Variable(name) = &**variable
         {
+            // The contract names no object; it is the contract's mistake,
+            // not Click's.
             return ClickError::new(format!(
                 "could not lower `{resource_name}` resource: `{name}` alone names the variable itself, which a contract cannot own; write `*{name}` for the object it points at"
-            ));
+            ))
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract);
         }
         ClickError::new(format!(
             "could not lower `{resource_name}` resource: {} (segment {})",

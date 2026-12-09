@@ -31,6 +31,34 @@ fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
     .then_some(NATIVE_SEQUENCE_VALUE)
 }
 
+/// The C type a native term states for its value, where its form records
+/// one: a typed name, read, or region value, through `old`, `at` and
+/// `exact`. `None` for a form that states none.
+fn stated_program_type(term: &SurfaceTerm) -> Option<ProgramType> {
+    match term {
+        SurfaceTerm::Name {
+            ty: LeafType::Program(ty),
+            ..
+        } => Some(*ty),
+        SurfaceTerm::RegionResult { ty, .. }
+        | SurfaceTerm::RegionParameter { ty, .. }
+        | SurfaceTerm::ProgramBinding { ty, .. }
+        | SurfaceTerm::RegionResultField { value_type: ty, .. }
+        | SurfaceTerm::Read { value_type: ty, .. }
+        | SurfaceTerm::Dereference { value_type: ty, .. } => Some(*ty),
+        SurfaceTerm::Program {
+            expression: ProgramExpression::TypedLoad { value_type, .. },
+        }
+        | SurfaceTerm::Field {
+            read: ProgramExpression::TypedLoad { value_type, .. },
+        } => Some(*value_type),
+        SurfaceTerm::Old { operand }
+        | SurfaceTerm::At { operand, .. }
+        | SurfaceTerm::Exact { operand, .. } => stated_program_type(operand),
+        _ => None,
+    }
+}
+
 /// A form no checked clause reaches with a type elaboration cannot find,
 /// refused as the internal error it would be.
 fn unelaborated(form: &str) -> SurfaceTerm {
@@ -192,6 +220,20 @@ impl Elaborator<'_> {
                 expression,
                 classification,
             } => match self.native_operand(expression, typing) {
+                // A C function's contract is checked against its C types
+                // only here: a classification of an operand of another
+                // type is refused as the checker refuses one in a theorem.
+                Some(operand)
+                    if let Some(actual) = stated_program_type(&operand)
+                        && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
+                {
+                    SurfaceProposition::Refused {
+                        message: format!(
+                            "float classification expects a float expression, got {}",
+                            crate::kernel::program_type_spelling(actual)
+                        ),
+                    }
+                }
                 Some(operand) => SurfaceProposition::FloatClassification {
                     operand,
                     classification: match classification {
@@ -3087,7 +3129,7 @@ impl Elaborator<'_> {
         // A read through a region's record result or by-value parameter,
         // as lowering resolves it in the execution: the typed load, at the
         // producer's exit for an aggregate result.
-        if let Some(read) = self.region_record_read(&term) {
+        if let Some(read) = self.region_record_read(&term, typing) {
             return read;
         }
         if let Some(read) = self.multidimensional_result_index(&term, typing) {
@@ -3507,6 +3549,25 @@ impl Elaborator<'_> {
                 Box::new(self.native_surface_term(*left, typing)),
                 Box::new(self.native_surface_term(*right, typing)),
             ),
+            // Mathematical Integer division has no form yet: C division of
+            // an Integer operand is refused as that, not by the operand.
+            SyntaxTerm::Divide(ref left, ref right)
+            | SyntaxTerm::Remainder(ref left, ref right)
+                if self.contract_expression_is_integer(left, typing)
+                    || self.contract_expression_is_integer(right, typing) =>
+            {
+                let operator = if matches!(term, SyntaxTerm::Divide(..)) {
+                    "/"
+                } else {
+                    "%"
+                };
+                SurfaceTerm::Refused {
+                    message: format!(
+                        "`{}`: mathematical Integer `{operator}` is not supported; divide C values, or state the quotient with `*`",
+                        diagnostics::describe_contract_expression(&term)
+                    ),
+                }
+            }
             SyntaxTerm::Divide(left, right) => binary(
                 Op::Divide,
                 Box::new(self.native_surface_term(*left, typing)),
@@ -3788,6 +3849,13 @@ impl Elaborator<'_> {
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
                     message: integer_binding_as_c_value(&name),
                 },
+                // A struct local of the state read here has no C value of
+                // its own; its fields do.
+                None if self.binds_nothing(&name, typing) && typing.is_aggregate_local(&name) => {
+                    SurfaceTerm::Refused {
+                        message: format!("`{name}` is a struct; name a field as `{name}.field`"),
+                    }
+                }
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
                 // A name lowering binds to a value, such as the index of a
                 // range fold lowered from its Syntax form, has that value's
@@ -4407,9 +4475,13 @@ impl Elaborator<'_> {
     /// A read through a region's record result or by-value parameter, as
     /// lowering resolves it, or the reason lowering refuses it; `None` for
     /// any other term, or with no execution to resolve it in.
-    fn region_record_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    fn region_record_read(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
         if self.retained_states.is_none() {
-            return self.layout_parameter_read(term);
+            return self.layout_parameter_read(term, typing);
         }
         let resolved = match region_result_record_read(self.retained_states, term) {
             Err(message) => return Some(SurfaceTerm::Refused { message }),
@@ -4446,9 +4518,20 @@ impl Elaborator<'_> {
                             access.owner, access.field
                         )),
                     }),
+                    // The copy lives only while the call runs, as lowering
+                    // refuses a read of it elsewhere.
                     None => {
                         resolve_region_parameter_read(self.retained_states, region, name, &accesses)
-                            .map(|expression| SurfaceTerm::Program { expression })
+                            .and_then(|expression| {
+                                let states = self.retained_states.expect("checked above");
+                                let (object, _) = states.region_parameter(region, name)?;
+                                if !typing.object_lives(&object) {
+                                    return Err(super::region_parameter_not_live_message(
+                                        region, name,
+                                    ));
+                                }
+                                Ok(SurfaceTerm::Program { expression })
+                            })
                     }
                 }
             }
@@ -4461,7 +4544,11 @@ impl Elaborator<'_> {
     /// the program's layout of the result or the call's copy. `None` for any
     /// other term, or for a reference parameter, whose view only an
     /// execution binds.
-    fn layout_parameter_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+    fn layout_parameter_read(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceTerm> {
         let layout = self.statement_layout()?;
         if let Some(read) = layout_result_read(layout, term) {
             return Some(read);
@@ -4480,6 +4567,10 @@ impl Elaborator<'_> {
         let read = layout
             .region_parameter_object(region, name)
             .and_then(|(object, aggregate)| {
+                // The copy lives only while the call runs.
+                if !typing.object_lives(object) {
+                    return Err(super::region_parameter_not_live_message(region, name));
+                }
                 region_parameter_field_read(object, aggregate, region, name, &accesses)
             });
         Some(match read {
@@ -4872,12 +4963,28 @@ impl Elaborator<'_> {
             return self.contract_predicate(name, &signature, arguments, typing);
         }
         match (name, arguments) {
-            ("ieee_eq", [left, right]) => Some(SurfaceProposition::Comparison {
-                kind: ComparisonKind::IeeeFloatEquality,
-                left: self.native_operand(left, typing)?,
-                operator: ComparisonOperator::Equal,
-                right: self.native_operand(right, typing)?,
-            }),
+            ("ieee_eq", [left, right]) => {
+                let left = self.native_operand(left, typing)?;
+                let right = self.native_operand(right, typing)?;
+                // Checked against C types only here, as the checker checks
+                // a theorem's: two floats of one width.
+                let stated = (stated_program_type(&left), stated_program_type(&right));
+                if matches!(stated, (Some(ty), _) | (_, Some(ty))
+                    if !matches!(ty, ProgramType::Float32 | ProgramType::Float64))
+                    || matches!(stated, (Some(left), Some(right)) if left != right)
+                {
+                    return Some(SurfaceProposition::Refused {
+                        message: "ieee_eq expects floating-point operands of the same width"
+                            .to_owned(),
+                    });
+                }
+                Some(SurfaceProposition::Comparison {
+                    kind: ComparisonKind::IeeeFloatEquality,
+                    left,
+                    operator: ComparisonOperator::Equal,
+                    right,
+                })
+            }
             ("ieee_eq", _) => Some(SurfaceProposition::Refused {
                 message: "ieee_eq expects two floating-point operands".to_owned(),
             }),
