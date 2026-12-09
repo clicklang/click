@@ -75,13 +75,12 @@ fn nested_machine_fold_producers_retain_children_without_native_exports() {
     use crate::kernel::ExecutionValue;
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let zero = ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(0)));
-        let end =
-            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(981001))));
+        let zero = ExecutionValue::Native(crate::kernel::test_terms::int32_literal_value(0));
+        let end = ExecutionValue::Native(crate::kernel::test_terms::int32_variable_value(981001));
         let before = KernelTermExport::machine_export_count();
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut value =
-                ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(981002))));
+                ExecutionValue::Native(crate::kernel::test_terms::int32_variable_value(981002));
             for _ in 0..size {
                 value = crate::kernel::spec::symbolic_spec_range_fold_value(
                     zero.clone(),

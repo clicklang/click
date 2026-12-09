@@ -1339,6 +1339,32 @@ fn lower_function(
                         let ordinal = u32::try_from(ordinal).ok()?;
                         LocalBindingId::new(owner.clone(), false, ordinal, spelling)
                     };
+                    if id.program_type().is_none() && id.struct_name().is_none() {
+                        match &local.value_type {
+                            Type::Array { element, length } => {
+                                if let Ok(length) = u32::try_from(*length) {
+                                    let array_type = match element.as_ref() {
+                                        Type::I32 => Some(ProgramType::Int32Array(length)),
+                                        Type::U8 => Some(ProgramType::UInt8Array(length)),
+                                        Type::U32 => Some(ProgramType::UInt32Array(length)),
+                                        _ => None,
+                                    };
+                                    if let Some(array_type) = array_type {
+                                        id.initialize_program_type(array_type);
+                                        id.initialize_array_shape(&[length]);
+                                    }
+                                }
+                            }
+                            Type::Record { name } => id.initialize_struct_name(name),
+                            other => {
+                                if let Ok(Some(slice)) = slice_program_type(other) {
+                                    id.initialize_program_type(slice);
+                                } else if let Ok(value_type) = scalar_type(other) {
+                                    id.initialize_program_type(value_type.to_kernel_type());
+                                }
+                            }
+                        }
+                    }
                     Some((local.name.clone(), BindingName::from(id)))
                 })
         })
@@ -1468,8 +1494,8 @@ fn lower_function(
 }
 /// The declared type of each local the lowering binds by its spelling
 /// alone: a source name bound once, which is no repeated name's and no
-/// parameter's: a slice's wide pointer type, or a scalar's type. A local of
-/// another type has none.
+/// parameter's: a slice's wide pointer type, a fixed scalar array's type, or
+/// a scalar's type. A local of another type has none.
 fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramType> {
     let Some(mir) = &f.mir else {
         return BTreeMap::new();
@@ -1481,7 +1507,24 @@ fn spelled_local_types(f: &super::schema::Function) -> BTreeMap<String, ProgramT
             let MirLocalId::Source(name) = &local.name else {
                 return None;
             };
-            Some((name.clone(), value_program_type(&local.value_type).ok()?))
+            let ty = match &local.value_type {
+                Type::Array { element, length } => {
+                    let length = u32::try_from(*length).ok()?;
+                    match element.as_ref() {
+                        Type::I8 => ProgramType::Int8Array(length),
+                        Type::U8 => ProgramType::UInt8Array(length),
+                        Type::I16 => ProgramType::Int16Array(length),
+                        Type::U16 => ProgramType::UInt16Array(length),
+                        Type::I32 => ProgramType::Int32Array(length),
+                        Type::U32 => ProgramType::UInt32Array(length),
+                        Type::I64 | Type::Isize => ProgramType::Int64Array(length),
+                        Type::U64 | Type::Usize => ProgramType::UInt64Array(length),
+                        _ => return None,
+                    }
+                }
+                other => value_program_type(other).ok()?,
+            };
+            Some((name.clone(), ty))
         })
         .collect()
 }

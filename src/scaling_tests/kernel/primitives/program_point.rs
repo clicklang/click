@@ -14,7 +14,7 @@ fn external_displacements_and_heap_indexes_use_only_their_selected_storage() {
     let store = |state: &ExecutionState, address: &Address, bits| {
         state.clone().with_memory(state.memory().clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let p_written = store(&start, &parameter, 1);
@@ -93,7 +93,7 @@ fn sealed_batch_read_lookup_ignores_the_number_of_effects() {
         for index in 1..=count {
             memory = memory.store(
                 first.offset_by_bytes(index * 4),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
         }
         let (sealed, seal_work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -142,7 +142,7 @@ fn joining_one_changed_cell_uses_shared_index_branches() {
         for index in 0..count {
             memory = memory.store(
                 slot.offset_by_bytes(4 * index),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
         }
         let mut current = start.with_memory(memory);
@@ -152,7 +152,7 @@ fn joining_one_changed_cell_uses_shared_index_branches() {
             let write = |value| {
                 current.clone().with_memory(current.memory().clone().store(
                     changed.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(value)),
+                    crate::kernel::test_terms::int32_literal_value(value),
                 ))
             };
             let left = write(1);
@@ -202,7 +202,7 @@ fn sealing_checked_footprints_ignores_cells_in_untouched_objects() {
         for index in 0..count {
             memory = memory.store(
                 slot.offset_by_bytes(4 * index),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
         }
         let written = start.with_memory(memory);
@@ -272,7 +272,7 @@ fn complete_parameter_pointer_reads_keep_their_write_point_across_sibling_stores
         for bits in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 cell.offset_by_bytes(8),
-                crate::kernel::int32(OldMachineTerm::constant(bits)),
+                crate::kernel::test_terms::int32_literal_value(bits),
             ));
         }
         let (version, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -296,7 +296,7 @@ fn complete_parameter_pointer_reads_keep_their_write_point_across_sibling_stores
 
     let partial = written.clone().with_memory(written.memory().clone().store(
         cell.offset_by_bytes(4),
-        crate::kernel::int32(OldMachineTerm::constant(0)),
+        crate::kernel::test_terms::int32_literal_value(0),
     ));
     assert!(
         partial
@@ -336,7 +336,7 @@ fn boolean_and_complete_pointer_reads_keep_their_stores_across_sibling_writes() 
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 sibling.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             ));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -418,7 +418,7 @@ fn a_place_read_names_the_read_its_cell_holds_across_sibling_writes() {
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 sibling.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             ));
         }
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -580,7 +580,7 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 local.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             ));
         }
         let body = read(&state.program_point(), &symbolic_cell);
@@ -644,7 +644,7 @@ fn generic_entry_cells_and_compact_runs_keep_the_same_version_across_local_store
         for value in 0..count {
             state = state.clone().with_memory(state.memory().clone().store(
                 local.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(value)),
+                crate::kernel::test_terms::int32_literal_value(value),
             ));
         }
         let source = state.program_point();
@@ -702,7 +702,7 @@ fn a_static_scalar_entry_version_ignores_disjoint_writes_in_its_block() {
     let store = |state: &ExecutionState, address, bits| {
         state.clone().with_memory(state.memory().clone().store(
             address,
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let mut samples = Vec::new();
@@ -826,7 +826,7 @@ fn an_unwritten_parameter_cell_keeps_its_entry_version_across_sibling_writes() {
     let store = |state: &ExecutionState, address: Address, bits| {
         state.clone().with_memory(state.memory().clone().store(
             address,
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let read = |state: &ExecutionState, address: &Address| {
@@ -902,7 +902,7 @@ fn observations_fold_into_the_point_they_observe() {
         state
             .memory()
             .clone()
-            .store(cell(0), crate::kernel::int32(OldMachineTerm::constant(7))),
+            .store(cell(0), crate::kernel::test_terms::int32_literal_value(7)),
     );
     let point = written.program_point_id().expect("a store reaches a point");
     let mut samples = Vec::new();
@@ -911,7 +911,7 @@ fn observations_fold_into_the_point_they_observe() {
         for index in 1..count {
             let memory = state.memory().clone().materialize_named_cell(
                 cell(index),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
             state = state.with_memory(memory);
         }
@@ -919,7 +919,7 @@ fn observations_fold_into_the_point_they_observe() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             let memory = state.memory().clone().materialize_named_cell(
                 cell(count),
-                crate::kernel::int32(OldMachineTerm::constant(count)),
+                crate::kernel::test_terms::int32_literal_value(count),
             );
             state = state.clone().with_memory(memory);
         });
@@ -992,7 +992,7 @@ fn a_parameter_cell_keeps_its_write_version_across_reference_lifetime_ends() {
     let entry = ExecutionState::new().begin_function_entry_memory();
     let written = entry.clone().with_memory(entry.memory().clone().store(
         cell.clone(),
-        crate::kernel::int32(OldMachineTerm::constant(19)),
+        crate::kernel::test_terms::int32_literal_value(19),
     ));
     let version = |state: &ExecutionState| {
         state

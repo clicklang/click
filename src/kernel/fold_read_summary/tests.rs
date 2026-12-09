@@ -21,7 +21,7 @@ fn name(text: &str) -> SpecExpression {
 }
 
 fn int(value: u32) -> SpecExpression {
-    SpecExpression::value(crate::kernel::int32(OldMachineTerm::constant(value)))
+    SpecExpression::value(crate::kernel::test_terms::int32_literal_value(value))
 }
 
 fn item() -> SpecExpression {
@@ -425,7 +425,7 @@ fn byte_offset(pointer: &Address, bytes: i64) -> Address {
 }
 
 fn one() -> ProgramValue {
-    crate::kernel::int32(OldMachineTerm::constant(1))
+    crate::kernel::test_terms::int32_literal_value(1)
 }
 
 fn application(
@@ -786,7 +786,7 @@ fn sibling_and_unrelated_histories_and_unsummarized_functions() {
         let _session = enter_fold_read_test();
         SymbolicMemory::new().store(
             element(&v, bv(HI)),
-            crate::kernel::int32(OldMachineTerm::constant(2)),
+            crate::kernel::test_terms::int32_literal_value(2),
         )
     };
     let _session = enter_fold_read_test();
@@ -1029,8 +1029,8 @@ fn byte_fold_framing_refuses_overlap_and_counts_byte_endpoints() {
                     pointer: ProgramValue::typed_pointer(base.clone(), ProgramType::UInt8Pointer),
                     element_type,
                 },
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(0))),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(2))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(0)),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(2)),
             ],
         )
     };

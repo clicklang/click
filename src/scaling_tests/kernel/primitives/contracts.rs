@@ -165,7 +165,7 @@ fn a_loadability_fact_quotes_its_point_state_under_stacked_views() {
                     crate::kernel::AddressBase::ExternalArgument,
                     crate::kernel::AddressOffset::constant(4 * index as i64),
                 ),
-                crate::kernel::int32(OldMachineTerm::constant(index as u32)),
+                crate::kernel::test_terms::int32_literal_value(index as u32),
             );
             top = top.with_materialized_memory_at_current_point(named);
         }

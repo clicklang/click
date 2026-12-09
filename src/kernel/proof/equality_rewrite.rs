@@ -5022,7 +5022,7 @@ mod tests {
                 if wide {
                     ProgramValue::uint64_literal(7)
                 } else {
-                    crate::kernel::int32(OldMachineTerm::constant(7))
+                    crate::kernel::test_terms::int32_literal_value(7)
                 },
             );
             let kind = if wide {
@@ -5336,11 +5336,11 @@ mod tests {
             .with_block("rewrite-presentation", 4)
             .store(
                 pointer.clone(),
-                crate::kernel::int32(OldMachineTerm::constant(42)),
+                crate::kernel::test_terms::int32_literal_value(42),
             );
         let changed = memory.clone().store(
             pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(43)),
+            crate::kernel::test_terms::int32_literal_value(43),
         );
         let load = |memory| {
             OldMachineTerm::read_named(

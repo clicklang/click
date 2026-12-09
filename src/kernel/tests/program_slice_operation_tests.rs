@@ -229,7 +229,7 @@ fn a_slice_data_pointer_steps_by_its_element() {
     let _session = VerificationSession::enter();
     let data = thin_of(975_030, ProgramType::UInt32Pointer);
     let slice = data.clone().with_element_count(count(975_031));
-    let one = value(crate::kernel::int32(OldMachineTerm::constant(1)));
+    let one = value(crate::kernel::test_terms::int32_literal_value(1));
     let through_slice = ProgramExpression::Add(
         Box::new(ProgramExpression::SliceData(pointer(&slice))),
         one.clone(),

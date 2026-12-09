@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn logical_shift_value_agrees_with_program_for_defined_mixed_width_operands() {
         let values = [
-            crate::kernel::int32(OldMachineTerm::constant(8)),
+            crate::kernel::test_terms::int32_literal_value(8),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(8),
             )),
@@ -513,7 +513,7 @@ mod tests {
             ProgramValue::uint64_literal(8),
         ];
         let counts = [
-            crate::kernel::int32(OldMachineTerm::constant(2)),
+            crate::kernel::test_terms::int32_literal_value(2),
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
                 OldMachineTerm::uint32_constant(2),
             )),

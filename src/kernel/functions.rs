@@ -17192,8 +17192,13 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // the caller's facts. Once the entire exchange succeeds, carry its
     // checked read definitions to the caller's graph too. These are the
     // existing producer equations, not new public body facts.
+    let had_child_read_definitions = !child_read_definitions.is_empty();
     for fact in child_read_definitions {
         fact.retain_pointer_read_definition(entry_assumptions);
+    }
+    if had_child_read_definitions {
+        next.resources
+            .advance_prepared_memory_equalities(entry_assumptions);
     }
     if retained_witnesses.is_some() && entry_assumptions.retains_required_obligations() {
         // A checked refold can use its opening's facts by exact lookup. Only

@@ -442,7 +442,7 @@ mod tests {
         let before = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
         let after = crate::kernel::intern_memory(before.memory().clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let source = |memory: &SharedMemory, kind| {
             OldMachineTerm::read_named(ProgramPoint::at(memory), Box::new(address.clone()), kind)

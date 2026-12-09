@@ -59,6 +59,16 @@ impl<'a> StatementDeclarations<'a> {
         }
     }
 
+    pub(super) fn with_layout(
+        function: &'a crate::languages::interface::ImportedFunction,
+        layout: SourceExecutionLayout,
+    ) -> Self {
+        Self {
+            function,
+            layout: Arc::new(std::sync::OnceLock::from(Some(layout))),
+        }
+    }
+
     /// The declared object type of the local `name` names at every point of
     /// statement region `region`.
     pub(super) fn local_type(&self, region: usize, name: &str) -> Option<ProgramType> {
@@ -104,6 +114,13 @@ impl<'a> Declarations<'a> {
     /// objects, and the locals in scope at each of its statements. What a
     /// function contract's clauses can name.
     pub(super) fn of_function(function: &'a crate::languages::interface::ImportedFunction) -> Self {
+        Self::of_function_with_layout(function, None)
+    }
+
+    pub(super) fn of_function_with_layout(
+        function: &'a crate::languages::interface::ImportedFunction,
+        source_layout: Option<&SourceExecutionLayout>,
+    ) -> Self {
         Declarations {
             source_bindings: None,
             entry_state: None,
@@ -159,7 +176,10 @@ impl<'a> Declarations<'a> {
                 .map(|parameter| parameter.name().to_string())
                 .collect::<BTreeSet<_>>()
                 .into(),
-            statement_declarations: Some(StatementDeclarations::of(function)),
+            statement_declarations: Some(match source_layout {
+                Some(layout) => StatementDeclarations::with_layout(function, layout.clone()),
+                None => StatementDeclarations::of(function),
+            }),
         }
     }
 }
@@ -232,12 +252,12 @@ impl Declarations<'_> {
                     .and_then(ClickType::interface_type)
                     .and_then(|ty| ty.to_kernel_type().pointee_type())
             })
-            // A local the front end declared with one pointer type, such
-            // as a Rust reference `byte: &u8`, steps by its pointee where
-            // no state at hand holds it.
+            // A local the front end declared with one pointer or array type,
+            // such as a Rust reference `byte: &u8` or fixed array `a: [u32; 4]`,
+            // steps by its element type where no state at hand holds it.
             .or_else(|| {
                 name.metadata_in(self.spelled_local_types.as_ref())
-                    .and_then(|ty| ty.pointee_type())
+                    .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
             })
     }
 
@@ -641,10 +661,15 @@ impl Declarations<'_> {
     pub(super) fn is_aggregate_root(&self, name: &str) -> bool {
         self.aggregate_parameters.contains(name)
             || self.entry_state.is_some_and(|entry_state| {
+                let binding = crate::kernel::BindingName::Named(name.to_owned());
                 entry_state
                     .locals()
-                    .aggregate_layout(crate::kernel::BindingName::Named(name.to_owned()))
+                    .aggregate_layout(binding.clone())
                     .is_some()
+                    && entry_state
+                        .locals()
+                        .array_object_element_type(binding)
+                        .is_none()
             })
     }
 

@@ -466,7 +466,7 @@ mod tests {
         let address = Address::symbolic(Variable(993100));
         let memory = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         for (kind, format) in [
             (LoadKind::Int8, MachineIntegerType::Int8),
@@ -591,7 +591,7 @@ mod tests {
         let memory = intern_memory(SymbolicMemory::new());
         let written = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let load = |memory, address, kind| {
             KernelTermImport::default().machine(
@@ -691,7 +691,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(
             SymbolicMemory::new()
-                .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(1))),
+                .store(p.clone(), crate::kernel::test_terms::int32_literal_value(1)),
         );
         let nested = |inner: SharedMemory, outer: SharedMemory, kind| {
             crate::kernel::OldMachineTerm::read_named(
@@ -783,7 +783,7 @@ mod tests {
         let p = Address::symbolic(Variable(993162));
         let memory = intern_memory(
             SymbolicMemory::new()
-                .store(p.clone(), crate::kernel::int32(OldMachineTerm::constant(3))),
+                .store(p.clone(), crate::kernel::test_terms::int32_literal_value(3)),
         );
         let index = crate::kernel::eval::canonical_form_of_load(memory.clone(), p, LoadKind::Int32);
         let address = Address::new(

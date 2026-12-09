@@ -4374,9 +4374,9 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
         arm_selection_constructor(
             &ty,
             "Filled",
-            vec![AlgebraicValue::Program(crate::kernel::int32(
-                OldMachineTerm::constant(value),
-            ))],
+            vec![AlgebraicValue::Program(
+                crate::kernel::test_terms::int32_literal_value(value),
+            )],
         )
     };
     let equal = |left: &AlgebraicTerm, right: &AlgebraicTerm| {
@@ -4414,9 +4414,9 @@ fn resource_model_arm_selection_decides_only_entailed_arms() {
     let witness = arm_selection_constructor(
         &ty,
         "Filled",
-        vec![AlgebraicValue::Program(crate::kernel::int32(
-            OldMachineTerm::var(Variable(77)),
-        ))],
+        vec![AlgebraicValue::Program(
+            crate::kernel::test_terms::int32_variable_value(77),
+        )],
     );
     let witnessed =
         PureFactContext::new().assume_proposition(crate::kernel::quantifiers::test_exists(

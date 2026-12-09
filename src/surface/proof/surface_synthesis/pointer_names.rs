@@ -320,7 +320,7 @@ mod tests {
         let before = SymbolicMemory::new().with_block("pointer-name-width", 4);
         let after = before.clone().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(12)),
+            crate::kernel::test_terms::int32_literal_value(12),
         );
         let pointer = Address::symbolic(Variable(1015010));
         let make = |memory| {

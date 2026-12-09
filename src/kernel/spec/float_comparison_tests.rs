@@ -40,7 +40,7 @@ fn float_ternary_guards_select_the_branch_for_zero_and_nan() {
             };
             assert_eq!(
                 path.value.native().as_ref(),
-                &crate::kernel::int32(OldMachineTerm::constant(expected))
+                &crate::kernel::test_terms::int32_literal_value(expected)
             );
         }
     }

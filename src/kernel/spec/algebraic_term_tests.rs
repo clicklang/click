@@ -300,7 +300,7 @@ fn boolean_match_casts_and_conditionals_keep_typed_operands() {
     };
 
     let condition = SpecProposition::Comparison {
-        left: SpecExpression::value(int32(OldMachineTerm::var(Variable(7034)))),
+        left: SpecExpression::value(crate::kernel::test_terms::int32_variable_value(7034)),
         operator: ComparisonOperator::LessThan,
         right: SpecExpression::value(int32(0)),
     };
@@ -893,9 +893,9 @@ fn match_on_known_constructor_keeps_the_written_match() {
     assert_eq!(variant, "Some");
     assert_eq!(
         fields,
-        &vec![AlgebraicValue::Program(crate::kernel::int32(
-            OldMachineTerm::constant(7)
-        ))]
+        &vec![AlgebraicValue::Program(
+            crate::kernel::test_terms::int32_literal_value(7)
+        )]
     );
 }
 
@@ -1212,9 +1212,9 @@ fn model_argument_guard_query_does_not_materialize_stored_models() {
         node: SpecAlgebraicExpressionNode::Constructor {
             variant: "Some".into(),
             fields: vec![SpecAlgebraicValue::Program(SpecExpression::Subtract(
-                Box::new(SpecExpression::value(crate::kernel::int32(
-                    OldMachineTerm::var(Variable(90_001)),
-                ))),
+                Box::new(SpecExpression::value(
+                    crate::kernel::test_terms::int32_variable_value(90_001),
+                )),
                 Box::new(SpecExpression::value(int32(1))),
             ))],
         },
@@ -1551,7 +1551,7 @@ fn enum_projection_keeps_exact_and_fact_selected_scalar_fields() {
         "enum_field_read".into(),
         vec![
             PureFunctionArgument::Value(crate::kernel::int32(word)),
-            PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(23))),
+            PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(23)),
         ],
     );
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);

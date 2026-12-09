@@ -72,7 +72,7 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
         state.clone().with_memory(state.memory().clone().store(
             address,
-            crate::kernel::int32(OldMachineTerm::constant(bits)),
+            crate::kernel::test_terms::int32_literal_value(bits),
         ))
     };
     let mut samples = Vec::new();

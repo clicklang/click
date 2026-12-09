@@ -580,7 +580,7 @@ fn nested_read_address_import_is_linear_beside_unrelated_memory() {
         for index in 0..unrelated {
             memory = memory.store(
                 Address::symbolic(Variable(997000 + index)),
-                crate::kernel::int32(OldMachineTerm::constant(index as u32)),
+                crate::kernel::test_terms::int32_literal_value(index as u32),
             );
         }
         let memory = intern_memory(memory);

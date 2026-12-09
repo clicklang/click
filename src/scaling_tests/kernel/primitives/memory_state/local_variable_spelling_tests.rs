@@ -14,7 +14,7 @@ fn local_variable_spelling_work_does_not_grow_with_declared_slots() {
             scalar(
                 state,
                 &format!("noise_{index:04}"),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
             )
         });
         let (name, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -34,9 +34,9 @@ fn names_holding_a_count_visit_only_its_written_application() {
     let call = |index| {
         SharedPureApplication::intern(
             "held_bytes".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::constant(index),
-            ))],
+            vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::int32_literal_value(index),
+            )],
         )
     };
     let wanted = OldMachineTerm::PureApplicationCount(call(0));
@@ -103,7 +103,7 @@ fn local_name_index_borrows_the_shape_of_an_observed_fold() {
         let state = (0..size).fold(ExecutionState::new(), |state, index| {
             state.with_local(
                 format!("unrelated_{index}"),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             )
         });
         let (fingerprint, work) = crate::instrumentation::measure_deterministic_work(|| {

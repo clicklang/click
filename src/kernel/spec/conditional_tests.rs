@@ -217,7 +217,8 @@ fn conditional_join_preserves_mixed_word_rules_and_bool_refusals() {
 #[test]
 fn conditional_evaluation_keeps_guarded_domains_and_ignores_ambient_truth() {
     let _session = VerificationSession::enter();
-    let state = ExecutionState::new().with_local("x", int32(OldMachineTerm::var(Variable(998130))));
+    let state = ExecutionState::new()
+        .with_local("x", crate::kernel::test_terms::int32_variable_value(998130));
     let x = || SpecExpression::ProgramExpression(ProgramExpression::Variable("x".into()));
     let condition = SpecProposition::Comparison {
         left: x(),

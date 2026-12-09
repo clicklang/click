@@ -1237,11 +1237,15 @@ fn mutex_contract_input_return_requires_unsplit_unit_ownership() {
         ResourceFact::View(fact.resource().clone()),
         ResourceFact::Own(
             fact.resource().clone(),
-            Box::new(OldMachineTerm::constant(0).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(0),
+            )),
         ),
         ResourceFact::Own(
             fact.resource().clone(),
-            Box::new(OldMachineTerm::constant(2).into()),
+            Box::new(crate::kernel::test_terms::stored(
+                crate::kernel::test_terms::int32_literal(2),
+            )),
         ),
     ] {
         assert!(

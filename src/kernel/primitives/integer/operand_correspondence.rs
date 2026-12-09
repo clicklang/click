@@ -854,7 +854,7 @@ mod tests {
         let before = SymbolicMemory::new();
         let after = before.clone().store(
             Address::symbolic(Variable(1_008_016)),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         );
         let reads = [before, after].map(|memory| {
             let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));

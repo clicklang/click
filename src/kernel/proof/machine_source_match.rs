@@ -276,7 +276,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(SymbolicMemory::new().store(
             slot.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(1)),
+            crate::kernel::test_terms::int32_literal_value(1),
         ));
         let read = |state: &SharedMemory, address: &Address, kind| {
             KernelTerm::scalar_read_descriptor(format, &ProgramPoint::at(state), address, kind)

@@ -9768,7 +9768,7 @@ mod tests {
         );
         let written = next.clone().with_memory(next.memory().clone().store(
             cell.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         assert!(
             written
@@ -10737,7 +10737,7 @@ mod tests {
                 AddressOffset::constant(16),
             ),
         );
-        let expected = crate::kernel::int32(OldMachineTerm::constant(7));
+        let expected = crate::kernel::test_terms::int32_literal_value(7);
         let memory = SymbolicMemory::new().store(pointer.clone(), expected.clone());
         let paths = evaluate_logical_memory_load_paths(
             &memory,
@@ -11898,7 +11898,7 @@ mod tests {
             for bits in 0..count {
                 state = state.clone().with_memory(state.memory().clone().store(
                     other.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(bits)),
+                    crate::kernel::test_terms::int32_literal_value(bits),
                 ));
             }
             let load = read(&state, value_type);
@@ -13277,7 +13277,7 @@ mod tests {
             .without_possible_aliasing_cells(&address.offset_by_bytes(4), 4, &empty)
             .store(
                 address.offset_by_bytes(4),
-                crate::kernel::int32(OldMachineTerm::constant(0)),
+                crate::kernel::test_terms::int32_literal_value(0),
             );
         let changed = read(changed, &address, 99_104, 8);
         assert!(
@@ -13888,7 +13888,7 @@ mod structural_read_connective_tests {
                 .with_block("canonical-condition-read", 4)
                 .store(
                     cell.clone(),
-                    crate::kernel::int32(OldMachineTerm::constant(13)),
+                    crate::kernel::test_terms::int32_literal_value(13),
                 ),
         );
         let read = KernelTermImport::default().machine(
@@ -14127,7 +14127,7 @@ mod structural_read_connective_tests {
             name: "opaque_read".into(),
             arguments: vec![
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
             ],
         };
         assert!(term_mentions_a_memory_load(&word));

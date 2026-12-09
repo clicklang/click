@@ -87,7 +87,7 @@ fn annotated_narrow_results_match_native_modular_arithmetic() {
             assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &outside).is_none());
         }
         let different =
-            SpecValue::Native(crate::kernel::int32(OldMachineTerm::var(Variable(995463))));
+            SpecValue::Native(crate::kernel::test_terms::int32_variable_value(995463));
         assert!(narrow::apply(format, MachineBinaryOp::Add, &native, &different).is_none());
         assert!(narrow::apply(format, MachineBinaryOp::Divide, &native, &native).is_none());
     }

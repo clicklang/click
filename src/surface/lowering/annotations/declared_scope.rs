@@ -181,9 +181,18 @@ impl TypeScope for DeclaredScope<'_> {
     }
     fn bound_enum_value_type(
         &self,
-        _: &dyn crate::surface::binders::BinderKey,
+        name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
-        None
+        self.declared_type(name)
+            .filter(|ty| matches!(ty, ProgramType::Parameter(_)))
+            .or_else(|| match self.values.get(name)? {
+                SpecExpression::Value(value)
+                    if matches!(value.program_type(), ProgramType::Parameter(_)) =>
+                {
+                    Some(value.program_type())
+                }
+                _ => None,
+            })
     }
     fn binds_value(&self, name: &dyn crate::surface::binders::BinderKey) -> bool {
         self.values.get(name).is_some()

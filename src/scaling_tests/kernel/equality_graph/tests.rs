@@ -476,7 +476,7 @@ fn load_congruence_work_ignores_classed_loads_of_other_states() {
                     .with_block(symbolic(70_000 + index), 16)
                     .store(
                         at(symbolic(70_000 + index), 0),
-                        crate::kernel::int32(OldMachineTerm::constant(index as u32)),
+                        crate::kernel::test_terms::int32_literal_value(index as u32),
                     ),
             );
             let loaded = name(&memory, at(symbolic(70_000 + index), 0));

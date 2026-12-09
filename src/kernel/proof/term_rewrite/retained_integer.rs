@@ -519,7 +519,7 @@ mod tests {
         let before = intern_memory(SymbolicMemory::new());
         let after = intern_memory(SymbolicMemory::new().store(
             address.clone(),
-            crate::kernel::int32(OldMachineTerm::constant(7)),
+            crate::kernel::test_terms::int32_literal_value(7),
         ));
         let observe = |point| {
             let read = OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32);

@@ -5498,7 +5498,7 @@ fn signed_and_narrow_shifts_keep_the_public_uint64_count_without_tree_export() {
         RetainedUInt64::from_operator_result(KernelTerm::machine_word(T::UInt64, 1 << 32)).unwrap();
     // C makes an explicit numeric projection of a complete integer word.
     let big = ProgramValue::UInt64(big).complete_word(Address::symbolic(Variable(997_648)));
-    let left = crate::kernel::int32(OldMachineTerm::constant(1));
+    let left = crate::kernel::test_terms::int32_literal_value(1);
     let outcome = apply_program_shift_left(
         left.clone(),
         big.clone(),
