@@ -2163,8 +2163,16 @@ impl SourceExecutionLayout {
     )> {
         let (region, parameter) = self.data.prepared_parameters.get(object)?;
         let layout = self.data.prepared_layouts.get(object)?;
+        // A call nested in a statement, such as a declaration's initializer,
+        // is named by the path that reaches it, `statement(3).call(h, 0)`.
         let selector = self
             .call_region_source(*region)
+            .or_else(|| {
+                let path =
+                    self.source_path_spelling(*region, crate::surface::ProgramPointKind::Entry)?;
+                matches!(path.last(), Some(crate::surface::SourcePathStep::Call(..)))
+                    .then_some(crate::surface::CodeRegionRef::Path(path))
+            })
             .unwrap_or(crate::surface::CodeRegionRef::Region(*region));
         Some((selector, parameter.as_str(), layout))
     }
