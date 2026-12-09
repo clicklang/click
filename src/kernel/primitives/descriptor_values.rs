@@ -102,6 +102,14 @@ impl<const SIGNED: bool, const BITS: u8> RetainedWrittenInteger<SIGNED, BITS> {
         Self::from_admitted_root(root)
     }
 
+    /// A machine `match` producer at this format, admitted as written: its
+    /// arms already carry their typed bodies.
+    pub(in crate::kernel) fn from_match_root(root: KernelTerm) -> Option<Self> {
+        (root.ty() == &KernelType::Program(Self::FORMAT.program_type())
+            && matches!(root.node(), KernelTermNode::Match(_)))
+        .then(|| Self::from_admitted_root(root))
+    }
+
     /// The conversion table already checked this nonliteral operand.
     pub(in crate::kernel) fn from_checked_cast(
         source: MachineIntegerType,
