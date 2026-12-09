@@ -705,10 +705,10 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
             );
             let fact = std::sync::Arc::new(crate::kernel::ExecutionPureFact::certified(
                 domain
-                    .opaque_coverage_fact(&crate::kernel::MemoryRange::new(
+                    .opaque_coverage_fact(&crate::kernel::test_terms::int32_literal_range(
                         at(symbolic(987_100 + id), 0),
-                        OldMachineTerm::constant(0),
-                        OldMachineTerm::constant(1),
+                        0,
+                        1,
                     ))
                     .expect("coverage names the opaque domain"),
             ));

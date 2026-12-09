@@ -67,10 +67,10 @@ fn owned_frontier_context(
 }
 
 fn prior_child(context: ResourceContext, head: &ResourceFact) -> ResourceContext {
-    let child = ResourceFact::own_memory(MemoryRange::new(
+    let child = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(881_000)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     context
         .without_exact_representation(head)
@@ -233,10 +233,10 @@ fn coverage_context(
 }
 
 fn coverage_piece(id: u64, start: u32, end: u32) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(id)),
-        OldMachineTerm::constant(start),
-        OldMachineTerm::constant(end),
+        start,
+        end,
     ))
 }
 
@@ -341,10 +341,10 @@ fn resource_satisfaction_uses_transitive_addresses_without_restoring_consumed_ow
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 0, 1), &facts));
     assert!(!residual.satisfies_fact(&coverage_piece(881_002, 1, 4), &facts));
     let alias = Address::symbolic(Variable(881_002));
-    let shifted = ResourceFact::own_memory(MemoryRange::new(
+    let shifted = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         alias.offset_by_elements(OldMachineTerm::constant(1), 4),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
+        0,
+        2,
     ));
     assert!(residual.satisfies_fact(&shifted, &facts));
     let bytes = |end| {

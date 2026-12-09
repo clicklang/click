@@ -12222,11 +12222,9 @@ fn cursor_execution_branch_join_retains_structural_reads_without_bindings() {
     let function = parsed_function.to_kernel_function();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let state = ExecutionState::new().with_resource_context(
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ))),
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        )),
     );
     let arguments = vec![
         ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(60_001)))),
@@ -15507,10 +15505,10 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
 #[test]
 fn partition_known_uses_the_fixed_state_not_its_entry_partition() {
     let cell = |name: &str| {
-        Resource::Memory(MemoryRange::new(
+        Resource::Memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(name.into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         ))
     };
     let left = cell("partition-left");

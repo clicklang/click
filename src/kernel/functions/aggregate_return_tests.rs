@@ -948,10 +948,10 @@ fn symbolic_construction_storage_is_unreadable_until_written() {
                 .with_population_creation_tracking()
                 .with_memory(memory)
                 .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                    ResourceFact::own_memory(MemoryRange::new(
+                    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                         source.clone(),
-                        0u32.into(),
-                        1u32.into(),
+                        0,
+                        1,
                     )),
                 ));
             let paths = execute_execution_statement_paths(
@@ -1018,10 +1018,10 @@ fn symbolic_construction_storage_respects_known_aliases() {
                     .with_population_creation_tracking()
                     .with_memory(memory)
                     .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                        ResourceFact::own_memory(MemoryRange::new(
+                        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                             source.clone(),
-                            0u32.into(),
-                            1u32.into(),
+                            0,
+                            1,
                         )),
                     ));
                 let paths = execute_execution_statement_paths(

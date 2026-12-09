@@ -66,12 +66,7 @@ fn indexed_ownership_overlap_keeps_geometry_and_persistent_branches() {
             .is_ok()
     );
     // Different element widths still describe the same physical bytes.
-    let added = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        p,
-        0u32.into(),
-        1u32.into(),
-        4,
-    ));
+    let added = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
     assert!(
         parent
             .clone()

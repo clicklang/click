@@ -16,11 +16,9 @@ fn free_once(state: &ExecutionState, name: &str, facts: &PureFactContext) -> Sta
 fn owned_base(base: &Address) -> ResourceContext {
     ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_allocation(base.clone(), 4))
-        .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            base.clone(),
-            0.into(),
-            1.into(),
-        )))
+        .unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 1),
+        ))
 }
 
 #[test]

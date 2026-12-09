@@ -13,7 +13,7 @@ pub(super) fn allocated_call(
                 .store(held.clone(), int32(17)),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(held, 0u32.into(), 1u32.into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(held, 0, 1)),
         ));
     let mut entry = caller
         .clone()
@@ -104,8 +104,11 @@ fn fresh_return_group_refuses_sibling_overlap() {
             .with_state_source(ResourceStateSource::Post)
         };
         let second_start = u32::from(!overlap);
-        let first =
-            ResourceFact::own_memory(MemoryRange::new(pointer.clone(), 0u32.into(), 1u32.into()));
+        let first = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer.clone(),
+            0,
+            1,
+        ));
         let second = ResourceFact::own_memory(MemoryRange::new(
             pointer,
             second_start.into(),
@@ -431,9 +434,10 @@ fn one_composite_can_mix_selected_consumed_and_fresh_children() {
         )));
     let function = super::tests::nested_transfer_function(1)
         .with_composite_resource_definitions(vec![definition]);
-    let caller = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
-        ResourceFact::own_memory(MemoryRange::new(old.clone(), 0u32.into(), 1u32.into())),
-    );
+    let caller =
+        ResourceContext::new_with_equalities(&facts).unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(old.clone(), 0, 1),
+        ));
     let transfer = super::tests::prepare_scalar_transfer(&function, old.clone(), caller, &facts);
     let post = post.with_local("p", ProgramValue::pointer(old));
     let evaluated =

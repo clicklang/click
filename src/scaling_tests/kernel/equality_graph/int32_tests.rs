@@ -602,7 +602,7 @@ fn unrelated_wide_inputs_do_not_disable_selected_atomic_matching() {
 
 #[test]
 fn unrelated_offset_inputs_preserve_the_selected_parameter_partition() {
-    use crate::kernel::{MemoryRange, ResourceContext, ResourceFact};
+    use crate::kernel::{ResourceContext, ResourceFact};
     let mut baseline = None;
     for size in [4u64, 16, 64, 256] {
         let _session = VerificationSession::enter();
@@ -614,7 +614,7 @@ fn unrelated_offset_inputs_preserve_the_selected_parameter_partition() {
         };
         let write = parameter(990_000);
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new(write.clone(), 0u32.into(), 1u32.into()),
+            crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
         ));
         let mut context =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
@@ -699,11 +699,10 @@ fn constant_queries_ignore_other_state_candidates() {
                 }
                 memory = memory.with_call_memory_havoc(
                     Variable(881_000 + index),
-                    &[MemoryRange::new_with_element_width(
+                    &[crate::kernel::test_terms::int32_literal_range(
                         address.clone(),
-                        0u32.into(),
-                        1u32.into(),
-                        4,
+                        0,
+                        1,
                     )],
                     &PureFactContext::new(),
                     None,
@@ -757,7 +756,7 @@ fn constant_queries_ignore_other_state_candidates() {
 
 #[test]
 fn unrelated_read_inputs_preserve_the_selected_parameter_partition() {
-    use crate::kernel::{MemoryRange, ResourceContext, ResourceFact};
+    use crate::kernel::{ResourceContext, ResourceFact};
     let mut samples = Vec::new();
     for size in [4u64, 16, 64, 256] {
         let _session = VerificationSession::enter();
@@ -766,7 +765,7 @@ fn unrelated_read_inputs_preserve_the_selected_parameter_partition() {
             AddressOffset::scale_int32(var(990_000), 4),
         );
         let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            MemoryRange::new(write.clone(), 0u32.into(), 1u32.into()),
+            crate::kernel::test_terms::int32_literal_range(write.clone(), 0, 1),
         ));
         let memory = intern_memory(SymbolicMemory::new());
         let mut context =

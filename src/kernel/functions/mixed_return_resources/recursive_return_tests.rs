@@ -155,7 +155,8 @@ fn recursive_visible_memory_still_refuses_a_held_alias_and_preserves_branches() 
     );
     let body = bodies.get(source).unwrap();
     let parent = ResourceContext::new_with_equalities(&facts);
-    let held = ResourceFact::own_memory(MemoryRange::new(alias, 0u32.into(), 1u32.into()));
+    let held =
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(alias, 0, 1));
     let branch = parent.clone().unchecked_with_fact(held.clone());
     branch.synchronize_memory_equalities(&facts);
     let check = |frame: &ResourceContext| {

@@ -312,10 +312,10 @@ fn held_body_construction_uses_the_parent_partition_and_fresh_child_occurrences(
             crate::kernel::int32(child.memory_own_range().unwrap().end().clone()),
         ],
     );
-    let ambient = ResourceFact::own_memory(MemoryRange::new(
+    let ambient = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::symbolic(Variable(8_796_551)),
-        0u32.into(),
-        4u32.into(),
+        0,
+        4,
     ));
     let (frame, emitted) = ResourceContext::new_with_equalities(&facts)
         .unchecked_with_facts_and_occurrences([head.clone(), ambient.clone()]);

@@ -3,10 +3,10 @@ use super::*;
 #[test]
 fn wide_call_ranges_are_undecided() {
     let base = Address::symbolic(Variable(984_000));
-    let wide = MemoryRange::new_wide(
+    let wide = crate::kernel::test_terms::uint64_range(
         base.clone(),
-        OldMachineTerm::uint64_constant(3),
-        OldMachineTerm::uint64_constant(1 << 33),
+        crate::kernel::test_terms::uint64_literal(3),
+        crate::kernel::test_terms::uint64_literal(1 << 33),
         1,
     );
     let other = wide.with_base(base.offset_by_bytes(1));

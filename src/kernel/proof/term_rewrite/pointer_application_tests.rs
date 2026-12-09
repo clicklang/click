@@ -425,11 +425,13 @@ fn a_full_pointer_rewrite_does_not_adopt_another_read_carrier_at_the_same_addres
             1u32.into(),
             4,
         ))),
-        right: Box::new(Resource::Memory(MemoryRange::new(
-            Address::symbolic(Variable(424_114)),
-            0u32.into(),
-            1u32.into(),
-        ))),
+        right: Box::new(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(
+                Address::symbolic(Variable(424_114)),
+                0,
+                1,
+            ),
+        )),
     };
     let mut rewrite = TermRewrite::for_pointer_value_exact(&source, &target);
     let Proposition::ResourceSeparate { left, .. } = rewrite.proposition(&input) else {

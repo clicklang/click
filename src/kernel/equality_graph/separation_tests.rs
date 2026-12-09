@@ -132,10 +132,10 @@ fn empty_unknown_ranges_views_and_pointer_value_inequality_supply_no_address_sep
         right: Box::new(Resource::Memory(range(&b, 0, 1))),
     };
     let unknown = Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(MemoryRange::new(
+        left: Box::new(Resource::Memory(crate::kernel::test_terms::int32_range(
             a.clone(),
-            0u32.into(),
-            OldMachineTerm::var(Variable(990_050)),
+            crate::kernel::test_terms::int32_literal(0),
+            crate::kernel::test_terms::int32_variable(990_050),
         ))),
         right: Box::new(Resource::Memory(range(&b, 0, 1))),
     };
