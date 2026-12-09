@@ -4244,7 +4244,7 @@ pub(crate) fn recorded_local_address(
         state,
         &ProgramExpression::Variable(name.clone()),
         &PureFactContext::new(),
-        &mut ExecutionBudget::default(),
+        &mut ExecutionBudget::for_new_execution(),
     )
     .ok()?;
     let [path] = paths.as_slice() else {
