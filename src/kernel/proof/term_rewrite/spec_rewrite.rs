@@ -2222,11 +2222,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(
-                    free_source,
-                ))),
+                right: SpecExpression::value(ProgramValue::int32_variable(free_source)),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2253,11 +2251,11 @@ mod tests {
         };
         assert_eq!(
             left,
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(binder)))
+            SpecExpression::value(ProgramValue::int32_variable(binder))
         );
         assert_eq!(
             right,
-            SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(free_source)))
+            SpecExpression::value(ProgramValue::int32_variable(free_source))
         );
     }
 
@@ -2289,9 +2287,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::Comparison {
-                left: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(source))),
+                left: SpecExpression::value(ProgramValue::int32_variable(source)),
                 operator: ComparisonOperator::Equal,
-                right: SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(load))),
+                right: SpecExpression::value(ProgramValue::int32_variable(load)),
             }),
         };
         let program_replacements = BTreeMap::from([(
@@ -2394,7 +2392,7 @@ mod tests {
                 body: Box::new(SpecIntegerExpression::Add(
                     Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                        SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(fold_item))),
+                        SpecExpression::value(ProgramValue::int32_variable(fold_item)),
                     ))),
                 )),
             },

@@ -450,9 +450,7 @@ mod tests {
                             Address::symbolic(Variable(999623)),
                             ProgramType::Int32Pointer,
                         ))),
-                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(
-                            Variable(999624),
-                        ))),
+                        AlgebraicValue::Program(ProgramValue::int32_variable(Variable(999624))),
                     ],
                     binding_names: Default::default(),
                     body: OldMachineTerm::var(Variable(999622)),

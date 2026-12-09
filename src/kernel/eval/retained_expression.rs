@@ -5418,7 +5418,7 @@ mod mixed_float_tests {
             ExecutionValue::Shared(variable(ProgramType::Int32, 996_214)),
             ExecutionValue::Shared(variable(ProgramType::UInt64, 996_215)),
             ExecutionValue::Shared(variable(ProgramType::Int16, 996_216)),
-            ExecutionValue::Native(crate::kernel::int32(OldMachineTerm::constant(3))),
+            ExecutionValue::Native(ProgramValue::int32_literal(3)),
         ];
         let mut pairs = vec![
             (float32.clone(), float64.clone()),

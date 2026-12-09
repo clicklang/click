@@ -761,11 +761,11 @@ mod tests {
             SymbolicMemory::new()
                 .store(
                     SymbolicMemory::global_pointer("comparison-reader-history"),
-                    crate::kernel::int32(OldMachineTerm::var(state)),
+                    ProgramValue::int32_variable(state),
                 )
                 .store(
                     pointer.clone(),
-                    crate::kernel::int32(OldMachineTerm::var(stored_connection)),
+                    ProgramValue::int32_variable(stored_connection),
                 ),
         );
         let writes = crate::kernel::MemoryRange::new(
@@ -1181,9 +1181,7 @@ mod tests {
                 arguments: vec![
                     PureFunctionArgument::Integer(fold.into()),
                     PureFunctionArgument::algebraic(nested),
-                    PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
-                        Variable(999715),
-                    ))),
+                    PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(999715))),
                     PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
                         MachineIntegerType::Int32,
                         OldMachineTerm::var(Variable(999716)),
@@ -1521,9 +1519,7 @@ mod tests {
             collect_boolean_variables(comparison.producer_view(), mode, &mut actual);
             assert_eq!(actual, expected, "{mode:?}");
         }
-        let argument = PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
-            Variable(970_004),
-        )));
+        let argument = PureFunctionArgument::Value(ProgramValue::int32_variable(Variable(970_004)));
         let call =
             SharedPureApplication::intern("boolean_dependency_call".into(), vec![argument.clone()]);
         let binder = crate::kernel::StoredConditionTerm::variable(Variable(970_003));
