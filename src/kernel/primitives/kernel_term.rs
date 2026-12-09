@@ -704,6 +704,7 @@ struct NodeKeyData {
     machine_conditionals: bool,
     machine_folds: bool,
     machine_matches: bool,
+    plain_machine_without_binders: bool,
     machine_constant: OnceLock<Option<KernelMachineLiteral>>,
     /// The memory arena an address observation belongs to. A machine
     /// observation of an address is interned per arena
@@ -1125,6 +1126,30 @@ impl NodeKey {
             | KernelTermNode::MachineCast { operand, .. } => operand.has_machine_matches(),
             _ => false,
         };
+        let plain_machine_without_binders = shared_machine_operand
+            && match &node {
+                KernelTermNode::Variable(_)
+                | KernelTermNode::MachineLiteral(_)
+                | KernelTermNode::ThreadHandle(_) => true,
+                KernelTermNode::MemoryLoad { address, .. } => {
+                    !matches!(
+                        address.atom(),
+                        AddressBase::Load(_)
+                            | AddressBase::SliceData(_)
+                            | AddressBase::PureFunctionApplication(_)
+                    ) && address
+                        .written()
+                        .is_ok_and(|parts| parts.offset.as_const().is_some())
+                }
+                KernelTermNode::MachineBinary { arguments, .. } => arguments
+                    .iter()
+                    .all(KernelTerm::is_plain_machine_without_binders),
+                KernelTermNode::MachineUnary { operand, .. }
+                | KernelTermNode::MachineCast { operand, .. } => {
+                    operand.is_plain_machine_without_binders()
+                }
+                _ => false,
+            };
         let mathematical_integer = ty == KernelType::Integer
             && match &node {
                 KernelTermNode::IntegerLiteral(_) | KernelTermNode::Variable(_) => true,
@@ -1222,6 +1247,7 @@ impl NodeKey {
             machine_conditionals,
             machine_folds,
             machine_matches,
+            plain_machine_without_binders,
             ty,
             node,
         }))
@@ -1606,6 +1632,13 @@ impl KernelTerm {
 
     pub(crate) fn has_machine_matches(&self) -> bool {
         self.0.key.0.machine_matches
+    }
+
+    /// Whether this shared machine operand consists solely of machine
+    /// arithmetic, casts, literals, variables, and constant-offset reads of
+    /// atomic blocks, containing no Integer subterms or binders.
+    pub(crate) fn is_plain_machine_without_binders(&self) -> bool {
+        self.0.key.0.plain_machine_without_binders
     }
 
     pub(crate) fn has_machine_control_terms(&self) -> bool {

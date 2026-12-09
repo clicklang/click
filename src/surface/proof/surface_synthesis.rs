@@ -9164,7 +9164,7 @@ fn by_value_parameter_input_field(
             pointee_struct: None,
             base: Box::new(program_operand(base.clone())),
             field: name.to_string(),
-            field_type: Some(interface_type.clone()),
+            field_type: Some(*interface_type),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(owner_field_pointer(&base, field_offset)),
                 value_type: declared,

@@ -7067,29 +7067,35 @@ impl<'a> TermRewrite<'a> {
             }
             return to.with_offset(AddressOffset::add(to.offset.clone(), offset));
         }
-        let offset = self.offset(&p.offset);
+        let offset = if self.pointer_offset_exact.is_none()
+            && matches!(p.offset.view(), OffsetView::Constant(_))
+        {
+            p.offset.clone()
+        } else {
+            self.offset(&p.offset)
+        };
         if self.checked_work_exhausted() {
             return exhausted_pointer();
         }
-        Address::new(
-            match &p.base {
-                AddressBase::Symbolic(variable)
-                    if self.resolve_registered_loads
-                        && (self.pointer_variable.is_some()
-                            || self.pointer_exact.is_some()
-                            || self.pointer_offset_exact.is_some())
-                        && crate::kernel::is_load_variable(variable) =>
-                {
-                    AddressBase::Symbolic(
-                        self.rewrite_registered_load(*variable).unwrap_or(*variable),
-                    )
-                }
-                AddressBase::PureFunctionApplication(application) => {
-                    self.charge_rewrite_work(1);
-                    let Some(rewritten) = self.rewrite_application(application) else {
-                        return exhausted_pointer();
-                    };
-                    let word = rewritten.integer_address_operand();
+        let rewritten_base = match &p.base {
+            AddressBase::Symbolic(variable)
+                if self.resolve_registered_loads
+                    && (self.pointer_variable.is_some()
+                        || self.pointer_exact.is_some()
+                        || self.pointer_offset_exact.is_some())
+                    && crate::kernel::is_load_variable(variable) =>
+            {
+                self.rewrite_registered_load(*variable)
+                    .filter(|rewritten| rewritten != variable)
+                    .map(AddressBase::Symbolic)
+            }
+            AddressBase::PureFunctionApplication(application) => {
+                self.charge_rewrite_work(1);
+                let Some(rewritten) = self.rewrite_application(application) else {
+                    return exhausted_pointer();
+                };
+                let word = rewritten.integer_address_operand();
+                Some(
                     if let Some((MachineIntegerType::UInt64, read)) =
                         word.and_then(RetainedProgramValue::written_machine_read)
                     {
@@ -7119,12 +7125,15 @@ impl<'a> TermRewrite<'a> {
                         address.base.clone()
                     } else {
                         AddressBase::PureFunctionApplication(rewritten)
-                    }
-                }
-                other => other.clone(),
-            },
-            offset,
-        )
+                    },
+                )
+            }
+            _ => None,
+        };
+        if rewritten_base.is_none() && offset == p.offset {
+            return p.clone();
+        }
+        Address::new(rewritten_base.unwrap_or_else(|| p.base.clone()), offset)
     }
     fn index_bits(&mut self, value: &SharedMachineIntegerTerm) -> SharedMachineIntegerTerm {
         let operand = value.operand_view();
@@ -7679,13 +7688,61 @@ impl<'a> TermRewrite<'a> {
             .unwrap_or_else(|| self.condition(field))
     }
 
+    fn is_pure_integer_exact_rewrite(&self) -> bool {
+        self.integer_exact.is_some()
+            && !self.comparison_arithmetic
+            && self.comparison_reads.is_none()
+            && self.comparison_algebraic_reads.is_none()
+            && self.conditions.is_none()
+            && self.logical_conditions.is_none()
+            && self.machine_citations.is_none()
+            && self.cited_conditions.is_none()
+            && self.cited_comparison_context.is_none()
+            && self.bounded_uint64_indices.is_none()
+            && self.pointer_association_conditions.is_none()
+            && self.equality_graph.is_none()
+            && self.pointer_context.is_none()
+            && self.collected_conditions.is_none()
+            && self.algebraic.is_none()
+            && self.bitvector.is_none()
+            && self.float_exact.is_none()
+            && self.integer_variables.is_none()
+            && self.typed_variables.is_none()
+            && self.pointer_variable.is_none()
+            && self.pointer_exact.is_none()
+            && self.pointer_value_exact.is_none()
+            && self.pointer_offset_exact.is_none()
+            && self.condition_exact.is_none()
+    }
+
     fn rewrite_stored_machine_comparison(
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
         let view = field.producer_view();
         let (format, relation, operands) = view.comparison()?;
-        if !self.begin_condition_view_visit(view) {
+        let plain_without_binders = matches!(
+            operands,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] if left.is_plain_machine_without_binders()
+                && right.is_plain_machine_without_binders()
+        );
+        if plain_without_binders && self.is_pure_integer_exact_rewrite() {
+            return Some(field.clone());
+        }
+        let ok = if plain_without_binders
+            && self.integer_variables.is_none()
+            && self.typed_variables.is_none()
+        {
+            // No binder exists anywhere in either operand, so no fresh name
+            // can be minted during this comparison rewrite.
+            self.begin_condition_visit()
+        } else {
+            self.begin_condition_view_visit(view)
+        };
+        if !ok {
             return Some(StoredConditionTerm::constant(false));
         }
         if let Some(value) = self
