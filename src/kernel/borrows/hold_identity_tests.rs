@@ -8,11 +8,7 @@ fn holding_a_scope_mints_a_distinct_ledger_identity() {
         AddressBase::Concrete("global:g".to_string()),
         AddressOffset::constant(0),
     );
-    let fact = ResourceFact::own_memory(MemoryRange::new(
-        base,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(8),
-    ));
+    let fact = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 8));
     let context = ResourceContext::new().unchecked_with_fact(fact.clone());
     let ledger = BorrowLedger::new();
     let owner = ledger.fresh_participant().expect("owner identity");
