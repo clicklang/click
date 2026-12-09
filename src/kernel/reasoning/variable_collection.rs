@@ -8021,8 +8021,9 @@ pub(in crate::kernel) fn collect_memory_bitvector_variables_whole(
 }
 
 /// Resource fields read a retained machine word through its operand, as
-/// [`ExecutionValue::machine`] gives it, without exporting the field; other
-/// fields walk their stored value.
+/// [`ExecutionValue::machine`] gives it, and a pointer through
+/// [`crate::kernel::ResourceFieldValues::pointer`], without exporting the
+/// field; other fields walk their stored value.
 fn collect_resource_field_bitvector_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
@@ -8033,10 +8034,13 @@ fn collect_resource_field_bitvector_variables(
             .and_then(ExecutionValue::machine)
         {
             Some((_, operand)) => collect_machine_term_variables(operand, false, variables),
-            None => collect_algebraic_value_bitvector_variables(
-                fields.get(index).expect("field index"),
-                variables,
-            ),
+            None => match fields.pointer(index) {
+                Some(pointer) => collect_written_pointer_bitvector_variables(pointer, variables),
+                None => collect_algebraic_value_bitvector_variables(
+                    fields.get(index).expect("field index"),
+                    variables,
+                ),
+            },
         }
     }
 }
@@ -8099,13 +8103,21 @@ pub(crate) fn collect_program_value_bitvector_variables(
             );
         }
         ProgramValue::Pointer(pointer) => {
-            for address in pointer.pointers() {
-                collect_pointer_bitvector_variables(address, variables);
-            }
-            for count in pointer.metadata_operands() {
-                collect_machine_term_variables(count, false, variables);
-            }
+            collect_written_pointer_bitvector_variables(pointer, variables)
         }
+    }
+}
+
+/// The addresses and wide-pointer metadata a pointer mentions.
+fn collect_written_pointer_bitvector_variables(
+    pointer: &Pointer,
+    variables: &mut BTreeSet<Variable>,
+) {
+    for address in pointer.pointers() {
+        collect_pointer_bitvector_variables(address, variables);
+    }
+    for count in pointer.metadata_operands() {
+        collect_machine_term_variables(count, false, variables);
     }
 }
 
