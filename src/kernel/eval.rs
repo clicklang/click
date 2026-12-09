@@ -1,7 +1,7 @@
 use super::prelude::*;
 
 mod byte_view;
-mod expression;
+pub(super) mod expression;
 mod retained_expression;
 pub(in crate::kernel) use retained_expression::evaluate_expression_value_paths;
 mod memory_loads;
@@ -115,7 +115,6 @@ pub(in crate::kernel) use byte_view::{
     known_integer_byte, mask_byte,
 };
 pub(super) use expression::*;
-pub(crate) use expression::recorded_local_address;
 #[cfg(test)]
 pub(in crate::kernel) use memory_loads::abstract_value_source;
 #[cfg(test)]

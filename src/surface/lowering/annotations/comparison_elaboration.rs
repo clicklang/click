@@ -219,7 +219,7 @@ impl Elaborator<'_> {
             SyntaxProposition::FloatClassification {
                 expression,
                 classification,
-            } => match { let o = self.native_operand(expression, typing); eprintln!("DEBUGFC {expression:?} => {o:?}"); o } {
+            } => match self.native_operand(expression, typing) {
                 // A C function's contract is checked against its C types
                 // only here: a classification of an operand of another
                 // type is refused as the checker refuses one in a theorem.
