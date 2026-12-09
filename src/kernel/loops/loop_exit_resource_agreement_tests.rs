@@ -25,7 +25,9 @@ fn token(quantity: u32) -> ResourceFact {
             name: "ticket".to_string(),
             arguments: Vec::new().into(),
         },
-        Box::new(OldMachineTerm::constant(quantity).into()),
+        Box::new(crate::kernel::test_terms::stored(
+            crate::kernel::test_terms::int32_literal(quantity),
+        )),
     )
 }
 

@@ -72,6 +72,11 @@ pub(crate) fn uint64_value(root: KernelTerm) -> ProgramValue {
     ProgramValue::UInt64(RetainedUInt64::from_exact_root(&root).expect("a uint64 producer"))
 }
 
+/// The `uint64` program value of the variable `id`.
+pub(crate) fn uint64_variable_value(id: u64) -> ProgramValue {
+    uint64_value(machine_variable(MachineIntegerType::UInt64, Variable(id)))
+}
+
 /// A `uint64` literal producer.
 pub(crate) fn uint64_literal(bits: u64) -> KernelTerm {
     machine_literal(MachineIntegerType::UInt64, bits.into())

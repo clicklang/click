@@ -694,9 +694,7 @@ fn a_wide_equality_with_a_narrow_operand_round_trips() {
     let state = ExecutionState::new()
         .with_local(
             "wide",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(910_101)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(910_101),
         )
         .with_local(
             "narrow",
@@ -7889,9 +7887,7 @@ fn click_integer_unary_negation_keeps_subtraction_semantics() {
         ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
             OldMachineTerm::var(Variable(981003)),
         )),
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(981004)),
-        )),
+        crate::kernel::test_terms::uint64_variable_value(981004),
         ProgramValue::int64_literal(i64::MIN),
         ProgramValue::uint64_literal(1),
     ] {
@@ -9790,9 +9786,7 @@ fn closed_machine_orders_round_trip_after_checked_rewrite() {
         (
             "uint64",
             "u64",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(999701)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(999701),
         ),
     ] {
         for bound in [5, 100] {
@@ -12316,9 +12310,7 @@ fn identical_word_comparisons_keep_their_comparison_through_lowering() {
         .with_local("p", ProgramValue::Pointer(pointer))
         .with_local(
             "w",
-            ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-                OldMachineTerm::var(Variable(999_961)),
-            )),
+            crate::kernel::test_terms::uint64_variable_value(999_961),
         );
     let lower = |text: &str| {
         let file = parser::parse(&format!(

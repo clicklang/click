@@ -72,11 +72,9 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
         let _session = crate::kernel::VerificationSession::enter();
         let leaf = OldMachineTerm::ClickFunctionApplication {
             name: "argument_leaf".into(),
-            arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
-                crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::var(Variable(
-                    982821,
-                ))),
-            ))],
+            arguments: vec![PureFunctionArgument::Value(
+                crate::kernel::test_terms::uint64_variable_value(982821),
+            )],
         };
         let mut root = KernelTerm::retained_native_machine_operand(M::UInt64, &leaf);
         for _ in 0..depth {

@@ -191,9 +191,7 @@ fn same_block_offset_rewrite_work(
     assert_eq!(lowered, bound);
     let entry = state.clone().with_local(
         "k",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(8_179_098)),
-        )),
+        crate::kernel::test_terms::uint64_variable_value(8_179_098),
     );
     if from_cursor {
         let local_native_output_213 = state.locals().get_native("cursor");

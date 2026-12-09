@@ -37,9 +37,7 @@ fn shared_let_values_keep_identity_shadowing_and_state_scope() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(992400)),
-        )),
+        crate::kernel::test_terms::uint64_variable_value(992400),
     );
     let old = ExecutionState::new().with_local("v", ProgramValue::uint64_literal(99));
     let scope = SpecScope::unbound(&state, Some(&old));
@@ -82,9 +80,7 @@ fn unused_shared_binding_keeps_its_shift_domain() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(992401)),
-        )),
+        crate::kernel::test_terms::uint64_variable_value(992401),
     );
     let scope = SpecScope::unbound(&state, None);
     for count in [word(3), word(64), name("x")] {
@@ -110,9 +106,7 @@ fn native_expression_reads_only_selected_shared_bindings() {
     let _session = VerificationSession::enter();
     let state = ExecutionState::new().with_local(
         "x",
-        ProgramValue::UInt64(crate::kernel::RetainedUInt64::from_test_word(
-            OldMachineTerm::var(Variable(992402)),
-        )),
+        crate::kernel::test_terms::uint64_variable_value(992402),
     );
     let scope = SpecScope::unbound(&state, None);
     let body = SpecExpression::ProgramExpression(ProgramExpression::Add(
