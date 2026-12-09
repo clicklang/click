@@ -119,12 +119,9 @@ pub(super) trait TypeScope {
     fn point_local_array_element_type(&self, _name: &str) -> Option<ProgramType> {
         None
     }
-    /// The type a C++ reference's carrier points at, from the state this
-    /// scope reads, where that state holds the carrier.
-    fn point_reference_pointee(
-        &self,
-        _carrier: &crate::kernel::BindingName,
-    ) -> Option<ProgramType> {
+    /// The declared pointer type of the C++ reference carrier `carrier`, from
+    /// the state this scope reads, where that state holds the carrier.
+    fn point_reference_type(&self, _carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
         None
     }
     /// The element type of the C string literal `identity`, from the state
@@ -242,6 +239,13 @@ impl TypeScope for SpecElaborationContext {
         state
             .local_object_type(name)
             .or_else(|| state.locals().held_value_local(name).map(|(ty, _)| ty))
+    }
+    fn point_reference_type(&self, carrier: &crate::kernel::BindingName) -> Option<ProgramType> {
+        self.reference_state
+            .as_ref()?
+            .locals()
+            .get(carrier)
+            .map(|value| value.program_type())
     }
     fn contract_exception_type(&self) -> Option<ProgramType> {
         self.values
@@ -636,14 +640,24 @@ impl<'a> TypingEnvironment<'a> {
         self.outer.point_local_array_element_type(name)
     }
 
-    /// The type the C++ reference carrier `carrier` points at in the state
+    /// The pointer type of the C++ reference carrier `carrier` in the state
     /// the scope reads. A carrier is a program binding, outside the lexical
     /// binder namespace, so no binder here hides it.
+    pub(super) fn point_reference_type(
+        &self,
+        carrier: &crate::kernel::BindingName,
+    ) -> Option<ProgramType> {
+        self.outer.point_reference_type(carrier)
+    }
+
+    /// The type the C++ reference carrier `carrier` points at in the state
+    /// the scope reads.
     pub(super) fn point_reference_pointee(
         &self,
         carrier: &crate::kernel::BindingName,
     ) -> Option<ProgramType> {
-        self.outer.point_reference_pointee(carrier)
+        self.point_reference_type(carrier)
+            .and_then(ProgramType::pointee_type)
     }
 
     /// The element type of the C string literal `identity` in the state the

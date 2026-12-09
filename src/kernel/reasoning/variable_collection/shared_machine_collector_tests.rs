@@ -482,3 +482,28 @@ fn cell_variable_counts_and_deltas_traverse_the_retained_value() {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
+
+#[test]
+fn address_conversion_scope_reads_the_retained_address() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let [base, index] = [1_006_701, 1_006_702].map(Variable);
+    let pointer = Address::symbolic(base)
+        .with_offset(AddressOffset::scale_int32(OldMachineTerm::var(index), 4));
+    let native = OldMachineTerm::IntegerAddress(Box::new(pointer), AddressObjectClass::NONE);
+    let root = KernelTermImport::default().machine(format, &native);
+    assert!(matches!(root.node(), KernelTermNode::IntegerAddress { .. }));
+    let maximum = collect_bitvector_scope_summary(&native, &mut Default::default()).max;
+    assert!(maximum >= index.0);
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(
+        collect_machine_operand_scope_summary(
+            MachineOperandView::Shared(&root),
+            &mut Default::default()
+        )
+        .max,
+        maximum
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_machine_leaf());
+}
