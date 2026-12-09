@@ -3788,6 +3788,13 @@ impl Elaborator<'_> {
                 None if typing.is_integer_binding(name.as_str()) => SurfaceTerm::Refused {
                     message: integer_binding_as_c_value(&name),
                 },
+                // A struct local of the state read here has no C value of
+                // its own; its fields do.
+                None if self.binds_nothing(&name, typing) && typing.is_aggregate_local(&name) => {
+                    SurfaceTerm::Refused {
+                        message: format!("`{name}` is a struct; name a field as `{name}.field`"),
+                    }
+                }
                 None if self.binds_nothing(&name, typing) => SurfaceTerm::Unbound { name },
                 // A name lowering binds to a value, such as the index of a
                 // range fold lowered from its Syntax form, has that value's

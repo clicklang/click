@@ -279,6 +279,10 @@ impl TypeScope for DeclaredScope<'_> {
     /// In the state this scope reads, the object lives where that state
     /// binds it. With none, a postcondition outside any `at` is read at the
     /// function's exit, where no call's copy lives.
+    fn is_aggregate_local(&self, name: &str) -> bool {
+        self.point_state()
+            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    }
     fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
         match self.point_state() {
             Some(state) => state.locals().binds(object.clone()),

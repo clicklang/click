@@ -79,6 +79,11 @@ pub(super) trait TypeScope {
     fn object_lives(&self, _object: &crate::kernel::BindingName) -> bool {
         true
     }
+    /// Whether `name` is an aggregate local, such as a struct, of the state
+    /// this scope reads: an object with no scalar value of its own.
+    fn is_aggregate_local(&self, _name: &str) -> bool {
+        false
+    }
     /// This scope at the function's entry, as `old(..)` reads its operand.
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String>;
     /// This scope at the recorded state `selector` names, as
@@ -135,6 +140,11 @@ pub(super) trait TypeScope {
 /// The lowering context answers from the values lowering bound each name to,
 /// with the lookups elaboration used before this boundary existed.
 impl TypeScope for SpecElaborationContext {
+    fn is_aggregate_local(&self, name: &str) -> bool {
+        self.reference_state
+            .as_ref()
+            .is_some_and(|state| state.locals().aggregate_layout(name).is_some())
+    }
     fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
         match &self.reference_state {
             Some(state) => state.locals().binds(object.clone()),
@@ -569,6 +579,12 @@ impl<'a> TypingEnvironment<'a> {
     }
 
     /// The call whose result `result` and region results name here.
+    /// Whether `name` is an aggregate local of the state this scope reads
+    /// (`TypeScope::is_aggregate_local`).
+    pub(super) fn is_aggregate_local(&self, name: &str) -> bool {
+        self.outer.is_aggregate_local(name)
+    }
+
     /// Whether `object` lives where this scope reads (`TypeScope::object_lives`).
     pub(super) fn object_lives(&self, object: &crate::kernel::BindingName) -> bool {
         self.outer.object_lives(object)
