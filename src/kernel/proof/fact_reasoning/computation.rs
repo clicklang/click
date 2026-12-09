@@ -297,23 +297,11 @@ pub(crate) fn trivial_condition_value(field: &StoredConditionTerm) -> Option<boo
             .is_eq()
             .then_some(relation.holds(0, 0));
     }
-    let (_, _, operands) = field.written_comparison_operands()?;
-    trivial_machine_comparison_value(format, relation, operands)
-}
-
-fn trivial_machine_comparison_value(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    [left, right]: [&OldMachineTerm; 2],
-) -> Option<bool> {
-    if left == right {
+    let [left, right] = operands;
+    if left.same_predicate_operand(right) {
         return Some(relation.holds(0, 0));
     }
-    literal_machine_comparison(
-        format,
-        relation,
-        [left, right].map(MachineOperandView::from),
-    )
+    literal_machine_comparison(format, relation, operands)
 }
 
 fn literal_machine_comparison(
@@ -2113,6 +2101,77 @@ fn integer_affine_difference(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reflexivity and literal comparison over the typed operands decide the
+    /// same conditions as they did over the exported written operands.
+    #[test]
+    fn typed_trivial_comparisons_match_the_exported_route() {
+        use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
+        let _session = VerificationSession::enter();
+        let exported = |field: &StoredConditionTerm| {
+            let (format, relation, [left, right]) = field.written_comparison_operands()?;
+            if left == right {
+                return Some(relation.holds(0, 0));
+            }
+            literal_machine_comparison(
+                format,
+                relation,
+                [left, right].map(MachineOperandView::from),
+            )
+        };
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+            CompareRelation::Equal,
+        ];
+        let mut decided = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(993_410));
+            let y = KernelTerm::variable(ty, Variable(993_411));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]),
+                KernelTerm::machine_word(format, 0),
+                KernelTerm::machine_word(format, 5),
+                KernelTerm::machine_word(format, format.format().mask()),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in relations {
+                        let field = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        if field.producer_view().comparison().is_none() {
+                            continue;
+                        }
+                        let expected = exported(&field);
+                        decided += usize::from(expected.is_some());
+                        assert_eq!(
+                            trivial_condition_value(&field),
+                            expected,
+                            "{format:?} {relation:?} {left:?} {right:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(decided > 0);
+    }
 
     #[test]
     fn constructor_machine_payload_keeps_the_written_type_and_binder() {
