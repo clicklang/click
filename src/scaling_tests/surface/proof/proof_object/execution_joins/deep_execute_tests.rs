@@ -47,7 +47,9 @@ fn focused_execute_handles_deep_branches_on_a_two_megabyte_stack() {
                     let environment = ExecutionEnvironment::new();
                     let arguments = (0..depth)
                         .map(|i| {
-                            ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(771_000 + i as u64))
+                            ProgramExpression::value(
+                                crate::kernel::test_terms::int32_variable_value(771_000 + i as u64),
+                            )
                         })
                         .collect::<Vec<_>>();
                     let root = Proof::for_execution_frontier(
