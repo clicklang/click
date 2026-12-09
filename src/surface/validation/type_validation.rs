@@ -471,8 +471,11 @@ fn validate_scoped_integer_proposition_one(
                 // The kind scan reads every match arm binding as an Integer,
                 // having no schema; algebraic validation has typed each one
                 // from its variant's field, so a match leaves the carrier
-                // verdict to it.
-                if !has_algebraic_match && (left_kind == Some(true) || right_kind == Some(true)) {
+                // verdict to it and to typed elaboration.
+                if has_algebraic_match {
+                    return Ok(());
+                }
+                if left_kind == Some(true) || right_kind == Some(true) {
                     if left_kind.is_none() || right_kind.is_none() {
                         return Err(ClickError::new(format!(
                             "mathematical Integer expressions cannot be compared with C values in {context}"
