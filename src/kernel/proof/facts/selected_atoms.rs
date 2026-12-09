@@ -548,8 +548,8 @@ mod tests {
         );
         let application = SharedPureApplication::intern(
             "opaque_body".into(),
-            vec![PureFunctionArgument::Value(crate::kernel::int32(
-                OldMachineTerm::var(Variable(1005397)),
+            vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
+                Variable(1005397),
             ))],
         );
         let mut import = KernelTermImport::default();

@@ -41,6 +41,16 @@ impl PartialEq for ExecutionValue {
 }
 
 impl ProgramValue {
+    /// The `int32` value of the declared variable `variable`.
+    pub(in crate::kernel) fn int32_variable(variable: Variable) -> Self {
+        Self::Int32(crate::kernel::RetainedInt32::variable(variable))
+    }
+
+    /// The `int32` value of the literal `bits`.
+    pub(in crate::kernel) fn int32_literal(bits: u32) -> Self {
+        Self::Int32(crate::kernel::RetainedInt32::literal(bits.into()))
+    }
+
     pub(in crate::kernel) fn from_word32_read(read: WrittenMachineRead) -> Option<Self> {
         match read.borrowed_identity().1 {
             LoadKind::Int32 => crate::kernel::RetainedInt32::from_read(read).map(Self::Int32),
