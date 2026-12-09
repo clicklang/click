@@ -2,7 +2,6 @@
 //! separation and C comparisons' selected two-holder projections share one
 //! index; larger ownership frames never generate all their possible pairs.
 use super::*;
-use crate::kernel::MachineOperandView;
 use std::sync::Arc;
 
 fn anchor(range: &MemoryRange) -> Option<Address> {
@@ -54,13 +53,12 @@ impl EqualityGraph {
             // They need no indexed application (and grant no new conclusion).
             let Some(node) =
                 condition
-                    .written_comparison_operands()
+                    .producer_view()
+                    .comparison()
                     .and_then(|(format, relation, operands)| {
-                        state.terms.machine_comparison_node(
-                            format,
-                            relation,
-                            operands.map(MachineOperandView::Old),
-                        )
+                        state
+                            .terms
+                            .machine_comparison_node(format, relation, operands)
                     })
             else {
                 continue;
@@ -100,8 +98,7 @@ impl EqualityGraph {
         if state.separation_sources.is_empty() {
             return None;
         }
-        let (format, relation, written) = numeric.written_comparison_operands()?;
-        let operands = written.map(MachineOperandView::Old);
+        let (format, relation, operands) = numeric.producer_view().comparison()?;
         // The numeric equation registers any read or pointer inputs before its class lookup.
         self.register_expression_operands(&mut state, operands, [], []);
         let a = state.terms.numeric_address(a);

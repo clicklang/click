@@ -1870,6 +1870,11 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
     for size in [4usize, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut memory = crate::kernel::SymbolicMemory::new().with_block("rewrite_reads", 4096);
+        let base_pointer = ProgramValue::typed_pointer(
+            Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
+            ProgramType::Int32Pointer,
+        );
+        let mut store_states = Vec::new();
         let mut facts = Vec::new();
         let mut reads = Vec::new();
         for index in 0..size {
@@ -1884,8 +1889,19 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 OldMachineTerm::constant(7),
             );
             memory = memory.store(pointer.clone(), crate::kernel::uint32(stored.clone()));
+            let point = if index < 2 {
+                let store_state = ExecutionState::new()
+                    .with_memory(memory.clone())
+                    .begin_function_entry_memory()
+                    .with_local("p", base_pointer.clone());
+                let point = store_state.program_point();
+                store_states.push(store_state);
+                point
+            } else {
+                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory)))
+            };
             let load = OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
+                point,
                 Box::new(pointer),
                 crate::kernel::LoadKind::Int32,
             );
@@ -1950,6 +1966,13 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         ));
         let state = ExecutionState::new()
             .with_memory(memory.clone())
+            .with_local(
+                "p",
+                ProgramValue::typed_pointer(
+                    Address::new("rewrite_reads".into(), AddressOffset::constant(0)),
+                    ProgramType::Int32Pointer,
+                ),
+            )
             .with_local("first", crate::kernel::int32(reads[0].clone()))
             .with_local("second", crate::kernel::int32(reads[1].clone()));
         let mut retained_states = RecordedStates::new();
@@ -2045,18 +2068,37 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
         };
         let recorded_state = state
             .clone()
+            .with_local(
+                "x0",
+                crate::kernel::uint32(OldMachineTerm::var(Variable(8_179_600))),
+            )
             .with_local("second", crate::kernel::int32(stored.clone()));
         let mut recorded_surfaces = SurfacePropositionMap::default();
         recorded_surfaces
             .record_lowering(&alias_surface, &facts[0])
             .unwrap();
+        let mut recorded_retained_states = retained_states.clone();
+        for (index, store_state) in store_states.iter().enumerate() {
+            recorded_retained_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Entry,
+                },
+                store_state.clone(),
+            );
+        }
         let recorded = Proof::for_fixed_state_goal_with_requirements(
             crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
             facts[0].clone(),
             ParameterBinding::default(),
-            FixedStateFrame::new(&recorded_state, &recorded_state, None, &retained_states),
+            FixedStateFrame::new(
+                &recorded_state,
+                &recorded_state,
+                None,
+                &recorded_retained_states,
+            ),
             Some(&anchor),
             &recorded_surfaces,
             SpecDefinitions::new(&predicates, &functions),
@@ -2097,7 +2139,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
                 premises,
                 alias.clone(),
                 ParameterBinding::default(),
-                FixedStateFrame::new(&state, &state, None, &retained_states),
+                FixedStateFrame::new(&state, &state, None, &recorded_retained_states),
                 Some(&anchor),
                 &alias_surfaces,
                 SpecDefinitions::new(&predicates, &functions),
