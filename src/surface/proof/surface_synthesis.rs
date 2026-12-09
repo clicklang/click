@@ -7282,8 +7282,9 @@ fn declared_cell_type(
                 })
                 .or_else(|| {
                     let offset_bytes = pointer
-                        .element_index_from_base_with_width(&owner.pointer, 1)?
-                        .as_const()?;
+                        .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+                        .operand_view()
+                        .word32_constant()?;
                     owner
                         .layout
                         .scalar_field_at_byte_offset(offset_bytes)
@@ -9232,8 +9233,9 @@ fn by_value_parameter_input_field(
             (input.base == pointer.base).then_some((parameter, input))
         })?;
     let offset = pointer
-        .element_index_from_base_with_width(input, 1)?
-        .as_const()?;
+        .shared_element_index_from_base_with_width(input, 1)?
+        .operand_view()
+        .word32_constant()?;
     let layout = parameter.struct_layout()?;
     let base = ProgramExpression::Variable(crate::surface::surface_parameter_binding(
         parameter.binding_name(),
@@ -10336,7 +10338,7 @@ fn synthesize_surface_bitvector_unaudited(
                         if !matches!(element_type, ProgramType::Int64 | ProgramType::UInt64) {
                             return None;
                         }
-                        kernel_pointer.element_index_from_base_with_width(base, 8)?;
+                        kernel_pointer.shared_element_index_from_base_with_width(base, 8)?;
                         Some(element_type)
                     })
                     .unwrap_or(ProgramType::Int64);
@@ -10425,8 +10427,10 @@ fn synthesize_surface_bitvector_unaudited(
                             }
                             interface => interface.pointee_type()?.to_kernel_type(),
                         };
-                        kernel_pointer
-                            .element_index_from_base_with_width(base, element_type.byte_width())?;
+                        kernel_pointer.shared_element_index_from_base_with_width(
+                            base,
+                            element_type.byte_width(),
+                        )?;
                         Some(element_type)
                     });
                 // A read through a pointer a pure function returns is a typed
@@ -11957,8 +11961,8 @@ fn parameter_element_pointer(
             let at_object = |offset: &AddressOffset| {
                 pointer
                     .with_offset(offset.clone())
-                    .element_index_from_base_with_width(base, 1)
-                    .and_then(|bytes| bytes.as_const())
+                    .shared_element_index_from_base_with_width(base, 1)
+                    .and_then(|bytes| bytes.operand_view().word32_constant())
                     == Some(0)
             };
             if at_object(&pointer.offset) {
@@ -12010,8 +12014,8 @@ fn named_element_pointer(
     let Some(index) = synthesis_element_index(pointer, base, element_width) else {
         // A constant displacement from the object is `byte_offset(name, c)`.
         if let Some(bytes) = pointer
-            .element_index_from_base_with_width(base, 1)
-            .and_then(|bytes| bytes.as_const())
+            .shared_element_index_from_base_with_width(base, 1)
+            .and_then(|bytes| bytes.operand_view().word32_constant())
         {
             return (bytes <= i32::MAX as u32).then(|| {
                 SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
@@ -12171,8 +12175,9 @@ fn local_element_name(
             // own value.
             None => {
                 let at_base = pointer
-                    .element_index_from_base_with_width(base, 1)?
-                    .as_const()
+                    .shared_element_index_from_base_with_width(base, 1)?
+                    .operand_view()
+                    .word32_constant()
                     == Some(0);
                 let surface = ProgramExpression::Variable(surface_local_name(name));
                 return Some((surface.clone(), Err(at_base.then_some(surface))));
@@ -12196,8 +12201,9 @@ fn local_element_name(
     });
     let field = declared_struct.and_then(|tag| {
         let bytes = pointer
-            .element_index_from_base_with_width(base, 1)?
-            .as_const()?;
+            .shared_element_index_from_base_with_width(base, 1)?
+            .operand_view()
+            .word32_constant()?;
         struct_field_at(tag, i64::from(bytes)).filter(|_| bytes != 0)
     });
     let surface = ProgramExpression::Variable(surface_local_name(name));
@@ -12217,8 +12223,9 @@ fn local_element_name(
         // spelled only at its own address.
         Some(crate::kernel::LayoutSize::Of(_)) => {
             let at_base = pointer
-                .element_index_from_base_with_width(base, 1)?
-                .as_const()
+                .shared_element_index_from_base_with_width(base, 1)?
+                .operand_view()
+                .word32_constant()
                 == Some(0);
             (surface.clone(), Err(at_base.then_some(surface)))
         }

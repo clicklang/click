@@ -14374,3 +14374,53 @@ fn written_machine_depth_agrees_with_its_exported_word() {
     }
     assert!(written >= words.len(), "{written}");
 }
+
+/// A byte or element index read as a constant, or only checked to exist,
+/// is the same answer from the shared index as from the native one.
+#[test]
+fn shared_element_index_answers_as_the_native_index_for_constant_and_existence_readers() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let k = || {
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(crate::kernel::Variable(998_821)), 4)
+    };
+    let j = || {
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(crate::kernel::Variable(998_822)), 1)
+    };
+    let c = AddressOffset::constant;
+    let add = AddressOffset::raw_add;
+    let symbolic = |offset| Address::symbolic(crate::kernel::Variable(998_820)).with_offset(offset);
+    let other = Address::symbolic(crate::kernel::Variable(998_823));
+    let pairs = [
+        (symbolic(c(0)), symbolic(c(0))),
+        (symbolic(c(12)), symbolic(c(0))),
+        (symbolic(c(13)), symbolic(c(0))),
+        (symbolic(c(-8)), symbolic(c(0))),
+        (symbolic(c(12)), symbolic(c(4))),
+        (symbolic(add(c(8), k())), symbolic(c(8))),
+        (symbolic(add(k(), c(8))), symbolic(c(8))),
+        (symbolic(add(add(c(8), k()), c(4))), symbolic(c(8))),
+        (symbolic(add(add(c(8), k()), c(-4))), symbolic(c(8))),
+        (symbolic(add(c(8), j())), symbolic(c(8))),
+        (symbolic(k()), symbolic(j())),
+        (symbolic(add(k(), j())), symbolic(k())),
+        (symbolic(c(4)), other.with_offset(c(0))),
+    ];
+    for (pointer, base) in &pairs {
+        for width in [1, 4, 8] {
+            let native = pointer.element_index_from_base_with_width(base, width);
+            let shared = pointer.shared_element_index_from_base_with_width(base, width);
+            assert_eq!(
+                native.is_some(),
+                shared.is_some(),
+                "{pointer:?} from {base:?} at {width}"
+            );
+            assert_eq!(
+                native.as_ref().and_then(OldMachineTerm::as_const),
+                shared
+                    .as_ref()
+                    .and_then(|index| index.operand_view().word32_constant()),
+                "{pointer:?} from {base:?} at {width}"
+            );
+        }
+    }
+}
