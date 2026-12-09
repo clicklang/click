@@ -148,7 +148,7 @@ fn a_64_bit_size_counts_its_elements_at_uint64() {
 }
 
 #[test]
-fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
+fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_form() {
     let _session = crate::kernel::VerificationSession::enter();
     let argument = OldMachineTerm::var(Variable(10993631));
     let inner = |argument| OldMachineTerm::ClickFunctionApplication {
@@ -171,9 +171,11 @@ fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
         before, after,
         "the observations have the same numeric identity"
     );
+    // The two argument forms are one value; their written payloads still differ.
+    assert_eq!(before.structural_value(), after.structural_value());
     assert_ne!(
-        before.structural_value(),
-        after.structural_value(),
+        format!("{:?}", before.structural_value()),
+        format!("{:?}", after.structural_value()),
         "producer payloads differ"
     );
     let outer = |argument| OldMachineTerm::ClickFunctionApplication {
@@ -195,8 +197,8 @@ fn allocation_size_rewrite_keeps_the_mappers_exact_call_argument_payload() {
         panic!("retained argument");
     };
     assert_eq!(
-        actual.structural_value(),
-        after.structural_value(),
+        format!("{:?}", actual.structural_value()),
+        format!("{:?}", after.structural_value()),
         "rewrite must keep the new producer payload"
     );
 }

@@ -322,7 +322,8 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
         };
         let a = goal(before.clone(), MachineIntegerType::UInt64);
         let b = goal(before.clone(), MachineIntegerType::UInt64);
-        assert_ne!(a, b, "fresh exact producer handles");
+        // Fresh carriers of one read at one state are one goal.
+        assert_eq!(a, b, "one goal despite fresh producer handles");
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         let ((ka, kb), work) = crate::instrumentation::measure_deterministic_work(|| {
             (RewriteGoalKey::new(&a), RewriteGoalKey::new(&b))

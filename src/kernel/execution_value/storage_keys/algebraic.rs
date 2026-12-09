@@ -170,10 +170,10 @@ impl AlgebraicStorageKey {
         use super::scalar::ArgumentKey;
 
         if let Some(carrier) = carrier {
-            return Self::list(vec![
-                Self::tag(1),
-                Self::atom(Atom::Argument(ArgumentKey::SharedMachine(carrier.clone()))),
-            ]);
+            let ArgumentKey::Program(value) = ArgumentKey::shared_machine(carrier) else {
+                unreachable!("a machine carrier keys as a program value")
+            };
+            return Self::list(vec![Self::tag(0), Self::program_payload(value)]);
         }
         if matches!(root.ty(), KernelType::Algebraic(_)) {
             return Self::list(vec![Self::tag(3), for_root(root)]);
@@ -186,7 +186,6 @@ impl AlgebraicStorageKey {
         }
         let (rank, payload) = match ArgumentKey::shared(root) {
             ArgumentKey::Program(value) => (0, Self::program_payload(value)),
-            value @ ArgumentKey::SharedMachine(_) => (1, Self::atom(Atom::Argument(value))),
             value @ ArgumentKey::Integer(_) => (2, Self::atom(Atom::Argument(value))),
             value @ ArgumentKey::Array(..) => (4, Self::atom(Atom::Argument(value))),
             ArgumentKey::Algebraic(_) => unreachable!("algebraic child was projected"),

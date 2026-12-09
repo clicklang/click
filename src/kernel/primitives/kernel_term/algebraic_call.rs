@@ -42,7 +42,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn algebraic_calls_preserve_numeric_argument_forms_and_exact_payloads() {
+    fn algebraic_calls_over_either_word_argument_form_are_one_value_with_exact_payloads() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let word = OldMachineTerm::add(
@@ -60,7 +60,7 @@ mod tests {
                 word,
             )),
         ];
-        assert_ne!(arguments[0], arguments[1]);
+        assert_eq!(arguments[0], arguments[1]);
         let sources = arguments.map(|arg| AlgebraicTerm {
             algebraic_type: ty.clone(),
             node: AlgebraicTermNode::PureFunctionApplication {

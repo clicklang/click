@@ -1741,8 +1741,10 @@ mod tests {
         assert!(cell.value().shared().is_none());
     }
 
+    /// Calls over the two forms of one word argument are one native value
+    /// and one stored value, so refresh may keep either payload.
     #[test]
-    fn exact_native_value_comparison_does_not_use_machine_storage_equivalence() {
+    fn calls_over_the_two_word_argument_forms_are_one_native_value() {
         let _session = crate::kernel::VerificationSession::enter();
         let argument = OldMachineTerm::var(Variable(998319));
         let call = |argument| {
@@ -1759,7 +1761,7 @@ mod tests {
         let shared_argument = call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, argument),
         ));
-        assert_ne!(native_argument, shared_argument);
+        assert_eq!(native_argument, shared_argument);
         let native = StoredExecutionValue::from(native_argument.clone());
         let retained = StoredExecutionValue::from(shared_argument.clone());
         assert_eq!(
@@ -1767,10 +1769,10 @@ mod tests {
             "storage observes the same typed call argument"
         );
         assert!(
-            !native.same_native_value(&retained),
-            "refresh keeps exact native payloads"
+            native.same_native_value(&retained),
+            "the two argument forms are one native value"
         );
-        assert!(!retained.same_native_value(&native));
+        assert!(retained.same_native_value(&native));
         assert!(native.same_native_value(&native.clone()));
         let ProgramValue::UInt32(term) = &native_argument else {
             unreachable!()

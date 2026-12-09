@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(observed, expected);
     }
     #[test]
-    fn algebraic_conditional_call_carriers_keep_native_identity() {
+    fn algebraic_conditional_call_carriers_omit_pointer_declaration_metadata() {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = KernelMatch::test_scrutinee(vec![]).algebraic_type;
         let format = MachineIntegerType::Int32;
@@ -300,11 +300,14 @@ mod tests {
                     },
                 }
             });
-            assert_eq!(sources[0] == sources[1], !exact);
+            // Like native pointer equality, call carriers omit pointer
+            // declaration metadata, in exact and written form alike.
+            assert_eq!(sources[0], sources[1]);
             let roots = sources
                 .each_ref()
                 .map(|source| KernelTermImport::default().algebraic(source));
-            assert_eq!(roots[0].algebraic_syntax_equal(&roots[1]), !exact);
+            // The kernel's native observation agrees, so both layers fold.
+            assert!(roots[0].algebraic_syntax_equal(&roots[1]));
             for (root, source) in roots.iter().zip(&sources) {
                 assert_eq!(
                     KernelTermExport::default().algebraic(root).unwrap(),

@@ -5138,7 +5138,9 @@ impl AlgebraicTermNode {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+/// Equality, order and hashing are written out below: a machine word is the
+/// same argument whether it is a `Value` or a `SharedMachine`.
+#[derive(Clone, Debug)]
 pub enum PureFunctionArgument {
     Value(ProgramValue),
     /// A typed word argument whose expression remains in the common DAG.
@@ -5700,6 +5702,105 @@ impl AlgebraicValue {
                         .is_some_and(|variants| variants == &value.algebraic_type.variants))
                     && value.is_well_formed()
             }
+        }
+    }
+}
+
+/// The derived identity of an argument, by reference.
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum PureFunctionArgumentIdentity<'a> {
+    Value(&'a ProgramValue),
+    SharedMachine(&'a SharedMachineIntegerTerm),
+    Integer(&'a SharedIntegerTerm),
+    Algebraic(&'a AlgebraicArgument),
+    ArrayRef {
+        point: &'a Option<ProgramPoint>,
+        pointer: &'a ProgramValue,
+        element_type: &'a ProgramType,
+    },
+}
+
+impl PureFunctionArgument {
+    fn identity(&self) -> PureFunctionArgumentIdentity<'_> {
+        match self {
+            Self::Value(value) => PureFunctionArgumentIdentity::Value(value),
+            Self::SharedMachine(value) => PureFunctionArgumentIdentity::SharedMachine(value),
+            Self::Integer(value) => PureFunctionArgumentIdentity::Integer(value),
+            Self::Algebraic(value) => PureFunctionArgumentIdentity::Algebraic(value),
+            Self::ArrayRef {
+                point,
+                pointer,
+                element_type,
+            } => PureFunctionArgumentIdentity::ArrayRef {
+                point,
+                pointer,
+                element_type,
+            },
+        }
+    }
+
+    /// Transitional: integer words have two argument forms while
+    /// `SharedMachine` cannot carry exact producer payloads. A machine word
+    /// compares and hashes by the storage key both forms share; every other
+    /// argument keeps its derived identity. This goes when `Value` stops
+    /// carrying machine-integer words (roadmap/kernel-term-split.md).
+    fn is_machine_word(&self) -> bool {
+        match self {
+            Self::SharedMachine(_) => true,
+            Self::Value(value) => matches!(
+                value,
+                ProgramValue::Int8(_)
+                    | ProgramValue::Int16(_)
+                    | ProgramValue::Int32(_)
+                    | ProgramValue::UInt8(_)
+                    | ProgramValue::UInt16(_)
+                    | ProgramValue::UInt32(_)
+                    | ProgramValue::Int64(_)
+                    | ProgramValue::UInt64(_)
+                    | ProgramValue::Int128(_)
+                    | ProgramValue::UInt128(_)
+            ),
+            _ => false,
+        }
+    }
+}
+
+impl PartialEq for PureFunctionArgument {
+    /// Agrees with [`Ord`], without its structural walk: a SharedMachine
+    /// word equals only a machine word with the same storage key, whose
+    /// comparison is a pointer comparison for interned keys. No other
+    /// argument's key has a machine-integer scalar type.
+    fn eq(&self, other: &Self) -> bool {
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
+        if matches!(self, Self::SharedMachine(_)) || matches!(other, Self::SharedMachine(_)) {
+            return self.is_machine_word()
+                && other.is_machine_word()
+                && ArgumentKey::native(self) == ArgumentKey::native(other);
+        }
+        self.identity() == other.identity()
+    }
+}
+impl Eq for PureFunctionArgument {}
+impl PartialOrd for PureFunctionArgument {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for PureFunctionArgument {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use crate::kernel::execution_value::storage_keys::ArgumentKey;
+        if matches!(self, Self::SharedMachine(_)) || matches!(other, Self::SharedMachine(_)) {
+            return ArgumentKey::native(self).cmp(&ArgumentKey::native(other));
+        }
+        self.identity().cmp(&other.identity())
+    }
+}
+impl std::hash::Hash for PureFunctionArgument {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        if self.is_machine_word() {
+            crate::kernel::execution_value::storage_keys::ArgumentKey::native(self).hash(state);
+        } else {
+            self.identity().hash(state);
         }
     }
 }
