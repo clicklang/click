@@ -729,6 +729,34 @@ impl OldMachineTerm {
     }
 }
 
+impl KernelTerm {
+    /// `left * right` at the 32-bit `format` over operand views, with the
+    /// folds of `OldMachineTerm::multiply_at`: constants, `x * 1` and
+    /// `x * 0`. An unfolded product keeps each operand's written root.
+    pub(in crate::kernel) fn machine_multiply_folded32(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        debug_assert!(matches!(
+            format,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32
+        ));
+        let constant = |bits: u32| Self::machine_word(format, u128::from(bits));
+        let [left, right] = operands;
+        match (left.written_word32(), right.written_word32()) {
+            (Some(left), Some(right)) => constant(left.wrapping_mul(right)),
+            (_, Some(1)) => Self::written_machine_operand_view(format, left),
+            (Some(1), _) => Self::written_machine_operand_view(format, right),
+            (_, Some(0)) | (Some(0), _) => constant(0),
+            _ => Self::machine_binary_shared(
+                format,
+                MachineBinaryOp::Multiply,
+                operands.map(|operand| Self::written_machine_operand_view(format, operand)),
+            ),
+        }
+    }
+}
+
 impl OldMachineTerm {
     /// Keep pointer-to-integer casts canonical when checked rewriting turns
     /// a symbolic pointer into null, just as C cast evaluation does.
@@ -6569,6 +6597,66 @@ mod word32_compare_view_parity_tests {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod folded_arithmetic_tests {
+    use super::*;
+
+    /// The view constructor builds the stored word that the written
+    /// constructor builds, for every fold and for the unfolded product, at
+    /// both 32-bit formats and for variable, literal and read operands.
+    #[test]
+    fn multiply_over_views_matches_the_written_constructor() {
+        use MachineIntegerType::{Int32, UInt32};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new().with_block("folded-product", 8);
+        let read = OldMachineTerm::read_named(
+            ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+            Box::new(Address::new(
+                "folded-product".into(),
+                AddressOffset::constant(0),
+            )),
+            crate::kernel::LoadKind::Int32,
+        );
+        let x = OldMachineTerm::var(Variable(1_017_001));
+        let y = OldMachineTerm::var(Variable(1_017_002));
+        let c = OldMachineTerm::constant;
+        let operands = [
+            (c(6), c(7)),
+            (c(0xffff_ffff), c(3)),
+            (x.clone(), c(1)),
+            (c(1), x.clone()),
+            (x.clone(), c(0)),
+            (c(0), read.clone()),
+            (x.clone(), c(4)),
+            (read.clone(), c(4)),
+            (x.clone(), y.clone()),
+            (read, x),
+        ];
+        for format in [Int32, UInt32] {
+            for (left, right) in &operands {
+                let written = StoredMachineTerm::new(
+                    format,
+                    OldMachineTerm::multiply_at(format, left.clone(), right.clone()),
+                );
+                let [left, right] = [left, right].map(|operand| {
+                    StoredMachineTerm::new(
+                        format,
+                        OldMachineTerm::operand32(format, operand.clone()),
+                    )
+                });
+                let root = KernelTerm::machine_multiply_folded32(
+                    format,
+                    [left.operand_view(), right.operand_view()],
+                );
+                let viewed = StoredMachineTerm::from_root(root).expect("32-bit product");
+                assert_eq!(viewed, written, "{format:?}: {left:?} * {right:?}");
+                assert_eq!(format!("{viewed:?}"), format!("{written:?}"));
             }
         }
     }
