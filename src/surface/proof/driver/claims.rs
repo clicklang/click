@@ -931,9 +931,7 @@ fn prove_claims_by_checked_tactics(
     let _automation_scope = super::implicit_solve_scope::ClaimScope::enter(proof_label);
     let _local_layouts =
         super::surface_synthesis::LocalStructLayoutScope::enter(parsed_function, function_block);
-    let mut program =
-        build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
-    super::checked_drivers::drop_terminal_split_finishes(&mut program);
+    let program = build_internal_proof_with_source(tactics, proof_label.as_str(), tactic_source)?;
     let generated_by_source_index = match tactic_source {
         ProofTacticSource::SourceSyntax => None,
         ProofTacticSource::GeneratedBy { source_index } => Some(source_index),
@@ -1414,9 +1412,8 @@ fn entry_type_resource_split(
 /// exit it closes what is still open, as the implicit closer does. A script
 /// that ends in `match`, `outcomes`, `both` or structural induction ends in
 /// its arms, each with its own implicit closer, so nothing is appended after
-/// it. A bare proof `if` or `cases` runs the remaining C separately in
-/// each arm, and the appended implicit closer closes each returned path.
-/// A split with an interface can instead run the tail after the join.
+/// it. The tail of a proof `if` or `cases` runs from the continuation
+/// that its live arms reach. An arm that finishes keeps its own proof.
 /// Returns whether the tail was appended.
 pub(super) fn with_implicit_tail(tactics: &[ProofTactic]) -> (Vec<ProofTactic>, bool) {
     let mut tactics = tactics.to_vec();

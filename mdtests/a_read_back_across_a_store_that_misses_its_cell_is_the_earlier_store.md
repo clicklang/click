@@ -154,6 +154,7 @@ int32 heap_planned(int32 u) {
     step();
     step();
     if buf == 0 {
+        finish();
     } else {
         step();
         step();
@@ -187,6 +188,7 @@ int32 heap_stepped(int32 u) {
     step();
     step();
     if buf == 0 {
+        finish();
     } else {
         step();
         step();
@@ -226,6 +228,7 @@ int32 zeroed_heap_planned(int32 u) {
     step();
     step();
     if buf == 0 {
+        finish();
     } else {
         step();
         step();
