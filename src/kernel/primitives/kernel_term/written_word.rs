@@ -354,6 +354,126 @@ impl WrittenWordSlot {
     }
 }
 
+impl KernelTerm {
+    /// The structured root a written machine word denotes, built from the
+    /// slot it retains. It is exactly the root that importing the word's
+    /// written form would build, so a normalizer that continues on it sees
+    /// the same producers the written word names.
+    pub(crate) fn opened_written_machine(&self) -> Option<KernelTerm> {
+        let KernelTermNode::WrittenMachine(written) = self.node() else {
+            return None;
+        };
+        let result = written.format;
+        Some(match &written.source {
+            WrittenMachineSource::Expression(input) => match input.as_ref() {
+                WrittenWordInput::Word(slot) => slot.opened(result),
+                // Deletion blocker: an untyped word call imports its
+                // arguments' written words until its slots open directly.
+                WrittenWordInput::Call(call) => transitional_written_import(result, call.word()),
+            },
+            // Deletion blocker: an address index without a shared operand
+            // keeps only its structural word.
+            WrittenMachineSource::AddressIndex(index) => {
+                transitional_written_import(result, index.structural_value())
+            }
+        })
+    }
+}
+
+/// The written form of a slot whose producers do not yet build their own
+/// root. Each caller names the slot kind it waits on.
+fn transitional_written_import(result: MachineIntegerType, word: &OldMachineTerm) -> KernelTerm {
+    KernelTermImport::for_exact_field_inputs().machine(result, word)
+}
+
+impl WrittenWordSlot {
+    /// This slot's root observed as `result`, as importing its written form builds it.
+    fn opened(&self, result: MachineIntegerType) -> KernelTerm {
+        let carrier = KernelType::Program(result.program_type());
+        match self {
+            Self::Leaf(WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf), _) => {
+                leaf.root().with_machine_observation_type(result)
+            }
+            Self::Leaf(WrittenOperandLeaf::Variable(variable), _) => {
+                KernelTerm::intern(carrier, KernelTermNode::Variable(*variable.variable()))
+            }
+            Self::Count(application, _) => {
+                KernelTerm::application_count(application).with_machine_observation_type(result)
+            }
+            Self::BoolCast(destination, guard, _) => KernelTerm::intern(
+                carrier,
+                KernelTermNode::BoolCast {
+                    destination: *destination,
+                    operand: guard.kernel_operand(),
+                },
+            ),
+            // A selected wide read keeps its owned slot; any other exact read
+            // is the producer's descriptor.
+            Self::Read(read, _) => {
+                let (_, address, kind) = read.written_read_parts();
+                if result.format().bits() == 128
+                    && LoadKind::of_type(result.program_type()) == Some(kind)
+                    && reads::exact_address(address)
+                {
+                    KernelTerm::from_owned_machine_read(result, read.clone())
+                } else if let Some(root) = read.producer(result) {
+                    root
+                } else {
+                    // Deletion blocker: a read whose address is not exact
+                    // keeps its written word.
+                    transitional_written_import(result, self.written())
+                }
+            }
+            Self::Address(address, class, _)
+                if matches!(
+                    result,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                ) =>
+            {
+                KernelTerm::numeric_address_term(result, address, class.clone())
+            }
+            Self::IntegerConversion(value, destination, _) => KernelTerm::intern(
+                carrier,
+                KernelTermNode::IntegerToMachine {
+                    destination: *destination,
+                    operand: value.root().clone(),
+                },
+            ),
+            Self::Binary(operation, _) => {
+                let (operator, format, operands) = operation.parts();
+                let root = KernelTerm::machine_binary_shared_as(
+                    result,
+                    format,
+                    operator,
+                    operands.each_ref().map(|operand| match operand {
+                        WrittenOperandLeaf::Variable(variable) => variable.root().clone(),
+                        WrittenOperandLeaf::Literal(leaf) | WrittenOperandLeaf::Shared(leaf) => {
+                            leaf.root().clone()
+                        }
+                    }),
+                );
+                KernelTermImport::for_exact_field_inputs()
+                    .import_written_operator(
+                        &root,
+                        result,
+                        written_unary::WrittenOperatorImport::Machine,
+                    )
+                    .expect("written binary operator")
+            }
+            // Pending: the call root shares `KernelTermImport::machine_call`,
+            // which needs this slot's selected application.
+            Self::MixedCall(_) => transitional_written_import(result, self.written()),
+            // Deletion blocker: a narrow address keeps its written word.
+            Self::Address(..) => transitional_written_import(result, self.written()),
+            // Deletion blockers: a compound stores its written word natively,
+            // and these slots have no structured constructor yet.
+            Self::Compound(_) | Self::FloatArithmetic(..) | Self::Produced(_) | Self::Call(_) => {
+                transitional_written_import(result, self.written())
+            }
+        }
+    }
+}
+
 impl KernelTermNode {
     fn written_word_input(&self) -> Option<&WrittenWordInput> {
         Some(match self {
@@ -446,6 +566,118 @@ impl KernelTermNode {
 mod tests {
     use super::*;
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
+    /// Each slot opens to exactly the root its written word imports to.
+    #[test]
+    fn written_machine_slots_open_to_the_root_their_written_word_imports() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        use MachineIntegerType as Ty;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(997_601));
+        let count = SharedPureApplication::intern(
+            "slice".into(),
+            vec![PureFunctionArgument::Value(crate::kernel::int32(
+                OldMachineTerm::var(Variable(997_602)),
+            ))],
+        );
+        let words = [
+            ("literal", OldMachineTerm::uint64_constant(17)),
+            ("variable", OldMachineTerm::var(Variable(997_603))),
+            ("count", OldMachineTerm::PureApplicationCount(count)),
+            (
+                "exact read",
+                OldMachineTerm::read_named(
+                    point.clone().for_exact_read(),
+                    address.clone(),
+                    LoadKind::Int32,
+                ),
+            ),
+            (
+                "indexed read",
+                OldMachineTerm::read_named(
+                    point.clone().for_indexed_cell_read(),
+                    address.clone(),
+                    LoadKind::Bits64,
+                ),
+            ),
+            (
+                "wide read",
+                OldMachineTerm::read_named(
+                    point.clone().for_exact_read(),
+                    address.clone(),
+                    LoadKind::Int128,
+                ),
+            ),
+            (
+                "address",
+                OldMachineTerm::IntegerAddress(
+                    Box::new(address.clone()),
+                    AddressObjectClass::new(Some(CAccessClass::Scalar(CScalarClass::Int))),
+                ),
+            ),
+            (
+                "integer conversion",
+                OldMachineTerm::IntegerToMachine {
+                    value: SharedIntegerTerm::from_root(KernelTerm::variable(
+                        KernelType::Integer,
+                        Variable(997_604),
+                    )),
+                    destination: Ty::Int64,
+                },
+            ),
+            (
+                "boolean cast",
+                OldMachineTerm::BoolCast {
+                    to: Ty::UInt8,
+                    value: StoredConditionTerm::variable(Variable(997_605)),
+                },
+            ),
+            (
+                "binary",
+                OldMachineTerm::add(
+                    OldMachineTerm::var(Variable(997_606)),
+                    OldMachineTerm::constant(1),
+                ),
+            ),
+            (
+                "compound",
+                OldMachineTerm::legacy_cast(
+                    crate::kernel::MachineCastSpelling::UInt64From32,
+                    Box::new(OldMachineTerm::var(Variable(997_607))),
+                ),
+            ),
+        ];
+        for (name, word) in words {
+            for format in [Ty::Int32, Ty::UInt8, Ty::Int64, Ty::UInt64, Ty::Int128] {
+                let root = KernelTerm::from_written_word_input(
+                    format,
+                    WrittenWordInput::Word(WrittenWordSlot::from(word.clone())),
+                );
+                let KernelTermNode::WrittenMachine(written) = root.node() else {
+                    panic!("{name}: written machine word");
+                };
+                let expected =
+                    KernelTermImport::for_exact_field_inputs().machine(format, written.value());
+                let opened = root.opened_written_machine().expect("written machine word");
+                // An imported scalar is a fresh payload on every import; the
+                // transitional arms build it by the same call.
+                if matches!(expected.node(), KernelTermNode::ImportedScalar(_)) {
+                    assert!(
+                        matches!(opened.node(), KernelTermNode::ImportedScalar(_)),
+                        "{name} as {format:?}"
+                    );
+                } else {
+                    assert_eq!(opened, expected, "{name} as {format:?}");
+                }
+            }
+        }
+        let leaf = KernelTerm::machine_word(Ty::UInt32, 5);
+        assert_eq!(leaf.opened_written_machine(), None);
+    }
 
     #[test]
     fn exact_word_slot_leaves_preserve_the_written_constructor_in_all_traits() {

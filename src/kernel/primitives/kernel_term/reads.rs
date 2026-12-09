@@ -343,7 +343,7 @@ impl KernelTerm {
 /// the producer-local legacy boundary until their own shared forms migrate.
 /// Shared index identities include their nested read states, so admitting
 /// an address never re-walks the retained index expression.
-fn exact_address(address: &Address) -> bool {
+pub(super) fn exact_address(address: &Address) -> bool {
     let mut pending = vec![&address.offset];
     while let Some(offset) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);

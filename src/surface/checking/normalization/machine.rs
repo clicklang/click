@@ -272,8 +272,17 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     N::MachineLiteral(_) => term.clone(),
                     _ if opaque_word(term) => term.clone(),
                     _ if let Some(leaf) = int32_identity_leaf(term) => leaf.clone(),
+                    // A written word continues as the producers it retains.
+                    _ if let Some(opened) = term.opened_written_machine() => {
+                        if opened == *term {
+                            term.clone()
+                        } else {
+                            normalize(&opened).unwrap_or(opened)
+                        }
+                    }
                     _ => {
-                        // Other operations have their own Surface normalization rules.
+                        // Deletion blocker: no other machine producer reaches this
+                        // rule in the mdtests or the library tests.
                         let field =
                             StoredMachineTerm::from_root(term.clone()).expect("machine operand");
                         KernelTermImport::for_exact_field_inputs()
