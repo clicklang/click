@@ -311,7 +311,7 @@ pub(crate) fn convert_value(
     }
     // Keep the typed conversion available to execution. Only this legacy
     // ProgramValue result boundary may explicitly write the other carriers.
-    if !wide && (source.format().bits() == 64 || destination.format().bits() == 64) {
+    if !wide {
         let value = ExecutionValue::Native(value);
         if let Some(result) = crate::kernel::spec::execution_machine_cast(
             &value,
@@ -903,6 +903,40 @@ fn cast_shared_operand(
 #[cfg(test)]
 mod shared_operand_tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_conversion_keeps_the_written_conversion_term() {
+        use crate::kernel::{KernelTerm, KernelTermExport, KernelType, Variable};
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let narrow = [T::Int8, T::Int16, T::Int32, T::UInt8, T::UInt16, T::UInt32];
+        let mut index = 992_700;
+        for source in narrow {
+            for destination in narrow {
+                index += 1;
+                let root = KernelTerm::variable(
+                    KernelType::Program(source.program_type()),
+                    Variable(index),
+                );
+                let word = KernelTermExport::machine(&root).unwrap();
+                let inputs = [
+                    ExecutionValue::Shared(root).into_native(),
+                    source.value_from_term(word).unwrap(),
+                ];
+                for input in inputs {
+                    let reference =
+                        convert_written_value(&input, source, destination, false).unwrap();
+                    let converted = convert_value(input.clone(), destination).unwrap();
+                    assert_eq!(converted.program_type(), destination.program_type());
+                    assert_eq!(
+                        crate::kernel::spec::program_value_bitvector_term(&converted),
+                        crate::kernel::spec::program_value_bitvector_term(&reference),
+                        "{source:?} to {destination:?} from {input:?}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn inspecting_an_integer_conversion_does_not_prepare_a_word() {
