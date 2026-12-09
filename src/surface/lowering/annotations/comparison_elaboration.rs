@@ -223,18 +223,9 @@ impl Elaborator<'_> {
                 // A C function's contract is checked against its C types
                 // only here: a classification of an operand of another
                 // type is refused as the checker refuses one in a theorem.
-                // A load the front end left untyped, `*p`, reads its
-                // pointer's pointee.
                 Some(operand)
-                    if let Some(actual) = stated_program_type(&operand).or_else(|| {
-                        let SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) =
-                            expression
-                        else {
-                            return None;
-                        };
-                        self.declarations
-                            .program_expression_array_element_type(pointer, typing)
-                    }) && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
+                    if let Some(actual) = stated_program_type(&operand)
+                        && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
                 {
                     SurfaceProposition::Refused {
                         message: format!(
@@ -3532,6 +3523,38 @@ impl Elaborator<'_> {
         {
             return SurfaceTerm::Program {
                 expression: crate::surface::c_unary::function_address(key, *signature),
+            };
+        }
+        // A load the front end resolved but left untyped, `*p`, reads its
+        // pointer's scalar pointee, as a typed load does.
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Load(pointer)) = &term
+            && let Some(value_type) = self
+                .declarations
+                .program_expression_array_element_type(pointer, typing)
+                .filter(|value_type| {
+                    matches!(
+                        value_type,
+                        ProgramType::Int8
+                            | ProgramType::Int16
+                            | ProgramType::Int32
+                            | ProgramType::Int64
+                            | ProgramType::Int128
+                            | ProgramType::UInt8
+                            | ProgramType::UInt16
+                            | ProgramType::UInt32
+                            | ProgramType::UInt64
+                            | ProgramType::UInt128
+                            | ProgramType::Float32
+                            | ProgramType::Float64
+                    )
+                })
+            && let Some(pointer) =
+                self.native_operand(&SyntaxTerm::ProgramExpression((**pointer).clone()), typing)
+            && !matches!(pointer, SurfaceTerm::Refused { .. })
+        {
+            return SurfaceTerm::Dereference {
+                pointer: Box::new(pointer),
+                value_type,
             };
         }
         // A C expression the front end resolved is read as it resolved it,
