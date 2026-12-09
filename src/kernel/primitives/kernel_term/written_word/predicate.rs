@@ -16,6 +16,17 @@ pub(in crate::kernel) enum PredicateWord<'a> {
 }
 
 impl<'a> PredicateWord<'a> {
+    /// The word a predicate operand orders and hashes as: a written word as
+    /// itself, a typed root through its retained producer shape.
+    pub(in crate::kernel) fn from_operand(operand: MachineOperandView<'a>) -> Self {
+        match operand {
+            MachineOperandView::Old(word) => Self::Native(word),
+            MachineOperandView::Shared(root) => {
+                Self::from_predicate_view(operand).unwrap_or(Self::Root(root))
+            }
+        }
+    }
+
     pub(in crate::kernel) fn from_view(view: MachineOperandView<'a>) -> Option<Self> {
         let MachineOperandView::Shared(root) = view else {
             return None;
