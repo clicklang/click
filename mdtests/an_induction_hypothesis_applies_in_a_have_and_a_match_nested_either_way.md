@@ -30,8 +30,8 @@ theorem match_in_have(n: int32, c: Choice) {
             have to_integer(n - 1) < to_integer(n);
             have cd(n - 1) == 0 by {
                 match c {
-                    Choice::A => { apply(ih(n - 1)); },
-                    Choice::B => { apply(ih(n - 1)); },
+                    Choice::A => { apply(ih(n - 1)); close(); },
+                    Choice::B => { apply(ih(n - 1)); close(); },
                 }
             }
             reveal(cd(n)); rewrite(cd(n), ((if n <= 0 { 0 } else { cd((n - 1)) }) as int32));
