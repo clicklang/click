@@ -8,7 +8,7 @@ value to one; this example does not prove a checksum implementation.
 Build the pinned Charon with `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-loops/loops.click
+cargo run --bin click -- capture examples/rust-loops/loops.click
 cargo run --bin click -- verify examples/rust-loops/loops.click
 cargo run --bin click -- audit examples/rust-loops/loops.click
 ```

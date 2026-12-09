@@ -8662,6 +8662,13 @@ pub enum RuntimeError {
         operation: &'static str,
     },
     IndeterminatePointeeType,
+    /// Evaluation refused an operation for a reason in Click's own term
+    /// representation, not in the program or proof: an internal error.
+    /// `operation` names the C operation and `reason` what was refused.
+    InternalRefusal {
+        operation: &'static str,
+        reason: &'static str,
+    },
     UnsupportedPointerSubtractionOffsets,
     UnsupportedPointerComparisonOffsets,
     UnsupportedFunctionPointerOffset,
@@ -9094,6 +9101,13 @@ impl RuntimeError {
     }
 
     /// The sentence a [`Self::SliceTypeMismatch`] refusal says.
+    /// What an [`RuntimeError::InternalRefusal`] says, without the stage that
+    /// reached it; callers that know their stage prefix `internal error
+    /// during <stage>`.
+    pub fn internal_refusal_detail(operation: &str, reason: &str) -> String {
+        format!("kernel evaluation refused {operation}: {reason}")
+    }
+
     pub fn slice_type_mismatch_message(operation: &str) -> String {
         format!("type mismatch: {operation} takes a slice, not a thin pointer or a scalar")
     }

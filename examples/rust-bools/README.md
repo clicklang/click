@@ -9,7 +9,7 @@ of an `Option<bool>` are `Bool` values too.
 Build `scripts/build-charon.sh --install-toolchain`, then run:
 
 ```sh
-cargo run --bin click -- import lock examples/rust-bools
+cargo run --bin click -- capture examples/rust-bools
 cargo run --bin click -- verify examples/rust-bools/bools.click
 ```
 
