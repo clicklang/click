@@ -966,7 +966,7 @@ pub(super) fn spec_expression_constant(expression: &SpecExpression) -> Option<u3
         | ProgramValue::Float64(_)
         | ProgramValue::Pointer(_)
         | ProgramValue::Parameter(_) => None,
-        ProgramValue::Bool(term) => term.old_form().as_const(),
+        ProgramValue::Bool(term) => term.operand_view().word32_constant(),
     }
 }
 
