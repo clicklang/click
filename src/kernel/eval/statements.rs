@@ -2404,9 +2404,13 @@ impl RequestedAllocationSize {
     fn scaled(&self, element_width: u32) -> Self {
         let size = self.amount.map_stored_bytes(|stored| {
             if self.amount.kind() == AllocationSizeKind::Int32 {
-                return stored.map_native(|word| {
-                    OldMachineTerm::multiply(word.clone(), OldMachineTerm::constant(element_width))
-                });
+                let format = MachineIntegerType::Int32;
+                let width = KernelTerm::machine_word(format, element_width.into());
+                let root = KernelTerm::machine_multiply_folded32(
+                    format,
+                    [stored.operand_view(), MachineOperandView::Shared(&width)],
+                );
+                return StoredMachineTerm::from_root(root).expect("int32 allocation product");
             }
             if element_width == 1 {
                 return stored.clone();
