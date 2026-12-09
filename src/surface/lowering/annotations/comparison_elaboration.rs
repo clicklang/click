@@ -1663,7 +1663,9 @@ impl AnnotationLowerer<'_> {
                         body_environment.integer_values.remove(name);
                         body_environment.values.remove(name);
                         body_environment.array_refs.remove(name);
-                        body_environment.algebraic_values.insert(name.clone(), value);
+                        body_environment
+                            .algebraic_values
+                            .insert(name.clone(), value);
                     }
                 }
                 self.lower_surface_integer(body, &body_environment)
