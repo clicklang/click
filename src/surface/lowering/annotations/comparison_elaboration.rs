@@ -4148,9 +4148,12 @@ impl Elaborator<'_> {
                 ))
             }
             // Lowering moves the left operand's array when it is one, as
-            // here, and reads the right operand as the step.
+            // here, and reads the right operand as the step. The left
+            // operand may be any pointer-valued base, such as a field load
+            // in `(buffer->content + buffer->offset)[0]`, which lowering
+            // reads as a pointer at the current state.
             SyntaxTerm::Add(array, elements) | SyntaxTerm::Subtract(array, elements) => {
-                let (array, element) = self.declared_memory_array(array, typing)?;
+                let (array, element) = self.memory_or_pointer_array(array, typing)?;
                 Some((
                     SurfaceArray::Step {
                         array: Box::new(array),
