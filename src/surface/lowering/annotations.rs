@@ -9560,6 +9560,7 @@ impl AnnotationLowerer<'_> {
             )
         })?;
         let (object, _) = retained_states.region_parameter(region, name)?;
+        region_parameter_lives(region, name, &object, environment)?;
         self.lower_contract_expression_to_spec(
             &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(object)),
             environment,
@@ -9613,6 +9614,10 @@ impl AnnotationLowerer<'_> {
             return self.lower_native_resource_field(&view?, environment);
         }
         let read = resolve_region_parameter_read(self.retained_states, region, name, accesses)?;
+        if let Some(retained_states) = self.retained_states {
+            let (object, _) = retained_states.region_parameter(region, name)?;
+            region_parameter_lives(region, name, &object, environment)?;
+        }
         self.lower_contract_expression_to_spec_one(
             &SyntaxTerm::ProgramExpression(read),
             environment,
@@ -12239,6 +12244,31 @@ fn contract_expression_names_binder(expression: &SyntaxTerm, binder: &SurfaceBin
 /// format, whose `char` pointee is not the parameter's `uint8`.
 fn unrepresented_pointee_placeholder() -> ProgramType {
     ProgramType::Int32
+}
+
+/// Refuses a read of the object the call at `region` receives as its
+/// by-value parameter `name` where that object does not live
+/// (`TypeScope::object_lives`). The object lives only while the call runs,
+/// so the read is written at the call's entry.
+fn region_parameter_lives(
+    region: &CodeRegionRef,
+    name: &str,
+    object: &crate::kernel::BindingName,
+    environment: &SpecElaborationContext,
+) -> Result<(), String> {
+    if typing_environment::TypeScope::object_lives(environment, object) {
+        return Ok(());
+    }
+    Err(region_parameter_not_live_message(region, name))
+}
+
+/// The refusal of a read of the object the call at `region` receives as its
+/// by-value parameter `name` where that object does not live.
+pub(super) fn region_parameter_not_live_message(region: &CodeRegionRef, name: &str) -> String {
+    let call = diagnostics::describe_code_region_ref(region);
+    format!(
+        "`{call}.parameter({name})` is the object the call receives, which lives only while the call runs; read it at the call's entry, as `at({call}.entry, ...)`"
+    )
 }
 
 /// The lowering context at the recorded state `selector` names, for
