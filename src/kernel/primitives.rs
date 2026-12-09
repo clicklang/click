@@ -1765,12 +1765,7 @@ impl<'a> ConditionIdentity<'a> {
     ) -> Self {
         use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
 
-        let word = |operand| match operand {
-            MachineOperandView::Old(word) => PredicateWord::Native(word),
-            MachineOperandView::Shared(root) => {
-                PredicateWord::from_predicate_view(operand).unwrap_or(PredicateWord::Root(root))
-            }
-        };
+        let word = PredicateWord::from_operand;
         match operator {
             BitvectorComparisonOp::Compare(format, relation) => {
                 let (format, sides) = fact_operand_identity_with(

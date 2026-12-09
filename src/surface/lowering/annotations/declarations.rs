@@ -258,8 +258,9 @@ impl Declarations<'_> {
             .copied()
             .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
             .or_else(|| {
-                name.metadata_in(self.entry_values.as_ref())
-                    .map(ProgramValue::program_type)
+                name.metadata_name()
+                    .and_then(|name| self.entry_values.get_retained(name))
+                    .map(|value| value.program_type())
             })
             .or_else(|| match self.entry_state {
                 Some(entry_state) => entry_state
@@ -317,8 +318,9 @@ impl Declarations<'_> {
                         .copied()
                 })
                 .or_else(|| {
-                    name.metadata_in(self.entry_values.as_ref())
-                        .map(ProgramValue::program_type)
+                    name.metadata_name()
+                        .and_then(|name| self.entry_values.get_retained(name))
+                        .map(|value| value.program_type())
                 })
                 .or_else(|| {
                     self.local_type_state
@@ -340,8 +342,9 @@ impl Declarations<'_> {
                 .copied()
                 .or_else(|| name.metadata_in(self.spelled_local_types.as_ref()).copied())
                 .or_else(|| {
-                    name.metadata_in(self.entry_values.as_ref())
-                        .map(ProgramValue::program_type)
+                    name.metadata_name()
+                        .and_then(|name| self.entry_values.get_retained(name))
+                        .map(|value| value.program_type())
                         .or_else(|| {
                             self.local_type_state
                                 .and_then(|state| state.locals().get(&name))
@@ -384,8 +387,9 @@ impl Declarations<'_> {
                             .copied()
                     })
                     .or_else(|| {
-                        name.metadata_in(self.entry_values.as_ref())
-                            .map(ProgramValue::program_type)
+                        name.metadata_name()
+                            .and_then(|name| self.entry_values.get_retained(name))
+                            .map(|value| value.program_type())
                     })
                     .or_else(|| {
                         self.local_type_state

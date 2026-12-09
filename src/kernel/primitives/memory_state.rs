@@ -11605,8 +11605,9 @@ impl ExecutionState {
     pub(crate) fn with_logical_local(
         mut self,
         name: impl Into<BindingName>,
-        value: ProgramValue,
+        value: impl Into<ExecutionValue>,
     ) -> Self {
+        let value = value.into();
         let program_type = value.program_type();
         self.locals.bind_logical_typed(name, value, program_type);
         self

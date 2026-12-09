@@ -22091,9 +22091,15 @@ int32 probe(struct Sink& sink, int32 input) {
         rewritten = parsed.with_entry_source(expanded.clone());
         let (session, _) =
             ProgramVerificationSession::new_program_prepared_project(&baseline, &import).unwrap();
-        let position =
-            project_tactic_source_position(&rewritten, &ProgramInputs::program(&import), label, 0)
-                .unwrap();
+        let rewritten_label =
+            claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), clause);
+        let position = project_tactic_source_position(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            &rewritten_label,
+            0,
+        )
+        .unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
             .unwrap_or_else(|error| panic!("{label}: {}", error.report()));

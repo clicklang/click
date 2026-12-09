@@ -1964,6 +1964,23 @@ impl RecordLayout {
         &self.aggregate_fields
     }
 
+    /// The leaf scalar or pointer field at concrete byte offset `offset_bytes`,
+    /// including fields nested inside embedded structs (e.g. `_M_extent._M_extent_value`).
+    pub(crate) fn scalar_field_at_byte_offset(
+        &self,
+        offset_bytes: u32,
+    ) -> Option<(&str, crate::kernel::LayoutOffset, &InterfaceType, bool)> {
+        self.aggregate_fields.iter().find_map(|field| {
+            matches!(field.offset, crate::kernel::LayoutOffset::Bytes(bytes) if bytes == offset_bytes)
+                .then_some((
+                    field.name.as_str(),
+                    field.offset,
+                    &field.interface_type,
+                    field.pointee_constant,
+                ))
+        })
+    }
+
     /// The byte runs that hold values: each scalar leaf at its offset, and
     /// each union's storage whole. The rest of the struct is padding, or the
     /// implicit vtable pointer of a C++ polymorphic class.

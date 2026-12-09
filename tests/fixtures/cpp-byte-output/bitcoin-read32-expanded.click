@@ -22,35 +22,44 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have contains(memory(this->data[0..4]), memory(this->data[0..4])) by {
         apply(click::separation::contains_refl(memory(this->data[0..4])));
+        close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[0])) by {
         apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 0));
+        close();
     }
     have separate(memory(dst->_M_ptr[0]), memory(this->data[0..4])) by {
         apply(click::separation::separate_restrict(memory(dst->_M_ptr[0..4]), memory(this->data[0..4]), memory(dst->_M_ptr[0]), memory(this->data[0..4])));
+        close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[1])) by {
         apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 1));
+        close();
     }
     have separate(memory(dst->_M_ptr[1]), memory(this->data[0..4])) by {
         apply(click::separation::separate_restrict(memory(dst->_M_ptr[0..4]), memory(this->data[0..4]), memory(dst->_M_ptr[1]), memory(this->data[0..4])));
+        close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[2])) by {
         apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 2));
+        close();
     }
     have separate(memory(dst->_M_ptr[2]), memory(this->data[0..4])) by {
         apply(click::separation::separate_restrict(memory(dst->_M_ptr[0..4]), memory(this->data[0..4]), memory(dst->_M_ptr[2]), memory(this->data[0..4])));
+        close();
     }
     have contains(memory(dst->_M_ptr[0..4]), memory(dst->_M_ptr[3])) by {
         apply(click::separation::contains_element(dst->_M_ptr, 0, 4, 3));
+        close();
     }
     have separate(memory(dst->_M_ptr[3]), memory(this->data[0..4])) by {
         apply(click::separation::separate_restrict(memory(dst->_M_ptr[0..4]), memory(this->data[0..4]), memory(dst->_M_ptr[3]), memory(this->data[0..4])));
+        close();
     }
     step();
     step() by {
-        have at(function.entry, 0u64) < at(function.entry, load<uint64>(byte_offset(dst, 8))) by {
-            rewrite(at(function.entry, dst->_M_extent._M_extent_value), at(function.entry, 4u64));
+        have 0u64 < old(dst->_M_extent._M_extent_value) by {
+            rewrite(at(region(0).entry, old(dst->_M_extent._M_extent_value)), 4u64);
             close();
         }
         close();
@@ -224,6 +233,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[1]), memory(old(dst->_M_ptr)[0])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 1, 0));
+        close();
     }
     have separate(memory(at(call(1).exit, call(1).result)[0]), memory(old(dst->_M_ptr)[0])) by {
         close();
@@ -358,6 +368,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[2]), memory(old(dst->_M_ptr)[0])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 2, 0));
+        close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(dst->_M_ptr)[0])) by {
         close();
@@ -373,6 +384,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[2]), memory(old(dst->_M_ptr)[1])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 2, 1));
+        close();
     }
     have separate(memory(at(call(2).exit, call(2).result)[0]), memory(old(dst->_M_ptr)[1])) by {
         close();
@@ -507,6 +519,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[0])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 0));
+        close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[0])) by {
         close();
@@ -522,6 +535,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[1])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 1));
+        close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[1])) by {
         close();
@@ -537,6 +551,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have separate(memory(old(dst->_M_ptr)[3]), memory(old(dst->_M_ptr)[2])) by {
         apply(click::separation::separate_elements(old(dst->_M_ptr), 3, 2));
+        close();
     }
     have separate(memory(at(call(3).exit, call(3).result)[0]), memory(old(dst->_M_ptr)[2])) by {
         close();
@@ -776,6 +791,7 @@ void FixtureReader::read(std::span<std::byte> dst) {
     }
     have to_integer(((old(this->remaining) - 4u64) as uint64)) == (to_integer(old(this->remaining)) - to_integer(4u64)) by {
         apply(click::integer::uint64_subtract_to_integer(old(this->remaining), 4u64));
+        close();
     }
     have to_integer(this->remaining) == (to_integer(old(this->remaining)) - to_integer(4u64)) by {
         rewrite(this->remaining, ((old(this->remaining) - 4u64) as uint64));
@@ -850,8 +866,6 @@ uint32 ser_readdata32<FixtureReader>(struct FixtureReader& s) {
         close();
     }
     have call(1).result._M_extent._M_extent_value == 4u64 by {
-        rewrite(to_integer(call(1).result._M_extent._M_extent_value), (to_integer(call(1).parameter(__sp)._M_extent._M_extent_value) * to_integer(4u64)));
-        rewrite(call(1).parameter(__sp)._M_extent._M_extent_value, 1u64);
         close();
     }
     have call(1).result._M_ptr == (&obj as (uint8 *)) by {
@@ -872,10 +886,10 @@ uint32 ser_readdata32<FixtureReader>(struct FixtureReader& s) {
             rewrite(at(call(2).entry, call(2).parameter(dst)._M_ptr), (&obj as (uint8 *)));
             close();
         }
-        requires separate(memory((&s as (int32 *))[0..2]), memory(at(region(0).entry, (s.data as (uint8 *)))[0..4])) by {
+        requires separate(memory((&s as (int32 *))[0..2]), memory((s.data as (uint8 *))[0..4])) by {
             close();
         }
-        requires separate(memory((&s as (uint64 *))[1..2]), memory(at(region(0).entry, (s.data as (uint8 *)))[0..4])) by {
+        requires separate(memory((&s as (uint64 *))[1..2]), memory((s.data as (uint8 *))[0..4])) by {
             close();
         }
     }

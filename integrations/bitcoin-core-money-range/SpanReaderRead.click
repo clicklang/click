@@ -134,6 +134,14 @@ void SpanReader::read(std::span<std::byte> dst) throws std::ios_base::failure {
                 have contains(memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory(at(output_pointer_returned, output_pointer)[k])) by {
                     apply(separation::contains_element(at(output_pointer_returned, output_pointer), 0u64, copy_size, k));
                 }
+                have contains(memory((this as (uint8 *))[0..8]), memory((this as (uint8 *))[0..8])) by { apply(separation::contains_refl(memory((this as (uint8 *))[0..8]))); }
+                have separate(memory((this as (uint8 *))[0..8]), memory(at(output_pointer_returned, output_pointer)[k])) by {
+                    apply(separation::separate_restrict(memory((this as (uint8 *))[0..8]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory((this as (uint8 *))[0..8]), memory(at(output_pointer_returned, output_pointer)[k])));
+                }
+                have contains(memory((this as (uint8 *))[8..16]), memory((this as (uint8 *))[8..16])) by { apply(separation::contains_refl(memory((this as (uint8 *))[8..16]))); }
+                have separate(memory((this as (uint8 *))[8..16]), memory(at(output_pointer_returned, output_pointer)[k])) by {
+                    apply(separation::separate_restrict(memory((this as (uint8 *))[8..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory((this as (uint8 *))[8..16]), memory(at(output_pointer_returned, output_pointer)[k])));
+                }
                 have contains(memory((this as (uint8 *))[0..16]), memory((this as (uint8 *))[0..16])) by { apply(separation::contains_refl(memory((this as (uint8 *))[0..16]))); }
                 have separate(memory((this as (uint8 *))[0..16]), memory(at(output_pointer_returned, output_pointer)[k])) by {
                     apply(separation::separate_restrict(memory((this as (uint8 *))[0..16]), memory(at(output_pointer_returned, output_pointer)[0u64..copy_size]), memory((this as (uint8 *))[0..16]), memory(at(output_pointer_returned, output_pointer)[k])));

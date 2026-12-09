@@ -336,10 +336,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have rb_subtree_size(sized_mirrored_context_three_after(g, p, node, above)) == 3 by {
                         reveal(sized_mirrored_context_three_after(g, p, node, above));
+                        rewrite(sized_mirrored_context_three_after(g, p, node, above), RbTree::Node(p, above, Color::Black(), RbTree::Node(g, p, Color::Red(), RbTree::Empty(), RbTree::Empty()), RbTree::Node(node, p, Color::Red(), RbTree::Empty(), RbTree::Empty())));
                         reveal(rb_subtree_size(RbTree::Node(p, above, Color::Black, RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(node, p, Color::Red, RbTree::Empty, RbTree::Empty))));
+                        rewrite(rb_subtree_size(RbTree::Node(p, above, Color::Black, RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(node, p, Color::Red, RbTree::Empty, RbTree::Empty))), ((rb_subtree_size(RbTree::Node(g, p, Color::Red(), RbTree::Empty(), RbTree::Empty())) + rb_subtree_size(RbTree::Node(node, p, Color::Red(), RbTree::Empty(), RbTree::Empty())) + 1) : Integer));
                         reveal(rb_subtree_size(RbTree::Node(node, p, Color::Red, RbTree::Empty, RbTree::Empty)));
+                        rewrite(rb_subtree_size(RbTree::Node(node, p, Color::Red, RbTree::Empty, RbTree::Empty)), ((rb_subtree_size(RbTree::Empty()) + rb_subtree_size(RbTree::Empty()) + 1) : Integer));
                         reveal(rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)));
-                        reveal(rb_subtree_size(RbTree::Empty)); close();
+                        rewrite(rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)), ((rb_subtree_size(RbTree::Empty()) + rb_subtree_size(RbTree::Empty()) + 1) : Integer));
+                        reveal(rb_subtree_size(RbTree::Empty));
+                        rewrite(rb_subtree_size(RbTree::Empty), (0 : Integer)); close();
                     }
                     have to_integer(sized_value(checked.model)) == 3 by {
                         rewrite(to_integer(sized_value(checked.model)), rb_subtree_size(sized_shape(checked.model)));
