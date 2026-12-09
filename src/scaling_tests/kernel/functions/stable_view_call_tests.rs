@@ -55,7 +55,7 @@ fn folded_view_preparation_uses_the_indexed_owner() {
         assert!(!caller.resources().facts_are_materialized());
         let plan = transfer.stable_view_plan.expect("one checked borrow");
         assert_eq!(plan.stable_views().len(), 1);
-        let tail = MemoryRange::new(pointer, 1u32.into(), 2u32.into());
+        let tail = crate::kernel::test_terms::int32_literal_range(pointer, 1u32, 2u32);
         assert_eq!(
             plan.ledger.permits_memory_access(&tail),
             Err(BorrowRefusal::ActiveDependency)
@@ -108,7 +108,9 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
             memory = memory
                 .with_heap_allocation_claim(
                     heap(id),
-                    AllocationSize::int32(OldMachineTerm::constant(4)),
+                    crate::kernel::test_terms::int32_allocation_size(
+                        crate::kernel::test_terms::int32_literal(4),
+                    ),
                 )
                 .expect("distinct live cell");
             resources = resources.unchecked_with_fact(cell(id));
@@ -155,7 +157,11 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
 
 #[test]
 fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
-    let effects = [MemoryRange::new(pointer(), 0u32.into(), 1u32.into())];
+    let effects = [crate::kernel::test_terms::int32_literal_range(
+        pointer(),
+        0u32,
+        1u32,
+    )];
     let samples = [4, 16, 64].map(|count| {
         let mut ledger = BorrowLedger::new();
         let lender = ledger.fresh_participant().unwrap();
@@ -165,10 +171,10 @@ fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
                 &ledger,
                 lender,
                 reader,
-                MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(93_000 + i)),
-                    0u32.into(),
-                    1u32.into(),
+                    0u32,
+                    1u32,
                 ),
             );
         }
@@ -200,10 +206,10 @@ fn local_storage_classification_stops_at_a_fixed_ownership_gap() {
             let pointer = pointer();
             let facts = PureFactContext::new();
             let own = |start: u32, end: u32| {
-                ResourceFact::own_memory(MemoryRange::new(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     pointer.clone(),
-                    start.into(),
-                    end.into(),
+                    start,
+                    end,
                 ))
             };
             let mut resources = ResourceContext::new_with_equalities(&facts);
@@ -327,7 +333,11 @@ fn returning_one_borrowed_owner_does_not_rebuild_its_memory_block() {
         let pointer = pointer();
         let facts = PureFactContext::new();
         let own = |start: u32, end: u32| {
-            ResourceFact::own_memory(MemoryRange::new(pointer.clone(), start.into(), end.into()))
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                pointer.clone(),
+                start,
+                end,
+            ))
         };
         let owner = own(0, 1024);
         let mut resources =
@@ -449,7 +459,11 @@ fn call_borrow_restoration_ignores_ambient_aliases_and_frame() {
             AddressOffset::constant(0),
         )
     };
-    let own = |base| ResourceFact::own_memory(MemoryRange::new(base, 0u32.into(), 4u32.into()));
+    let own = |base| {
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            base, 0u32, 4u32,
+        ))
+    };
     for axis in ["aliases", "frame"] {
         let mut samples = Vec::new();
         for count in [4_u64, 16, 64, 256] {
@@ -548,12 +562,20 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
         }
         let start = u32::from(!overlap);
         let mut resources = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(
-            ResourceFact::own_memory(MemoryRange::new(neighbor, start.into(), (start + 1).into())),
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+                neighbor,
+                start,
+                (start + 1),
+            )),
         );
         if axis == "owners" {
             for index in 0..count {
                 resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                    MemoryRange::new(symbolic(8_950_000 + index), 0u32.into(), 1u32.into()),
+                    crate::kernel::test_terms::int32_literal_range(
+                        symbolic(8_950_000 + index),
+                        0u32,
+                        1u32,
+                    ),
                 ));
             }
         }

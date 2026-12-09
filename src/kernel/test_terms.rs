@@ -4,7 +4,8 @@
 //! operands the old constructor does not fold.
 
 use crate::kernel::{
-    KernelTerm, KernelType, MachineIntegerType, ProgramValue, RetainedInt32, Variable,
+    Address, AllocationSize, KernelTerm, KernelType, MachineIntegerType, MemoryRange, ProgramValue,
+    RangeIndexKind, RetainedInt32, StoredMachineTerm, Variable,
 };
 
 /// A declared machine integer variable at `format`.
@@ -31,4 +32,37 @@ pub(crate) fn int32_literal_value(bits: u32) -> ProgramValue {
 /// The `int32` program value of the variable `id`.
 pub(crate) fn int32_variable_value(id: u64) -> ProgramValue {
     int32_value(machine_variable(MachineIntegerType::Int32, Variable(id)))
+}
+
+/// An `int32` literal producer.
+pub(crate) fn int32_literal(bits: u32) -> KernelTerm {
+    machine_literal(MachineIntegerType::Int32, bits.into())
+}
+
+/// An `int32` variable producer.
+pub(crate) fn int32_variable(id: u64) -> KernelTerm {
+    machine_variable(MachineIntegerType::Int32, Variable(id))
+}
+
+/// The stored operand of a machine integer producer, as a kernel API that
+/// takes a `StoredMachineTerm` holds it.
+pub(crate) fn stored(root: KernelTerm) -> StoredMachineTerm {
+    StoredMachineTerm::from_root(root).expect("a machine integer producer")
+}
+
+/// The four-byte-element range `base[start..end)` with `int32` bounds, the
+/// range `MemoryRange::new` builds.
+pub(crate) fn int32_range(base: Address, start: KernelTerm, end: KernelTerm) -> MemoryRange {
+    MemoryRange::from_bound_operands(base, stored(start), stored(end), 4, RangeIndexKind::Int32)
+}
+
+/// A 32-bit byte count, the size `AllocationSize::int32` builds.
+pub(crate) fn int32_allocation_size(bytes: KernelTerm) -> AllocationSize {
+    AllocationSize::from_stored(stored(bytes)).expect("an int32 byte count")
+}
+
+/// The four-byte-element range `base[start..end)` with literal `int32`
+/// bounds.
+pub(crate) fn int32_literal_range(base: Address, start: u32, end: u32) -> MemoryRange {
+    int32_range(base, int32_literal(start), int32_literal(end))
 }

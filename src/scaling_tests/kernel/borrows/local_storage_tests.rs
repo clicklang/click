@@ -19,8 +19,11 @@ fn automatic_storage_retirement_lookup_scales_with_neither_borrow_bucket() {
                 } else {
                     SymbolicMemory::local_lifetime_pointer(index, "unrelated")
                 };
-                let range =
-                    MemoryRange::new(base, 0u32.into(), OldMachineTerm::var(Variable(index)));
+                let range = crate::kernel::test_terms::int32_range(
+                    base,
+                    crate::kernel::test_terms::int32_literal(0),
+                    crate::kernel::test_terms::int32_variable(index),
+                );
                 let opening = lend_memory(&ledger, lender, borrower, range);
                 ledger = ledger.apply(&opening.transition).unwrap();
             }
@@ -106,7 +109,8 @@ fn local_borrow_admission_tracks_selected_backing_with_live_borrows_and_aliases(
             let mut assumptions = PureFactContext::new();
             for index in 0..count {
                 let unrelated = SymbolicMemory::local_lifetime_pointer(index, "unrelated");
-                let range = MemoryRange::new(unrelated.clone(), 0u32.into(), 1u32.into());
+                let range =
+                    crate::kernel::test_terms::int32_literal_range(unrelated.clone(), 0u32, 1u32);
                 let opening = lend_memory(&ledger, caller, callee, range);
                 ledger = ledger.apply(&opening.transition).unwrap();
                 assumptions = assumptions.assume_condition_field(
