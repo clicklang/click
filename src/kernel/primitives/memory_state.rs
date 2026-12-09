@@ -2095,7 +2095,10 @@ impl LocalEnvironment {
         let name = self.resolve_binding(&name.into());
         match self.bindings.get(&name) {
             Some(LocalBinding::ArrayObject { element_type, .. }) => Some(*element_type),
-            _ => None,
+            Some(_) => name
+                .program_type()
+                .and_then(ProgramType::array_element_type),
+            None => None,
         }
     }
 

@@ -6358,6 +6358,16 @@ impl Elaborator<'_> {
                 .is_none()
                 .then(|| format!("unknown function `{name}`"));
         };
+        if !AnnotationLowerer::is_slice_operation(name)
+            && matches!(lambdas::specialize_call(definition, arguments), Ok(None))
+            && arguments.len() != definition.parameters().len()
+        {
+            return Some(format!(
+                "function `{name}` expects {} argument(s), got {}",
+                definition.parameters().len(),
+                arguments.len()
+            ));
+        }
         (definition.type_parameters().is_empty()
             && !AnnotationLowerer::is_slice_operation(name)
             && matches!(lambdas::specialize_call(definition, arguments), Ok(None))

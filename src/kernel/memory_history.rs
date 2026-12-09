@@ -7679,7 +7679,7 @@ fn transport_framed_load_variable(
     if crate::kernel::assumptions::reasoning_interrupted() {
         return None;
     }
-    // Use the live origin the frame can traverse. A canonical name may
+    // Use the live origin the frame can traverse. A canonical form may
     // have been shared across different selections of the same read.
     let Some(read) = crate::kernel::eval::registered_load_origin_read_for_variable(&variable)
     else {
