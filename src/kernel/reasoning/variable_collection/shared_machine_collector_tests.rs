@@ -507,3 +507,53 @@ fn address_conversion_scope_reads_the_retained_address() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert!(!root.has_cached_machine_leaf());
 }
+
+#[test]
+fn address_carrier_leaves_are_collected_from_the_retained_address() {
+    let _session = VerificationSession::enter();
+    let [base, index] = [1_006_711, 1_006_712].map(Variable);
+    let pointer = Address::symbolic(base)
+        .with_offset(AddressOffset::scale_int32(OldMachineTerm::var(index), 4));
+    let native = OldMachineTerm::IntegerAddress(Box::new(pointer), AddressObjectClass::NONE);
+    let root = KernelTermImport::default().machine(MachineIntegerType::UInt64, &native);
+    assert!(matches!(root.node(), KernelTermNode::IntegerAddress { .. }));
+    let (mut bits, mut integers) = (BTreeSet::new(), BTreeSet::new());
+    collect_written_bitvector_variables(&native, &mut bits);
+    collect_bitvector_integer_variables_seen(&native, &mut integers, &mut SeenTerms::default());
+    let (mut integer_binders, mut machine_binders) = (BTreeSet::new(), BTreeSet::new());
+    collect_bitvector_binder_variables_seen(
+        &native,
+        &mut integer_binders,
+        &mut machine_binders,
+        &mut SeenTerms::default(),
+    );
+    let binders = (integer_binders, machine_binders);
+    assert!(bits.contains(&index));
+    let exports = KernelTermExport::machine_export_count();
+    let (mut actual_bits, mut actual_integers) = (BTreeSet::new(), BTreeSet::new());
+    let (mut actual_integer_binders, mut actual_machine_binders) =
+        (BTreeSet::new(), BTreeSet::new());
+    let mut visited = 0;
+    visit_machine_operand_carrier_leaves(MachineOperandView::Shared(&root), |leaf| {
+        visited += 1;
+        assert!(matches!(leaf, MachineOperandView::Shared(_)));
+        collect_operand_bitvector_variables(leaf, &mut actual_bits);
+        collect_operand_integer_variables_seen(
+            leaf,
+            &mut actual_integers,
+            &mut SeenTerms::default(),
+        );
+        collect_operand_binder_variables_seen(
+            leaf,
+            &mut actual_integer_binders,
+            &mut actual_machine_binders,
+            &mut SeenTerms::default(),
+        );
+    });
+    assert_eq!(visited, 1);
+    assert_eq!(actual_bits, bits);
+    assert_eq!(actual_integers, integers);
+    assert_eq!((actual_integer_binders, actual_machine_binders), binders);
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_machine_leaf());
+}

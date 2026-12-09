@@ -77,8 +77,12 @@ fn visit_machine_operand_carrier_leaves_selected(
         visit(operand);
         return;
     }
-    if let Some(leaf) = root.machine_conversion_leaf() {
-        visit(MachineOperandView::Old(leaf));
+    if let Some(word) = root.retained_machine_input() {
+        visit(MachineOperandView::Old(word));
+        return;
+    }
+    if is_conversion_leaf(root) {
+        visit(operand);
         return;
     }
     if let Some(leaves) =
@@ -88,12 +92,14 @@ fn visit_machine_operand_carrier_leaves_selected(
             if checked_collection_checkpoint() {
                 return;
             }
-            if is_typed_carrier_leaf(leaf) {
-                visit(MachineOperandView::Shared(leaf));
+            if let Some(word) = leaf.retained_machine_input() {
+                visit(MachineOperandView::Old(word));
             } else {
-                visit(MachineOperandView::Old(
-                    leaf.machine_conversion_leaf().expect("conversion leaf"),
-                ));
+                assert!(
+                    is_typed_carrier_leaf(leaf) || is_conversion_leaf(leaf),
+                    "conversion leaf"
+                );
+                visit(MachineOperandView::Shared(leaf));
             }
         }
     }
@@ -136,6 +142,52 @@ fn visit_machine_operand_carrier_leaves_selected(
             }
             visit(MachineOperandView::Old(&OldMachineTerm::var(*variable)));
         }
+    }
+}
+
+/// A conversion leaf that collectors read from its own node: a slice
+/// count's application, an address observation, or a typed machine call.
+pub(in crate::kernel) enum ConversionLeaf<'a> {
+    Application(&'a [PureFunctionArgument]),
+    Address(&'a Address),
+    Call(Vec<PureFunctionArgument>),
+}
+
+impl ConversionLeaf<'_> {
+    fn arguments(&self) -> Option<&[PureFunctionArgument]> {
+        match self {
+            Self::Application(arguments) => Some(arguments),
+            Self::Call(arguments) => Some(arguments),
+            Self::Address(_) => None,
+        }
+    }
+}
+
+fn is_conversion_leaf(root: &KernelTerm) -> bool {
+    match root.node() {
+        KernelTermNode::ApplicationCount(_) | KernelTermNode::IntegerAddress { .. } => true,
+        KernelTermNode::Call { .. } => is_machine_call(root),
+        _ => false,
+    }
+}
+
+fn is_machine_call(root: &KernelTerm) -> bool {
+    matches!(root.ty(), crate::kernel::KernelType::Program(ty)
+        if MachineIntegerType::from_program_type(*ty).is_some())
+}
+
+pub(in crate::kernel) fn conversion_leaf(root: &KernelTerm) -> Option<ConversionLeaf<'_>> {
+    match root.node() {
+        KernelTermNode::ApplicationCount(count) => {
+            Some(ConversionLeaf::Application(count.application.arguments()))
+        }
+        KernelTermNode::IntegerAddress { address, .. } => Some(ConversionLeaf::Address(
+            address.written().expect("address observation"),
+        )),
+        KernelTermNode::Call { arguments, .. } if is_machine_call(root) => Some(
+            ConversionLeaf::Call(KernelTermExport::default().machine_call_arguments(arguments)),
+        ),
+        _ => None,
     }
 }
 
@@ -218,6 +270,20 @@ fn collect_operand_bitvector_variables(
         );
         return;
     }
+    if let MachineOperandView::Shared(root) = operand
+        && let Some(leaf) = conversion_leaf(root)
+    {
+        match leaf.arguments() {
+            Some(arguments) => collect_application_connection_variables(arguments, variables),
+            None => {
+                let ConversionLeaf::Address(pointer) = leaf else {
+                    unreachable!()
+                };
+                collect_pointer_bitvector_variables(pointer, variables);
+            }
+        }
+        return;
+    }
     if let Some((point, pointer, _)) = operand.read_point() {
         // A read is a leaf: its point names a place, not a term, so only
         // its address is free in it (`design/point-named-reads.md`, 4g).
@@ -280,6 +346,24 @@ fn collect_operand_integer_variables_seen(
             retained_folds::FoldVariableRead::IntegerFree,
             variables,
         );
+        return;
+    }
+    if let MachineOperandView::Shared(root) = operand
+        && let Some(leaf) = conversion_leaf(root)
+    {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        match &leaf {
+            ConversionLeaf::Address(pointer) => {
+                collect_pointer_integer_variables(pointer, variables, seen)
+            }
+            _ => collect_application_integer_variables(
+                leaf.arguments().expect("application"),
+                variables,
+                seen,
+            ),
+        }
         return;
     }
     if let Some((_, pointer, _)) = operand.read() {
@@ -397,6 +481,23 @@ fn collect_operand_binder_variables_seen(
     }
     // The existing binder collector treats read addresses as binder-free.
     if operand.read().is_some() {
+        return;
+    }
+    if let MachineOperandView::Shared(root) = operand
+        && let Some(leaf) = conversion_leaf(root)
+    {
+        if checked_collection_checkpoint() {
+            return;
+        }
+        // An address observation is binder-free, as its read is.
+        if let Some(arguments) = leaf.arguments() {
+            collect_application_binder_variables(
+                arguments,
+                integer_variables,
+                bitvector_variables,
+                seen,
+            );
+        }
         return;
     }
     if let MachineOperandView::Old(term) = operand {
@@ -1033,10 +1134,11 @@ fn collect_comparison_variables(
             }
             KernelTermNode::Call { .. } => {
                 if collecting_connection_variables() && seen.insert(root.id()) {
-                    let call = root
-                        .machine_conversion_leaf()
-                        .expect("machine call operand");
-                    collect_bitvector_variables(call, variables);
+                    let leaf = conversion_leaf(root).expect("machine call operand");
+                    collect_application_connection_variables(
+                        leaf.arguments().expect("machine call operand"),
+                        variables,
+                    );
                 }
             }
             _ if seen.insert(root.id()) => {
@@ -4382,12 +4484,23 @@ fn collect_machine_operand_capture_variables(
                     .iter()
                     .copied(),
                 );
+            } else if let Some(word) = leaf.retained_machine_input() {
+                collect_bitvector_capture_variables_seen(word, variables, integer_seen);
             } else {
-                collect_bitvector_capture_variables_seen(
-                    leaf.machine_conversion_leaf().expect("conversion leaf"),
-                    variables,
-                    integer_seen,
-                );
+                let leaf = conversion_leaf(leaf).expect("conversion leaf");
+                if checked_collection_checkpoint() {
+                    continue;
+                }
+                match &leaf {
+                    ConversionLeaf::Address(pointer) => {
+                        collect_pointer_capture_variables(pointer, variables, integer_seen)
+                    }
+                    _ => collect_application_capture_variables(
+                        leaf.arguments().expect("application"),
+                        variables,
+                        integer_seen,
+                    ),
+                }
             }
         }
     }
