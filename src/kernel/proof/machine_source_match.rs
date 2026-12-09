@@ -36,14 +36,22 @@ enum Shape {
         usize,
     ),
 }
+/// A node key with its hash computed once, when the key is built.
+///
+/// Building the hash charges the native payload as well as shared-node
+/// visits. Only selected opaque leaves use deep native keys, once per input
+/// node. The map rehashes only the stored value, so a table's growth and
+/// probing never charge work: the charge sequence depends on the input alone.
 #[derive(Eq, PartialEq)]
-struct Key(KernelType, Shape);
-impl Hash for Key {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        // Charge native payload hashing as well as shared-node visits. Only
-        // selected opaque leaves use deep native keys, once per input node.
-        struct Charged<'a, H>(&'a mut H);
-        impl<H: Hasher> Hasher for Charged<'_, H> {
+struct Key {
+    hash: u64,
+    ty: KernelType,
+    shape: Shape,
+}
+impl Key {
+    fn new(ty: KernelType, shape: Shape) -> Self {
+        struct Charged(std::hash::DefaultHasher);
+        impl Hasher for Charged {
             fn finish(&self) -> u64 {
                 self.0.finish()
             }
@@ -52,9 +60,19 @@ impl Hash for Key {
                 self.0.write(bytes);
             }
         }
-        let mut state = Charged(state);
-        self.0.hash(&mut state);
-        self.1.hash(&mut state);
+        let mut state = Charged(std::hash::DefaultHasher::new());
+        ty.hash(&mut state);
+        shape.hash(&mut state);
+        Self {
+            hash: state.finish(),
+            ty,
+            shape,
+        }
+    }
+}
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
     }
 }
 
@@ -252,7 +270,7 @@ impl<'a> MachineSourceMatcher<'a> {
             let next = self.keys.len();
             let key = *self
                 .keys
-                .entry(Key(term.ty().clone(), shape))
+                .entry(Key::new(term.ty().clone(), shape))
                 .or_insert(next);
             if crate::instrumentation::deadline_exceeded_with_work(0) {
                 return None;
@@ -266,6 +284,29 @@ impl<'a> MachineSourceMatcher<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Work is charged when a key is built, never when the table grows or
+    /// probes. A table's growth follows its random hash seed, so charging
+    /// there moved where a work budget ran out from one run to the next.
+    #[test]
+    fn matching_charges_the_same_work_for_each_new_node_as_the_table_grows() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let source = crate::kernel::test_terms::int32_variable(1_006_700);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
+        assert_eq!(matcher.matches(format, &source), Some(true));
+        let charges = (0..200)
+            .map(|offset| {
+                let other = crate::kernel::test_terms::int32_variable(1_006_701 + offset);
+                let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    matcher.matches(format, &other)
+                });
+                assert_eq!(matched, Some(false));
+                work
+            })
+            .collect::<Vec<_>>();
+        assert!(charges.iter().all(|work| *work == charges[0]), "{charges:?}");
+    }
 
     #[test]
     fn selected_read_source_matches_its_integer_observation_only_at_the_same_cell_and_kind() {
