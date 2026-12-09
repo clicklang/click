@@ -1460,6 +1460,11 @@ impl StoredMachineTerm {
         self.0.producer_root()
     }
 
+    /// The root a rewrite of this word starts from.
+    pub(in crate::kernel) fn rewrite_root(&self) -> Option<KernelTerm> {
+        self.0.rewrite_root()
+    }
+
     #[cfg(test)]
     pub(crate) fn has_written_output(&self) -> bool {
         self.0.has_written_machine_output()

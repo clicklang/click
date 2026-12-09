@@ -5001,8 +5001,10 @@ impl<'a> TermRewrite<'a> {
         word: &StoredMachineTerm,
         format: MachineIntegerType,
     ) -> StoredMachineTerm {
-        if let Some(root) = word.root() {
-            if let Some(rewritten) = self.shared_machine_operand(root) {
+        // A rootless mixed call still rewrites its written form below: its
+        // root would key the call's arguments differently from its payload.
+        if let Some(root) = word.root().cloned().or_else(|| word.rewrite_root()) {
+            if let Some(rewritten) = self.shared_machine_operand(&root) {
                 return StoredMachineTerm::from_value(
                     rewritten.with_machine_observation_type(format).into(),
                 )
@@ -10649,6 +10651,49 @@ mod tests {
             }
             assert_eq!(seen.len(), depth + 1);
             assert!(rewrite.visits <= depth + 4);
+        }
+    }
+
+    #[test]
+    fn rootless_integer_conversions_rewrite_from_their_producer_roots() {
+        let _session = VerificationSession::enter();
+        let from = OldMachineTerm::var(Variable(882));
+        let to = OldMachineTerm::var(Variable(883));
+        for destination in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+        ] {
+            let payload = SharedIntegerTerm::from(IntegerTerm::Machine(
+                crate::kernel::SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    from.clone(),
+                ),
+            ));
+            let word = StoredMachineTerm::new(
+                destination,
+                OldMachineTerm::IntegerToMachine {
+                    value: payload,
+                    destination,
+                },
+            );
+            assert!(word.root().is_none(), "{destination:?}");
+            assert!(word.rewrite_root().is_some(), "{destination:?}");
+            let expected = StoredMachineTerm::new(
+                destination,
+                TermRewrite::for_bits(&from, MachineOperandView::Old(&to)).bits(word.old_form()),
+            );
+            let mut rewrite = TermRewrite::for_bits(&from, MachineOperandView::Old(&to));
+            let actual = rewrite.stored_machine_word(&word, destination);
+            assert!(rewrite.changed, "{destination:?}");
+            assert_eq!(actual, expected, "{destination:?}");
+            assert_eq!(
+                actual.storage_key(),
+                expected.storage_key(),
+                "{destination:?}"
+            );
         }
     }
 
