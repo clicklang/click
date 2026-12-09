@@ -1402,12 +1402,6 @@ impl StoredMachineTerm {
             None => self.operand_view().word32_constant(),
         }
     }
-    pub(crate) fn map_native(
-        &self,
-        rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
-    ) -> Self {
-        Self::new(self.format(), rewrite(self.old_form()))
-    }
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match self.0.written_operand_root() {
             Some(root) => MachineOperandView::Shared(root),
