@@ -9225,9 +9225,12 @@ fn rust_slice_values_read_with_rust_methods() {
     );
     ProgramVerificationSession::new_program_prepared(&accepted, &prepared).unwrap();
     // The subslice bound follows from the function definition and the entry
-    // length, without a preceding `have half(bytes).len() == 2u64`.
+    // length once `half(bytes)` is revealed, without a preceding
+    // `have half(bytes).len() == 2u64`.
     ProgramVerificationSession::new_program_prepared(
-        &rust_slice_values_sidecar("have half(bytes)[1..].len() == 1u64;"),
+        &rust_slice_values_sidecar(
+            "    reveal(half(bytes));\n    have half(bytes)[1..].len() == 1u64;",
+        ),
         &prepared,
     )
     .unwrap();

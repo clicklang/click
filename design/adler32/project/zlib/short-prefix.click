@@ -75,6 +75,7 @@ theorem zlib_short_result(bytes: uint8[], length: int32, a: uint64, b: uint64) {
   apply(adler_residue_unique(to_integer(a), 0, to_integer(a)));
   have adler_spec_a(bytes, length, 1) == to_integer(a) by {
    reveal(adler_spec_a(bytes, length, 1));
+   rewrite(adler_spec_a(bytes, length, 1), truncating_remainder(1 + adler_byte_sum(bytes, length), 65521));
    rewrite(1 + adler_byte_sum(bytes, length), to_integer(a));
    close();
   }
@@ -88,6 +89,7 @@ theorem zlib_short_result(bytes: uint8[], length: int32, a: uint64, b: uint64) {
   apply(integer::uint64_pack_uint16_to_integer(a, b % 65521u64));
   have adler_spec_b(bytes, length, 1, 0) == to_integer(b % 65521u64) by {
    reveal(adler_spec_b(bytes, length, 1, 0));
+   rewrite(adler_spec_b(bytes, length, 1, 0), truncating_remainder(0 + to_integer(length) * 1 + adler_weighted_sum(bytes, length, length), 65521));
    have 0 + to_integer(length) * 1 + adler_weighted_sum(bytes, length, length) == to_integer(b) by deduce(
     to_integer(b) == to_integer(length) + adler_weighted_sum(bytes, length, length)
    );
@@ -95,6 +97,7 @@ theorem zlib_short_result(bytes: uint8[], length: int32, a: uint64, b: uint64) {
    deduce(to_integer(b % 65521u64) == truncating_remainder(to_integer(b), 65521));
   }
   reveal(adler_spec_checksum(bytes, length, 1, 0));
+  rewrite(adler_spec_checksum(bytes, length, 1, 0), 65536 * adler_spec_b(bytes, length, 1, 0) + adler_spec_a(bytes, length, 1));
   deduce(
    to_integer(a | ((b % 65521u64) << 16)) == to_integer(a) + 65536 * to_integer(b % 65521u64),
    adler_spec_a(bytes, length, 1) == to_integer(a),

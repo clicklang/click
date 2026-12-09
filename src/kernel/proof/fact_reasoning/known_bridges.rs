@@ -888,15 +888,27 @@ pub(crate) fn pointer_projection_source(condition: &StoredConditionTerm) -> Opti
         ) = (narrow.view(), wide.view())
             && byte_width == wide_width
             && byte_width > 0
-            && let Some((
+        {
+            let mut narrow_view = narrow.operand_view();
+            while let Some((
+                _,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                inner,
+            )) = narrow_view.cast()
+            {
+                narrow_view = inner;
+            }
+            if let Some((
                 _,
                 MachineIntegerType::UInt64,
                 MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                 source,
-            )) = narrow.operand_view().cast()
-            && crate::kernel::machine_operand_syntax_cmp(source, wide.operand_view()).is_eq()
-        {
-            return wide.operand_view().observe(MachineIntegerType::UInt64);
+            )) = narrow_view.cast()
+                && crate::kernel::machine_operand_syntax_cmp(source, wide.operand_view()).is_eq()
+            {
+                return wide.operand_view().observe(MachineIntegerType::UInt64);
+            }
         }
     }
     None

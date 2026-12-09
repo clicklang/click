@@ -17,13 +17,18 @@ function adler_lane_b(b: Integer, a1: Integer, a2: Integer, a3: Integer, b0: Int
 theorem adler_four_lane_state_step(a: Integer, b: Integer, a0: Integer, a1: Integer, a2: Integer, a3: Integer, b0: Integer, b1: Integer, b2: Integer, b3: Integer, v0: Integer, v1: Integer, v2: Integer, v3: Integer) {
  ensures adler_lane_a(a, a0 + v0, a1 + v1, a2 + v2, a3 + v3) == adler_lane_a(a, a0, a1, a2, a3) + v0 + v1 + v2 + v3 by {
   reveal(adler_lane_a(a, a0 + v0, a1 + v1, a2 + v2, a3 + v3));
+  rewrite(adler_lane_a(a, a0 + v0, a1 + v1, a2 + v2, a3 + v3), a + (a0 + v0) + (a1 + v1) + (a2 + v2) + (a3 + v3));
   reveal(adler_lane_a(a, a0, a1, a2, a3));
+  rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3);
   deduce();
  }
  ensures adler_lane_b(b + 4 * a, a1 + v1, a2 + v2, a3 + v3, b0 + a0 + v0, b1 + a1 + v1, b2 + a2 + v2, b3 + a3 + v3) == adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3) + 4 * adler_lane_a(a, a0, a1, a2, a3) + 4 * v0 + 3 * v1 + 2 * v2 + v3 by {
   reveal(adler_lane_b(b + 4 * a, a1 + v1, a2 + v2, a3 + v3, b0 + a0 + v0, b1 + a1 + v1, b2 + a2 + v2, b3 + a3 + v3));
+  rewrite(adler_lane_b(b + 4 * a, a1 + v1, a2 + v2, a3 + v3, b0 + a0 + v0, b1 + a1 + v1, b2 + a2 + v2, b3 + a3 + v3), (b + 4 * a) + 4 * ((b0 + a0 + v0) + (b1 + a1 + v1) + (b2 + a2 + v2) + (b3 + a3 + v3)) + 393126 - (a1 + v1) - 2 * (a2 + v2) - 3 * (a3 + v3));
   reveal(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3));
+  rewrite(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3), b + 4 * (b0 + b1 + b2 + b3) + 393126 - a1 - 2 * a2 - 3 * a3);
   reveal(adler_lane_a(a, a0, a1, a2, a3));
+  rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3);
   have (b0 + a0 + v0) + (b1 + a1 + v1) + (b2 + a2 + v2) + (b3 + a3 + v3) ==
        (b0 + b1 + b2 + b3) + (a0 + a1 + a2 + a3) + (v0 + v1 + v2 + v3) by deduce();
   rewrite((b0 + a0 + v0) + (b1 + a1 + v1) + (b2 + a2 + v2) + (b3 + a3 + v3), (b0 + b1 + b2 + b3) + (a0 + a1 + a2 + a3) + (v0 + v1 + v2 + v3));
@@ -52,9 +57,9 @@ theorem adler_lane_a_reduction(a: Integer, a0: Integer, a1: Integer, a2: Integer
   apply(integer::nonnegative_dividend_remainder(a2, 65521));
   apply(integer::truncation_identity(a3, 65521));
   apply(integer::nonnegative_dividend_remainder(a3, 65521));
-  have 0 <= adler_lane_a(a, a0, a1, a2, a3) by { reveal(adler_lane_a(a, a0, a1, a2, a3)); deduce(0 <= a, 0 <= a0, 0 <= a1, 0 <= a2, 0 <= a3); }
-  have 0 <= adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)) by { reveal(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521))); deduce(0 <= a, 0 <= truncating_remainder(a0, 65521), 0 <= truncating_remainder(a1, 65521), 0 <= truncating_remainder(a2, 65521), 0 <= truncating_remainder(a3, 65521)); }
-  have adler_lane_a(a, a0, a1, a2, a3) == adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)) + 65521 * (truncating_quotient(a0, 65521) + truncating_quotient(a1, 65521) + truncating_quotient(a2, 65521) + truncating_quotient(a3, 65521)) by { reveal(adler_lane_a(a, a0, a1, a2, a3)); reveal(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521))); deduce(a0 == truncating_quotient(a0, 65521) * 65521 + truncating_remainder(a0, 65521), a1 == truncating_quotient(a1, 65521) * 65521 + truncating_remainder(a1, 65521), a2 == truncating_quotient(a2, 65521) * 65521 + truncating_remainder(a2, 65521), a3 == truncating_quotient(a3, 65521) * 65521 + truncating_remainder(a3, 65521)); }
+  have 0 <= adler_lane_a(a, a0, a1, a2, a3) by { reveal(adler_lane_a(a, a0, a1, a2, a3)); rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3); deduce(0 <= a, 0 <= a0, 0 <= a1, 0 <= a2, 0 <= a3); }
+  have 0 <= adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)) by { reveal(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521))); rewrite(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)), a + truncating_remainder(a0, 65521) + truncating_remainder(a1, 65521) + truncating_remainder(a2, 65521) + truncating_remainder(a3, 65521)); deduce(0 <= a, 0 <= truncating_remainder(a0, 65521), 0 <= truncating_remainder(a1, 65521), 0 <= truncating_remainder(a2, 65521), 0 <= truncating_remainder(a3, 65521)); }
+  have adler_lane_a(a, a0, a1, a2, a3) == adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)) + 65521 * (truncating_quotient(a0, 65521) + truncating_quotient(a1, 65521) + truncating_quotient(a2, 65521) + truncating_quotient(a3, 65521)) by { reveal(adler_lane_a(a, a0, a1, a2, a3)); rewrite(adler_lane_a(a, a0, a1, a2, a3), a + a0 + a1 + a2 + a3); reveal(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521))); rewrite(adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)), a + truncating_remainder(a0, 65521) + truncating_remainder(a1, 65521) + truncating_remainder(a2, 65521) + truncating_remainder(a3, 65521)); deduce(a0 == truncating_quotient(a0, 65521) * 65521 + truncating_remainder(a0, 65521), a1 == truncating_quotient(a1, 65521) * 65521 + truncating_remainder(a1, 65521), a2 == truncating_quotient(a2, 65521) * 65521 + truncating_remainder(a2, 65521), a3 == truncating_quotient(a3, 65521) * 65521 + truncating_remainder(a3, 65521)); }
   apply(adler_residue_congruent(adler_lane_a(a, a0, a1, a2, a3), adler_lane_a(a, truncating_remainder(a0, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521)), truncating_quotient(a0, 65521) + truncating_quotient(a1, 65521) + truncating_quotient(a2, 65521) + truncating_quotient(a3, 65521)));
   close();
  }
@@ -98,7 +103,7 @@ theorem adler_lane_b_reduction(b: Integer, a1: Integer, a2: Integer, a3: Integer
   have truncating_remainder(a3, 65521) <= 65520 by { deduce(truncating_remainder(a3, 65521) <= 65521 - 1); }
   have 0 <= truncating_remainder(b, 65521) + 4 * (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521) + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)) by { deduce(0 <= truncating_remainder(b, 65521), 0 <= truncating_remainder(b0, 65521), 0 <= truncating_remainder(b1, 65521), 0 <= truncating_remainder(b2, 65521), 0 <= truncating_remainder(b3, 65521)); }
   have truncating_remainder(a1, 65521) + 2 * truncating_remainder(a2, 65521) + 3 * truncating_remainder(a3, 65521) <= 393120 by { deduce(truncating_remainder(a1, 65521) <= 65520, truncating_remainder(a2, 65521) <= 65520, truncating_remainder(a3, 65521) <= 65520); }
-  have 0 <= adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521), truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521)) by { reveal(adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521), truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521))); deduce(0 <= truncating_remainder(b, 65521) + 4 * (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521) + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)), truncating_remainder(a1, 65521) + 2 * truncating_remainder(a2, 65521) + 3 * truncating_remainder(a3, 65521) <= 393120); }
+  have 0 <= adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521), truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521)) by { reveal(adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521), truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521))); rewrite(adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521), truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521)), truncating_remainder(b, 65521) + 4 * (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521) + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)) + 393126 - truncating_remainder(a1, 65521) - 2 * truncating_remainder(a2, 65521) - 3 * truncating_remainder(a3, 65521)); deduce(0 <= truncating_remainder(b, 65521) + 4 * (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521) + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)), truncating_remainder(a1, 65521) + 2 * truncating_remainder(a2, 65521) + 3 * truncating_remainder(a3, 65521) <= 393120); }
   // Combine the lane reductions before proving congruence of the full expression.
   have b0 + b1 + b2 + b3 == (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521)
     + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)) + 65521 * (truncating_quotient(b0,
@@ -123,6 +128,7 @@ theorem adler_lane_b_reduction(b: Integer, a1: Integer, a2: Integer, a3: Integer
   have adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3) == b + 4 * (b0 + b1 + b2 + b3) + 393126 - (a1 + 2 * a2
     + 3 * a3) by {
    reveal(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3));
+   rewrite(adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3), b + 4 * (b0 + b1 + b2 + b3) + 393126 - a1 - 2 * a2 - 3 * a3);
    deduce();
   }
   have adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521), truncating_remainder(a2,
@@ -134,6 +140,12 @@ theorem adler_lane_b_reduction(b: Integer, a1: Integer, a2: Integer, a3: Integer
    reveal(adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521),
      truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521),
      truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521)));
+   rewrite(adler_lane_b(truncating_remainder(b, 65521), truncating_remainder(a1, 65521),
+     truncating_remainder(a2, 65521), truncating_remainder(a3, 65521), truncating_remainder(b0, 65521),
+     truncating_remainder(b1, 65521), truncating_remainder(b2, 65521), truncating_remainder(b3, 65521)),
+     truncating_remainder(b, 65521) + 4 * (truncating_remainder(b0, 65521) + truncating_remainder(b1, 65521)
+     + truncating_remainder(b2, 65521) + truncating_remainder(b3, 65521)) + 393126 - truncating_remainder(a1, 65521)
+     - 2 * truncating_remainder(a2, 65521) - 3 * truncating_remainder(a3, 65521));
    deduce();
   }
   have adler_lane_b(b, a1, a2, a3, b0, b1, b2, b3) == adler_lane_b(truncating_remainder(b, 65521),
@@ -194,6 +206,7 @@ theorem adler_prefix_a_step_four(bytes: uint8[], n: int32, seed: Integer, repres
   have truncating_remainder(representative, 65521) == truncating_remainder((seed + adler_byte_sum(bytes, n)), 65521) by { rewrite(truncating_remainder(representative, 65521), adler_spec_a(bytes, n, seed)); reveal(adler_spec_a(bytes, n, seed)); close(); }
   have seed + adler_byte_sum(bytes, n + 4) == (seed + adler_byte_sum(bytes, n)) + (to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)) by { rewrite(adler_byte_sum(bytes, n + 4), adler_byte_sum(bytes, n) + to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)); deduce(); }
   reveal(adler_spec_a(bytes, n + 4, seed));
+  rewrite(adler_spec_a(bytes, n + 4, seed), truncating_remainder(seed + adler_byte_sum(bytes, n + 4), 65521));
   rewrite(seed + adler_byte_sum(bytes, n + 4), (seed + adler_byte_sum(bytes, n)) + (to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)));
   rewrite(truncating_remainder(representative + (to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)), 65521), truncating_remainder(truncating_remainder(representative, 65521) + truncating_remainder((to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)), 65521), 65521));
   rewrite(truncating_remainder((seed + adler_byte_sum(bytes, n)) + (to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)), 65521), truncating_remainder(truncating_remainder((seed + adler_byte_sum(bytes, n)), 65521) + truncating_remainder((to_integer(bytes[n] as int32) + to_integer(bytes[n + 1] as int32) + to_integer(bytes[n + 2] as int32) + to_integer(bytes[n + 3] as int32)), 65521), 65521));
@@ -220,6 +233,7 @@ theorem adler_prefix_a_step_one(bytes: uint8[], n: int32, seed: Integer, represe
   have adler_byte_sum(bytes, n + 1) == adler_byte_sum(bytes, n) + to_integer(bytes[n] as int32) by { rewrite(adler_byte_sum(bytes, n + 1), adler_byte_sum(bytes, n + 1 - 1) + to_integer(bytes[n + 1 - 1] as int32)); close(); }
   have truncating_remainder(representative, 65521) == truncating_remainder(seed + adler_byte_sum(bytes, n), 65521) by { rewrite(truncating_remainder(representative, 65521), adler_spec_a(bytes, n, seed)); reveal(adler_spec_a(bytes, n, seed)); close(); }
   reveal(adler_spec_a(bytes, n + 1, seed));
+  rewrite(adler_spec_a(bytes, n + 1, seed), truncating_remainder(seed + adler_byte_sum(bytes, n + 1), 65521));
   rewrite(adler_byte_sum(bytes, n + 1), adler_byte_sum(bytes, n) + to_integer(bytes[n] as int32));
   have seed + (adler_byte_sum(bytes, n) + to_integer(bytes[n] as int32)) == (seed + adler_byte_sum(bytes, n)) + to_integer(bytes[n] as int32) by deduce();
   rewrite(seed + (adler_byte_sum(bytes, n) + to_integer(bytes[n] as int32)), (seed + adler_byte_sum(bytes, n)) + to_integer(bytes[n] as int32));

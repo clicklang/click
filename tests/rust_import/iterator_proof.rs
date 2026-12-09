@@ -56,7 +56,8 @@ fn preserves_source_and_checks_obligations(fixture: &str) {
             .find(|line| line.contains("loop invariant bundle leaf [UnclosedGoal]"))
             .unwrap_or_else(|| panic!("missing descent obligation: {error}"));
         assert!(
-            descent.contains("bytes.len()") && descent.contains("iter.len()"),
+            descent.contains("bytes.len()")
+                && (descent.contains("iter.len()") || descent.contains("iter.as_slice().len()")),
             "{error}"
         );
         assert!(
