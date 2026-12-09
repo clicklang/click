@@ -1909,10 +1909,18 @@ fn collect_program_value_bound_identities(
             collect_bitvector_integer_variables(bits.operand_view(), variables);
         }
         ProgramValue::Float32(bits) => {
-            collect_bitvector_integer_variables(bits.old_form(), variables);
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::IntegerFree,
+                variables,
+            );
         }
         ProgramValue::Float64(bits) => {
-            collect_bitvector_integer_variables(bits.old_form(), variables);
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::IntegerFree,
+                variables,
+            );
         }
     }
 }
@@ -3598,10 +3606,18 @@ fn collect_program_value_integer_variables(
             }
         }
         ProgramValue::Float32(value) => {
-            collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
+            collect_float_variables(
+                value.root(),
+                retained_folds::FoldVariableRead::IntegerFree,
+                variables,
+            );
         }
         ProgramValue::Float64(value) => {
-            collect_bitvector_integer_variables_seen(value.old_form(), variables, seen)
+            collect_float_variables(
+                value.root(),
+                retained_folds::FoldVariableRead::IntegerFree,
+                variables,
+            );
         }
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => {}
     }
@@ -4624,10 +4640,18 @@ fn collect_capture_variables_in_program_value(
             }
         }
         ProgramValue::Float32(bits) => {
-            collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::MachineCapture,
+                variables,
+            );
         }
         ProgramValue::Float64(bits) => {
-            collect_bitvector_capture_variables_seen(bits.old_form(), variables, integer_seen)
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::MachineCapture,
+                variables,
+            );
         }
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
@@ -6541,18 +6565,30 @@ fn collect_binder_variables_in_program_value(
                 );
             }
         }
-        ProgramValue::Float32(bits) => collect_bitvector_binder_variables_seen(
-            bits.old_form(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
-        ProgramValue::Float64(bits) => collect_bitvector_binder_variables_seen(
-            bits.old_form(),
-            integer_variables,
-            bitvector_variables,
-            integer_seen,
-        ),
+        ProgramValue::Float32(bits) => {
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::IntegerBinders,
+                integer_variables,
+            );
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::MachineBinders,
+                bitvector_variables,
+            );
+        }
+        ProgramValue::Float64(bits) => {
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::IntegerBinders,
+                integer_variables,
+            );
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::MachineBinders,
+                bitvector_variables,
+            );
+        }
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
                 collect_pointer_binder_variables(
@@ -8040,8 +8076,20 @@ pub(crate) fn collect_program_value_bitvector_variables(
             collect_machine_term_variables(operand, false, variables)
         }
         ProgramValue::Bool(bits) => collect_bitvector_variables(bits.operand_view(), variables),
-        ProgramValue::Float32(bits) => collect_bitvector_variables(bits.old_form(), variables),
-        ProgramValue::Float64(bits) => collect_bitvector_variables(bits.old_form(), variables),
+        ProgramValue::Float32(bits) => {
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::ExpressionFree,
+                variables,
+            );
+        }
+        ProgramValue::Float64(bits) => {
+            collect_float_variables(
+                bits.root(),
+                retained_folds::FoldVariableRead::ExpressionFree,
+                variables,
+            );
+        }
         ProgramValue::Pointer(pointer) => {
             for address in pointer.pointers() {
                 collect_pointer_bitvector_variables(address, variables);
@@ -8433,3 +8481,16 @@ mod shared_read_walker_tests {
 
 #[cfg(test)]
 mod pointer_equality_tests;
+
+/// A float value's variables in `mode`, read from its root.
+fn collect_float_variables(
+    root: &KernelTerm,
+    mode: retained_folds::FoldVariableRead,
+    variables: &mut BTreeSet<Variable>,
+) {
+    variables.extend(
+        retained_folds::common_variables(root, mode, &mut Default::default())
+            .iter()
+            .copied(),
+    );
+}
