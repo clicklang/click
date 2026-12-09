@@ -729,7 +729,150 @@ impl OldMachineTerm {
     }
 }
 
+/// The bits of a 32-bit literal root, either spelling.
+#[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+fn word32(root: &KernelTerm) -> Option<u32> {
+    MachineOperandView::Shared(root).written_word32()
+}
+
+/// The operands of `root` when it is the operator `op` at the 32-bit `format`.
+#[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+fn operator32(
+    root: &KernelTerm,
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+) -> Option<&[KernelTerm; 2]> {
+    match root.node() {
+        KernelTermNode::MachineBinary {
+            format: found,
+            operator,
+            arguments,
+        } if *found == format && *operator == op => Some(arguments),
+        _ => None,
+    }
+}
+
+/// The written-operand identity the old operator folds compare by.
+#[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+fn same_operand(left: &KernelTerm, right: &KernelTerm) -> bool {
+    left == right
+        || crate::kernel::execution_value::storage_keys::ScalarStorageKey::written_arithmetic_child(
+            left,
+        ) == crate::kernel::execution_value::storage_keys::ScalarStorageKey::written_arithmetic_child(
+            right,
+        )
+}
+
 impl KernelTerm {
+    /// `left + right` at the 32-bit `format` over operand views, with the
+    /// folds of `OldMachineTerm::add_at`: constants, `x + 0`, and the
+    /// cancellations `x + (y - x)`, `(y - x) + x` and `(0 - x) + (x + y)` with
+    /// their mirrors, matching operators of `format` only.
+    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+    pub(in crate::kernel) fn machine_add_folded32(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        let [left, right] =
+            operands.map(|operand| Self::written_machine_operand_view(format, operand));
+        if let (Some(a), Some(b)) = (word32(&left), word32(&right)) {
+            return Self::machine_word(format, u128::from(a.wrapping_add(b)));
+        }
+        if let Some([base, subtrahend]) = operator32(&right, format, MachineBinaryOp::Subtract)
+            && same_operand(subtrahend, &left)
+        {
+            return base.clone();
+        }
+        if let Some([base, subtrahend]) = operator32(&left, format, MachineBinaryOp::Subtract)
+            && same_operand(subtrahend, &right)
+        {
+            return base.clone();
+        }
+        for (negation, sum) in [(&left, &right), (&right, &left)] {
+            if let (Some([zero, subtrahend]), Some([first, second])) = (
+                operator32(negation, format, MachineBinaryOp::Subtract),
+                operator32(sum, format, MachineBinaryOp::Add),
+            ) && word32(zero) == Some(0)
+            {
+                if same_operand(subtrahend, first) {
+                    return second.clone();
+                }
+                if same_operand(subtrahend, second) {
+                    return first.clone();
+                }
+            }
+        }
+        if word32(&right) == Some(0) {
+            return left;
+        }
+        if word32(&left) == Some(0) {
+            return right;
+        }
+        Self::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+    }
+
+    /// `left - right` at the 32-bit `format` over operand views, with the
+    /// folds of `OldMachineTerm::subtract_at`: constants, `x - 0`, `x - x`,
+    /// and the cancellation of a shared addend of two sums or of a sum and
+    /// one of its addends, matching operators of `format` only.
+    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+    pub(in crate::kernel) fn machine_subtract_folded32(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        let [left, right] =
+            operands.map(|operand| Self::written_machine_operand_view(format, operand));
+        Self::subtract_folded32_roots(format, left, right)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // First root-operand caller removes this.
+    fn subtract_folded32_roots(format: MachineIntegerType, left: Self, right: Self) -> Self {
+        let zero = || Self::machine_word(format, 0);
+        if let (Some(a), Some(b)) = (word32(&left), word32(&right)) {
+            return Self::machine_word(format, u128::from(a.wrapping_sub(b)));
+        }
+        if word32(&right) == Some(0) {
+            return left;
+        }
+        if same_operand(&left, &right) {
+            return zero();
+        }
+        if let (Some([left_base, left_addend]), Some([right_base, right_addend])) = (
+            operator32(&left, format, MachineBinaryOp::Add),
+            operator32(&right, format, MachineBinaryOp::Add),
+        ) {
+            for (a, remainder_left) in [(left_base, left_addend), (left_addend, left_base)] {
+                for (b, remainder_right) in [(right_base, right_addend), (right_addend, right_base)]
+                {
+                    if same_operand(a, b) {
+                        return Self::subtract_folded32_roots(
+                            format,
+                            remainder_left.clone(),
+                            remainder_right.clone(),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some([left_base, left_addend]) = operator32(&left, format, MachineBinaryOp::Add) {
+            if same_operand(left_base, &right) {
+                return left_addend.clone();
+            }
+            if same_operand(left_addend, &right) {
+                return left_base.clone();
+            }
+        }
+        if let Some([right_base, right_addend]) = operator32(&right, format, MachineBinaryOp::Add) {
+            if same_operand(right_base, &left) {
+                return Self::subtract_folded32_roots(format, zero(), right_addend.clone());
+            }
+            if same_operand(right_addend, &left) {
+                return Self::subtract_folded32_roots(format, zero(), right_base.clone());
+            }
+        }
+        Self::machine_binary_shared(format, MachineBinaryOp::Subtract, [left, right])
+    }
+
     /// `left * right` at the 32-bit `format` over operand views, with the
     /// folds of `OldMachineTerm::multiply_at`: constants, `x * 1` and
     /// `x * 0`. An unfolded product keeps each operand's written root.
@@ -6594,6 +6737,88 @@ mod word32_compare_view_parity_tests {
 #[cfg(test)]
 mod folded_arithmetic_tests {
     use super::*;
+
+    type Written = fn(MachineIntegerType, OldMachineTerm, OldMachineTerm) -> OldMachineTerm;
+    type Viewed = fn(MachineIntegerType, [MachineOperandView<'_>; 2]) -> KernelTerm;
+
+    fn assert_view_parity(
+        written: Written,
+        viewed: Viewed,
+        operands: &[(OldMachineTerm, OldMachineTerm)],
+    ) {
+        use MachineIntegerType::{Int32, UInt32};
+        for format in [Int32, UInt32] {
+            for (left, right) in operands {
+                let expected =
+                    StoredMachineTerm::new(format, written(format, left.clone(), right.clone()));
+                let [left, right] = [left, right].map(|operand| {
+                    StoredMachineTerm::new(
+                        format,
+                        OldMachineTerm::operand32(format, operand.clone()),
+                    )
+                });
+                let root = viewed(format, [left.operand_view(), right.operand_view()]);
+                let actual = StoredMachineTerm::from_root(root).expect("32-bit word");
+                assert_eq!(actual, expected, "{format:?}: {left:?}, {right:?}");
+                assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+            }
+        }
+    }
+
+    /// Sums and differences over views take every fold and cancellation of
+    /// the written constructors at both 32-bit formats. The `int32` operators
+    /// read at `uint32` check that an operator of another format is not folded.
+    #[test]
+    fn add_and_subtract_over_views_match_the_written_constructors() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let x = OldMachineTerm::var(Variable(1_017_011));
+        let y = OldMachineTerm::var(Variable(1_017_012));
+        let z = OldMachineTerm::var(Variable(1_017_013));
+        let c = OldMachineTerm::constant;
+        let node = |op, a: &OldMachineTerm, b: &OldMachineTerm| {
+            OldMachineTerm::written_binary(MachineIntegerType::Int32, op, a.clone(), b.clone())
+        };
+        let sum = |a, b| node(MachineBinaryOp::Add, a, b);
+        let difference = |a, b| node(MachineBinaryOp::Subtract, a, b);
+        let sums = [
+            (c(6), c(7)),
+            (c(0xffff_ffff), c(3)),
+            (x.clone(), c(0)),
+            (c(0), x.clone()),
+            (x.clone(), difference(&y, &x)),
+            (difference(&y, &x), x.clone()),
+            (difference(&c(0), &x), sum(&x, &y)),
+            (difference(&c(0), &x), sum(&y, &x)),
+            (sum(&x, &y), difference(&c(0), &x)),
+            (x.clone(), y.clone()),
+            (sum(&x, &y), z.clone()),
+        ];
+        assert_view_parity(
+            OldMachineTerm::add_at,
+            KernelTerm::machine_add_folded32,
+            &sums,
+        );
+        let differences = [
+            (c(6), c(7)),
+            (x.clone(), c(0)),
+            (x.clone(), x.clone()),
+            (sum(&x, &y), sum(&x, &z)),
+            (sum(&y, &x), sum(&z, &x)),
+            (sum(&x, &y), sum(&z, &y)),
+            (sum(&x, &y), x.clone()),
+            (sum(&x, &y), y.clone()),
+            (x.clone(), sum(&x, &y)),
+            (y.clone(), sum(&x, &y)),
+            (sum(&x, &y), sum(&x, &y)),
+            (x.clone(), y.clone()),
+            (c(0), x.clone()),
+        ];
+        assert_view_parity(
+            OldMachineTerm::subtract_at,
+            KernelTerm::machine_subtract_folded32,
+            &differences,
+        );
+    }
 
     /// The view constructor builds the stored word that the written
     /// constructor builds, for every fold and for the unfolded product, at
