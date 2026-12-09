@@ -9023,16 +9023,6 @@ fn synthesize_cell_place(
     }) {
         return Some((program_operand(ProgramExpression::Variable(name)), ty));
     }
-    if let Some(name) = state.locals().name_for_slot(pointer)
-        && name.local_id().is_none_or(|id| !id.is_temporary())
-        && let Some(ty) = state.locals().scalar_object_type(name)
-        && place_names_read_at(value_type, ty)
-    {
-        return Some((
-            program_operand(ProgramExpression::Variable(surface_local_name(name))),
-            ty,
-        ));
-    }
     if let Some(field) = synthesize_storage_field(pointer, value_type) {
         return Some(field);
     }
