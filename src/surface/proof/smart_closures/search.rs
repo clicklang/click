@@ -1846,12 +1846,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
             CompareRelation::Equal,
             [left, right],
-        )) = condition.written_comparison_operands()
+        )) = condition.producer_view().comparison()
         else {
             return false;
         };
         let assumptions = search_input.facts().assumptions();
-        let literal = |term: &OldMachineTerm| {
+        let literal = |term: MachineOperandView<'_>| {
             matches!(
                 term.written_literal_bits(),
                 Some((
@@ -3889,19 +3889,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 CompareRelation::Equal,
                 [left_word, left_literal],
             )),
-            Some((right_format, CompareRelation::Equal, [right_word, right_literal], false)),
+            Some((right_format, CompareRelation::Equal, [right_word, right_literal])),
         ) = (
-            left_equality.written_comparison_operands(),
-            right.written_machine_comparison(),
+            left_equality.producer_view().comparison(),
+            match right {
+                Proposition::ConditionIs(right_equality, false) => {
+                    right_equality.producer_view().comparison()
+                }
+                _ => None,
+            },
         )
         else {
             return Ok(None);
         };
+        let constant =
+            |literal: MachineOperandView<'_>| literal.written_literal()?.constant_at(format);
         if format != right_format
-            || left_word != right_word
-            || !format
-                .constant_from_term(left_literal)
-                .zip(format.constant_from_term(right_literal))
+            || !left_word.same_predicate_operand(right_word)
+            || !constant(left_literal)
+                .zip(constant(right_literal))
                 .is_some_and(|(left, right)| left != right)
         {
             return Ok(None);

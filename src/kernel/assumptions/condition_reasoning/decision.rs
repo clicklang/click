@@ -794,7 +794,11 @@ impl PureFactContext {
         }
         let direct_value = || {
             self.condition_facts
-                .written_comparison_fact(format, relation, left, right)
+                .retained_comparison_fact(
+                    format,
+                    relation,
+                    [left, right].map(MachineOperandView::Old),
+                )
                 .map(|(_, truth)| truth)
         };
         let view_of_simplified = simplified.producer_view();
@@ -813,7 +817,14 @@ impl PureFactContext {
             }
         }
         direct_value()
-            .or_else(|| self.exact_machine_comparison_value(view, format, relation, [left, right]))
+            .or_else(|| {
+                self.exact_machine_comparison_value(
+                    view,
+                    format,
+                    relation,
+                    [left, right].map(MachineOperandView::Old),
+                )
+            })
             .or_else(|| self.decide_positive_decrement(view))
             .or_else(|| {
                 self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
@@ -833,7 +844,7 @@ impl PureFactContext {
             .then(|| relation.holds(0, 0))
             .or_else(original_value)
             .or_else(|| self.condition_facts.stored_value(simplified))
-            .or_else(|| self.exact_machine_comparison_value(view, format, relation, [left, right]))
+            .or_else(|| self.exact_machine_comparison_value(view, format, relation, operands))
             .or_else(|| self.decide_positive_decrement(view))
             .or_else(|| {
                 self.decide_from_written_machine_order_facts(view, format, relation, [left, right])
@@ -1561,15 +1572,20 @@ impl PureFactContext {
         relation: CompareRelation,
         operands: [&OldMachineTerm; 2],
     ) -> Option<bool> {
-        self.exact_machine_comparison_value(view, format, relation, operands)
-            .or_else(|| {
-                self.known_machine_comparison_graph_value(
-                    view,
-                    format,
-                    relation,
-                    operands.map(MachineOperandView::Old),
-                )
-            })
+        self.exact_machine_comparison_value(
+            view,
+            format,
+            relation,
+            operands.map(MachineOperandView::Old),
+        )
+        .or_else(|| {
+            self.known_machine_comparison_graph_value(
+                view,
+                format,
+                relation,
+                operands.map(MachineOperandView::Old),
+            )
+        })
     }
 
     fn known_machine_comparison_graph_value(
@@ -1724,7 +1740,7 @@ impl PureFactContext {
         {
             return self.exact_retained_machine_comparison(condition, format, relation, operands);
         }
-        if let Some((format, relation, operands)) = condition.written_comparison_operands() {
+        if let Some((format, relation, operands)) = view.comparison() {
             return self.exact_machine_comparison_value(view, format, relation, operands);
         }
         if view.is_value_predicate() {
@@ -1836,11 +1852,11 @@ impl PureFactContext {
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         let value = match self
             .condition_facts
-            .written_comparison_fact(format, relation, left, right)
+            .retained_comparison_fact(format, relation, operands)
         {
             Some((source, value)) => {
                 if implicit_consulted_premises_capturing() {
@@ -1853,17 +1869,15 @@ impl PureFactContext {
             }
             None => {
                 for truth in [true, false] {
-                    if let Some(source) = self.observation_comparisons.written_machine_source(
-                        format,
-                        relation,
-                        [left, right],
-                        truth,
-                    ) {
+                    if let Some(source) = self
+                        .observation_comparisons
+                        .machine_source(format, relation, operands, truth)
+                    {
                         record_implicit_consulted_premises(self, source);
                         return Some(truth);
                     }
                 }
-                self.exact_word_comparison_alternate(format, relation, [left, right])?
+                self.exact_word_comparison_alternate(format, relation, operands)?
             }
         };
         if implicit_consulted_premises_capturing() {
@@ -2037,7 +2051,7 @@ impl PureFactContext {
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        [left, right]: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         if !matches!(
             format,
@@ -2048,16 +2062,16 @@ impl PureFactContext {
         if relation == CompareRelation::Equal {
             return self
                 .condition_facts
-                .signed_word_comparison_fact(CompareRelation::Equal, right, left)
+                .signed_word_comparison_view_fact(CompareRelation::Equal, [right, left])
                 .map(|(_, value)| value);
         }
-        let spelled = |relation, left: &OldMachineTerm, right: &OldMachineTerm| {
+        let spelled = |relation, left: MachineOperandView<'_>, right: MachineOperandView<'_>| {
             if format == MachineIntegerType::Int32 {
                 self.condition_facts
-                    .signed_word_comparison_fact(relation, left, right)
+                    .signed_word_comparison_view_fact(relation, [left, right])
             } else {
                 self.condition_facts
-                    .written_comparison_fact(format, relation, left, right)
+                    .retained_comparison_fact(format, relation, [left, right])
             }
             .map(|(_, value)| value)
         };

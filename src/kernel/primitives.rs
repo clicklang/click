@@ -18894,3 +18894,89 @@ mod scaling_tests {
 }
 
 pub(crate) use bindings::NamedBindingMap;
+
+#[cfg(test)]
+mod comparison_identity_view_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp};
+
+    /// A comparison's fact identity is the same whether it is built from the
+    /// typed operand views or from their exported written words, so a typed
+    /// query finds every fact an exported query found.
+    #[test]
+    fn typed_comparison_identity_matches_the_exported_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+            CompareRelation::Equal,
+        ];
+        let mut checked = 0;
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let ty = KernelType::Program(format.program_type());
+            let x = KernelTerm::variable(ty.clone(), Variable(993_630));
+            let y = KernelTerm::variable(ty, Variable(993_631));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x.clone(), y]),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Remainder,
+                    [x, KernelTerm::machine_word(format, 10)],
+                ),
+                KernelTerm::machine_word(format, 0),
+                KernelTerm::machine_word(format, 7),
+                KernelTerm::machine_word(format, format.format().mask()),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in relations {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        let Some((format, relation, views)) =
+                            condition.producer_view().comparison()
+                        else {
+                            continue;
+                        };
+                        let (_, _, [a, b]) = condition.written_comparison_operands().unwrap();
+                        let exported = ConditionIdentity::comparison(format, relation, a, b);
+                        let typed = ConditionIdentity::retained_machine_predicate(
+                            BitvectorComparisonOp::Compare(format, relation),
+                            views,
+                        );
+                        assert_eq!(
+                            typed.cmp(&exported),
+                            std::cmp::Ordering::Equal,
+                            "{format:?} {relation:?} {left:?} {right:?}"
+                        );
+                        let hash = |identity: &ConditionIdentity<'_>| {
+                            use std::hash::{Hash, Hasher};
+                            let mut state = std::hash::DefaultHasher::new();
+                            identity.hash(&mut state);
+                            state.finish()
+                        };
+                        assert_eq!(hash(&typed), hash(&exported));
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+}
