@@ -471,6 +471,7 @@ impl<'a> Names<'a> {
                 }
             }
             SpecResource::MutexGuard { mutex: anchor, .. }
+            | SpecResource::MutexLive { mutex: anchor, .. }
             | SpecResource::PopulationAuthority { anchor, .. } => self.expression(anchor),
         }
     }

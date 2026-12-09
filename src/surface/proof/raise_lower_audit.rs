@@ -1906,6 +1906,29 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn mutex_live_footprints_round_trip_after_destruction() {
+        let records = round_trip_records(
+            "mutex_use_mixed.md",
+            include_str!("../../../mdtests/mutex_use_mixed.md"),
+        );
+        let lifetimes = records
+            .iter()
+            .filter(|fields| fields[2] == "ResourceContains" && fields[6].contains("mutex_live("))
+            .collect::<Vec<_>>();
+        assert!(lifetimes.len() >= 3, "{records:?}");
+        assert!(
+            lifetimes.iter().all(|fields| fields[0] == "same"),
+            "{lifetimes:?}"
+        );
+        assert!(
+            lifetimes
+                .iter()
+                .any(|fields| { fields[4] == "have" && fields[7].contains(".entry, mutex_live(") }),
+            "{lifetimes:?}"
+        );
+    }
+
+    #[test]
     fn rewritten_ieee_inequalities_round_trip_in_both_polarities() {
         let records = round_trip_records(
             "float_inequality_keeps_polarity.md",

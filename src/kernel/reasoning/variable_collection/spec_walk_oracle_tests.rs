@@ -629,6 +629,7 @@ fn old_collect_spec_resource_bound_identities(
             }
         }
         SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => {
             old_collect_spec_integer_bound_expression(anchor, variables, integer_seen);
         }
@@ -861,6 +862,7 @@ fn old_collect_spec_resource_bitvector_variables(
             }
         }
         SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => {
             old_collect_spec_expression_bitvector_variables(anchor, variables);
         }

@@ -5995,6 +5995,10 @@ pub enum SpecResource {
         mutex: Box<SpecExpression>,
         at_entry: bool,
     },
+    MutexLive {
+        mutex: Box<SpecExpression>,
+        at_entry: bool,
+    },
     /// `authority(family(anchor, _, ...))`, built at evaluation by
     /// `ResourceDescription::population_authority` from the evaluated anchor.
     PopulationAuthority {
@@ -6003,6 +6007,41 @@ pub enum SpecResource {
         schema: ResourceFieldSchema,
         population_arity: Option<usize>,
     },
+}
+
+/// A mutex resource description used as the subject of a proof proposition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(crate) enum SpecMutexResourceKind {
+    Guard,
+    Live,
+}
+
+impl SpecMutexResourceKind {
+    pub(crate) fn subject(self, mutex: Box<SpecExpression>, at_entry: bool) -> SpecResource {
+        match self {
+            Self::Guard => SpecResource::MutexGuard { mutex, at_entry },
+            Self::Live => SpecResource::MutexLive { mutex, at_entry },
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Guard => "mutex_guard",
+            Self::Live => "mutex_live",
+        }
+    }
+
+    /// Read the identity named by this state without granting ownership.
+    pub(crate) fn resource_at(
+        self,
+        state: &ExecutionState,
+        mutex: &Address,
+    ) -> Option<ResourceFact> {
+        match self {
+            Self::Guard => super::mutexes::guard_resource(state, mutex, false),
+            Self::Live => super::mutexes::live_resource(state, mutex, false),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
