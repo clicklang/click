@@ -111,6 +111,10 @@ pub(crate) struct MemoryStateLabels {
     /// The parameters or locals a diagnostic spells addresses through, with
     /// their values, when the caller has them.
     naming: Option<std::sync::Arc<NamingTables>>,
+    /// The verified function's own parameter declarations, before local
+    /// bindings are merged into `naming`, so shadowing and reassignment checks
+    /// never treat a local as shadowing itself across repeated registrations.
+    parameter_declarations: Vec<crate::languages::interface::ImportedParameter>,
     /// Reads of one memory under different read names (a selected version
     /// point, or the memory itself) get labels of their own, so two reads
     /// that differ only in their read names do not print alike. Keyed by
@@ -364,6 +368,7 @@ impl MemoryStateLabels {
                 labels.source_types.insert(variable, value.program_type());
             }
         }
+        labels.parameter_declarations = parameter_binding.parameters.to_vec();
         labels.naming = Some(std::sync::Arc::new((
             parameter_binding.parameters.to_vec(),
             parameter_binding.arguments.to_vec(),
@@ -500,6 +505,9 @@ impl MemoryStateLabels {
         if self.naming.is_none() {
             self.naming = names.naming;
         }
+        if self.parameter_declarations.is_empty() {
+            self.parameter_declarations = names.parameter_declarations;
+        }
     }
 
     /// What a model-field variable the rendered state's path minted stands
@@ -581,10 +589,7 @@ impl MemoryStateLabels {
         // declaration here: the shadowed binding's values are its entry
         // values, `old(bytes)`. The shadowing declaration spells as its
         // canonical form, since its source spelling is not unique.
-        let declarations = self
-            .naming
-            .as_deref()
-            .map_or(&[][..], |(parameters, _)| parameters.as_slice());
+        let declarations = self.parameter_declarations.as_slice();
         let shadowed = state
             .locals()
             .object_values()
@@ -616,10 +621,16 @@ impl MemoryStateLabels {
                 .then(|| format!("old({name})"))
         };
         // A reassigned parameter's entry value is not its current value.
+        let is_declared_parameter = |name: &str| {
+            declarations
+                .iter()
+                .any(|parameter| parameter.name() == name)
+        };
         for (variable, name) in &mut self.source_names {
             if let Some(old) = entry_name(name) {
                 *name = old;
-            } else if names.iter().any(|local| local.name() == name)
+            } else if is_declared_parameter(name)
+                && names.iter().any(|local| local.name() == name)
                 && !current.source_names.contains_key(variable)
             {
                 *name = format!("old({name})");
@@ -628,7 +639,8 @@ impl MemoryStateLabels {
         for (read, name) in &mut self.source_read_names {
             if let Some(old) = entry_name(name) {
                 *name = old;
-            } else if names.iter().any(|local| local.name() == name)
+            } else if is_declared_parameter(name)
+                && names.iter().any(|local| local.name() == name)
                 && !current.source_read_names.contains_key(read)
             {
                 *name = format!("old({name})");
@@ -637,7 +649,8 @@ impl MemoryStateLabels {
         for (pointer, name) in &mut self.pointer_sources {
             if let Some(old) = entry_name(name) {
                 *name = old;
-            } else if names.iter().any(|local| local.name() == name)
+            } else if is_declared_parameter(name)
+                && names.iter().any(|local| local.name() == name)
                 && !current.pointer_sources.contains_key(pointer)
             {
                 *name = format!("old({name})");
@@ -729,10 +742,7 @@ impl MemoryStateLabels {
     /// that parameter's source declaration, so a struct-pointer parameter
     /// read at any point still spells its fields: `at(point, b->offset)`.
     fn declared_local_naming_tables(&self, state: &ExecutionState) -> NamingTables {
-        let declarations = self
-            .naming
-            .as_deref()
-            .map_or(&[][..], |(parameters, _)| parameters.as_slice());
+        let declarations = self.parameter_declarations.as_slice();
         crate::surface::diagnostics::local_naming_tables_with_declarations(state, declarations)
     }
 

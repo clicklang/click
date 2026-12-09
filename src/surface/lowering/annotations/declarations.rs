@@ -252,12 +252,12 @@ impl Declarations<'_> {
                     .and_then(ClickType::interface_type)
                     .and_then(|ty| ty.to_kernel_type().pointee_type())
             })
-            // A local the front end declared with one pointer type, such
-            // as a Rust reference `byte: &u8`, steps by its pointee where
-            // no state at hand holds it.
+            // A local the front end declared with one pointer or array type,
+            // such as a Rust reference `byte: &u8` or fixed array `a: [u32; 4]`,
+            // steps by its element type where no state at hand holds it.
             .or_else(|| {
                 name.metadata_in(self.spelled_local_types.as_ref())
-                    .and_then(|ty| ty.pointee_type())
+                    .and_then(|ty| ty.pointee_type().or_else(|| ty.array_element_type()))
             })
     }
 
@@ -661,10 +661,15 @@ impl Declarations<'_> {
     pub(super) fn is_aggregate_root(&self, name: &str) -> bool {
         self.aggregate_parameters.contains(name)
             || self.entry_state.is_some_and(|entry_state| {
+                let binding = crate::kernel::BindingName::Named(name.to_owned());
                 entry_state
                     .locals()
-                    .aggregate_layout(crate::kernel::BindingName::Named(name.to_owned()))
+                    .aggregate_layout(binding.clone())
                     .is_some()
+                    && entry_state
+                        .locals()
+                        .array_object_element_type(binding)
+                        .is_none()
             })
     }
 

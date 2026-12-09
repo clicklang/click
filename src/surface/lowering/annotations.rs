@@ -3721,7 +3721,9 @@ fn elaborate_range_type(
     let cell = element_type.is_pointer()
         || matches!(
             element_type,
-            ProgramType::Int8
+            ProgramType::Bool
+                | ProgramType::Parameter(_)
+                | ProgramType::Int8
                 | ProgramType::Int16
                 | ProgramType::Int32
                 | ProgramType::Int64
