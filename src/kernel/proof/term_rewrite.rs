@@ -8711,6 +8711,8 @@ impl<'a> TermRewrite<'a> {
                         return false;
                     }
                     pending.push((av, bv));
+                    // A retained input carries its written payload. Other shared
+                    // leaves compare by their typed operand identity.
                     continue;
                 }
                 if let (Some((ae, af, at, av)), Some((be, bf, bt, bv))) = (a.cast(), b.cast()) {
@@ -8722,7 +8724,7 @@ impl<'a> TermRewrite<'a> {
                 }
                 let native = |operand| match operand {
                     MachineOperandView::Old(word) => Some(word),
-                    MachineOperandView::Shared(root) => root.machine_conversion_leaf(),
+                    MachineOperandView::Shared(root) => root.retained_machine_input(),
                 };
                 let (Some(left), Some(right)) = (native(a), native(b)) else {
                     if !a.same_predicate_operand(b) {
@@ -9013,13 +9015,21 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 KernelTermNode::MachineObservationInput { .. }
-                | KernelTermNode::ApplicationCount(_)
-                | KernelTermNode::WrittenMachine(_)
+                | KernelTermNode::WrittenMachine(_) => {
+                    if !shared
+                        .retained_machine_input()
+                        .is_some_and(|leaf| same_payload(self, leaf, native))
+                    {
+                        return false;
+                    }
+                }
+                // Count, address and typed call leaves compare by their typed
+                // operand identity.
+                KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::Call { .. }
                 | KernelTermNode::IntegerAddress { .. } => {
-                    if !shared
-                        .machine_conversion_leaf()
-                        .is_some_and(|leaf| same_payload(self, leaf, native))
+                    if !MachineOperandView::Shared(shared)
+                        .same_predicate_operand(MachineOperandView::Old(native))
                     {
                         return false;
                     }
@@ -10115,6 +10125,59 @@ mod tests {
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arms);
+    }
+
+    #[test]
+    fn conversion_leaf_sources_match_by_typed_operand_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(format.program_type());
+        let application = |name: &str| {
+            SharedPureApplication::intern(
+                name.into(),
+                vec![PureFunctionArgument::Value(crate::kernel::int32(
+                    OldMachineTerm::var(Variable(10_993_711)),
+                ))],
+            )
+        };
+        let count = KernelTerm::application_count(&application("counted"))
+            .with_machine_observation_type(format);
+        let call = KernelTerm::checked_call(
+            ty.clone(),
+            "matched_call".into(),
+            vec![KernelTerm::variable(ty, Variable(10_993_712))],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::empty();
+        for (root, same, other) in [
+            (
+                &count,
+                OldMachineTerm::PureApplicationCount(application("counted")),
+                OldMachineTerm::PureApplicationCount(application("other")),
+            ),
+            (
+                &call,
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "matched_call".into(),
+                    arguments: KernelTermExport::default().machine_call_arguments(
+                        match call.node() {
+                            KernelTermNode::Call { arguments, .. } => arguments,
+                            _ => unreachable!(),
+                        },
+                    ),
+                },
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "other_call".into(),
+                    arguments: Vec::new(),
+                },
+            ),
+        ] {
+            let source = MachineOperandView::Shared(root);
+            assert!(rewrite.matches_machine_source(&same, source));
+            assert!(!rewrite.matches_machine_source(&other, source));
+            assert!(!root.has_cached_machine_leaf());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]
