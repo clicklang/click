@@ -1535,6 +1535,7 @@ pub(crate) fn print_comparison(
 /// same form and element type, its terms queued on `terms`.
 /// Whether an array read refines its context's, pairing the native terms
 /// it holds.
+#[cfg(debug_assertions)]
 fn surface_array_refines<'a>(
     stored: &'a SurfaceArray,
     context: &'a SurfaceArray,
@@ -1577,6 +1578,7 @@ fn surface_array_refines<'a>(
 
 /// Whether each of an application's elaborated arguments refines its
 /// context's, pairing the terms they hold.
+#[cfg(debug_assertions)]
 fn arguments_refine<'a>(
     arguments: &'a [SurfaceArgument],
     context_arguments: &'a [SurfaceArgument],
@@ -1612,6 +1614,7 @@ fn arguments_refine<'a>(
             )
 }
 
+#[cfg(debug_assertions)]
 fn array_ref_refines<'a>(
     stored: &'a SurfaceArrayRef,
     context: &'a SurfaceArrayRef,
@@ -1664,6 +1667,7 @@ fn array_ref_refines<'a>(
 
 /// Whether a stored resource refines the lowering context's: the same form
 /// with the same non-term parts, its terms queued on `terms`.
+#[cfg(debug_assertions)]
 fn resource_refines<'a>(
     stored: &'a SurfaceResource,
     context: &'a SurfaceResource,
@@ -1757,6 +1761,7 @@ fn resource_refines<'a>(
 /// different identities. The first binder or reference that meets a pair of
 /// identities pairs them; every later occurrence must follow that pairing in
 /// both directions. Written names compare as written.
+#[cfg(debug_assertions)]
 #[derive(Default)]
 struct BinderRenaming {
     forward: std::collections::BTreeMap<
@@ -1773,6 +1778,7 @@ struct BinderRenaming {
     renames: bool,
 }
 
+#[cfg(debug_assertions)]
 impl BinderRenaming {
     fn ids(
         &mut self,
@@ -1818,6 +1824,7 @@ impl BinderRenaming {
 
 /// Whether a let's stored value refines the lowering context's: the same
 /// kind, its terms queued on `terms`.
+#[cfg(debug_assertions)]
 fn let_value_refines<'a>(
     stored: &'a SurfaceLetValue,
     context: &'a SurfaceLetValue,
@@ -1847,6 +1854,7 @@ fn let_value_refines<'a>(
 /// the context could not type it or leaves it unbound, or both are the same form with the same
 /// non-term parts. Its subterms are queued on `terms`, and its clauses on
 /// `propositions`.
+#[cfg(debug_assertions)]
 fn refines_term<'a, 'c>(
     stored: &'a SurfaceTerm,
     context: &'a SurfaceTerm,
