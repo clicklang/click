@@ -529,7 +529,9 @@ impl Hash for KernelWrittenMachine {
         std::mem::discriminant(&self.source).hash(state);
         match &self.source {
             WrittenMachineSource::Expression(value) => written_key::LeafKey::of(value).hash(state),
-            WrittenMachineSource::AddressIndex(index) => index.payload_id().hash(state),
+            // Equality compares the index's allocation; its content
+            // fingerprint is the same in every run.
+            WrittenMachineSource::AddressIndex(index) => index.fingerprint().hash(state),
         }
     }
 }
@@ -558,7 +560,9 @@ impl Eq for KernelCallArgument {}
 
 impl Hash for KernelCallArgument {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.application.payload_id().hash(state);
+        // Equality compares the producer's allocation; the hash writes its
+        // creation number, which does not change between runs.
+        self.application.payload_creation().hash(state);
         self.index.hash(state);
     }
 }
