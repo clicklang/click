@@ -629,16 +629,9 @@ fn cast(
     destination: MachineIntegerType,
     normalized: &KernelTerm,
 ) -> KernelTerm {
-    let fold = |word| {
-        let folded = encoding.unary(source, destination).build(word);
-        KernelTermImport::for_exact_field_inputs().machine(destination, &folded)
-    };
-    if let Some(literal) = MachineOperandView::Shared(normalized).literal() {
-        return fold(literal);
-    }
-    if !normalized.is_shared_machine_operand() {
-        let field = StoredMachineTerm::from_root(normalized.clone()).expect("machine operand");
-        return fold(field.old_form().clone());
+    let operand = MachineOperandView::Shared(normalized);
+    if operand.literal().is_some() || !normalized.is_shared_machine_operand() {
+        return KernelTerm::machine_cast_folded(encoding, source, destination, operand);
     }
     match encoding {
         Cast::Generic => {
