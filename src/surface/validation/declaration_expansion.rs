@@ -2005,12 +2005,18 @@ fn expand_declared_resource_tactic_with_resources(
                 expand_resource_application(target.resource, resource_definitions, true)?;
             Ok(target)
         };
+    let expand_unfold = |resource| match resource {
+        ResourceClause::Declared { .. } => {
+            expand_resource_application(resource, resource_definitions, true)
+        }
+        _ => expand_declared_resource_clause(resource, resource_definitions),
+    };
     match tactic {
-        ProofTactic::UnfoldResource(resource) => Ok(ProofTactic::UnfoldResource(
-            expand_declared_resource_clause(resource, resource_definitions)?,
-        )),
+        ProofTactic::UnfoldResource(resource) => {
+            Ok(ProofTactic::UnfoldResource(expand_unfold(resource)?))
+        }
         ProofTactic::UnfoldWitnesses { resource, names } => Ok(ProofTactic::UnfoldWitnesses {
-            resource: expand_declared_resource_clause(resource, resource_definitions)?,
+            resource: expand_unfold(resource)?,
             names,
         }),
         ProofTactic::ObserveResource(resource) => Ok(ProofTactic::ObserveResource(

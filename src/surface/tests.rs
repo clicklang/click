@@ -2278,7 +2278,7 @@ fn resource_fields_reject_counting_and_unimplemented_instance_operations() {
             "{clause}"
         );
     }
-    for tactic in ["fold", "unfold", "observe"] {
+    for tactic in ["fold", "observe"] {
         let source = format!(
             "{declaration} int32 f(int32* p) {{ ensures result == 0 by {{ {tactic}(cell(p)); }} }}"
         );

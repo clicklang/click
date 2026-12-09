@@ -24,11 +24,7 @@ pub(in crate::kernel::spec) fn cast_in_evaluation(
             let ProgramValue::Bool(word) = native.as_ref() else {
                 return None;
             };
-            if retain_other_results && matches!(value, SpecValue::Native(_)) {
-                KernelTermImport::default().truth_of_bool_word(word.old_form())
-            } else {
-                StoredConditionTerm::truth_of_bool_word(word.old_form()).kernel_operand()
-            }
+            word.truth()
         };
         return Some(KernelTerm::boolean_cast(destination, guard));
     }

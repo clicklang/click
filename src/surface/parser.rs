@@ -9834,10 +9834,11 @@ impl Parser {
     }
 
     fn parse_owned_resource_target(&mut self) -> Result<ResourceClause, ClickError> {
-        if let Some(mut target) = self
-            .peek_ident()
-            .and_then(|name| self.names.resource_targets.get(name))
-            .cloned()
+        if self.starts_named_resource_target()
+            && let Some(mut target) = self
+                .peek_ident()
+                .and_then(|name| self.names.resource_targets.get(name))
+                .cloned()
         {
             self.position += 1;
             while self.peek() == Some(&Token::Dot) {
