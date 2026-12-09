@@ -3056,8 +3056,10 @@ proved by both arms. A bare split rejoins the arms that still owe the
 enclosing proposition. An arm that finishes the proposition leaves the
 join. In a function proof, arms that reach the same live
 program point rejoin. Their common facts survive, and Click checks the
-continuation once. With `ensuring { ... } then`, each joining arm also
-establishes the interface.
+continuation once. Live arms must reach the same program point even when the
+split is last in the script. Use `finish()` inside an arm to prove the enclosing
+goal separately. With `ensuring { ... } then`, each joining arm also establishes
+the interface.
 
 A returning arm can prove the function's postconditions while a sibling
 continues. Only the continuing arm owes the interface. See
