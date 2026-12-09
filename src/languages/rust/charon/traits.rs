@@ -947,7 +947,10 @@ mod tests {
             generic.implements.as_deref().map(display).as_deref(),
             Some("generic_impls::Keep<T>::keep")
         );
-        assert_eq!(named("generic_impls::pick").return_type, abstract_type);
+        assert_eq!(
+            named("generic_impls::pick").return_type,
+            Type::Parameter { name: "U".into() }
+        );
         for (instance, generic, scalar) in [
             (
                 "<generic_impls::Echo as generic_impls::Keep<i32>>::keep",

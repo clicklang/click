@@ -2810,7 +2810,8 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             })?;
         let clause_state = clause_base
             .clone()
-            .with_materialized_memory_at_current_point(memory.clone());
+            .with_materialized_memory_at_current_point(memory.clone())
+            .with_resource_context(resources.clone());
         let lowered = lower_resource_clause_at_state_with_assumptions(
             &contained,
             parameter_binding,

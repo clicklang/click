@@ -468,6 +468,14 @@ pub fn execution_state_justifies_loadability_obligation(
             if assumptions.proves_exact(obligation) {
                 return true;
             }
+            if matches!(value_type, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
+            {
+                return state.resources().permits_object_access(
+                    &MemoryRange::access(pointer.clone(), *value_type),
+                    false,
+                    assumptions,
+                );
+            }
             let loadable = Proposition::memory_loadable(
                 memory,
                 point.clone(),

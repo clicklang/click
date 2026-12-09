@@ -14,7 +14,7 @@ impl<T> generic_impls::Keep<T> for generic_impls::Echo {
 }
 
 // A generic function, verified once: it returns one of its arguments.
-fn generic_impls::pick<T: Copy>(first: bool, a: T, b: T) -> T {
+fn generic_impls::pick<U: Copy>(first: bool, a: U, b: U) -> U {
     ensures first implies result == a;
     ensures not first implies result == b;
 }

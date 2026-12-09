@@ -772,10 +772,10 @@ of a generic trait
 Generic code is verified once for every type. An implementation whose type
 parameters are its trait's arguments, `impl<T> Keep<T> for Echo`, and a
 function generic over a type parameter bound by nothing but `Copy` or
-`Clone`, `fn pick<T: Copy>(first: bool, a: T, b: T) -> T`, are imported once
-with `T` an abstract type, and the sidecar writes them so, `impl<T>
+`Clone`, `fn pick<U: Copy>(first: bool, a: U, b: U) -> U`, are imported once
+with an abstract type, and the sidecar writes them so, `impl<T>
 generic_impls::Keep<T> for generic_impls::Echo { ... }` and `fn
-generic_impls::pick<T: Copy>(...)`. A value of `T` is passed, returned,
+generic_impls::pick<U: Copy>(...)`. A value of `T` is passed, returned,
 held in a local and compared with `==` and `!=`; the body is proved once,
 and the implementation refines the generic block's interface. A call at
 scalar types, `echo.keep(x)` with `x: i32`, calls the instance
