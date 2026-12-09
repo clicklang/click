@@ -8,39 +8,29 @@ use crate::kernel::primitives::float_conversion::{
     integer_to_float64_bits,
 };
 
+/// C's conversion of an integer to a floating type, built as its retained
+/// `c_<source>_to_<float>` node. A literal operand is rounded to the nearest
+/// representable value here, as the written conversion's constant folding
+/// does; any other operand keeps its own root.
 fn integer_to_float_value(value: ProgramValue, target_type: ProgramType) -> Option<ProgramValue> {
-    let source_name = match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Bool(_) => "bool",
-        ProgramValue::Int8(_) => "int8",
-        ProgramValue::Int16(_) => "int16",
-        ProgramValue::Int32(_) => "int32",
-        ProgramValue::UInt8(_) => "uint8",
-        ProgramValue::UInt16(_) => "uint16",
-        ProgramValue::UInt32(_) => "uint32",
-        ProgramValue::Int64(_) => "int64",
-        ProgramValue::UInt64(_) => "uint64",
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_)
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_) => return None,
-    };
-    // The opaque float application still consumes a compatibility word.
-    let term = crate::kernel::spec::program_value_bitvector_term(&value)?;
-    let target_name = match target_type {
-        ProgramType::Float32 => "float32",
-        ProgramType::Float64 => "float64",
-        _ => return None,
-    };
-    let term = OldMachineTerm::opaque_conversion(format!("c_{source_name}_to_{target_name}"), term);
-    Some(match target_type {
-        ProgramType::Float32 => crate::kernel::float32(term),
-        ProgramType::Float64 => crate::kernel::float64(term),
-        _ => unreachable!(),
-    })
+    let format = KernelFloatType::from_program_type(target_type)?;
+    let source = value.program_type();
+    let (integer, operand) = value.written_integer_operand()?;
+    if integer.format().bits() > 64 {
+        return None;
+    }
+    if operand.written_literal_bits().is_some()
+        && let Some((negative, magnitude)) =
+            crate::kernel::primitives::float_conversion::integer_constant_as_sign_magnitude(&value)
+    {
+        let bits = match format {
+            KernelFloatType::Float32 => u64::from(integer_to_float32_bits(negative, magnitude)),
+            KernelFloatType::Float64 => integer_to_float64_bits(negative, magnitude),
+        };
+        return Some(format.retain(format.literal_from_bits(bits)));
+    }
+    let root = KernelTerm::retained_machine_operand(integer, operand);
+    Some(format.retain(KernelTerm::float_convert(format, source, root).ok()?))
 }
 
 fn add_float_to_integer_obligations(
@@ -5723,5 +5713,73 @@ mod checked_uint64_owning_tests {
         assert!(matches!(as_u64, ProgramValue::UInt64(_)));
         assert!(obligations.is_empty());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[cfg(test)]
+mod integer_to_float_tests {
+    use super::*;
+
+    /// The written `c_<source>_to_<float>` conversion this producer replaced.
+    fn written_conversion(value: &ProgramValue, target: ProgramType) -> ProgramValue {
+        let name = format!(
+            "c_{}_to_{}",
+            crate::kernel::program_type_spelling(value.program_type()),
+            crate::kernel::program_type_spelling(target)
+        );
+        let term = OldMachineTerm::opaque_conversion(
+            name,
+            crate::kernel::spec::program_value_bitvector_term(value).unwrap(),
+        );
+        match target {
+            ProgramType::Float32 => crate::kernel::float32(term),
+            _ => crate::kernel::float64(term),
+        }
+    }
+
+    fn root(value: &ProgramValue) -> KernelTerm {
+        match value {
+            ProgramValue::Float32(value) => value.root().clone(),
+            ProgramValue::Float64(value) => value.root().clone(),
+            _ => unreachable!("float value"),
+        }
+    }
+
+    #[test]
+    fn an_integer_converts_to_the_written_conversion_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = |ty, index| KernelTerm::variable(KernelType::Program(ty), Variable(index));
+        let values = [
+            int32(OldMachineTerm::constant(0)),
+            int32(OldMachineTerm::constant(7)),
+            int32(OldMachineTerm::constant(-3i32 as u32)),
+            int32(OldMachineTerm::constant(i32::MIN as u32)),
+            int32(OldMachineTerm::constant(16_777_217)),
+            uint32(OldMachineTerm::constant(u32::MAX)),
+            int64(OldMachineTerm::int64_constant(-(1 << 60) + 1)).unwrap(),
+            uint64(OldMachineTerm::uint64_constant(u64::MAX)).unwrap(),
+            int32(OldMachineTerm::var(Variable(996_101))),
+            ProgramValue::from_word32_root(&variable(ProgramType::UInt32, 996_102)).unwrap(),
+            ProgramValue::from_narrow_root(&variable(ProgramType::Int16, 996_103)).unwrap(),
+            ProgramValue::from_narrow_root(&variable(ProgramType::UInt8, 996_104)).unwrap(),
+            ProgramValue::Int64(
+                crate::kernel::RetainedInt64::from_exact_root(&variable(
+                    ProgramType::Int64,
+                    996_105,
+                ))
+                .unwrap(),
+            ),
+            ProgramValue::UInt64(
+                RetainedUInt64::from_exact_root(&variable(ProgramType::UInt64, 996_106)).unwrap(),
+            ),
+        ];
+        for value in values {
+            for target in [ProgramType::Float32, ProgramType::Float64] {
+                let converted = integer_to_float_value(value.clone(), target).unwrap();
+                let written = written_conversion(&value, target);
+                assert_eq!(converted, written, "{value:?} to {target:?}");
+                assert_eq!(root(&converted), root(&written), "{value:?} to {target:?}");
+            }
+        }
     }
 }
