@@ -7837,7 +7837,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     // Entry requirements and resource observations can spell
                     // the same checked value at different states. Select
                     // by the kernel endpoint as well as identical syntax;
-                    // ApplyTheoremUsing still validates both named premises
+                    // a planned application still validates both named premises
                     // and the result at the chosen historical boundary.
                     if lower_value != upper_value
                         && !(lower_kernel.is_some() && lower_kernel == upper_kernel)
@@ -13073,8 +13073,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     }
 
     /// Discover one application, never its premises or a chain of lemmas.
-    /// `ApplyTheoremUsing` receives only the written list, including argument
-    /// guards, and retains the ordinary checked step for expansion.
+    /// The plan checks only the selected list, including argument guards,
+    /// and records a replayable bare application.
     /// With `cited`, the application cites those held facts; without, it
     /// lowers the written `surfaces`.
     fn try_single_theorem_using(
@@ -13982,7 +13982,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let typed_first = signed_order || arithmetic_domain;
         if let Some(tactics) = plan_explicit_predecessor_upper_bound(goal, &premise_pairs)
             .or_else(|| plan_explicit_le_and_not_lt_implies_eq(goal, &premise_pairs))
-            && matches!(tactics.first(), Some(ProofTactic::ApplyTheoremUsing { .. }))
+            && matches!(tactics.first(), Some(ProofTactic::PlannedStep(_)))
             && let Ok(Some(closed)) = proof.driver().try_generated_linear_script(&tactics)
             && closed.focused_discharged()
         {

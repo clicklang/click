@@ -975,11 +975,11 @@ pub(in crate::surface::proof) struct CitedPremise {
     pub(in crate::surface::proof) spelling: SyntaxProposition,
 }
 
-/// The premises of an `apply ... using`: written spellings, which the
+/// A plan’s selected theorem premises: spellings, which the
 /// application lowers where it is checked, or facts the caller already holds,
 /// cited with their spellings and never lowered again.
 #[derive(Clone, Copy)]
-pub(in crate::surface::proof) enum UsingPremises<'p> {
+pub(in crate::surface::proof) enum SelectedTheoremPremises<'p> {
     Written(&'p [SyntaxProposition]),
     Cited(&'p [CitedPremise]),
 }

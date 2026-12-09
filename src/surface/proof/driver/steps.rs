@@ -267,8 +267,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .driver()
                 .apply_prepared_theorem(application, false);
         }
-        if let ProofStep::ApplyTheoremUsing { application, .. }
-        | ProofStep::ApplyPlannedTheorem { application, .. } = &step
+        if let ProofStep::ApplyPlannedTheorem { application, .. } = &step
             && matches!(
                 driver_proof.focused_obligation(),
                 Some(Obligation::FunctionOutcome(_))
@@ -369,9 +368,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof_step_source_name(&step)
                 )));
             }
-            driver_proof.driver().apply_theorem_using_step(
+            driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::UsingPremises::Cited(premises),
+                crate::surface::proof::smart_closures::SelectedTheoremPremises::Cited(premises),
             )
         })
     }
@@ -521,13 +520,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
 
-        if let ProofStep::ApplyTheoremUsing { premises, .. }
-        | ProofStep::ApplyPlannedTheorem { premises, .. } = &step
-        {
+        if let ProofStep::ApplyPlannedTheorem { premises, .. } = &step {
             let premises = premises.clone();
-            return driver_proof.driver().apply_theorem_using_step(
+            return driver_proof.driver().apply_planned_theorem_step(
                 step,
-                crate::surface::proof::smart_closures::UsingPremises::Written(&premises),
+                crate::surface::proof::smart_closures::SelectedTheoremPremises::Written(&premises),
             );
         }
         let mut transition = match &step {
@@ -603,54 +600,32 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         })
     }
 
-    /// Check an `apply ... using` step whose premises are `premises`: the
-    /// step's own spellings, or the held facts they cite. The node records
-    /// `step`, or the bare application when a bare replay would reconstruct
-    /// it from ambient facts.
-    fn apply_theorem_using_step(
+    /// Validate the plan's selected premises before recording a bare application.
+    /// The recorded step must also be checkable from ambient facts without search.
+    fn apply_planned_theorem_step(
         &self,
         step: ProofStep,
-        premises: crate::surface::proof::smart_closures::UsingPremises<'_>,
+        premises: crate::surface::proof::smart_closures::SelectedTheoremPremises<'_>,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
-        let (ProofStep::ApplyTheoremUsing { application, .. }
-        | ProofStep::ApplyPlannedTheorem { application, .. }) = &step
-        else {
-            unreachable!("only `apply ... using` steps are checked here")
+        let ProofStep::ApplyPlannedTheorem { application, .. } = step else {
+            unreachable!("expected a planned theorem application");
         };
-        let application = application.clone();
-        // A generated `using` application is presented bare when a bare
-        // replay would reconstruct it from ambient facts; the checked
-        // application notes what that replay would owe.
-        let presents_bare_candidate = match &step {
-            ProofStep::ApplyPlannedTheorem { .. } => true,
-            _ => driver_proof.site().is_generated(),
-        };
-        let (transition, bare_replay_requirements) = if presents_bare_candidate {
-            let (checked, requirements) =
-                crate::surface::proof::theorem_application::with_bare_replay_requirements(|| {
-                    driver_proof.apply_theorem_using(&application, premises)
-                });
-            (checked?, requirements)
-        } else {
-            (
-                driver_proof.apply_theorem_using(&application, premises)?,
-                None,
-            )
-        };
-        let replays_bare = presents_bare_candidate
-            && bare_replay_requirements
-                .as_ref()
-                .is_some_and(|requirements| {
-                    requirements
-                        .iter()
-                        .all(|requirement| driver_proof.theorem_requirement_available(requirement))
-                });
-        let step = if replays_bare {
-            ProofStep::ApplyTheorem(application.clone())
-        } else {
-            step
-        };
+        let (checked, requirements) =
+            crate::surface::proof::theorem_application::with_bare_replay_requirements(|| {
+                driver_proof.check_theorem_with_selected_premises(&application, premises)
+            });
+        let transition = checked?;
+        if !requirements.is_some_and(|requirements| {
+            requirements
+                .iter()
+                .all(|requirement| driver_proof.theorem_requirement_available(requirement))
+        }) {
+            // Replay can also check obligations with the ordinary fast closer.
+            // Validate that path before publishing the selected transition.
+            self.apply_prepared_theorem(&application, false)?;
+        }
+        let step = ProofStep::ApplyTheorem(application.clone());
         let state = driver_proof.publish_checked_transition(transition)?;
         let applied = Proof {
             site: driver_proof.site.clone(),

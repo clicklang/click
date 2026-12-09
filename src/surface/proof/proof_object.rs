@@ -4398,7 +4398,6 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::ApplyFact(_)
         | ProofStep::ApplyFactUsing { .. }
         | ProofStep::ApplyTheorem(_)
-        | ProofStep::ApplyTheoremUsing { .. }
         | ProofStep::ApplyPlannedTheorem { .. } => "apply",
         ProofStep::ApplyInduction { .. } => "apply",
         ProofStep::Induct { .. } => "induct",

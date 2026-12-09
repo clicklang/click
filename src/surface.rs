@@ -7853,10 +7853,9 @@ pub enum ProofTactic {
         premises: Vec<SyntaxProposition>,
     },
     ApplyTheorem(TheoremApplication),
-    ApplyTheoremUsing {
-        application: TheoremApplication,
-        premises: Vec<SyntaxProposition>,
-    },
+    /// A candidate step embedded in a generated script before checking.
+    #[doc(hidden)]
+    PlannedStep(std::sync::Arc<proof_certificate::ProofStep>),
     Have(ProofHave),
     Open(ProofOpen),
     If(ProofIf),
@@ -8468,10 +8467,10 @@ impl ProofTactic {
             Self::Iterated(_) => TacticClass::Simple(SimpleTactic::IteratedOwnership),
             Self::Induct { .. } => TacticClass::Simple(SimpleTactic::Induct),
             Self::ApplyInduction { .. } => TacticClass::Simple(SimpleTactic::ApplyInduction),
-            Self::ApplyFact(_)
-            | Self::ApplyFactUsing { .. }
-            | Self::ApplyTheorem(_)
-            | Self::ApplyTheoremUsing { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
+            Self::ApplyFact(_) | Self::ApplyFactUsing { .. } | Self::ApplyTheorem(_) => {
+                TacticClass::Simple(SimpleTactic::ApplyTheorem)
+            }
+            Self::PlannedStep(step) => proof_certificate::certificate_step_class(step),
             Self::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
             Self::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),
             Self::Choose(_) => TacticClass::Simple(SimpleTactic::Choose),

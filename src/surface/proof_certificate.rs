@@ -103,12 +103,8 @@ pub enum ProofStep {
         premises: Vec<SyntaxProposition>,
     },
     ApplyTheorem(TheoremApplication),
-    ApplyTheoremUsing {
-        application: TheoremApplication,
-        premises: Vec<SyntaxProposition>,
-    },
-    /// The planner must check its selected premises. A checked step can
-    /// retain the bare application if the current facts also justify it.
+    /// A planner candidate carrying the exact evidence it selected.
+    /// Successful checking records a bare application whose premises replay.
     ApplyPlannedTheorem {
         application: TheoremApplication,
         premises: Vec<SyntaxProposition>,
@@ -828,13 +824,7 @@ impl ProofStep {
                 arguments: arguments.clone(),
             },
             ProofTactic::ApplyTheorem(application) => Self::ApplyTheorem(application.clone()),
-            ProofTactic::ApplyTheoremUsing {
-                application,
-                premises,
-            } => Self::ApplyTheoremUsing {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
+            ProofTactic::PlannedStep(step) => step.as_ref().clone(),
             ProofTactic::ObserveResource(resource) => Self::ObserveResource(resource.clone()),
             ProofTactic::ObserveSubject(resource) => Self::ObserveSubject(resource.clone()),
             ProofTactic::Iterated(tactic) => Self::Iterated(tactic.clone()),
@@ -1007,17 +997,9 @@ impl ProofStep {
                 arguments: arguments.clone(),
             },
             Self::ApplyTheorem(application) => ProofTactic::ApplyTheorem(application.clone()),
-            Self::ApplyTheoremUsing {
-                application,
-                premises,
+            Self::ApplyPlannedTheorem { .. } => {
+                ProofTactic::PlannedStep(std::sync::Arc::new(self.clone()))
             }
-            | Self::ApplyPlannedTheorem {
-                application,
-                premises,
-            } => ProofTactic::ApplyTheoremUsing {
-                application: application.clone(),
-                premises: premises.clone(),
-            },
             Self::ObserveResource(resource) => ProofTactic::ObserveResource(resource.clone()),
             Self::ObserveSubject(resource) => ProofTactic::ObserveSubject(resource.clone()),
             Self::Iterated(tactic) => ProofTactic::Iterated(tactic.clone()),
@@ -1278,7 +1260,6 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::ApplyFact(_)
         | ProofStep::ApplyFactUsing { .. }
         | ProofStep::ApplyTheorem(_)
-        | ProofStep::ApplyTheoremUsing { .. }
         | ProofStep::ApplyPlannedTheorem { .. } => TacticClass::Simple(SimpleTactic::ApplyTheorem),
         ProofStep::Witness(_) => TacticClass::Simple(SimpleTactic::Witness),
         ProofStep::LetSatisfy(_) => TacticClass::Simple(SimpleTactic::LetSatisfy),

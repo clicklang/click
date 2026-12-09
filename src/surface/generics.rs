@@ -1235,20 +1235,6 @@ fn instantiate_proof_tactic(
         ProofTactic::ApplyTheorem(application) => ProofTactic::ApplyTheorem(
             instantiate_theorem_application(application, substitution, algebraic_parameters)?,
         ),
-        ProofTactic::ApplyTheoremUsing {
-            application,
-            premises,
-        } => ProofTactic::ApplyTheoremUsing {
-            application: instantiate_theorem_application(
-                application,
-                substitution,
-                algebraic_parameters,
-            )?,
-            premises: premises
-                .iter()
-                .map(proposition)
-                .collect::<Result<Vec<_>, _>>()?,
-        },
         ProofTactic::IntroBlock { binder, body } => ProofTactic::IntroBlock {
             binder: binder.clone(),
             body: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,

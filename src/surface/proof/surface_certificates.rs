@@ -3741,13 +3741,14 @@ pub(super) fn plan_int32_increment_definedness_theorem(
         ProofTactic::Have(ProofHave {
             proposition: equal(value_plus_one.clone(), one_plus_value.clone()),
             proof: SourceProof::Script(vec![
-                ProofTactic::ApplyTheoremUsing {
+                ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: "click::integer::sum_commute".to_string(),
                         arguments: vec![value_plus_one.clone(), observed, one],
                     },
                     premises: vec![equal(value_plus_one.clone(), value_plus_one.clone())],
-                },
+                }
+                .to_proof_tactic(),
                 ProofTactic::CloseByFact,
             ]),
         }),
@@ -3760,13 +3761,14 @@ fn int32_increment_definedness_application(
     value: SyntaxTerm,
     premise: &SyntaxProposition,
 ) -> ProofTactic {
-    ProofTactic::ApplyTheoremUsing {
+    ProofStep::ApplyPlannedTheorem {
         application: TheoremApplication {
             name: "click::integer::int32_increment_below_max_is_defined".to_string(),
             arguments: vec![value],
         },
         premises: vec![premise.clone()],
     }
+    .to_proof_tactic()
 }
 
 pub(super) fn plan_explicit_one_plus_strictly_increases(
@@ -3836,13 +3838,14 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
     // observation the Integer bounds would first need as an in-range
     // identity; the named rule states the whole step.
     Some(vec![
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_nonnegative_add_within_max_is_defined".to_string(),
                 arguments: vec![surface_value, surface_amount],
             },
             premises: vec![nonnegative_surface.clone(), headroom_surface.clone()],
-        },
+        }
+        .to_proof_tactic(),
         ProofTactic::CloseByFact,
     ])
 }
@@ -3988,13 +3991,14 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
     })?;
     let (value, upper) = surface_nonstrict_parts(surface)?;
     Some(vec![
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_nonnegative_predecessor_upper_bound".into(),
                 arguments: vec![value, upper],
             },
             premises: vec![nonnegative.clone(), surface.clone()],
-        },
+        }
+        .to_proof_tactic(),
         ProofTactic::CloseByFact,
     ])
 }
@@ -4122,13 +4126,14 @@ pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
         return Some(vec![ProofTactic::ArithmeticUsing(premises)]);
     }
     Some(vec![
-        ProofTactic::ApplyTheoremUsing {
+        ProofStep::ApplyPlannedTheorem {
             application: TheoremApplication {
                 name: "click::integer::int32_less_equal_and_not_less_than_implies_equal".into(),
                 arguments: vec![left, right],
             },
             premises,
-        },
+        }
+        .to_proof_tactic(),
         ProofTactic::CloseByFact,
     ])
 }

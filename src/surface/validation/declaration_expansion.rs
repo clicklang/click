@@ -1651,7 +1651,6 @@ fn expand_declared_resource_tactic(
         tactic @ (ProofTactic::ApplyTheorem(_)
         | ProofTactic::Witness(_)
         | ProofTactic::ApplyInduction { .. }
-        | ProofTactic::ApplyTheoremUsing { .. }
         | ProofTactic::Reveal(_)
         | ProofTactic::Instantiate { .. }) => {
             expand_declared_resource_tactic_with_expressions(tactic, resource_definitions)
@@ -1883,33 +1882,6 @@ fn expand_declared_resource_tactic_with_expressions(
                 .into_iter()
                 .map(|argument| expand_declared_resource_expression(argument, resource_definitions))
                 .collect::<Result<_, _>>()?,
-        }),
-        ProofTactic::ApplyTheoremUsing {
-            application,
-            premises,
-        } => Ok(ProofTactic::ApplyTheoremUsing {
-            application: {
-                let mut arguments = application
-                    .arguments
-                    .into_iter()
-                    .map(|argument| {
-                        expand_declared_resource_expression(argument, resource_definitions)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                resource_definitions.constructors.resolve_call(
-                    CallKind::Theorem,
-                    &application.name,
-                    &mut arguments,
-                );
-                TheoremApplication {
-                    name: application.name,
-                    arguments,
-                }
-            },
-            premises: premises
-                .into_iter()
-                .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))
-                .collect::<Result<Vec<_>, _>>()?,
         }),
         ProofTactic::Reveal(target) => Ok(ProofTactic::Reveal(expand_reveal_target(
             target,

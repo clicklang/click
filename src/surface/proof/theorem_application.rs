@@ -32,7 +32,7 @@ thread_local! {
     static BARE_REPLAY_REQUIREMENTS: std::cell::RefCell<Option<BareReplayRequirements>> = const { std::cell::RefCell::new(None) };
 }
 
-/// What a bare replay of a checked `using` application would owe: each
+/// What bare replay of a planned application would owe: each
 /// requirement its preparation records, noted as the checked application
 /// meets it. `None` when that preparation would fail.
 #[derive(Default)]
@@ -40,7 +40,7 @@ struct BareReplayRequirements {
     requirements: Option<Vec<Proposition>>,
 }
 
-/// Run a checked `using` application and also return the requirements a
+/// Check a planned application and also return the requirements a
 /// bare replay of it would record, so the caller can decide its
 /// presentation without preparing the application a second time.
 pub(in crate::surface::proof) fn with_bare_replay_requirements<T>(
@@ -157,15 +157,14 @@ pub(super) struct TheoremApplicationContext<'a> {
 ///
 /// Citing a stated range cites what the range says: `loadable(p[a..b])`
 /// means `a..b` is a valid 32-bit byte span and those bytes are loadable,
-/// and theorem instantiation asks the application for both halves. A `using`
-/// list that names the range has therefore named both, and the endpoint
+/// and theorem instantiation asks the application for both halves. Naming
+/// the range as evidence names both, and the endpoint
 /// spelling of the `fits` half is an unsigned comparison the surface cannot
 /// write at all. This relaxes the restriction only: a guard joins the list
 /// solely where `available` already holds it, so nothing is derived and no
 /// ambient fact becomes evidence for anything else.
 ///
-/// Every checker that turns a `using` list into evidence (`apply using` in
-/// pure and fixed-state proofs) calls this one rule.
+/// The selected-premise checker uses the same rule in pure and execution proofs.
 pub(super) fn cite_range_span_guards(
     premise: &Proposition,
     evidence: &mut Vec<Proposition>,
@@ -379,7 +378,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             }
             continue;
         }
-        // A named `using` premise may be a checked conjunction, such as the
+        // A selected premise may be a checked conjunction, such as the
         // `defined(x + y)` fact emitted for a C addition.  The theorem may
         // require one of that fact's proper conjuncts (the no-overflow
         // condition), so select it through the same exact structural rule as
@@ -1793,6 +1792,42 @@ mod observed_integer_argument_tests {
                 "accepted {before} -> {after}"
             );
         }
+    }
+
+    #[test]
+    fn selected_theorem_premises_disappear_from_checked_expansion() {
+        let source = r#"
+            theorem selected(a: int32, b: int32, c: int32) {
+                requires a <= b;
+                requires not (a < b);
+                requires not (a < c);
+                ensures a == b by { deduce(a <= b, not (a < b)); }
+            }
+        "#;
+        let claim = crate::surface::claim_labels::claim(source, &[], "ensures a == b");
+        let expanded = expand_c_claim_source_by_label(source, &[], &claim).unwrap();
+        assert!(
+            expanded.contains(
+                "apply(click::integer::int32_less_equal_and_not_less_than_implies_equal(a, b));"
+            ),
+            "{expanded}"
+        );
+        crate::surface::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
+
+        let wrong_selection =
+            source.replace("deduce(a <= b, not (a < b))", "deduce(a <= b, not (a < c))");
+        let error = verify_c_sources(&wrong_selection, &[]).unwrap_err();
+        assert!(
+            error.message().contains("only its listed premises"),
+            "{error}"
+        );
+
+        let missing_premise = expanded.replace("requires not (a < b);", "");
+        assert_ne!(missing_premise, expanded);
+        assert!(
+            crate::surface::without_implicit_solve(|| verify_c_sources(&missing_premise, &[]))
+                .is_err()
+        );
     }
 
     #[test]
