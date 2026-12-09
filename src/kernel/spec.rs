@@ -11508,13 +11508,9 @@ fn bool_comparison_proposition(
     // C1a: the two tests are then one class once their words are, as when
     // the `match` reduces to the other side's cast, and the `match` stays
     // inside its test for that reduction.
-    let mut import = KernelTermImport::for_exact_field_inputs();
     let words = [left_term, right_term];
-    let operands = if words
-        .iter()
-        .all(|word| word.old_form().bool_cast_operand().is_some())
-    {
-        words.map(|word| import.truth_of_bool_word(word.old_form()))
+    let operands = if words.iter().all(|word| word.cast_operand().is_some()) {
+        words.map(|word| word.truth())
     } else {
         words.map(|word| StoredConditionTerm::nonzero_bool_word(word.old_form()).kernel_operand())
     };
