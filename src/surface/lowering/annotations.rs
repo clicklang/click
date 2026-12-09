@@ -416,7 +416,7 @@ pub(in crate::surface) fn check_resource_field_schemas(
     if library_resources
         .iter()
         .chain(&file.resource_definitions)
-        .all(ResourceDefinition::is_fieldless)
+        .all(|definition| !definition.supports_named_instances())
     {
         return Ok(());
     }
@@ -427,13 +427,13 @@ pub(in crate::surface) fn check_resource_field_schemas(
     let mut schemas = BTreeMap::new();
     for definition in library_resources
         .iter()
-        .filter(|definition| !definition.is_fieldless())
+        .filter(|definition| definition.supports_named_instances())
     {
         let schema = resolve_resource_field_schema(definition, &environment)?;
         schemas.insert(definition.name().to_string(), schema);
     }
     for definition in &mut file.resource_definitions {
-        if definition.is_fieldless() {
+        if !definition.supports_named_instances() {
             continue;
         }
         let schema = resolve_resource_field_schema(definition, &environment)?;

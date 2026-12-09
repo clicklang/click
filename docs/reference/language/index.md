@@ -2299,6 +2299,11 @@ The `fold(cell)` form uses the instance's entry-state fields as its
 target, and checks the complete body ownership and facts. It does not require
 an earlier unfold.
 
+A resource with body witnesses can also use named ownership when it has no
+model fields. After `unfold(r)`, `r.cell` reads the captured witness `cell`.
+The name `r` can also be used to refold the instance. See
+[the witness-only resource example](https://github.com/clicklang/click/blob/master/mdtests/named_witness_only_resource_refolds.md).
+
 An explicit fold binds its result and supplies every field by name:
 
 <!-- verified-example: mdtests/resource_cell_construction.md -->
