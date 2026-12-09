@@ -2737,7 +2737,9 @@ For a named Integer range fold, use
 `apply(integer_range_fold_append(f(args)))` for the one-element extension
 of that prefix. Both also accept raw range-fold expressions. The append
 form over a named function requires the endpoint to be a parameter used only
-as the fold end. Argument evaluation and range guards are ordinary proof
+as the fold end. Expansion reveals the named calls, applies the same law
+to the raw fold expression, and records the equation over the named calls
+with `have`. Argument evaluation and range guards are ordinary proof
 obligations.
 
 **Checked examples:** [Predicate reveal](https://github.com/clicklang/click/blob/master/mdtests/proving_a_predicate_from_its_body.md),

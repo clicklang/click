@@ -47,10 +47,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         &self,
         application: &TheoremApplication,
     ) -> Result<Proof<'a>, ClickError> {
-        if self.proof.named_range_fold_law(application).is_some()
-            && (!self.proof.is_at_function_exit() || self.proof.focused_outcome_data().is_some())
-        {
-            return self.apply_step(ProofStep::ApplyTheorem(application.clone()));
+        if let Some(steps) = self.proof.named_range_fold_steps(application)? {
+            return self.apply_range_fold_steps(steps);
         }
         if !matches!(self.proof.context.as_ref(), ProofContext::Execution(_))
             || !self.proof.is_at_function_exit()
@@ -77,6 +75,22 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         driver_proof
             .driver()
             .apply_selected_theorem_application(step)
+    }
+
+    /// Check the ordinary source steps produced by a named fold-law application.
+    pub(in crate::surface::proof) fn apply_range_fold_steps(
+        &self,
+        steps: Vec<ProofStep>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let mut current = self.proof.clone();
+        for step in steps {
+            current = if let ProofStep::ApplyTheorem(application) = &step {
+                current.driver().apply_theorem_application(application)?
+            } else {
+                current.driver().apply_step(step)?
+            };
+        }
+        Ok(current)
     }
 
     /// A written induction application uses ordinary premise proofs when its

@@ -951,14 +951,25 @@ pub(super) fn range_fold_native_endpoints(
     start: SpecExpression,
     end: SpecExpression,
 ) -> (SpecExpression, SpecExpression, bool) {
+    fn endpoint_format(expression: &SpecExpression) -> Option<crate::kernel::MachineIntegerType> {
+        match expression {
+            SpecExpression::Add(left, right)
+            | SpecExpression::Subtract(left, right)
+            | SpecExpression::Multiply(left, right) => {
+                crate::kernel::machine_integer::conversion::usual_arithmetic_format(
+                    endpoint_format(left)?,
+                    endpoint_format(right)?,
+                )
+            }
+            _ => crate::kernel::MachineIntegerType::from_program_type(
+                spec_expression_click_type(expression)?
+                    .interface_type()?
+                    .to_kernel_type(),
+            ),
+        }
+    }
     let is_uint64 = |expression: &SpecExpression| {
-        matches!(expression, SpecExpression::Cast(_, ProgramType::UInt64))
-            || matches!(
-                spec_expression_click_type(expression),
-                Some(ClickType::Program(
-                    crate::languages::interface::InterfaceType::UInt64(_)
-                ))
-            )
+        endpoint_format(expression) == Some(crate::kernel::MachineIntegerType::UInt64)
     };
     let as_uint64 = |expression: SpecExpression| match &expression {
         SpecExpression::Value(value)
