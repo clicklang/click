@@ -7231,8 +7231,8 @@ fn declared_cell_type(
             continue;
         };
         let Some(offset_bytes) = pointer
-            .element_index_from_base(base)
-            .and_then(|offset| offset.as_const())
+            .shared_element_index_from_base_with_width(base, 4)
+            .and_then(|offset| offset.operand_view().word32_constant())
             .and_then(|offset| offset.checked_mul(4))
         else {
             continue;
@@ -11406,8 +11406,8 @@ fn synthesize_parameter_field_load_matching(
             continue;
         };
         let Some(element_offset) = pointer
-            .element_index_from_base(base)
-            .and_then(|offset| offset.as_const())
+            .shared_element_index_from_base_with_width(base, 4)
+            .and_then(|offset| offset.operand_view().word32_constant())
         else {
             continue;
         };
