@@ -5668,14 +5668,19 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
         }
         Proposition::ConditionIs(condition, value)
             if let Some((format, relation, [left, right])) =
-                condition.written_comparison_operands() =>
+                condition.producer_view().comparison() =>
         {
-            let actual = if format.constant_from_term(left).is_some()
-                && format.constant_from_term(right).is_some()
-            {
+            let constant = |operand: MachineOperandView<'_>| {
+                operand
+                    .written_literal()
+                    .and_then(|literal| literal.constant_at(format))
+                    .is_some()
+            };
+            let actual = if constant(left) && constant(right) {
                 PureFactContext::decide_intrinsic_operand(condition.producer_view())
             } else {
-                (left == right).then(|| relation.holds(0, 0))
+                left.same_predicate_operand(right)
+                    .then(|| relation.holds(0, 0))
             };
             actual == Some(*value)
         }
@@ -5874,23 +5879,7 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         let reversed = op.written_lookup(&right, &left);
         return Some(Proposition::condition_is(reversed, *value));
     }
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
-        return (relation == CompareRelation::Equal
-            && matches!(
-                format,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
-            ))
-        .then(|| {
-            Proposition::condition_is(
-                StoredConditionTerm::from_written_machine_comparison(
-                    format,
-                    relation,
-                    [right, left],
-                ),
-                *value,
-            )
-        });
-    }
+    // A machine equality was mirrored by `mirrored_shared_equality` above.
     None
 }
 
@@ -6568,6 +6557,131 @@ mod word32_compare_view_parity_tests {
                             "{format:?} {relation:?} {left:?} {right:?}"
                         );
                     }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod comparison_view_reader_parity_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
+
+    fn roots(format: MachineIntegerType) -> [KernelTerm; 6] {
+        let ty = KernelType::Program(format.program_type());
+        let x = KernelTerm::variable(ty.clone(), Variable(993_520));
+        let y = KernelTerm::variable(ty, Variable(993_521));
+        [
+            x.clone(),
+            y.clone(),
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]),
+            KernelTerm::machine_word(format, 0),
+            KernelTerm::machine_word(format, 5),
+            KernelTerm::machine_word(format, format.format().mask()),
+        ]
+    }
+
+    const FORMATS: [MachineIntegerType; 5] = [
+        MachineIntegerType::Int8,
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+    ];
+    const RELATIONS: [CompareRelation; 5] = [
+        CompareRelation::LessThan,
+        CompareRelation::LessEqual,
+        CompareRelation::GreaterThan,
+        CompareRelation::GreaterEqual,
+        CompareRelation::Equal,
+    ];
+
+    /// A comparison holds without facts on the typed operands exactly when it
+    /// did on the exported written operands.
+    #[test]
+    fn typed_fact_free_comparisons_match_the_exported_route() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let exported = |condition: &StoredConditionTerm, value: bool| {
+            let (format, relation, [left, right]) = condition.written_comparison_operands()?;
+            let actual = if format.constant_from_term(left).is_some()
+                && format.constant_from_term(right).is_some()
+            {
+                PureFactContext::decide_intrinsic_operand(condition.producer_view())
+            } else {
+                (left == right).then(|| relation.holds(0, 0))
+            };
+            Some(actual == Some(value))
+        };
+        let mut holding = 0;
+        for format in FORMATS {
+            let roots = roots(format);
+            for left in &roots {
+                for right in &roots {
+                    for relation in RELATIONS {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        for value in [true, false] {
+                            let Some(expected) = exported(&condition, value) else {
+                                continue;
+                            };
+                            holding += usize::from(expected);
+                            let proposition = Proposition::condition_is(condition.clone(), value);
+                            assert_eq!(
+                                proposition_holds_without_facts(&proposition),
+                                expected,
+                                "{format:?} {relation:?} {value} {left:?} {right:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(holding > 0);
+    }
+
+    /// Every machine equality the exported fallback accepted is mirrored by
+    /// its typed root.
+    #[test]
+    fn machine_equalities_mirror_through_their_typed_root() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in FORMATS {
+            let roots = roots(format);
+            for left in &roots {
+                for right in &roots {
+                    let condition = StoredConditionTerm::machine_compare_views(
+                        format,
+                        CompareRelation::Equal,
+                        [
+                            MachineOperandView::Shared(left),
+                            MachineOperandView::Shared(right),
+                        ],
+                    );
+                    let Some((_, _, [a, b])) = condition.producer_view().comparison() else {
+                        continue;
+                    };
+                    let mirrored =
+                        mirrored_equality(&Proposition::condition_is(condition.clone(), true));
+                    let accepted = matches!(
+                        format,
+                        MachineIntegerType::Int32
+                            | MachineIntegerType::UInt32
+                            | MachineIntegerType::Int64
+                    );
+                    if !accepted {
+                        continue;
+                    }
+                    let Some(Proposition::ConditionIs(mirrored, true)) = mirrored else {
+                        panic!("{format:?} equality is mirrored: {left:?} {right:?}");
+                    };
+                    let (_, _, [c, d]) = mirrored.producer_view().comparison().unwrap();
+                    assert!(c.same_predicate_operand(b) && d.same_predicate_operand(a));
                 }
             }
         }
