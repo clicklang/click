@@ -403,25 +403,20 @@ fn concrete_view_carrier_recovery_ignores_unrelated_owners() {
         let views = [
             checked(ResourceFact::view_memory(requested.clone())),
             checked(ResourceFact::view_memory(
-                crate::kernel::MemoryRange::new_with_element_width(
-                    requested.base().clone(),
-                    2u32.into(),
-                    3u32.into(),
-                    4,
-                )
-                .with_carrier_of(requested),
+                crate::kernel::test_terms::int32_literal_range(requested.base().clone(), 2, 3)
+                    .with_carrier_of(requested),
             )),
         ];
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         for extra in 0..size {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::new(
                         format!("unrelated-view-carrier-{extra}").into(),
                         AddressOffset::constant(0),
                     ),
-                    0u32.into(),
-                    4u32.into(),
+                    0,
+                    4,
                 ),
             ));
         }
@@ -453,13 +448,13 @@ fn partial_borrow_carrier_return_ignores_unrelated_owners() {
         let (owner, requested) = opaque_memory_borrow_fixture();
         let mut resources = ResourceContext::new().unchecked_with_fact(owner.clone());
         for extra in 0..size {
-            let range = crate::kernel::MemoryRange::new(
+            let range = crate::kernel::test_terms::int32_literal_range(
                 Address::new(
                     format!("unrelated-carrier-{extra}").into(),
                     AddressOffset::constant(0),
                 ),
-                0u32.into(),
-                4u32.into(),
+                0,
+                4,
             );
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(range));
         }
@@ -805,18 +800,16 @@ fn overlapping_memory_view_clustering_handles_chains_and_equal_starts() {
                 crate::kernel::AddressBase::Concrete(format!("overlap-{index:02}")),
                 AddressOffset::constant(0),
             );
-            let owner = ResourceFact::own_memory(MemoryRange::new(
+            let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 base.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(6),
+                0,
+                6,
             ));
             caller_resources = caller_resources.unchecked_with_fact(owner);
             let view = |start, end| {
-                checked(ResourceFact::view_memory(MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(start),
-                    OldMachineTerm::constant(end),
-                )))
+                checked(ResourceFact::view_memory(
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), start, end),
+                ))
             };
             // Three clauses form a transitive overlap chain. Keeping the
             // chain bounded avoids making resource validity itself the
@@ -986,12 +979,7 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
         OldMachineTerm::var(Variable(600)),
         1,
     ));
-    let protected = MemoryRange::new_with_element_width(
-        p.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-        4,
-    );
+    let protected = crate::kernel::test_terms::int32_literal_range(p.clone(), 0, 1);
     let mut samples = Vec::new();
     let sizes = [4u64, 16, 64, 256];
     for size in sizes {
@@ -1615,10 +1603,10 @@ fn escrow_restoration_ignores_unrelated_frame_owners() {
             .0;
         for index in 0..count {
             resources = resources.unchecked_with_fact(ResourceFact::own_memory(
-                crate::kernel::MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(9_870_000 + index as u64)),
-                    0u32.into(),
-                    8u32.into(),
+                    0,
+                    8,
                 ),
             ));
         }

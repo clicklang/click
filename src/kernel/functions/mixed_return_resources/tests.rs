@@ -1413,7 +1413,7 @@ fn sealed_field_free_returns_keep_their_explicit_memory_frontier() {
             .iter()
             .any(|piece| piece.memory_own_range().is_some())
     );
-    let held = ResourceFact::own_memory(MemoryRange::new(p, 0u32.into(), 1u32.into()));
+    let held = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
     assert!(matches!(
         produced_composite_frontier_conflict(
             &ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held),
@@ -1613,10 +1613,10 @@ fn flat_body_admission_uses_cold_coordinates_but_refuses_general_geometry() {
         ),
         Some(RuntimeError::ProducedCompositeOverlapsHeldResource { .. })
     ));
-    let symbolic = ResourceFact::own_memory(MemoryRange::new(
+    let symbolic = ResourceFact::own_memory(crate::kernel::test_terms::int32_range(
         pointer,
-        0u32.into(),
-        OldMachineTerm::var(Variable(8_819_103)),
+        crate::kernel::test_terms::int32_literal(0),
+        crate::kernel::test_terms::int32_variable(8_819_103),
     ));
     let general = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(symbolic);
     general.synchronize_memory_equalities(&facts);
@@ -2003,14 +2003,9 @@ fn viewed_children_keep_ownership_incremental_without_acquiring_ownership_origin
             let body = bodies.get(evaluated.occurrences[0].source).unwrap();
             assert_eq!(body.expansion.len(), 2);
             assert!(body.expansion.contains(&owner(own.clone(), 0, 1)));
-            assert!(
-                body.expansion
-                    .contains(&ResourceFact::view_memory(MemoryRange::new(
-                        data.clone(),
-                        0u32.into(),
-                        1u32.into()
-                    )))
-            );
+            assert!(body.expansion.contains(&ResourceFact::view_memory(
+                crate::kernel::test_terms::int32_literal_range(data.clone(), 0, 1)
+            )));
             assert_eq!(body.viewed_children.len(), 1);
             let viewed = body
                 .transfers
@@ -2212,7 +2207,7 @@ pub(in crate::kernel::functions) fn returned_hold_fixture_with_ledger(
 ) {
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_819_402));
-    let range = MemoryRange::new(pointer, 0u32.into(), 1u32.into());
+    let range = crate::kernel::test_terms::int32_literal_range(pointer, 0, 1);
     let input = CheckedResourceFact {
         fact: ResourceFact::view_memory(range.clone()),
         role: ResourceTransferRole::Borrow,

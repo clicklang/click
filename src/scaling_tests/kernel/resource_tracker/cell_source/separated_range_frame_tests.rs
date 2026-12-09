@@ -67,8 +67,8 @@ fn separated_range_frame_retains_full_access_and_range_spans() {
         let _session = crate::kernel::VerificationSession::enter();
         let data = Address::symbolic(Variable(9_901_001));
         let field = Address::symbolic(Variable(9_901_002));
-        let backing = MemoryRange::new(data.clone(), 0u32.into(), 2u32.into());
-        let descriptor = MemoryRange::new(field.clone(), 0u32.into(), 2u32.into());
+        let backing = crate::kernel::test_terms::int32_literal_range(data.clone(), 0, 2);
+        let descriptor = crate::kernel::test_terms::int32_literal_range(field.clone(), 0, 2);
         let separate = |left, right| Proposition::ResourceSeparate {
             left: Box::new(Resource::Memory(left)),
             right: Box::new(Resource::Memory(right)),
@@ -77,19 +77,19 @@ fn separated_range_frame_retains_full_access_and_range_spans() {
         let mut context = PureFactContext::new().assume_proposition(authority.clone());
         for index in 0..size {
             context = context.assume_proposition(separate(
-                MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(9_902_000 + index * 2)),
-                    0u32.into(),
-                    2u32.into(),
+                    0,
+                    2,
                 ),
-                MemoryRange::new(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(9_902_001 + index * 2)),
-                    0u32.into(),
-                    2u32.into(),
+                    0,
+                    2,
                 ),
             ));
         }
-        let child = MemoryRange::new(data.clone(), 1u32.into(), 2u32.into());
+        let child = crate::kernel::test_terms::int32_literal_range(data.clone(), 1, 2);
         let read = field.offset_by_bytes(4);
         let (proof, work) = crate::instrumentation::measure_deterministic_work(|| {
             typed_range_disjoint_from_pointer_evidence(&child, &read, 4, &context)
@@ -101,7 +101,7 @@ fn separated_range_frame_retains_full_access_and_range_spans() {
         ));
         // The first element belongs to the descriptor, but the second does not.
         assert!(typed_range_disjoint_from_pointer_evidence(&child, &read, 8, &context).is_none());
-        let too_large = MemoryRange::new(data, 0u32.into(), 3u32.into());
+        let too_large = crate::kernel::test_terms::int32_literal_range(data, 0, 3);
         assert!(
             typed_range_disjoint_from_pointer_evidence(&too_large, &read, 4, &context).is_none()
         );

@@ -1434,17 +1434,15 @@ fn statement_head_names_the_guard_without_the_loop_node() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_09")]
 fn borrow_refusal_diagnostic_renders_only_its_selected_subject() {
-    use crate::kernel::{Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm};
+    use crate::kernel::{Address, AddressBase, AddressOffset};
     use crate::kernel::{BorrowRefusal, BorrowRefusalOperation, BorrowRefusalSubject};
 
     let pointer = Address::new(
         AddressBase::Concrete("selected_resource".to_string()),
         AddressOffset::constant(0),
     );
-    let selected = ResourceFact::own_memory(MemoryRange::new(
-        pointer,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(4),
+    let selected = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer, 0, 4,
     ));
     let diagnostic = BorrowRefusal::ActiveDependency.diagnostic_with_subject(
         BorrowRefusalOperation::MemoryAccess,
@@ -1470,16 +1468,16 @@ fn borrow_refusal_diagnostic_renders_only_its_selected_subject() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_09")]
 fn borrow_refusal_diagnostic_renders_a_range_subject_without_ledger_state() {
-    use crate::kernel::{Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm};
+    use crate::kernel::{Address, AddressBase, AddressOffset};
     use crate::kernel::{BorrowRefusal, BorrowRefusalOperation, BorrowRefusalSubject};
 
-    let range = MemoryRange::new(
+    let range = crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::Concrete("selected_range".to_string()),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(3),
+        1,
+        3,
     );
     let diagnostic = BorrowRefusal::UnsupportedPartition.diagnostic_with_subject(
         BorrowRefusalOperation::Plan,
@@ -1733,11 +1731,7 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
         },
         crate::kernel::RecordedWrites {
             ranges: vec![(
-                MemoryRange::new(
-                    alias,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                ),
+                crate::kernel::test_terms::int32_literal_range(alias, 0, 1),
                 crate::kernel::intern_memory(before),
             )],
             ..Default::default()
@@ -2254,9 +2248,7 @@ fn unheld_field_without_a_checked_consumption_does_not_invent_one() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_12")]
 fn source_unknown_local_pointer_diagnostics_identify_byte_units() {
-    use crate::kernel::{
-        Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm, Pointer, ProgramType,
-    };
+    use crate::kernel::{Address, AddressBase, AddressOffset, Pointer, ProgramType};
     let base = Address::new(
         AddressBase::Concrete("unknown".into()),
         AddressOffset::constant(0),
@@ -2266,11 +2258,7 @@ fn source_unknown_local_pointer_diagnostics_identify_byte_units() {
         ProgramValue::Pointer(Pointer::new(base.clone(), ProgramType::Int32Pointer)),
     );
     let (parameters, arguments) = super::diagnostics::local_naming_tables_with_source(&state, None);
-    let range = MemoryRange::new(
-        base,
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(base, 1, 2);
     assert_eq!(
         super::diagnostics::describe_memory_range(
             &range,
@@ -2283,8 +2271,8 @@ fn source_unknown_local_pointer_diagnostics_identify_byte_units() {
 #[test]
 fn address_mismatch_diagnostic_compares_selected_read_points() {
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, MemoryRange, ProgramType, ResourceContext,
-        ResourceFact, SpecExpression, SpecPoint,
+        Address, AddressBase, AddressOffset, ProgramType, ResourceContext, ResourceFact,
+        SpecExpression, SpecPoint,
     };
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
@@ -2295,10 +2283,10 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
             ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
         )
         .with_resource_context(ResourceContext::new().unchecked_with_fact(
-            ResourceFact::view_memory(MemoryRange::new(
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                 address.clone(),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(2),
+                0,
+                2,
             )),
         ));
     let second = first.clone().begin_function_entry_memory();
@@ -3250,16 +3238,14 @@ void call(int32* p, int32* q, int32* anchor) {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_16")]
 fn call_resource_diagnostic_read_shows_state_and_access() {
-    use crate::kernel::{Address, AddressBase, AddressOffset, MemoryRange, OldMachineTerm};
+    use crate::kernel::{Address, AddressBase, AddressOffset};
     let address = Address::new(
         AddressBase::Concrete("selected_child_cell".into()),
         AddressOffset::constant(0),
     );
-    let required = ResourceFact::View(crate::kernel::Resource::Memory(MemoryRange::new(
-        address,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    )));
+    let required = ResourceFact::View(crate::kernel::Resource::Memory(
+        crate::kernel::test_terms::int32_literal_range(address, 0, 1),
+    ));
     let error = crate::kernel::RuntimeError::ContractResourceDiagnostic {
         reason: "resource `child` argument 1 could not be evaluated: required access authority is unavailable".into(),
         held: None,
