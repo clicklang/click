@@ -666,3 +666,28 @@ fn held_count_fingerprints_follow_creation_order_not_addresses() {
         "a held count's bucket depends on creation order, never on an address"
     );
 }
+
+#[test]
+fn pointer_value_fingerprints_follow_creation_order_not_addresses() {
+    let build = || {
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(995_809)),
+            ProgramType::Int32Pointer,
+        );
+        KernelTerm::shared_pointer_value(pointer.into_shared())
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first pointer stays alive, so the second is a new allocation.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = build();
+    assert!(matches!(first.node(), KernelTermNode::Pointer(_)));
+    assert_ne!(first, second, "each pointer value stays distinct");
+    assert_eq!(
+        first.fingerprint(),
+        second.fingerprint(),
+        "a pointer value's fingerprint depends on creation order, never on an address"
+    );
+}
