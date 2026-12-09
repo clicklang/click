@@ -3549,6 +3549,24 @@ impl Elaborator<'_> {
                 Box::new(self.native_surface_term(*left, typing)),
                 Box::new(self.native_surface_term(*right, typing)),
             ),
+            // Mathematical Integer division has no form yet: C division of
+            // an Integer operand is refused as that, not by the operand.
+            SyntaxTerm::Divide(ref left, ref right) | SyntaxTerm::Remainder(ref left, ref right)
+                if self.contract_expression_is_integer(left, typing)
+                    || self.contract_expression_is_integer(right, typing) =>
+            {
+                let operator = if matches!(term, SyntaxTerm::Divide(..)) {
+                    "/"
+                } else {
+                    "%"
+                };
+                SurfaceTerm::Refused {
+                    message: format!(
+                        "`{}`: mathematical Integer `{operator}` is not supported; divide C values, or state the quotient with `*`",
+                        diagnostics::describe_contract_expression(&term)
+                    ),
+                }
+            }
             SyntaxTerm::Divide(left, right) => binary(
                 Op::Divide,
                 Box::new(self.native_surface_term(*left, typing)),
@@ -6237,22 +6255,6 @@ impl Elaborator<'_> {
         if let SyntaxTerm::ResourceField(access) = term {
             return (!matches!(access.click_type, Some(ClickType::Program(_))))
                 .then(|| "expected a scalar resource field".to_string());
-        }
-        // Mathematical Integer division has no form yet: C division of an
-        // Integer operand is refused as that, not by the operand alone.
-        if let SyntaxTerm::Divide(left, right) | SyntaxTerm::Remainder(left, right) = term
-            && (self.contract_expression_is_integer(left, typing)
-                || self.contract_expression_is_integer(right, typing))
-        {
-            let operator = if matches!(term, SyntaxTerm::Divide(..)) {
-                "/"
-            } else {
-                "%"
-            };
-            return Some(format!(
-                "`{}`: mathematical Integer `{operator}` is not supported; divide C values, or state the quotient with `*`",
-                diagnostics::describe_contract_expression(term)
-            ));
         }
         // Native arithmetic lowers its operands in order, so an operand
         // with no C value refuses it.
