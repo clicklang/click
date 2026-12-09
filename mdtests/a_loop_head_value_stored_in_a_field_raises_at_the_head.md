@@ -2,9 +2,9 @@
 
 After `while (i < n) i = i + 1;` the loop's exit facts read `i` at the
 loop head. `out->end = i;` then stores that value in a field. At the
-return no local holds it, so the raiser must spell it where it was
-introduced, `at(loop(0).head, i)`. The field that now holds the value,
-`out->end`, lowers to a read of the cell, not to the value.
+return no local holds it. The value itself is named by `at(loop(0).head, i)`,
+and the folded `outcome.model` names the constructor containing it.
+`out->end` names the C cell read at return.
 
 ```c filename=a_loop_head_value_stored_in_a_field_raises_at_the_head.c
 struct span { int32 end; };

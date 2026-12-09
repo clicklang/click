@@ -11971,6 +11971,13 @@ fn native_parameter_argument(
         Some((target, crate::kernel::IntegerCastMode::PointerCoercion)) => {
             SpecExpression::PointerCoercion(Box::new(value), target)
         }
+        // A Boolean match binding already carries its type as a cast.
+        // Keep that single cast so a known-constructor match can retain its arms.
+        Some((ProgramType::Bool, _))
+            if matches!(value, SpecExpression::Cast(_, ProgramType::Bool)) =>
+        {
+            value
+        }
         Some((target, _)) => SpecExpression::Cast(Box::new(value), target),
         None => value,
     };
