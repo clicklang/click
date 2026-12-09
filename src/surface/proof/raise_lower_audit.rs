@@ -1819,6 +1819,35 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn mutex_guard_containment_round_trips() {
+        for (name, text) in [
+            (
+                "mutex_guard_direct_contract.md",
+                include_str!("../../../mdtests/mutex_guard_direct_contract.md"),
+            ),
+            (
+                "mutex_guard_abstract_matched_body.md",
+                include_str!("../../../mdtests/mutex_guard_abstract_matched_body.md"),
+            ),
+            (
+                "authority_verified_helper_borrows_guard.md",
+                include_str!("../../../mdtests/authority_verified_helper_borrows_guard.md"),
+            ),
+        ] {
+            let records = round_trips(name, text);
+            let guards = records
+                .iter()
+                .filter(|(_, fact)| fact.starts_with("contains(") && fact.contains("mutex_guard("))
+                .collect::<Vec<_>>();
+            assert!(!guards.is_empty(), "{name}: {records:?}");
+            assert!(
+                guards.iter().all(|(outcome, _)| outcome == "same"),
+                "{name}: {guards:?}"
+            );
+        }
+    }
+
+    #[test]
     fn rewritten_ieee_inequalities_round_trip_in_both_polarities() {
         let records = round_trip_records(
             "float_inequality_keeps_polarity.md",

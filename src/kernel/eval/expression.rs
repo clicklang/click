@@ -561,8 +561,7 @@ pub(in crate::kernel) fn coerce_program_value_to_type_as(
             ProgramValue::Bool(word),
         ) => {
             if target == ProgramType::UInt64 {
-                return RetainedUInt64::from_boolean_word(word.old_form())
-                    .map(ProgramValue::UInt64);
+                return RetainedUInt64::from_boolean(&word).map(ProgramValue::UInt64);
             }
             ProgramValue::from_bitvector_term(
                 target,

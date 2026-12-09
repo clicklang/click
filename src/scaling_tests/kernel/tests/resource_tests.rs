@@ -65,13 +65,7 @@ fn aliased_memory_consumption_does_not_walk_the_pointer_class() {
     let mut samples = Vec::new();
     for size in [16_u64, 64, 256] {
         let pointer = |i| Address::symbolic(Variable(800_000 + i));
-        let cell = |base| {
-            MemoryRange::new(
-                base,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )
-        };
+        let cell = |base| crate::kernel::test_terms::int32_literal_range(base, 0, 1);
         let mut assumptions = PureFactContext::new();
         let mut resources = ResourceContext::new()
             .unchecked_with_fact(ResourceFact::own_memory(cell(pointer(size))));
@@ -108,11 +102,13 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
         let root = Address::symbolic(Variable(820_000));
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                root.with_offset(AddressOffset::constant(i as i64 * 4)),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    root.with_offset(AddressOffset::constant(i as i64 * 4)),
+                    0,
+                    1,
+                ),
+            ));
         }
         let mut assumptions = PureFactContext::new();
         resources.synchronize_memory_equalities(&assumptions);
@@ -129,10 +125,10 @@ fn paired_memory_index_updates_move_the_smaller_resource_payload() {
             }
             assumptions
         });
-        let required = ResourceFact::own_memory(MemoryRange::new(
+        let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             Address::symbolic(Variable(820_000 + size)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         ));
         let (remaining, query_work) = crate::instrumentation::measure_deterministic_work(|| {
             resources.without_fact_incrementally(&required, &assumptions)
@@ -160,21 +156,23 @@ fn paired_memory_consumption_indexes_disjoint_spans_at_one_base() {
         let alias = Address::symbolic(Variable(840_001));
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                owner.clone(),
-                OldMachineTerm::constant(i as u32 * 2),
-                OldMachineTerm::constant(i as u32 * 2 + 1),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    owner.clone(),
+                    i as u32 * 2,
+                    i as u32 * 2 + 1,
+                ),
+            ));
         }
         let assumptions = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::address_equal(&owner, &alias.clone()),
             true,
         );
         resources.synchronize_memory_equalities(&assumptions);
-        let required = ResourceFact::own_memory(MemoryRange::new(
+        let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             alias,
-            OldMachineTerm::constant(size as u32),
-            OldMachineTerm::constant(size as u32 + 1),
+            size as u32,
+            size as u32 + 1,
         ));
         let ((remaining, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
@@ -208,11 +206,9 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
         };
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                at(i),
-                0u32.into(),
-                1u32.into(),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(at(i), 0, 1),
+            ));
         }
         let limit = OldMachineTerm::var(Variable(871_100));
         let index = OldMachineTerm::var(Variable(869_000));
@@ -223,11 +219,9 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
                 0u32.into(),
                 limit.clone(),
             )));
-        let concrete = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            at(size),
-            0u32.into(),
-            4u32.into(),
-        )));
+        let concrete = resources.unchecked_with_fact(ResourceFact::own_memory(
+            crate::kernel::test_terms::int32_literal_range(at(size), 0, 4),
+        ));
         let facts = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
@@ -239,8 +233,9 @@ fn indexed_memory_lookup_ignores_unrelated_pointer_parameters() {
             );
         symbolic.synchronize_memory_equalities(&facts);
         let query = at(size).offset_by_elements(index, 4);
-        let required =
-            |base| ResourceFact::view_memory(MemoryRange::new(base, 1u32.into(), 2u32.into()));
+        let required = |base| {
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(base, 1, 2))
+        };
         let (((), work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(symbolic.permits_memory_read(&query, 4, &facts));
@@ -391,11 +386,13 @@ fn specification_read_candidates_do_not_scan_unrelated_memory_ranges() {
         let alias = Address::symbolic(Variable(850_001));
         let mut resources = ResourceContext::new();
         for i in 0..size {
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                owner.clone(),
-                OldMachineTerm::constant(i as u32 * 2),
-                OldMachineTerm::constant(i as u32 * 2 + 1),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(
+                    owner.clone(),
+                    i as u32 * 2,
+                    i as u32 * 2 + 1,
+                ),
+            ));
         }
         let facts = PureFactContext::new();
         resources.synchronize_memory_equalities(&facts);
@@ -552,11 +549,9 @@ fn stored_child_arguments_require_owned_memory() {
             );
             framed.resources = framed
                 .resources
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    other,
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                )));
+                .unchecked_with_fact(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(other, 0, 1),
+                ));
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             rewrite(&framed, &definition, &assumptions, false)
@@ -598,10 +593,10 @@ fn instance_fold_preserves_memory_pieces_without_scanning_unrelated_resources() 
     let pointer = value.address().clone();
     let pieces = (0..3)
         .map(|i| {
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 pointer.clone(),
-                OldMachineTerm::constant(i),
-                OldMachineTerm::constant(i + 1),
+                i,
+                i + 1,
             ))
         })
         .collect::<Vec<_>>();
@@ -614,11 +609,9 @@ fn instance_fold_preserves_memory_pieces_without_scanning_unrelated_resources() 
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(1000 + i)), 4),
             );
-            resources = resources.unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                other,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )));
+            resources = resources.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(other, 0, 1),
+            ));
         }
         let state = ExecutionState::new().with_resource_context(resources);
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1481,7 +1474,7 @@ fn translated_owner_insertion_uses_interval_neighbors() {
                             4,
                         )
                     } else {
-                        MemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 4)
+                        crate::kernel::test_terms::int32_literal_range(base, 0, 1)
                     })
                 };
                 let context = ResourceContext::new_with_equalities(&assumptions)
@@ -1549,12 +1542,7 @@ fn constant_neighbor_overlap_checks_do_not_walk_pointer_alias_pairs() {
                         4,
                     )
                 } else {
-                    MemoryRange::new_with_element_width(
-                        p.clone(),
-                        start.into(),
-                        (start + 1).into(),
-                        4,
-                    )
+                    crate::kernel::test_terms::int32_literal_range(p.clone(), start, start + 1)
                 })
             };
             let context =
@@ -1608,20 +1596,15 @@ fn owner_insertion_does_not_walk_aliases_into_unowned_blocks() {
             );
         }
         let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(
-            ResourceFact::view_memory(MemoryRange::new_with_element_width(
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                 p.clone(),
-                0u32.into(),
-                1u32.into(),
-                4,
+                0,
+                1,
             )),
         );
         context.synchronize_memory_equalities(&assumptions);
-        let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            p,
-            0u32.into(),
-            1u32.into(),
-            4,
-        ));
+        let required =
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(p, 0, 1));
         let mut work = Vec::new();
         for _ in 0..3 {
             let (result, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1739,7 +1722,7 @@ fn exact_pointer_alias_ownership_checks_select_interval_neighbors() {
                         4,
                     )
                 } else {
-                    MemoryRange::new_with_element_width(base, start.into(), (start + 1).into(), 4)
+                    crate::kernel::test_terms::int32_literal_range(base, start, start + 1)
                 })
             };
             let context = ResourceContext::new_with_equalities(&assumptions)
@@ -1799,7 +1782,7 @@ fn unrelated_origin_does_not_disable_owned_interval_neighbors() {
                         4,
                     )
                 } else {
-                    MemoryRange::new_with_element_width(base, 0u32.into(), 1u32.into(), 4)
+                    crate::kernel::test_terms::int32_literal_range(base, 0, 1)
                 })
             };
             let context = ResourceContext::new_with_equalities(&assumptions)
@@ -2586,11 +2569,12 @@ fn memory_invalidation_scales_with_affected_intervals_and_barrier_output() {
     let mut samples = Vec::new();
     for unrelated_count in [4_usize, 16, 64, 256, 1024] {
         let target_support = ResourceFact::own_composite("curve_target".into(), Vec::new());
-        let target_view = ResourceFact::view_memory(MemoryRange::new(
-            Address::new("curve-block".into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ));
+        let target_view =
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+                Address::new("curve-block".into(), AddressOffset::constant(0)),
+                0,
+                1,
+            ));
         let memory =
             SymbolicMemory::new().with_block("curve-block", (8 * unrelated_count + 8) as u32);
         let mut resources = ResourceContext::new().unchecked_with_fact(target_support.clone());
@@ -2607,13 +2591,13 @@ fn memory_invalidation_scales_with_affected_intervals_and_barrier_output() {
                 ResourceFact::own_composite(format!("curve_unrelated_{index}"), Vec::new());
             resources = resources.unchecked_with_fact(support.clone());
             let occurrence = resources.owned_occurrences_for_fact(&support)[0];
-            let view = ResourceFact::view_memory(MemoryRange::new(
+            let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                 Address::new(
                     "curve-block".into(),
                     AddressOffset::constant((8 + index * 8) as i64),
                 ),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             ));
             resources = resources.unchecked_with_supported_facts_from_occurrence_with_memory(
                 occurrence,
@@ -2731,11 +2715,9 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
                 AddressBase::ExternalArgument,
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(88_300 + index as u64)), 4),
             );
-            pieces.push(ResourceFact::own_memory(MemoryRange::new(
-                base.offset_by_bytes(8),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
-            )));
+            pieces.push(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base.offset_by_bytes(8), 0, 1),
+            ));
             pieces.push(ResourceFact::own_memory(
                 MemoryRange::new_with_element_width(
                     base.clone(),
@@ -2744,11 +2726,9 @@ fn returned_scalar_and_bytewise_padding_rejoin_over_symbolic_objects() {
                     1,
                 ),
             ));
-            expected.push(ResourceFact::own_memory(MemoryRange::new(
-                base,
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(4),
-            )));
+            expected.push(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(base, 2, 4),
+            ));
         }
         let context = ResourceContext::new().unchecked_with_facts(pieces);
         let (accepted, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -3251,10 +3231,10 @@ fn observable_projection_ignores_excluded_borrow_bindings_when_hashing() {
         let owner = ledger.fresh_participant().unwrap();
         let reader = ledger.fresh_participant().unwrap();
         for index in 0..size {
-            let range = MemoryRange::new(
+            let range = crate::kernel::test_terms::int32_literal_range(
                 SymbolicMemory::local_pointer(format!("hidden_{index}")),
-                0u32.into(),
-                1u32.into(),
+                0,
+                1,
             );
             let support = ResourceFact::own_memory(range.clone());
             let view = ResourceFact::view_memory(range);
@@ -3570,10 +3550,10 @@ fn memory_owned_support_ignores_symbolic_range_bucket() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(995_000));
         let range = |i: usize| {
-            MemoryRange::new(
+            crate::kernel::test_terms::int32_range(
                 base.clone(),
-                OldMachineTerm::var(Variable(995_100 + i as u64)),
-                OldMachineTerm::var(Variable(995_101 + i as u64)),
+                crate::kernel::test_terms::int32_variable(995_100 + i as u64),
+                crate::kernel::test_terms::int32_variable(995_101 + i as u64),
             )
         };
         let assumptions = PureFactContext::new();
@@ -3621,11 +3601,7 @@ fn memory_owned_support_miss_ignores_fragment_frontier() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(995_000));
         let range = |i: usize| {
-            MemoryRange::new(
-                base.clone(),
-                OldMachineTerm::constant(i as u32),
-                OldMachineTerm::constant(i as u32 + 1),
-            )
+            crate::kernel::test_terms::int32_literal_range(base.clone(), i as u32, i as u32 + 1)
         };
         let assumptions = PureFactContext::new();
         let context = ResourceContext::new_with_equalities(&assumptions)
@@ -3634,7 +3610,7 @@ fn memory_owned_support_miss_ignores_fragment_frontier() {
         let mut work = Vec::new();
         for query in [0, count - 1, count] {
             let required = ResourceFact::view_memory(if query == count {
-                MemoryRange::new(base.clone(), 0u32.into(), 128u32.into())
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 128)
             } else {
                 range(query)
             });
@@ -3676,11 +3652,7 @@ fn memory_direct_support_miss_ignores_fragment_frontier() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(995_000));
         let range = |i: usize| {
-            MemoryRange::new(
-                base.clone(),
-                OldMachineTerm::constant(i as u32),
-                OldMachineTerm::constant(i as u32 + 1),
-            )
+            crate::kernel::test_terms::int32_literal_range(base.clone(), i as u32, i as u32 + 1)
         };
         let assumptions = PureFactContext::new();
         let context = ResourceContext::new_with_equalities(&assumptions)
@@ -3689,7 +3661,7 @@ fn memory_direct_support_miss_ignores_fragment_frontier() {
         let mut work = Vec::new();
         for query in [0, count - 1, count] {
             let required = ResourceFact::view_memory(if query == count {
-                MemoryRange::new(base.clone(), 0u32.into(), 128u32.into())
+                crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 128)
             } else {
                 range(query)
             });
@@ -3729,11 +3701,7 @@ fn memory_view_query_miss_ignores_fragment_frontier() {
             let _session = crate::kernel::VerificationSession::enter();
             let base = Address::symbolic(Variable(995_000));
             let range = |i: usize| {
-                MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(i as u32),
-                    OldMachineTerm::constant(i as u32 + 1),
-                )
+                crate::kernel::test_terms::int32_literal_range(base.clone(), i as u32, i as u32 + 1)
             };
             let assumptions = PureFactContext::new();
             let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts(
@@ -3749,7 +3717,7 @@ fn memory_view_query_miss_ignores_fragment_frontier() {
             let mut work = Vec::new();
             for query in [0, count - 1, count] {
                 let required = ResourceFact::view_memory(if query == count {
-                    MemoryRange::new(base.clone(), 0u32.into(), 128u32.into())
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 128)
                 } else {
                     range(query)
                 });
@@ -3789,11 +3757,7 @@ fn memory_view_consumption_miss_ignores_fragment_frontier() {
             let _session = crate::kernel::VerificationSession::enter();
             let base = Address::symbolic(Variable(995_000));
             let range = |i: usize| {
-                MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(i as u32),
-                    OldMachineTerm::constant(i as u32 + 1),
-                )
+                crate::kernel::test_terms::int32_literal_range(base.clone(), i as u32, i as u32 + 1)
             };
             let assumptions = PureFactContext::new();
             let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts(
@@ -3809,7 +3773,7 @@ fn memory_view_consumption_miss_ignores_fragment_frontier() {
             let mut work = Vec::new();
             for query in [0, count - 1, count] {
                 let required = ResourceFact::view_memory(if query == count {
-                    MemoryRange::new(base.clone(), 0u32.into(), 128u32.into())
+                    crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 128)
                 } else {
                     range(query)
                 });
@@ -3856,10 +3820,10 @@ fn memory_split_origin_ignores_incident_bounds() {
         let range =
             |start: OldMachineTerm, end: OldMachineTerm| MemoryRange::new(base.clone(), start, end);
         let slice = |start: u32, end: u32| {
-            MemoryRange::new(
+            crate::kernel::test_terms::int32_literal_range(
                 base.offset_by_elements(i.clone(), 4),
-                start.into(),
-                end.into(),
+                start,
+                end,
             )
         };
         let owner = ResourceFact::own_memory(slice(0, 2));
@@ -4263,7 +4227,7 @@ fn constant_query_range(p: Address, start: u64, end: u64, native: bool) -> Memor
             4,
         )
     } else {
-        MemoryRange::new_with_element_width(p, (start as u32).into(), (end as u32).into(), 4)
+        crate::kernel::test_terms::int32_literal_range(p, start as u32, end as u32)
     }
 }
 
@@ -4639,11 +4603,10 @@ fn symbolic_fold_does_not_scan_incident_order_bounds() {
                 },
             );
             let first = if case == "rebased" {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     value.address().offset_by_elements(endpoint.clone(), 4),
-                    0u32.into(),
-                    1u32.into(),
-                    4,
+                    0,
+                    1,
                 ))
             } else {
                 first
@@ -4802,11 +4765,10 @@ fn symbolic_ownership_query_does_not_scan_incident_order_bounds() {
                 },
             );
             let first = if case == "rebased" {
-                ResourceFact::own_memory(MemoryRange::new_with_element_width(
+                ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                     base.offset_by_elements(endpoint.clone(), 4),
-                    0u32.into(),
-                    1u32.into(),
-                    4,
+                    0,
+                    1,
                 ))
             } else {
                 first
@@ -4944,22 +4906,18 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
                 );
             }
             let start = if overlap { 0u32 } else { 1u32 };
-            let retained = ResourceFact::own_memory(MemoryRange::new(
-                neighbor,
-                start.into(),
-                (start + 1).into(),
-            ));
+            let retained = ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(neighbor, start, start + 1),
+            );
             let resources = state
                 .resources()
                 .clone()
                 .unchecked_with_fact(retained.clone());
             resources.synchronize_memory_equalities(&assumptions);
             let state = state.with_resource_context(resources);
-            let introduced = ResourceFact::own_memory(MemoryRange::new(
-                pointer.clone(),
-                0u32.into(),
-                1u32.into(),
-            ));
+            let introduced = ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+            );
             let (replacement, replacement_work) =
                 crate::instrumentation::measure_deterministic_work(|| {
                     state.resources().clone().unfold_instance_body(
@@ -5016,8 +4974,9 @@ fn instance_unfold_alias_work() -> Vec<[(usize, usize, usize, usize); 3]> {
             let context =
                 ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(retained);
             context.synchronize_memory_equalities(&assumptions);
-            let introduced =
-                ResourceFact::own_memory(MemoryRange::new(pointer, 0u32.into(), 1u32.into()));
+            let introduced = ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_literal_range(pointer, 0, 1),
+            );
             let (result, insertion_work) =
                 crate::instrumentation::measure_deterministic_work(|| {
                     context
@@ -5099,11 +5058,10 @@ fn symbolic_object_from_its_pieces_costs_its_fields_not_the_context() {
         }
         for other in 0..unrelated {
             context = context.unchecked_with_fact(ResourceFact::own_memory(
-                MemoryRange::new_with_element_width(
+                crate::kernel::test_terms::int32_literal_range(
                     Address::symbolic(Variable(989_600 + u64::from(other))),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                    4,
+                    0,
+                    1,
                 ),
             ));
         }

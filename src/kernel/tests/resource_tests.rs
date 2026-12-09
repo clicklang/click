@@ -28,19 +28,13 @@ fn separation_candidates_preserve_derived_aliases_and_loaded_bases() {
         )
     };
     let owner = |pointer| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            pointer,
-            0u32.into(),
-            3u32.into(),
-            4,
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 0, 3,
         ))
     };
     let query = |pointer| {
-        Resource::Memory(MemoryRange::new_with_element_width(
-            pointer,
-            1u32.into(),
-            2u32.into(),
-            4,
+        Resource::Memory(crate::kernel::test_terms::int32_literal_range(
+            pointer, 1, 2,
         ))
     };
     let a = scalar(0);
@@ -123,7 +117,7 @@ fn separation_candidates_follow_a_block_alias_to_the_owner() {
     let loaded = Address::symbolic(Variable(989_801));
     let target = Address::symbolic(Variable(989_802));
     let range = |pointer: Address, start: u32, end: u32| {
-        MemoryRange::new_with_element_width(pointer, start.into(), end.into(), 4)
+        crate::kernel::test_terms::int32_literal_range(pointer, start, end)
     };
     let frame = ResourceContext::new()
         .unchecked_with_fact(ResourceFact::own_memory(range(parameter.clone(), 1, 2)))
@@ -386,11 +380,7 @@ fn owned_range_access_survives_learning_a_symbolic_pointer_alias() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
     );
     let unrelated = Address::symbolic(Variable(102));
-    let range = MemoryRange::new(
-        cell.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(cell.clone(), 0, 1);
     let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&cell.clone(), &slot.clone()),
@@ -430,11 +420,7 @@ fn owned_range_read_survives_learning_a_symbolic_pointer_alias() {
         AddressOffset::scale_int32(OldMachineTerm::var(Variable(101)), 4),
     );
     let unrelated = Address::symbolic(Variable(102));
-    let range = MemoryRange::new(
-        cell.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let range = crate::kernel::test_terms::int32_literal_range(cell.clone(), 0, 1);
     let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&slot.clone(), &cell.clone()),
@@ -462,13 +448,8 @@ fn owned_memory_consumption_survives_a_late_transitive_displaced_alias() {
         AddressBase::Symbolic(Variable(212)),
         AddressOffset::constant(8),
     );
-    let cell = |base| {
-        ResourceFact::own_memory(MemoryRange::new(
-            base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ))
-    };
+    let cell =
+        |base| ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 1));
     let resources = ResourceContext::new().unchecked_with_fact(cell(owner.clone()));
     let required = cell(requested.clone());
     let empty = PureFactContext::new();
@@ -519,13 +500,8 @@ fn owned_memory_consumption_survives_a_late_transitive_displaced_alias() {
 
 #[test]
 fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
-    let cell = |base| {
-        ResourceFact::own_memory(MemoryRange::new(
-            base,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ))
-    };
+    let cell =
+        |base| ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 0, 1));
     let owner = Address::symbolic(Variable(810_000));
     let alias = Address::symbolic(Variable(810_001));
     let shifted = owner.with_offset(AddressOffset::constant(8));
@@ -598,20 +574,17 @@ fn paired_memory_index_tracks_resource_deltas_and_displaced_merges() {
 fn paired_memory_index_consumes_inside_a_displaced_aliased_range() {
     let owner = Address::symbolic(Variable(830_000));
     let alias = Address::symbolic(Variable(830_001));
-    let resources =
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            owner.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(4),
-        )));
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
+        crate::kernel::test_terms::int32_literal_range(owner.clone(), 0, 4),
+    ));
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&owner, &alias.clone()),
         true,
     );
-    let required = ResourceFact::own_memory(MemoryRange::new(
+    let required = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         alias.with_offset(AddressOffset::constant(4)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let residual = resources
         .without_fact_incrementally(&required, &assumptions)
@@ -622,11 +595,8 @@ fn paired_memory_index_consumes_inside_a_displaced_aliased_range() {
             .without_fact_incrementally(&required, &assumptions)
             .is_none()
     );
-    let remaining_cell = ResourceFact::own_memory(MemoryRange::new(
-        alias,
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    ));
+    let remaining_cell =
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(alias, 0, 1));
     assert!(
         residual
             .without_fact_incrementally(&remaining_cell, &assumptions)
@@ -647,11 +617,10 @@ fn owned_fragment_reservation_checks_aliases_gaps_and_linear_consumption() {
         ))
     };
     // A returned i32 field sits beside padding still spelled in bytes.
-    let field = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let field = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         returned.clone(),
-        0u32.into(),
-        1u32.into(),
-        4,
+        0,
+        1,
     ));
     let resources = ResourceContext::new()
         .unchecked_with_fact(field.clone())
@@ -2803,10 +2772,10 @@ fn resource_join_preserves_only_common_projection_support() {
 fn resource_join_drops_projection_when_memory_footprints_diverge() {
     let support = ResourceFact::own_composite("join_memory_support".into(), Vec::new());
     let view = |block: &str| {
-        ResourceFact::view_memory(MemoryRange::new(
+        ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(block.into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         ))
     };
     let root = ResourceContext::new().unchecked_with_fact(support.clone());
@@ -3411,7 +3380,7 @@ fn definitional_equality_reassembles_a_composite_only_where_its_facts_hold() {
         )],
     ));
     let pieces = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-        MemoryRange::new(pointer.clone(), 0.into(), 1.into()),
+        crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
     ));
     let memory = |value: u32| {
         SymbolicMemory::new()
@@ -3805,16 +3774,8 @@ fn checked_resource_composition_rejects_invalid_state_before_normalizing() {
 fn equal_cross_block_pointer_bases_cannot_be_owned_twice() {
     let symbolic = Address::symbolic(Variable(41_000));
     let argument = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let symbolic_range = MemoryRange::new(
-        symbolic.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
-    let argument_range = MemoryRange::new(
-        argument.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
-    );
+    let symbolic_range = crate::kernel::test_terms::int32_literal_range(symbolic.clone(), 0, 1);
+    let argument_range = crate::kernel::test_terms::int32_literal_range(argument.clone(), 0, 1);
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::address_equal(&symbolic.clone(), &argument.clone()),
         true,
@@ -3842,10 +3803,8 @@ fn equal_cross_block_pointer_bases_cannot_be_owned_twice() {
         Some(ResourceContextValidityError::OverlappingOwnedMemoryResources { .. })
     ));
 
-    let adjacent = ResourceFact::own_memory(MemoryRange::new(
-        argument,
-        OldMachineTerm::constant(1),
-        OldMachineTerm::constant(2),
+    let adjacent = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        argument, 1, 2,
     ));
     assert!(
         existing
@@ -4638,10 +4597,10 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
 #[test]
 fn observed_memory_projection_is_invalidated_by_overlap_but_not_disjoint_store() {
     let support = ResourceFact::own_composite("memory_support".to_string(), Vec::new());
-    let observed_range = MemoryRange::new(
+    let observed_range = crate::kernel::test_terms::int32_literal_range(
         Address::new("observed-block".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     );
     let base = SymbolicMemory::new().with_block("observed-block", 32);
     let resources = ResourceContext::new().unchecked_with_fact(support.clone());
@@ -4713,13 +4672,13 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
         // standalone cell range.
         binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(0),),
     ));
-    let unrelated = ResourceFact::view_memory(MemoryRange::new(
+    let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             "loaded-address-unrelated".into(),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let resources = ResourceContext::new().unchecked_with_fact(support.clone());
     let occurrence = resources.owned_occurrences_for_fact(&support)[0];
@@ -4770,23 +4729,23 @@ fn observed_projection_tracks_loaded_base_and_start_prerequisites() {
         Box::new(selector.clone()),
         crate::kernel::LoadKind::Int32,
     );
-    let base_projected = ResourceFact::view_memory(MemoryRange::new(
+    let base_projected = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             "base-start-data".into(),
             AddressOffset::scaled_int32_node(selector_load.clone(), 4),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let start_projected = ResourceFact::view_memory(MemoryRange::new(
         Address::new("base-start-data".into(), AddressOffset::constant(8)),
         selector_load.clone(),
         binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(1),),
     ));
-    let unrelated = ResourceFact::view_memory(MemoryRange::new(
+    let unrelated = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new("base-start-unrelated".into(), AddressOffset::constant(0)),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ));
     let resources = ResourceContext::new().unchecked_with_fact(support.clone());
     let occurrence = resources.owned_occurrences_for_fact(&support)[0];
@@ -4880,13 +4839,13 @@ fn supported_projection_interval_updates_scale_with_index_height() {
             );
             resources = resources.unchecked_with_fact(support.clone());
             let occurrence = resources.owned_occurrences_for_fact(&support)[0];
-            let view = ResourceFact::view_memory(MemoryRange::new(
+            let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
                 Address::new(
                     "projection-curve".into(),
                     AddressOffset::constant((8 + index * 8) as i64),
                 ),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             ));
             resources = resources.unchecked_with_supported_facts_from_occurrence_with_memory(
                 occurrence,
@@ -4899,11 +4858,12 @@ fn supported_projection_interval_updates_scale_with_index_height() {
             ResourceFact::own_composite("projection_curve_target".into(), Vec::new());
         resources = resources.unchecked_with_fact(target_support.clone());
         let target_occurrence = resources.owned_occurrences_for_fact(&target_support)[0];
-        let target_view = ResourceFact::view_memory(MemoryRange::new(
-            Address::new("projection-curve".into(), AddressOffset::constant(0)),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        ));
+        let target_view =
+            ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
+                Address::new("projection-curve".into(), AddressOffset::constant(0)),
+                0,
+                1,
+            ));
         let before_insert = crate::persistent::persistent_node_allocations();
         let resources = resources.unchecked_with_supported_facts_from_occurrence_with_memory(
             target_occurrence,
@@ -4953,13 +4913,13 @@ fn removing_symbolic_memory_observations_does_not_leave_alias_bucket_entries() {
     let mut resources = ResourceContext::new().unchecked_with_fact(support.clone());
     let support_occurrence = resources.owned_occurrences_for_fact(&support)[0];
     for iteration in 0..4 {
-        let view = ResourceFact::view_memory(MemoryRange::new(
+        let view = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
             Address::new(
                 AddressBase::Symbolic(Variable(900 + iteration)),
                 AddressOffset::constant(0),
             ),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
+            0,
+            1,
         ));
         resources = resources.unchecked_with_supported_facts_from_occurrence_with_memory(
             support_occurrence,
@@ -5331,12 +5291,7 @@ fn v11_tampered_cstate_mirror_is_rejected_and_stale_sidecar_is_dropped() {
 fn memory_entailment_relates_two_spellings_of_one_byte_footprint() {
     let assumptions = PureFactContext::new();
     let base = Address::new("mixed-width-footprint".into(), AddressOffset::constant(0));
-    let int32_cell = MemoryRange::new_with_element_width(
-        base.clone(),
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(3),
-        4,
-    );
+    let int32_cell = crate::kernel::test_terms::int32_literal_range(base.clone(), 2, 3);
     let same_bytes = MemoryRange::new_with_element_width(
         base.clone(),
         OldMachineTerm::constant(8),
@@ -5382,10 +5337,9 @@ fn memory_entailment_relates_two_spellings_of_one_byte_footprint() {
 fn subtracting_a_byte_field_from_an_int32_owner_leaves_the_bytewise_remainder() {
     let assumptions = PureFactContext::new();
     let base = Address::new("mixed-width-split".into(), AddressOffset::constant(0));
-    let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(2),
-        OldMachineTerm::constant(4),
+        2,
         4,
     ));
     let byte_field = ResourceFact::own_memory(MemoryRange::new_with_element_width(
@@ -5401,12 +5355,8 @@ fn subtracting_a_byte_field_from_an_int32_owner_leaves_the_bytewise_remainder() 
         .clone()
         .without_fact_incrementally(&byte_field, &assumptions)
         .expect("a width-1 field is consumable from a width-4 owner");
-    let remainder = ResourceFact::own_memory(MemoryRange::new_with_element_width(
-        base,
-        OldMachineTerm::constant(3),
-        OldMachineTerm::constant(4),
-        4,
-    ));
+    let remainder =
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(base, 3, 4));
     assert!(residual.satisfies_fact(&remainder, &assumptions));
     assert!(!residual.satisfies_fact(&byte_field, &assumptions));
     assert!(!residual.satisfies_fact(&owner, &assumptions));
@@ -5432,11 +5382,10 @@ fn subtracting_a_byte_field_from_an_int32_owner_leaves_the_bytewise_remainder() 
 fn bytewise_disjoint_mismatched_width_owners_compose_and_adjacent_ones_merge() {
     let assumptions = PureFactContext::new();
     let base = Address::new("mixed-width-composition".into(), AddressOffset::constant(0));
-    let int32_head = ResourceFact::own_memory(MemoryRange::new_with_element_width(
+    let int32_head = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         base.clone(),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(2),
-        4,
+        0,
+        2,
     ));
     let distant_bytes = ResourceFact::own_memory(MemoryRange::new_with_element_width(
         base.clone(),
@@ -5477,12 +5426,7 @@ fn bytewise_disjoint_mismatched_width_owners_compose_and_adjacent_ones_merge() {
     assert_eq!(
         merged.facts(),
         [ResourceFact::own_memory(
-            MemoryRange::new_with_element_width(
-                base,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(3),
-                4,
-            )
+            crate::kernel::test_terms::int32_literal_range(base, 0, 3)
         )]
     );
 }
@@ -5540,10 +5484,10 @@ fn mixed_width_symbolic_ranges_do_not_join_across_gaps_or_overlaps() {
     );
     for start in [11, 13] {
         let pieces = [
-            ResourceFact::own_memory(MemoryRange::new(
+            ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 base.offset_by_bytes(8),
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(1),
+                0,
+                1,
             )),
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 base.clone(),
@@ -5557,10 +5501,10 @@ fn mixed_width_symbolic_ranges_do_not_join_across_gaps_or_overlaps() {
             .normalized(&PureFactContext::new());
         assert_eq!(context.facts().len(), 2);
         assert!(!context.satisfies_fact(
-            &ResourceFact::own_memory(MemoryRange::new(
+            &ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
                 base.clone(),
-                OldMachineTerm::constant(2),
-                OldMachineTerm::constant(4)
+                2,
+                4
             )),
             &PureFactContext::new()
         ));
@@ -5667,11 +5611,7 @@ mod constant_range_containment {
     }
 
     fn range(base: Address, start: i32, end: i32) -> MemoryRange {
-        MemoryRange::new(
-            base,
-            OldMachineTerm::constant(start as u32),
-            OldMachineTerm::constant(end as u32),
-        )
+        crate::kernel::test_terms::int32_literal_range(base, start as u32, end as u32)
     }
 
     fn covers(available: &MemoryRange, required: &MemoryRange) -> bool {
@@ -5736,11 +5676,7 @@ mod constant_range_containment {
             AddressOffset::scale_int32(index.clone(), 4),
         );
         let owned = range(base, 0, 4);
-        let required = MemoryRange::new(
-            child,
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        );
+        let required = crate::kernel::test_terms::int32_literal_range(child, 0, 1);
         let pinned = |value: i32| {
             PureFactContext::new().assume_condition_field(
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -5967,10 +5903,10 @@ mod concrete_partition_sweep {
     }
 
     fn owns(start: i32, end: i32) -> ResourceFact {
-        ResourceFact::own_memory(MemoryRange::new(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             external(),
-            OldMachineTerm::constant(start as u32),
-            OldMachineTerm::constant(end as u32),
+            start as u32,
+            end as u32,
         ))
     }
 
@@ -6638,7 +6574,7 @@ fn wide_ranges_are_compared_and_refused_without_a_32_bit_reading() {
     let covers = crate::kernel::primitives::memory_range_covers;
     assert!(!covers(&wide(&end, 1), &wide(&end, 4), &facts));
     assert!(!covers(&wide(&end, 4), &wide(&end, 1), &facts));
-    let words = MemoryRange::new_with_element_width(base.clone(), 0u32.into(), 4u32.into(), 4);
+    let words = crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 4);
     assert!(!covers(&wide(&end, 1), &words, &facts));
     assert!(!covers(&words, &wide(&end, 1), &facts));
 }
@@ -7015,7 +6951,7 @@ fn native_owned_fragments_supply_indexed_writes() {
     }
     for required in [
         range(0, 3),
-        MemoryRange::new(base.clone(), 0u32.into(), 3u32.into()),
+        crate::kernel::test_terms::int32_literal_range(base.clone(), 0, 3),
     ] {
         let remaining = resources
             .clone()
@@ -7099,13 +7035,13 @@ mod scaling_tests {
 }
 
 fn canonical_cell(index: i64) -> ResourceFact {
-    ResourceFact::own_memory(MemoryRange::new(
+    ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
         Address::new(
             AddressBase::Concrete(format!("object{index}")),
             AddressOffset::constant(0),
         ),
-        OldMachineTerm::constant(0),
-        OldMachineTerm::constant(1),
+        0,
+        1,
     ))
 }
 
@@ -7179,7 +7115,11 @@ fn constant_owner_neighbors_ignore_empty_ranges_and_preserve_branches() {
                 OldMachineTerm::uint64_constant(origin + end),
                 4,
             ),
-            None => MemoryRange::new(base.clone(), (start as u32).into(), (end as u32).into()),
+            None => crate::kernel::test_terms::int32_literal_range(
+                base.clone(),
+                start as u32,
+                end as u32,
+            ),
         };
         let owner = ResourceFact::own_memory(range(0, 10));
         let empty = ResourceFact::own_memory(range(5, 5));
@@ -7445,11 +7385,8 @@ fn owned_root_neighbors_keep_alias_and_duplicate_refusals() {
     let p = pointer(995_600);
     let q = pointer(995_601);
     let owned = |base, start: u32, end: u32| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            base,
-            start.into(),
-            end.into(),
-            4,
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            base, start, end,
         ))
     };
     let context = ResourceContext::new_with_equalities(&assumptions).unchecked_with_facts([
@@ -7595,11 +7532,8 @@ fn exact_alias_owned_neighbors_preserve_translations_and_branch_isolation() {
         true,
     );
     let owned = |base, start: u32, end: u32| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
-            base,
-            start.into(),
-            end.into(),
-            4,
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+            base, start, end,
         ))
     };
     let translated = q.with_offset(AddressOffset::add(
@@ -7696,11 +7630,10 @@ fn exact_alias_owned_neighbors_keep_nonzero_displacements() {
         true,
     );
     let owned = |base, start: u32| {
-        ResourceFact::own_memory(MemoryRange::new_with_element_width(
+        ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
             base,
-            start.into(),
-            (start + 1).into(),
-            4,
+            start,
+            start + 1,
         ))
     };
     let context = ResourceContext::new_with_equalities(&assumptions)
@@ -7735,7 +7668,7 @@ fn owner_only_base_buckets_follow_persistent_consumption_and_reinsertion() {
             StoredConditionTerm::signed_less_than(index.clone(), 5u32.into()),
             true,
         );
-    let held_range = MemoryRange::new_with_element_width(q, 4u32.into(), 5u32.into(), 4);
+    let held_range = crate::kernel::test_terms::int32_literal_range(q, 4, 5);
     let owner = ResourceFact::own_memory(held_range.clone());
     let view = ResourceFact::view_memory(held_range);
     let required = ResourceFact::own_memory(MemoryRange::new_with_element_width(p, index, end, 4));
@@ -7780,7 +7713,7 @@ fn skipping_unowned_alias_blocks_keeps_local_and_cross_block_refusals() {
                     4,
                 )
             } else {
-                MemoryRange::new_with_element_width(base, start.into(), (start + 1).into(), 4)
+                crate::kernel::test_terms::int32_literal_range(base, start, start + 1)
             }
         };
         let p_owner = ResourceFact::own_memory(range(p.clone(), 0));

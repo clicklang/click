@@ -16402,7 +16402,15 @@ impl Parser {
     // assignments. Casting it or offsetting its address needs no `at` scope.
     fn is_recorded_pointer_source(expression: &SyntaxTerm) -> bool {
         match expression {
-            SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionResult(_) => true,
+            SyntaxTerm::RegionAllocation(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::MemoryLoad {
+                pointer,
+                value_type,
+                ..
+            } if value_type.is_pointer() => Self::is_recorded_pointer_source(pointer),
+            SyntaxTerm::Field { base, .. } => Self::is_recorded_pointer_source(base),
             SyntaxTerm::CUnary { operand, op }
                 if matches!(op, CUnaryOp::PointerOffsetBytes(_))
                     || op

@@ -602,9 +602,8 @@ impl<const SIGNED: bool> RetainedWord64<SIGNED> {
     }
 
     /// Rule C1 on the selected truth of a Boolean byte.
-    pub(in crate::kernel) fn from_boolean_word(word: &OldMachineTerm) -> Option<Self> {
-        let guard = StoredConditionTerm::truth_of_bool_word(word);
-        let root = KernelTerm::boolean_cast(Self::FORMAT, guard.kernel_operand());
+    pub(in crate::kernel) fn from_boolean(word: &RetainedBool) -> Option<Self> {
+        let root = KernelTerm::boolean_cast(Self::FORMAT, word.truth());
         Self::from_operator_result(root).ok()
     }
 

@@ -1,6 +1,6 @@
 name: nightly
 
-# Everything the budgeted gate leaves out, as four parallel jobs:
+# Everything the budgeted gate leaves out, as five parallel jobs:
 #
 #   slow-tests            production builds, Clippy, CLI behavior, the tests
 #                         marked `#[ignore = "nightly: ..."]`, the nightly
@@ -9,6 +9,8 @@ name: nightly
 #                         expands to a simple proof that verifies
 #   raise-lower-audit     every fact and goal round-trips through Surface
 #   fact-stability-audit  lowering never depends on facts
+#   integrations          the upstream integrations (`integrations/*/verify.sh`)
+#                         verify against their pinned upstream source
 #
 # The three audits are `click audit <audit>` (`scripts/audit.sh`). The report
 # fails on expansion and fact-stability failures and tracks the raise-lower
@@ -154,13 +156,42 @@ jobs:
           path: ${{ runner.temp }}/nightly-report
           if-no-files-found: ignore
 
+  integrations:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/click/tools
+          key: ${{ runner.os }}-click-tools-${{ hashFiles('scripts/tools.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/click/llvm
+          key: ${{ runner.os }}-${{ runner.arch }}-click-llvm-${{ hashFiles('scripts/setup-environment.sh', 'scripts/cache-llvm.sh') }}
+      - name: Set up full test environment
+        run: scripts/setup-environment.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Verify the upstream integrations
+        env:
+          CLICK_NIGHTLY_REPORT_DIR: ${{ runner.temp }}/nightly-report
+        run: scripts/integrations.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integrations-results
+          path: ${{ runner.temp }}/nightly-report
+          if-no-files-found: ignore
+
   # One short report per night: each failure's first line and the command
   # that reproduces it, which failures are new since the previous night, and
   # the slowest checks. It is committed to the `nightly-reports` branch, which
   # shares no history with `master`, and shown on the run page
   # (docs/internals/testing.md, "Nightly report").
   report:
-    needs: [slow-tests, expansion-audit, raise-lower-audit, fact-stability-audit]
+    needs: [slow-tests, expansion-audit, raise-lower-audit, fact-stability-audit, integrations]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
@@ -178,6 +209,7 @@ jobs:
             printf 'expansion-audit\t%s\n' '${{ needs.expansion-audit.result }}'
             printf 'raise-lower-audit\t%s\n' '${{ needs.raise-lower-audit.result }}'
             printf 'fact-stability-audit\t%s\n' '${{ needs.fact-stability-audit.result }}'
+            printf 'integrations\t%s\n' '${{ needs.integrations.result }}'
           } > "$RUNNER_TEMP/results/jobs/jobs.tsv"
       - name: Build the report
         run: |

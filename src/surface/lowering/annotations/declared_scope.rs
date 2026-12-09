@@ -255,8 +255,10 @@ impl TypeScope for DeclaredScope<'_> {
             &name,
             || self.declarations.c_variable_type(name.clone()),
             || {
-                if let Some(crate::kernel::ProgramValue::Pointer(pointer)) =
-                    name.metadata_in(self.declarations.entry_values.as_ref())
+                if let Some(pointer) = name
+                    .metadata_name()
+                    .and_then(|name| self.declarations.entry_values.get_retained(name))
+                    .and_then(|value| value.value().pointer())
                 {
                     return Some(PointerElement::of(pointer));
                 }

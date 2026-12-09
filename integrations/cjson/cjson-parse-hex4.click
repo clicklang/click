@@ -168,6 +168,7 @@ uint32 parse_hex4(const uint8 * const input) {
                         have 0 <= to_integer(at(loop(0).head, h) + (input[1] as uint32 - 48u32)) * 16 by { close(); }
                         have to_integer(at(loop(0).head, h) + (input[1] as uint32 - 48u32)) * 16 <= 4294967295 by { close(); }
                         have to_integer((at(loop(0).head, h) + (input[1] as uint32 - 48u32)) << 4u32) == to_integer(at(loop(0).head, h) + (input[1] as uint32 - 48u32)) * 16 by { close(); }
+                        have h == (at(loop(0).head, h) + (input[1] as uint32 - 48u32)) << 4u32 by { close(); }
                         have to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1]) by { close(); }
                         have (i == 2u64 and is_hex(input[0]) and is_hex(input[1]) and to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1])) by { close(); }
                     } else {
@@ -185,6 +186,7 @@ uint32 parse_hex4(const uint8 * const input) {
                             have 0 <= to_integer(at(loop(0).head, h) + (input[2] as uint32 - 48u32)) * 16 by { close(); }
                             have to_integer(at(loop(0).head, h) + (input[2] as uint32 - 48u32)) * 16 <= 4294967295 by { close(); }
                             have to_integer((at(loop(0).head, h) + (input[2] as uint32 - 48u32)) << 4u32) == to_integer(at(loop(0).head, h) + (input[2] as uint32 - 48u32)) * 16 by { close(); }
+                            have h == (at(loop(0).head, h) + (input[2] as uint32 - 48u32)) << 4u32 by { close(); }
                             have to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2]) by { close(); }
                             have (i == 3u64 and is_hex(input[0]) and is_hex(input[1]) and is_hex(input[2]) and to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2])) by { close(); }
                         } else {
@@ -240,6 +242,7 @@ uint32 parse_hex4(const uint8 * const input) {
                             have 0 <= to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 65u32)) * 16 by { close(); }
                             have to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 65u32)) * 16 <= 4294967295 by { close(); }
                             have to_integer((at(loop(0).head, h) + (10u32 + input[1] as uint32 - 65u32)) << 4u32) == to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 65u32)) * 16 by { close(); }
+                            have h == (at(loop(0).head, h) + (10u32 + input[1] as uint32 - 65u32)) << 4u32 by { close(); }
                             have to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1]) by { close(); }
                             have (i == 2u64 and is_hex(input[0]) and is_hex(input[1]) and to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1])) by { close(); }
                         } else {
@@ -257,6 +260,7 @@ uint32 parse_hex4(const uint8 * const input) {
                                 have 0 <= to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 65u32)) * 16 by { close(); }
                                 have to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 65u32)) * 16 <= 4294967295 by { close(); }
                                 have to_integer((at(loop(0).head, h) + (10u32 + input[2] as uint32 - 65u32)) << 4u32) == to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 65u32)) * 16 by { close(); }
+                                have h == (at(loop(0).head, h) + (10u32 + input[2] as uint32 - 65u32)) << 4u32 by { close(); }
                                 have to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2]) by { close(); }
                                 have (i == 3u64 and is_hex(input[0]) and is_hex(input[1]) and is_hex(input[2]) and to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2])) by { close(); }
                             } else {
@@ -312,6 +316,7 @@ uint32 parse_hex4(const uint8 * const input) {
                                 have 0 <= to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 97u32)) * 16 by { close(); }
                                 have to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 97u32)) * 16 <= 4294967295 by { close(); }
                                 have to_integer((at(loop(0).head, h) + (10u32 + input[1] as uint32 - 97u32)) << 4u32) == to_integer(at(loop(0).head, h) + (10u32 + input[1] as uint32 - 97u32)) * 16 by { close(); }
+                                have h == (at(loop(0).head, h) + (10u32 + input[1] as uint32 - 97u32)) << 4u32 by { close(); }
                                 have to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1]) by { close(); }
                                 have (i == 2u64 and is_hex(input[0]) and is_hex(input[1]) and to_integer(h) == 256 * hex_value(input[0]) + 16 * hex_value(input[1])) by { close(); }
                             } else {
@@ -329,6 +334,7 @@ uint32 parse_hex4(const uint8 * const input) {
                                     have 0 <= to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 97u32)) * 16 by { close(); }
                                     have to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 97u32)) * 16 <= 4294967295 by { close(); }
                                     have to_integer((at(loop(0).head, h) + (10u32 + input[2] as uint32 - 97u32)) << 4u32) == to_integer(at(loop(0).head, h) + (10u32 + input[2] as uint32 - 97u32)) * 16 by { close(); }
+                                    have h == (at(loop(0).head, h) + (10u32 + input[2] as uint32 - 97u32)) << 4u32 by { close(); }
                                     have to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2]) by { close(); }
                                     have (i == 3u64 and is_hex(input[0]) and is_hex(input[1]) and is_hex(input[2]) and to_integer(h) == 4096 * hex_value(input[0]) + 256 * hex_value(input[1]) + 16 * hex_value(input[2])) by { close(); }
                                 } else {

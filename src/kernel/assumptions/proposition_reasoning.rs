@@ -218,20 +218,30 @@ pub(super) fn normalized_contradiction_condition(
             format, relation, operands,
         ));
     }
-    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
-        return Some(match (format, relation) {
+    if let Some((format, relation, [left, right])) = condition.producer_view().comparison() {
+        use crate::kernel::PredicateWord;
+        let (relation, operands) = match (format, relation) {
             (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
-                let (left, right) = ordered(left, right);
-                StoredConditionTerm::machine_compare(format, CompareRelation::Equal, left, right)
+                // Equality keys its operands in the written word order.
+                let operands =
+                    if PredicateWord::from_operand(left) <= PredicateWord::from_operand(right) {
+                        [left, right]
+                    } else {
+                        [right, left]
+                    };
+                (relation, operands)
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
-                StoredConditionTerm::signed_less_than(right.clone(), left.clone())
+                (CompareRelation::LessThan, [right, left])
             }
             (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
-                StoredConditionTerm::signed_less_equal(right.clone(), left.clone())
+                (CompareRelation::LessEqual, [right, left])
             }
             _ => return None,
-        });
+        };
+        return Some(StoredConditionTerm::word32_compare_views(
+            format, relation, operands,
+        ));
     }
     let view = condition.operand_view();
     if let Some([a, b]) = view.written_address_operands() {
@@ -6273,3 +6283,91 @@ mod retained_individual_order_tests {
 #[cfg(test)]
 #[path = "proposition_reasoning/retained_memory_indices.rs"]
 mod retained_memory_indices;
+
+#[cfg(test)]
+mod contradiction_condition_order_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, MachineOperandView};
+
+    /// The previous normalization over exported written operands.
+    fn exported_normalization(condition: &StoredConditionTerm) -> Option<StoredConditionTerm> {
+        let (format, relation, [left, right]) = condition.written_comparison_operands()?;
+        Some(match (format, relation) {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                let (left, right) = if left <= right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::Equal,
+                    left.clone(),
+                    right.clone(),
+                )
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
+                StoredConditionTerm::signed_less_than(right.clone(), left.clone())
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
+                StoredConditionTerm::signed_less_equal(right.clone(), left.clone())
+            }
+            _ => return None,
+        })
+    }
+
+    /// Typed comparisons normalize in the written word order and build the
+    /// same condition as the exported route.
+    #[test]
+    fn typed_comparisons_normalize_like_their_written_operands() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let relations = [
+            CompareRelation::LessThan,
+            CompareRelation::LessEqual,
+            CompareRelation::GreaterThan,
+            CompareRelation::GreaterEqual,
+            CompareRelation::Equal,
+        ];
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let ty = KernelType::Program(format.program_type());
+            // Variable ids out of creation order, so the word order is visible.
+            let x = KernelTerm::variable(ty.clone(), Variable(990_311));
+            let y = KernelTerm::variable(ty, Variable(990_310));
+            let roots = [
+                x.clone(),
+                y.clone(),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [y.clone(), x.clone()],
+                ),
+                KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Remainder,
+                    [x.clone(), KernelTerm::machine_word(format, 10)],
+                ),
+                KernelTerm::machine_word(format, 3),
+                KernelTerm::machine_word(format, u128::from(u32::MAX)),
+            ];
+            for left in &roots {
+                for right in &roots {
+                    for relation in relations {
+                        let condition = StoredConditionTerm::machine_compare_views(
+                            format,
+                            relation,
+                            [
+                                MachineOperandView::Shared(left),
+                                MachineOperandView::Shared(right),
+                            ],
+                        );
+                        assert_eq!(
+                            normalized_contradiction_condition(&condition),
+                            exported_normalization(&condition),
+                            "{format:?} {relation:?} {left:?} {right:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

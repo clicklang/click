@@ -106,9 +106,9 @@ contract int64 OversizeFee(const struct FeeFrac* this, int32 at_size) {
     ensures @CALLER_BOUND_2@;
 }
 
-theorem oversize_fee_evaluation() {
+theorem oversize_fee_evaluation() executes FeeFrac::EvaluateFee@MODE@(const struct FeeFrac* this, int32 at_size) {
     ensures OversizeFee(&FeeFrac::EvaluateFee@MODE@) by {
-        unfold(OversizeFee(&FeeFrac::EvaluateFee@MODE@));
+        step_until(function.exit);
         close();
     }
 }

@@ -9525,6 +9525,12 @@ fn substitute_pointer_variable_in_spec_resource(
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
         },
+        SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
+            mutex: Box::new(substitute_pointer_variable_in_spec_expression(
+                mutex, from, to,
+            )),
+            at_entry: *at_entry,
+        },
         SpecResource::PopulationAuthority {
             family,
             anchor,

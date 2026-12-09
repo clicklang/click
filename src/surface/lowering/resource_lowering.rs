@@ -550,7 +550,13 @@ pub(in crate::surface) fn initial_call_state(
             .return_aggregate_layout()
             .ok_or_else(|| ClickError::new("construction result has no layout"))?
             .clone();
-        let destination = Address::symbolic(input_pointer_variable(scope, parameters.len())?);
+        // A construction-return destination is caller-owned storage passed in
+        // at entry, so it is distinct from callee locals and keeps its read
+        // versions across local scope exits.
+        let destination = Address::new(
+            AddressBase::ExternalObject(input_pointer_variable(scope, parameters.len())?),
+            AddressOffset::constant(0),
+        );
         crate::kernel::register_block_alignment(&destination.base, layout.alignment_bytes());
         let memory = state
             .memory()

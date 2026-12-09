@@ -365,7 +365,7 @@ for corpus entries. For a nightly-only Rust unit test, run
 selection. For a nightly-only integration test, use its standalone
 `--test <target>` in place of `--lib`. Say in the PR what was not run.
 
-The nightly workflow runs four jobs in parallel:
+The nightly workflow runs five jobs in parallel:
 
 | Job | Command | Checks |
 |---|---|---|
@@ -373,6 +373,7 @@ The nightly workflow runs four jobs in parallel:
 | `expansion-audit` | `scripts/check.sh --audit expansion` | every smart tactic expands to a simple proof that verifies |
 | `raise-lower-audit` | `scripts/check.sh --audit raise-lower` | every fact and goal round-trips through Surface |
 | `fact-stability-audit` | `scripts/check.sh --audit fact-stability` | lowering never depends on facts |
+| `integrations` | `scripts/integrations.sh` | the [upstream integrations](../../integrations/README.md) verify against their pinned upstream source |
 
 The three audits are `click audit <audit>` over the whole repository, the
 examples and the mdtests, on a release build (`scripts/audit.sh`,
@@ -455,6 +456,14 @@ reproduces it; the audit job's artifact holds `<audit>.failures.tsv`, every
 failure with its command. The raise/lower round trip is not enforced: the
 report lists its counts beside the previous night's and flags a rise in any
 count but `same` and `checked`.
+
+The `integrations` job runs each upstream integration's `verify.sh` on a
+release build. It fetches each upstream repository at its pinned commit, so
+it needs network access, CMake and GCC; the gate's hermetic fixtures
+(Bitcoin Core, the Linux rbtree input closure) are not part of it. Each
+`verify.sh` run is one `integration` record, and a failure names the sidecars
+that did not verify. Reproduce one with `scripts/integrations.sh NAME`, for
+example `scripts/integrations.sh cjson`; `CLICK` selects the binary.
 
 ## Gate timing baselines
 
