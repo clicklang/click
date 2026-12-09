@@ -89,6 +89,7 @@ pub use borrows::{
     BorrowRefusalOperation, BorrowRefusalSubject,
 };
 mod byte_representation_laws;
+mod creation_sequence;
 mod integer_truncation_laws;
 mod resource_conjunction;
 pub(crate) use byte_representation_laws::prove_uint32_from_le_bytes;
@@ -446,6 +447,7 @@ impl VerificationSession {
                 .with(|generation| generation.set(generation.get().wrapping_add(1)));
 
             resource_conjunction::clear();
+            creation_sequence::restart();
             spec::required_constructions::clear_required_constructions();
             primitives::start_fresh_memory_arena();
             primitives::program_point::session_nodes::clear();
