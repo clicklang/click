@@ -5968,6 +5968,14 @@ impl Elaborator<'_> {
                 Err(message) => SurfaceTerm::Refused { message },
             };
         }
+        // A region's result whose selector does not resolve is refused with
+        // that selector error, as `native_surface_term` refuses it.
+        if let SyntaxTerm::RegionResult(region) = &term
+            && let Some(states) = self.retained_states
+            && let Err(message) = states.region_result_value_at(region, typing.call_result_point())
+        {
+            return SurfaceTerm::Refused { message };
+        }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
         // bindings.

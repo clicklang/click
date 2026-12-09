@@ -101,22 +101,42 @@ fn type_parameters(source: &[Spanned]) -> Result<TypeParameters, ClickError> {
                 }
                 continue;
             }
-            declared.insert(name.clone());
             let mut bounded_copy = false;
+            let mut bounded_callable = false;
             at += 1;
             if token(at) == Some(&Token::Colon) {
                 at += 1;
-                while at < close && token(at) != Some(&Token::Comma) {
-                    bounded_copy |= is_ident(source.get(at), "Copy");
+                let mut depth = 0usize;
+                while at < close && (depth > 0 || token(at) != Some(&Token::Comma)) {
+                    match token(at) {
+                        Some(Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace) => {
+                            depth += 1;
+                        }
+                        Some(
+                            Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace,
+                        ) => {
+                            depth = depth.saturating_sub(1);
+                        }
+                        _ if depth == 0 => {
+                            bounded_copy |= is_ident(source.get(at), "Copy");
+                            bounded_callable |= is_ident(source.get(at), "Fn")
+                                || is_ident(source.get(at), "FnMut")
+                                || is_ident(source.get(at), "FnOnce");
+                        }
+                        _ => {}
+                    }
                     at += 1;
                 }
             }
-            if external {
-                // Read for its declared names only.
-            } else if bounded_copy {
-                copy.insert(name.clone(), position.clone());
-            } else {
-                owning.insert(name.clone(), position.clone());
+            if !bounded_callable {
+                declared.insert(name.clone());
+                if external {
+                    // Read for its declared names only.
+                } else if bounded_copy {
+                    copy.insert(name.clone(), position.clone());
+                } else {
+                    owning.insert(name.clone(), position.clone());
+                }
             }
             if token(at) == Some(&Token::Comma) {
                 at += 1;

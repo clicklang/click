@@ -1930,8 +1930,8 @@ fn collect_stored_expression_bound_identities(
     variables: &mut BTreeSet<Variable>,
     integer_seen: &mut SeenTerms,
 ) {
-    if let Some((format, word)) = value.value().written_machine() {
-        collect_bitvector_integer_variables(word.retain(format).operand_view(), variables);
+    if let Some((_, word)) = value.value().written_machine() {
+        collect_bitvector_integer_variables(word, variables);
     } else {
         collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
     }

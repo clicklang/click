@@ -12766,8 +12766,14 @@ pub(super) fn region_parameter_field_read(
                 || field.name().strip_prefix('_') == Some(field_name.as_str())
         })
         .ok_or_else(|| format!("`{}` has no field `{field_name}`", spelled()))?;
-    let (offset, value_type) = match rest {
-        [] => (field.offset_bytes(), field.program_type()),
+    let (pointer, value_type) = match rest {
+        [] => (
+            crate::kernel::program_expression::pointer_offset_bytes(
+                ProgramExpression::Variable(object.clone()),
+                field.offset(),
+            ),
+            field.program_type(),
+        ),
         [RegionParameterAccess::Index(index)] => {
             let (element, length) =
                 super::resource_lowering::array_field_elements(field.program_type())
@@ -12784,8 +12790,15 @@ pub(super) fn region_parameter_field_read(
                     spelled()
                 ));
             }
+            let base = crate::kernel::program_expression::pointer_offset_bytes(
+                ProgramExpression::Variable(object.clone()),
+                field.offset(),
+            );
             (
-                field.offset_bytes() + position * element.byte_width(),
+                crate::kernel::program_expression::pointer_offset_bytes(
+                    base,
+                    position * element.byte_width(),
+                ),
                 element,
             )
         }
@@ -12800,10 +12813,7 @@ pub(super) fn region_parameter_field_read(
         return Err(format!("read an element of `{}.{field_name}`", spelled()));
     }
     Ok(ProgramExpression::TypedLoad {
-        pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-            ProgramExpression::Variable(object.clone()),
-            offset,
-        )),
+        pointer: Box::new(pointer),
         value_type,
         volatile: false,
         pointee_constant: false,

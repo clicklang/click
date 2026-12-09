@@ -116,7 +116,7 @@ fn charon_assert_eq_macro_checks_operands_and_preserves_caller_origin() {
     assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
     let error = error.to_string();
     assert!(error.contains("Rust panic"), "{error}");
-    assert!(error.starts_with("`q."), "{error}");
+    assert!(error.contains("(in q)"), "{error}");
     assert_eq!(prepared.export().logical_source, "borrow.rs");
     let caller = prepared
         .export()
