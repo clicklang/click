@@ -2252,6 +2252,17 @@ impl<'a> Proof<'a> {
         &self,
         step: &crate::kernel::IteratedStep,
     ) -> Result<Self, ClickError> {
+        let state = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => Some(&*goal.data.core.state),
+            _ => self
+                .execution()
+                .map(|execution| execution.core.reached_state()),
+        };
+        if state.is_some_and(|state| {
+            crate::kernel::iterated_scope_is_restored(state, step, self.facts().assumptions())
+        }) {
+            return Ok(self.clone());
+        }
         let transition =
             self.apply_selected_iterated_step(step.clone(), || "closing indexed with".into())?;
         Ok(Self {

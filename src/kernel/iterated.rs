@@ -385,6 +385,29 @@ fn fold_slot(
     Ok(state.clone().with_resource_context(resources))
 }
 
+/// Checks whether the clause or slot captured by a `with` is already held.
+pub(crate) fn iterated_scope_is_restored(
+    state: &ExecutionState,
+    restoration: &IteratedStep,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (template, index) = match restoration {
+        IteratedStep::FoldSlot { template, index } => (template, Some(index)),
+        IteratedStep::FoldClause { template } => (template, None),
+        _ => unreachable!("an iterated scope restores with fold"),
+    };
+    let Ok(current) = state.resources().owned_iterated_clause(template) else {
+        return false;
+    };
+    let Resource::Iterated(iterated) = current.resource() else {
+        unreachable!("the iterated clause index holds only iterated facts");
+    };
+    match index {
+        Some(index) => iterated_holds_element(state, iterated, index, assumptions) == Some(true),
+        None => iterated.holes().is_empty(),
+    }
+}
+
 /// Applies one checked iterated-ownership step to `state`. Each step reads
 /// the one fact it names, one guard cell, the fact's holes, and the element
 /// it moves; the index range is never enumerated.

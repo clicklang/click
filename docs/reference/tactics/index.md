@@ -3141,8 +3141,9 @@ arm. Profiling reports the descendant tactics.
 For an exposed iterated clause, `with(r[i])` temporarily opens a slot and
 `with(r[..])` temporarily opens the whole clause. Family calls can also
 select the clause. The closing fold uses the clause and index selected on
-entry, and checks the ordinary fold conditions at the exit. This works
-before and after function exit.
+entry, and checks the ordinary fold conditions at the exit. If the block
+already restored that slot or whole clause, the scope closes without another
+fold. This works before and after function exit.
 
 **Specialized.** A `with` block gives temporary access to one layer of a
 composite resource's body and checks that the resource is restored on every
