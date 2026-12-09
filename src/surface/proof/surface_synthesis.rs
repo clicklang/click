@@ -11831,18 +11831,6 @@ fn synthesis_element_index(
     base: &Address,
     element_width: u32,
 ) -> Option<pointer_indices::SourceIndex> {
-    // Legacy-only offsets already have a native source reader. Retain that
-    // result without importing temporary arithmetic. Any shared child selects
-    // the shared path, so this compatibility read cannot export a shared DAG.
-    let native = |offset: &AddressOffset| {
-        !offset.any_scaled_operand(|index| index.shared_operand().is_some())
-    };
-    if native(&pointer.offset)
-        && native(&base.offset)
-        && let Some(index) = pointer.element_index_from_base_with_width(base, element_width)
-    {
-        return Some(pointer_indices::SourceIndex::Native(index));
-    }
     if let Some(index) = pointer.shared_element_index_from_base_with_width(base, element_width) {
         return Some(pointer_indices::SourceIndex::Shared(index));
     }
