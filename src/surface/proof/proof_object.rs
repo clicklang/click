@@ -3190,6 +3190,10 @@ impl<'a> Proof<'a> {
         self.state.state()
     }
 
+    pub(super) fn arm_context_covers_all_cases(&self) -> bool {
+        !self.focused_discharged() && !self.state().open_branches().has_closed_branch()
+    }
+
     pub(super) fn last_checked_facts(&self) -> &[Proposition] {
         self.state().checked_facts()
     }

@@ -228,6 +228,14 @@ impl<'a> ProofScope<'a> {
     }
 }
 
+#[derive(Default)]
+struct PropositionArmFinish<'a> {
+    position: Option<usize>,
+    // After a partial join, later facts may hold only in the cases that
+    // still owe the interface. Keep the last context that covered them all.
+    all_cases: Option<Proof<'a>>,
+}
+
 struct PropositionArmInterface<'a> {
     assertions: &'a [ProofAssertion],
     goal: SyntaxProposition,
@@ -397,6 +405,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             true,
             Some(facts),
             None,
+            None,
         )
     }
 
@@ -427,6 +436,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             true,
             None,
             Some(&mut end),
+            None,
         )?;
         if done.is_some() {
             common.include(self.proof, &end)?;
@@ -441,45 +451,72 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         interface: Option<&PropositionArmInterface<'_>>,
     ) -> Result<Proof<'a>, ClickError> {
-        let position = script_finish_position(body);
-        if let Some(interface) = interface
-            && position.is_none()
-        {
+        if matches!(body.first(), Some(ProofTactic::Finish)) {
+            return self.complete_finishing_proposition_arm(
+                &body[1..],
+                &sites[1..],
+                implicit_tail,
+                &sites[0],
+            );
+        }
+        if let Some(interface) = interface {
             return self.run_proposition_interface_arm(body, sites, implicit_tail, interface);
         }
         if body.is_empty() {
             return Ok(self.proof.clone());
         }
-        let tactics = script_arm_with_continuation(body, &[]);
         let mut awaiting_join = None;
-        let finishing;
-        let proof = if interface.is_some() {
-            finishing = self.proof.retain_proposition_arm_finish();
-            &finishing
-        } else {
-            self.proof
-        };
-        let done = proof.driver().run_linear_script(
-            &tactics,
+        let mut finish_at = PropositionArmFinish::default();
+        let done = self.run_linear_script(
+            body,
             sites,
             &mut None,
             Some(&mut awaiting_join),
             implicit_tail,
-            position.is_some(),
+            false,
             None,
             None,
+            Some(&mut finish_at),
         )?;
-        if let Some(done) = done {
-            return Ok(done);
+        let proof = done.or(awaiting_join).ok_or_else(|| {
+            self.proof
+                .step_error("proposition arm did not complete its proof")
+        })?;
+        match finish_at.position {
+            Some(index) => proof.driver().complete_finishing_proposition_arm(
+                &body[index + 1..],
+                &sites[index + 1..],
+                implicit_tail,
+                &sites[index],
+            ),
+            None => Ok(proof),
         }
-        if position.is_none()
-            && let Some(continued) = awaiting_join
-        {
-            return Ok(continued);
-        }
-        Err(self
-            .proof
-            .step_error("proposition arm did not complete its proof"))
+    }
+
+    fn complete_finishing_proposition_arm(
+        &self,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+        implicit_tail: bool,
+        site: &ProofStepSite,
+    ) -> Result<Proof<'a>, ClickError> {
+        let proof = self.proof.at_site(site).retain_proposition_arm_finish();
+        proof
+            .driver()
+            .run_linear_script(
+                tactics,
+                sites,
+                &mut None,
+                None,
+                implicit_tail,
+                true,
+                None,
+                None,
+                None,
+            )?
+            .ok_or_else(|| {
+                proof.step_error("finishing arm did not prove the enclosing proposition")
+            })
     }
 
     fn run_proposition_interface_arm(
@@ -500,25 +537,41 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .unwrap_or_else(|| self.proof.site().clone()),
         );
         let mut end = scope.body().clone();
-        let completed = scope
-            .body()
-            .driver()
-            .run_linear_script(
-                &body,
-                &locations,
-                &mut None,
-                None,
-                implicit_tail,
-                false,
-                None,
-                Some(&mut end),
-            )?
-            .ok_or_else(|| {
+        let mut pending = None;
+        let mut finish_at = PropositionArmFinish::default();
+        let completed = scope.body().driver().run_linear_script(
+            &body,
+            &locations,
+            &mut None,
+            Some(&mut pending),
+            implicit_tail,
+            false,
+            None,
+            Some(&mut end),
+            Some(&mut finish_at),
+        )?;
+        if let Some(index) = finish_at.position {
+            let prefix = completed.as_ref().or(pending.as_ref()).ok_or_else(|| {
                 self.proof
-                    .step_error("joining arm did not establish its interface")
+                    .step_error("could not check this arm up to `finish()`")
             })?;
+            let all_cases = finish_at.all_cases.as_ref().unwrap_or(scope.body());
+            let resumed =
+                scope.finish_proposition_interface_arm(all_cases, prefix, completed.is_some())?;
+            return resumed.driver().complete_finishing_proposition_arm(
+                &tactics[index + 1..],
+                &sites[index + 1..],
+                implicit_tail,
+                &sites[index],
+            );
+        }
+        let completed = completed.ok_or_else(|| {
+            self.proof
+                .step_error("joining arm did not establish its interface")
+        })?;
         let mut common = ReturnJoinFacts::default();
-        common.include(scope.body(), &end)?;
+        let all_cases = finish_at.all_cases.as_ref().unwrap_or(scope.body());
+        common.include(scope.body(), all_cases)?;
         scope.join_proposition_interface_arm(completed, common.into_common().collect())
     }
 
@@ -542,14 +595,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let marker = split_proof.checkpoint();
         let run_leaf = |proof: Proof<'a>, index: usize, arm: &ProofCaseArm| {
             let body = arm.tactics();
-            let position = script_finish_position(body);
             let name = if arms.len() == 2 {
                 ["left", "right"][index]
             } else {
                 "case"
             };
             let locations = (0..body.len())
-                .filter(|slot| Some(*slot) != position)
                 .map(|slot| site.in_arm(index, name, slot))
                 .collect::<Vec<_>>();
             proof
@@ -793,9 +844,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .restore_branch_local_scope_from(root)
                 .enter_pure_match_case(plan, index)?;
             let arm_marker = arm.checkpoint();
-            let finish = script_finish_position(&pattern.tactics);
             let sites = (0..pattern.tactics.len())
-                .filter(|slot| Some(*slot) != finish)
                 .map(|slot| site.in_arm(index, "case", slot))
                 .collect::<Vec<_>>();
             entered = arm.driver().run_proposition_arm(
@@ -962,6 +1011,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             true,
             None,
             None,
+            None,
         )
     }
 
@@ -980,6 +1030,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Some(&mut end),
             !crate::surface::proof::proof_object::implicit_solve_disabled(),
             false,
+            None,
             None,
             None,
         )?;
@@ -1002,6 +1053,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         close_on_end: bool,
         mut common: Option<&mut ReturnJoinFacts>,
         mut arm_end: Option<&mut Proof<'a>>,
+        mut finish_at: Option<&mut PropositionArmFinish<'a>>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         let driver_proof = self.proof;
         debug_assert_eq!(tactics.len(), sites.len());
@@ -1069,6 +1121,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let mut proof = driver_proof.clone();
         for (index, tactic) in tactics.iter().enumerate() {
             proof = proof.at_site(&sites[index]);
+            if let Some(arm) = finish_at.as_deref_mut() {
+                if arm_end.is_some() && proof.arm_context_covers_all_cases() {
+                    arm.all_cases = Some(proof.clone());
+                }
+                if matches!(tactic, ProofTactic::Finish) {
+                    arm.position = Some(index);
+                    return finish(proof, unfinished);
+                }
+            }
             let _timing = if pure_source {
                 proof.site().written_source_tactic_path().and_then(|path| {
                     TacticTiming::pure_source(proof.claim_label().as_str(), path, tactic)
@@ -1272,13 +1333,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = selected.join()?;
                 }
                 ProofTactic::If(proof_if) => {
-                    let finishes = [&proof_if.then_tactics, &proof_if.else_tactics]
-                        .iter()
-                        .any(|body| script_finish_position(body).is_some());
-                    if (fixed_state_frontier
-                        || pure_source && (proof_if.ensuring.is_none() || finishes))
-                        && common.is_none()
-                    {
+                    if (fixed_state_frontier || pure_source) && common.is_none() {
                         let interface = proof_if
                             .ensuring
                             .as_deref()
@@ -1297,9 +1352,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .into_iter()
                         .enumerate()
                         {
-                            let position = script_finish_position(body);
                             let locations = (0..body.len())
-                                .filter(|slot| Some(*slot) != position)
                                 .map(|slot| sites[index].in_arm(arm, name, slot))
                                 .collect::<Vec<_>>();
                             entered = entered
@@ -1595,14 +1648,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     return finish(proof, unfinished);
                 }
                 ProofTactic::Cases(proof_cases) => {
-                    let finishes = proof_cases
-                        .arms()
-                        .iter()
-                        .any(|arm| script_finish_position(arm.tactics()).is_some());
-                    if (fixed_state_frontier
-                        || pure_source && (proof_cases.ensuring.is_none() || finishes))
-                        && common.is_none()
-                    {
+                    if (fixed_state_frontier || pure_source) && common.is_none() {
                         let interface = proof_cases
                             .ensuring
                             .as_deref()
