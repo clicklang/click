@@ -367,14 +367,26 @@ impl SpecValue {
         let promoted_to_uint64 = |wide: &Self,
                                   other: Option<(MachineIntegerType, MachineOperandView<'_>)>|
          -> Option<KernelTerm> {
-            if wide.shared().is_none()
-                || wide.program_type() != ProgramType::UInt64
+            let wide_root = wide.shared()?;
+            if wide.program_type() != ProgramType::UInt64
                 || wide.is_pointer_integer()
+                || widens_a_match_operand(wide_root)
             {
                 return None;
             }
             let (format, operand) = other?;
             if format == MachineIntegerType::UInt64 || format.format().bits() > 64 {
+                return None;
+            }
+            if matches!(
+                operand,
+                MachineOperandView::Shared(root)
+                    if matches!(root.node(), KernelTermNode::Match(_))
+                        || widens_a_match_operand(root)
+            ) || matches!(
+                operand,
+                MachineOperandView::Old(OldMachineTerm::AlgebraicMatch { .. })
+            ) {
                 return None;
             }
             if format == MachineIntegerType::Int32
