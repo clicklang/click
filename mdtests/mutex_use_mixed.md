@@ -51,6 +51,8 @@ int32 run(struct holder *holder, int32 *out, int32 *value) {
     step();
     step();
     step() by { close(); }
+    have contains((at(statement(1).entry, mutex_live(&holder->mu)) * memory(out[0..1])),
+                  statement(1).footprint) by close();
     have contains(memory(((&holder->mu) as (uint8 *))[0..40]),
                   statement(3).footprint) by close();
     have contains(memory(holder->mu),

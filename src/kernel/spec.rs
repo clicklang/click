@@ -5688,15 +5688,22 @@ fn evaluate_spec_resource_at_state_in(
     }
     let (expressions, build): (Vec<SpecExpression>, SpecResourceBuilder) = match resource {
         SpecResource::Star(..) => unreachable!(),
-        SpecResource::MutexGuard { mutex, at_entry } => {
+        SpecResource::MutexGuard { mutex, at_entry }
+        | SpecResource::MutexLive { mutex, at_entry } => {
+            use crate::kernel::SpecMutexResourceKind;
+            let kind = if matches!(resource, SpecResource::MutexGuard { .. }) {
+                SpecMutexResourceKind::Guard
+            } else {
+                SpecMutexResourceKind::Live
+            };
             let state = if *at_entry {
                 scope.loop_entry_state.ok_or(ExecutionLimit::Paths)?
             } else {
                 scope.state
             };
-            let guard_scope = SpecScope { state, ..scope };
+            let mutex_scope = SpecScope { state, ..scope };
             return Ok(evaluate_spec_retained_values_at_state_in(
-                guard_scope,
+                mutex_scope,
                 std::slice::from_ref(mutex.as_ref()),
                 assumptions,
                 budget,
@@ -5706,9 +5713,8 @@ fn evaluate_spec_resource_at_state_in(
                 let [mutex] = path.values.as_slice() else {
                     unreachable!("one mutex operand")
                 };
-                let guard =
-                    super::mutexes::guard_resource(state, mutex.pointer()?.address(), false)?;
-                Some((guard.resource().clone(), path.facts, path.obligations))
+                let resource = kind.resource_at(state, mutex.pointer()?.address())?;
+                Some((resource.resource().clone(), path.facts, path.obligations))
             })
             .collect());
         }

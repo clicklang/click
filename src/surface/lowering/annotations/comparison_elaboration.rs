@@ -2443,9 +2443,15 @@ impl AnnotationLowerer<'_> {
                         point,
                     });
                 }
-                if name == "mutex_guard" {
+                use crate::kernel::SpecMutexResourceKind;
+                let mutex_kind = match name.as_str() {
+                    "mutex_guard" => Some(SpecMutexResourceKind::Guard),
+                    "mutex_live" => Some(SpecMutexResourceKind::Live),
+                    _ => None,
+                };
+                if let Some(kind) = mutex_kind {
                     let [mutex] = arguments.as_slice() else {
-                        return Err("mutex_guard expects one mutex pointer".into());
+                        return Err(format!("{name} expects one mutex pointer"));
                     };
                     let mutex = self.lower_surface_native(mutex, environment)?;
                     if let Some(state) = &environment.reference_state {
@@ -2456,26 +2462,27 @@ impl AnnotationLowerer<'_> {
                             &PureFactContext::new(),
                         )?;
                         if !path.obligations.is_empty() {
-                            return Err(
-                                "mutex_guard at a recorded state must not owe obligations".into()
-                            );
+                            return Err(format!(
+                                "{name} at a recorded state must not owe obligations"
+                            ));
                         }
                         let pointer = path
                             .value
                             .pointer()
-                            .ok_or("mutex_guard expects a mutex pointer")?;
-                        let guard = crate::kernel::program_mutex_guard_resource(
-                            state,
-                            pointer.address(),
-                            false,
-                        )
-                        .ok_or("mutex_guard requires an acquisition at the recorded state")?;
-                        return Ok(SpecResource::Value(guard.resource().clone()));
+                            .ok_or_else(|| format!("{name} expects a mutex pointer"))?;
+                        let resource =
+                            kind.resource_at(state, pointer.address()).ok_or_else(|| {
+                                match kind {
+                                SpecMutexResourceKind::Guard =>
+                                    "mutex_guard requires an acquisition at the recorded state",
+                                SpecMutexResourceKind::Live =>
+                                    "mutex_live requires an initialization at the recorded state",
+                            }
+                            .to_string()
+                            })?;
+                        return Ok(SpecResource::Value(resource.resource().clone()));
                     }
-                    return Ok(SpecResource::MutexGuard {
-                        mutex: Box::new(mutex),
-                        at_entry: environment.at_function_entry,
-                    });
+                    return Ok(kind.subject(Box::new(mutex), environment.at_function_entry));
                 }
                 let arguments = arguments
                     .iter()

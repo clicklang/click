@@ -667,6 +667,7 @@ fn collect_spec_resource_carriers(
         | SpecResource::Token { arguments, .. }
         | SpecResource::Iterated { arguments, .. } => arguments.as_slice(),
         SpecResource::MutexGuard { mutex: anchor, .. }
+        | SpecResource::MutexLive { mutex: anchor, .. }
         | SpecResource::PopulationAuthority { anchor, .. } => std::slice::from_ref(anchor.as_ref()),
     };
     for argument in arguments {
@@ -1794,6 +1795,10 @@ impl<'a> TermRewrite<'a> {
                 point: point.clone(),
             },
             SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
+                mutex: Box::new(self.rewrite_spec_expression(mutex)?),
+                at_entry: *at_entry,
+            },
+            SpecResource::MutexLive { mutex, at_entry } => SpecResource::MutexLive {
                 mutex: Box::new(self.rewrite_spec_expression(mutex)?),
                 at_entry: *at_entry,
             },

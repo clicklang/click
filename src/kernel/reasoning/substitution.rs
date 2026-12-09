@@ -9588,6 +9588,12 @@ fn substitute_pointer_variable_in_spec_resource(
             )),
             at_entry: *at_entry,
         },
+        SpecResource::MutexLive { mutex, at_entry } => SpecResource::MutexLive {
+            mutex: Box::new(substitute_pointer_variable_in_spec_expression(
+                mutex, from, to,
+            )),
+            at_entry: *at_entry,
+        },
         SpecResource::PopulationAuthority {
             family,
             anchor,

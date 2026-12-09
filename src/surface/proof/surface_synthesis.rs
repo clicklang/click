@@ -7950,16 +7950,21 @@ pub(super) fn synthesize_surface_resource_subject(
         }
         return Some(ResourceSubject::Footprint(region?));
     }
-    if let Resource::MutexGuard(guard) = resource {
-        let mutex = guard.mutex();
-        let names_guard = |state: &ExecutionState| {
-            crate::kernel::program_mutex_guard_resource(state, mutex, false)
+    use crate::kernel::SpecMutexResourceKind;
+    if let Some((kind, identity)) = match resource {
+        Resource::MutexGuard(identity) => Some((SpecMutexResourceKind::Guard, identity)),
+        Resource::MutexLive(identity) => Some((SpecMutexResourceKind::Live, identity)),
+        _ => None,
+    } {
+        let mutex = identity.mutex();
+        let names_resource = |state: &ExecutionState| {
+            kind.resource_at(state, mutex)
                 .is_some_and(|fact| fact.resource() == resource)
         };
         let raise = |state: &ExecutionState| {
             Some(ResourceSubject::Declared {
                 kind: crate::surface::ResourceKind::Token,
-                name: "mutex_guard".into(),
+                name: kind.name().into(),
                 arguments: vec![synthesize_surface_pointer_expression(
                     mutex,
                     parameter_binding,
@@ -7970,7 +7975,7 @@ pub(super) fn synthesize_surface_resource_subject(
                 whole_iterated: false,
             })
         };
-        if names_guard(state) {
+        if names_resource(state) {
             return raise(state);
         }
         let footprint_entry = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone());
@@ -7978,7 +7983,7 @@ pub(super) fn synthesize_surface_resource_subject(
             && let Some(subject) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
                 let entry = points.as_ref()?.get(&selector)?;
-                names_guard(entry).then(|| raise(entry)).flatten()
+                names_resource(entry).then(|| raise(entry)).flatten()
             })
         {
             return Some(ResourceSubject::At {
@@ -7989,7 +7994,7 @@ pub(super) fn synthesize_surface_resource_subject(
         if let Some(subject) = SYNTHESIS_ENTRY_STATE.with(|slot| {
             let entry = slot.borrow();
             let entry = entry.as_ref()?;
-            names_guard(entry).then(|| raise(entry)).flatten()
+            names_resource(entry).then(|| raise(entry)).flatten()
         }) {
             return Some(ResourceSubject::At {
                 selector: ProgramPointSelector::from(ProgramPointRef {
@@ -8000,8 +8005,14 @@ pub(super) fn synthesize_surface_resource_subject(
             });
         }
         crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "mutex_guard: the current state and the named entries do not spell this acquisition"
-                .into()
+            let identity = match kind {
+                SpecMutexResourceKind::Guard => "acquisition",
+                SpecMutexResourceKind::Live => "initialization",
+            };
+            format!(
+                "{}: the current state and the named entries do not spell this {identity}",
+                kind.name()
+            )
         });
         return None;
     }

@@ -3470,6 +3470,10 @@ exclusive declared-resource body. Folding consumes the owner; unfolding returns
 it. Preserving helpers retain the entry initialization and cannot change mutex
 protocols. Missing authority is reported as `Requires owns mutex_live(mu)`.
 
+In a resource proposition, `mutex_live(mu)` describes the initialization at
+the current state. Use `at(point, mutex_live(mu))` to describe a saved
+initialization, including one that has since been destroyed.
+
 Initialization requires owned, aligned storage and reserves it against ordinary
 writes until destruction. Synchronous helpers can borrow lifetime permission
 through `mutex_use`. Worker transfer, named primitive binders, and lifecycle
