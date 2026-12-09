@@ -4463,17 +4463,43 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     .expect("written match field");
                 collect_call_argument_bound_variables(&field, variables);
             }
+            // Freshness also reserves identities inside states and declarations.
+            KernelTermNode::MemoryLoad { point, address, .. } => {
+                collect_memory_bitvector_variables(point.seen_memory().memory(), variables);
+                collect_pointer_offset_bound_variables(
+                    &address.written().expect("retained read address").offset,
+                    variables,
+                );
+            }
+            KernelTermNode::IntegerAddress { address, .. } => {
+                collect_pointer_offset_bound_variables(
+                    &address.written().expect("address observation").offset,
+                    variables,
+                );
+            }
+            KernelTermNode::IntegerToMachine { operand, .. } => pending.push(operand),
+            KernelTermNode::Call { arguments, .. }
+                if matches!(root.ty(), crate::kernel::KernelType::Program(ty)
+                    if MachineIntegerType::from_program_type(*ty).is_some()) =>
+            {
+                let arguments =
+                    crate::kernel::KernelTermExport::default().machine_call_arguments(arguments);
+                collect_call_bound_variables(&arguments, variables);
+            }
+            KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_) => {}
+            KernelTermNode::FloatConvert { .. } => {
+                collect_bitvector_bound_variables(
+                    &crate::kernel::KernelTermExport::machine(root).expect("machine payload"),
+                    variables,
+                );
+            }
             _ => {
-                // Freshness also reserves identities inside states and declarations.
-                // Apply the native policy only to this selected payload.
-                if let Some(word) = MachineOperandView::Shared(root).read_source() {
-                    collect_bitvector_bound_variables(&word, variables);
-                } else {
-                    collect_bitvector_bound_variables(
-                        &crate::kernel::KernelTermExport::machine(root).expect("machine payload"),
-                        variables,
-                    );
-                }
+                // A retained native input is its own selected payload.
+                let word = root
+                    .retained_machine_input()
+                    .or_else(|| root.written_machine_input())
+                    .expect("machine payload");
+                collect_bitvector_bound_variables(word, variables);
             }
         }
     }
@@ -6449,6 +6475,56 @@ mod machine_integer_substitution_tests {
             substitute_bitvector_variable_in_proposition(&equation(before), index, &replacement),
             equation(after)
         );
+    }
+
+    #[test]
+    fn read_and_address_binders_are_collected_without_exporting_their_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let [accumulator, item] = [38_561, 38_562].map(Variable);
+        let index = OldMachineTerm::RangeFold {
+            start: Box::new(OldMachineTerm::constant(0)),
+            end: Box::new(OldMachineTerm::constant(3)),
+            initial: Box::new(OldMachineTerm::constant(0)),
+            accumulator,
+            item,
+            body: Box::new(OldMachineTerm::add(
+                OldMachineTerm::var(accumulator),
+                OldMachineTerm::var(item),
+            )),
+        };
+        let pointer = Address::symbolic(Variable(38_563))
+            .with_offset(AddressOffset::scale_int32(index.clone(), 4));
+        let read = crate::kernel::OldMachineTerm::read_named(
+            point.clone(),
+            pointer.clone(),
+            LoadKind::Int32,
+        );
+        let address =
+            OldMachineTerm::IntegerAddress(Box::new(pointer.clone()), AddressObjectClass::NONE);
+        let read_root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &pointer,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let address_root = KernelTerm::numeric_address_term(
+            MachineIntegerType::UInt64,
+            &pointer,
+            AddressObjectClass::NONE,
+        );
+        for (root, native) in [(&read_root, &read), (&address_root, &address)] {
+            let mut expected = BTreeSet::new();
+            collect_bitvector_bound_variables(native, &mut expected);
+            assert!(expected.is_superset(&BTreeSet::from([accumulator, item])));
+            let exports = KernelTermExport::machine_export_count();
+            let mut variables = BTreeSet::new();
+            collect_shared_bound_variables(root, &mut variables);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
+            assert_eq!(variables, expected);
+        }
     }
 
     #[test]
