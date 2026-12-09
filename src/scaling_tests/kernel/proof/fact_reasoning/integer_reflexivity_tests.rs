@@ -47,7 +47,7 @@ fn listed_loaded_fold_matching_tracks_explicit_premises_not_memory_history() {
         for index in 0..size {
             memory = memory.store(
                 pointer.offset_by_bytes(index * 4),
-                crate::kernel::int32(OldMachineTerm::constant(index)),
+                crate::kernel::test_terms::int32_literal_value(index),
             );
         }
         let memory = crate::kernel::intern_memory(memory);

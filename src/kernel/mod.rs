@@ -8,6 +8,8 @@
 pub(crate) mod api;
 pub mod program_expression;
 mod region_footprint;
+#[cfg(test)]
+pub(crate) mod test_terms;
 pub use region_footprint::RegionFootprint;
 mod source_access;
 pub(crate) use source_access::{
