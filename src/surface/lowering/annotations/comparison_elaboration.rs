@@ -31,6 +31,34 @@ fn native_value_refusal(value: &SyntaxTerm) -> Option<&'static str> {
     .then_some(NATIVE_SEQUENCE_VALUE)
 }
 
+/// The C type a native term states for its value, where its form records
+/// one: a typed name, read, or region value, through `old`, `at` and
+/// `exact`. `None` for a form that states none.
+fn stated_program_type(term: &SurfaceTerm) -> Option<ProgramType> {
+    match term {
+        SurfaceTerm::Name {
+            ty: LeafType::Program(ty),
+            ..
+        } => Some(*ty),
+        SurfaceTerm::RegionResult { ty, .. }
+        | SurfaceTerm::RegionParameter { ty, .. }
+        | SurfaceTerm::ProgramBinding { ty, .. }
+        | SurfaceTerm::RegionResultField { value_type: ty, .. }
+        | SurfaceTerm::Read { value_type: ty, .. }
+        | SurfaceTerm::Dereference { value_type: ty, .. } => Some(*ty),
+        SurfaceTerm::Program {
+            expression: ProgramExpression::TypedLoad { value_type, .. },
+        }
+        | SurfaceTerm::Field {
+            read: ProgramExpression::TypedLoad { value_type, .. },
+        } => Some(*value_type),
+        SurfaceTerm::Old { operand }
+        | SurfaceTerm::At { operand, .. }
+        | SurfaceTerm::Exact { operand, .. } => stated_program_type(operand),
+        _ => None,
+    }
+}
+
 /// A form no checked clause reaches with a type elaboration cannot find,
 /// refused as the internal error it would be.
 fn unelaborated(form: &str) -> SurfaceTerm {
@@ -192,6 +220,20 @@ impl Elaborator<'_> {
                 expression,
                 classification,
             } => match self.native_operand(expression, typing) {
+                // A C function's contract is checked against its C types
+                // only here: a classification of an operand of another
+                // type is refused as the checker refuses one in a theorem.
+                Some(operand)
+                    if let Some(actual) = stated_program_type(&operand)
+                        && !matches!(actual, ProgramType::Float32 | ProgramType::Float64) =>
+                {
+                    SurfaceProposition::Refused {
+                        message: format!(
+                            "float classification expects a float expression, got {}",
+                            crate::kernel::program_type_spelling(actual)
+                        ),
+                    }
+                }
                 Some(operand) => SurfaceProposition::FloatClassification {
                     operand,
                     classification: match classification {
@@ -4899,12 +4941,28 @@ impl Elaborator<'_> {
             return self.contract_predicate(name, &signature, arguments, typing);
         }
         match (name, arguments) {
-            ("ieee_eq", [left, right]) => Some(SurfaceProposition::Comparison {
-                kind: ComparisonKind::IeeeFloatEquality,
-                left: self.native_operand(left, typing)?,
-                operator: ComparisonOperator::Equal,
-                right: self.native_operand(right, typing)?,
-            }),
+            ("ieee_eq", [left, right]) => {
+                let left = self.native_operand(left, typing)?;
+                let right = self.native_operand(right, typing)?;
+                // Checked against C types only here, as the checker checks
+                // a theorem's: two floats of one width.
+                let stated = (stated_program_type(&left), stated_program_type(&right));
+                if matches!(stated, (Some(ty), _) | (_, Some(ty))
+                    if !matches!(ty, ProgramType::Float32 | ProgramType::Float64))
+                    || matches!(stated, (Some(left), Some(right)) if left != right)
+                {
+                    return Some(SurfaceProposition::Refused {
+                        message: "ieee_eq expects floating-point operands of the same width"
+                            .to_owned(),
+                    });
+                }
+                Some(SurfaceProposition::Comparison {
+                    kind: ComparisonKind::IeeeFloatEquality,
+                    left,
+                    operator: ComparisonOperator::Equal,
+                    right,
+                })
+            }
             ("ieee_eq", _) => Some(SurfaceProposition::Refused {
                 message: "ieee_eq expects two floating-point operands".to_owned(),
             }),
@@ -6179,6 +6237,22 @@ impl Elaborator<'_> {
         if let SyntaxTerm::ResourceField(access) = term {
             return (!matches!(access.click_type, Some(ClickType::Program(_))))
                 .then(|| "expected a scalar resource field".to_string());
+        }
+        // Mathematical Integer division has no form yet: C division of an
+        // Integer operand is refused as that, not by the operand alone.
+        if let SyntaxTerm::Divide(left, right) | SyntaxTerm::Remainder(left, right) = term
+            && (self.contract_expression_is_integer(left, typing)
+                || self.contract_expression_is_integer(right, typing))
+        {
+            let operator = if matches!(term, SyntaxTerm::Divide(..)) {
+                "/"
+            } else {
+                "%"
+            };
+            return Some(format!(
+                "`{}`: mathematical Integer `{operator}` is not supported; divide C values, or state the quotient with `*`",
+                diagnostics::describe_contract_expression(term)
+            ));
         }
         // Native arithmetic lowers its operands in order, so an operand
         // with no C value refuses it.
