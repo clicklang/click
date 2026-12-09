@@ -2113,10 +2113,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                         &mut variables,
                         &mut budget,
                     )?)),
-                    ProgramType::Int32 => int32(OldMachineTerm::var(join_variable(
-                        &mut variables,
-                        &mut budget,
-                    )?)),
+                    ProgramType::Int32 => {
+                        ProgramValue::int32_variable(join_variable(&mut variables, &mut budget)?)
+                    }
                     ProgramType::Int64 => crate::kernel::MachineIntegerType::Int64
                         .symbolic_value(join_variable(&mut variables, &mut budget)?),
                     ProgramType::UInt32 => uint32(OldMachineTerm::var(join_variable(

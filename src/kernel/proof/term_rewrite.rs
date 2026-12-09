@@ -9925,7 +9925,7 @@ mod tests {
         let application = SharedPureApplication::intern(
             "counted_bytes".into(),
             vec![
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(machine))),
+                PureFunctionArgument::Value(ProgramValue::int32_variable(machine)),
                 PureFunctionArgument::Integer(IntegerTerm::Variable(integer).into()),
             ],
         );
@@ -11147,7 +11147,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 fields: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(field_integer)),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(field_c))),
+                    AlgebraicValue::Program(ProgramValue::int32_variable(field_c)),
                 ],
             },
         };
@@ -11155,7 +11155,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(bound_integer).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(bound_c))),
+                PureFunctionArgument::Value(ProgramValue::int32_variable(bound_c)),
             ],
         ));
         let input = IntegerTerm::AlgebraicMatch {
@@ -11175,7 +11175,7 @@ mod tests {
                     variant: "Wrapped".into(),
                     bindings: vec![
                         AlgebraicValue::Integer(IntegerTerm::var(bound_integer)),
-                        AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(bound_c))),
+                        AlgebraicValue::Program(ProgramValue::int32_variable(bound_c)),
                     ],
                     body: body.clone().into(),
                 },
@@ -11195,7 +11195,7 @@ mod tests {
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(field_integer).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(field_c))),
+                PureFunctionArgument::Value(ProgramValue::int32_variable(field_c)),
             ],
         ));
         assert_eq!(output, expected);
@@ -11289,9 +11289,7 @@ mod tests {
             arms: vec![AlgebraicBitvectorMatchArm {
                 binding_names: Default::default(),
                 variant: "Wrapped".into(),
-                bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                    OldMachineTerm::var(bound),
-                ))],
+                bindings: vec![AlgebraicValue::Program(ProgramValue::int32_variable(bound))],
                 body: OldMachineTerm::var(bound),
             }],
         };
@@ -12480,7 +12478,7 @@ mod tests {
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_source))),
+                PureFunctionArgument::Value(ProgramValue::int32_variable(c_source)),
                 PureFunctionArgument::algebraic(algebraic_from),
             ],
         ));
@@ -12502,7 +12500,7 @@ mod tests {
             &[
                 PureFunctionArgument::Integer(IntegerTerm::var(replacement).into()),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
-                PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(replacement))),
+                PureFunctionArgument::Value(ProgramValue::int32_variable(replacement)),
                 PureFunctionArgument::algebraic(algebraic_to.clone()),
             ]
         );
@@ -13191,7 +13189,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(collision_integer)),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(collision_c))),
+                    AlgebraicValue::Program(ProgramValue::int32_variable(collision_c)),
                 ],
                 body: match_body().into(),
             }],
@@ -13305,7 +13303,7 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(collision_integer)),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(collision_c))),
+                    AlgebraicValue::Program(ProgramValue::int32_variable(collision_c)),
                 ],
                 body: IntegerTerm::range_fold(
                     crate::kernel::IntegerRangeFoldIndex::Integer {
@@ -13488,15 +13486,15 @@ mod tests {
                 variant: "Wrapped".into(),
                 bindings: vec![
                     AlgebraicValue::Integer(IntegerTerm::var(integer_x)),
-                    AlgebraicValue::Program(crate::kernel::int32(OldMachineTerm::var(c_x))),
+                    AlgebraicValue::Program(ProgramValue::int32_variable(c_x)),
                 ],
                 body: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
                     "observe_typed_capture".into(),
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_x).into()),
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_y).into()),
-                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_x))),
-                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(c_y))),
+                        PureFunctionArgument::Value(ProgramValue::int32_variable(c_x)),
+                        PureFunctionArgument::Value(ProgramValue::int32_variable(c_y)),
                     ],
                 ))
                 .into(),
@@ -14509,8 +14507,8 @@ mod comparison_read_batch_tests {
                 arms: vec![AlgebraicBitvectorMatchArm {
                     binding_names: Default::default(),
                     variant: "Bound".into(),
-                    bindings: vec![AlgebraicValue::Program(crate::kernel::int32(
-                        OldMachineTerm::var(binder),
+                    bindings: vec![AlgebraicValue::Program(ProgramValue::int32_variable(
+                        binder,
                     ))],
                     body: read.clone(),
                 }],
@@ -14554,10 +14552,9 @@ mod comparison_read_batch_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let source = Variable(402_001);
         let pointer = Address::symbolic(Variable(402_002));
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new().store(
-            pointer.clone(),
-            crate::kernel::int32(OldMachineTerm::var(source)),
-        ));
+        let memory = crate::kernel::intern_memory(
+            SymbolicMemory::new().store(pointer.clone(), ProgramValue::int32_variable(source)),
+        );
         let untouched = crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             pointer,

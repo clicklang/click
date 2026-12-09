@@ -14934,7 +14934,7 @@ mod execution_variable_ceiling_tests {
     fn fact_over_state_holding(variable: Variable) -> StoredConditionTerm {
         let memory = SymbolicMemory::new()
             .with_block("a", 8)
-            .store(word(0), crate::kernel::int32(OldMachineTerm::var(variable)));
+            .store(word(0), ProgramValue::int32_variable(variable));
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
@@ -14986,7 +14986,7 @@ mod execution_variable_ceiling_tests {
         let memory =
             crate::kernel::intern_memory_ref(&SymbolicMemory::new().with_block("a", 8).store(
                 word(0),
-                crate::kernel::int32(OldMachineTerm::var(execution_variable(71))),
+                ProgramValue::int32_variable(execution_variable(71)),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(memory.memory()),

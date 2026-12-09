@@ -8188,7 +8188,7 @@ mod integer_expression_tests {
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
             Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
-                SpecExpression::value(crate::kernel::int32(OldMachineTerm::var(variable))),
+                SpecExpression::value(ProgramValue::int32_variable(variable)),
             ))),
         )));
         let mut variables = BTreeSet::new();
