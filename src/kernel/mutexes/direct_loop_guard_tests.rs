@@ -423,9 +423,10 @@ fn negated_loop_guard_keeps_its_written_equality_and_ledger_root() {
     let base = spec();
     let negated = SpecProposition::Not(Box::new(base.guard().unwrap().clone()));
     let entry = entry().with_local("flag", int32(1));
-    let head = entry
-        .clone()
-        .with_local("flag", int32(OldMachineTerm::var(Variable(10998250))));
+    let head = entry.clone().with_local(
+        "flag",
+        crate::kernel::test_terms::int32_variable_value(10998250),
+    );
     let (state, mutex, _) = prepare_direct_loop_guard(
         &entry,
         &head,

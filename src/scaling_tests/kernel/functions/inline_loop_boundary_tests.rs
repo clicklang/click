@@ -12,7 +12,7 @@ fn symbolic_inline_loop_refusal_work_is_independent_of_unroll_allowance() {
         let mut budget = ExecutionBudget::new();
         budget.loop_unrolls = limit;
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            call(int32(OldMachineTerm::var(Variable(7))), &mut budget)
+            call(crate::kernel::test_terms::int32_variable_value(7), &mut budget)
         });
         let paths = result.unwrap();
         assert!(matches!(paths.as_slice(), [FunctionPath {

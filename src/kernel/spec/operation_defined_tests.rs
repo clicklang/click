@@ -4,7 +4,7 @@
 use super::*;
 
 fn int32_value(id: u64) -> ProgramExpression {
-    ProgramExpression::value(crate::kernel::int32(OldMachineTerm::var(Variable(id))))
+    ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(id))
 }
 
 fn lower(fragment: ProgramExpression) -> (Proposition, Vec<ProofObligation>) {
