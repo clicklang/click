@@ -78,9 +78,17 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
         {"kind": "audit", "name": "examples/arena/cells.click:12:5", "passed": False,
          "seconds": 0, "message": "expansion did not parse"},
     ))
+    integrations = root / "integrations"
+    integrations.mkdir()
+    (integrations / "integrations.jsonl").write_text(records(
+        {"kind": "integration", "name": "cjson", "passed": False, "seconds": 21.0,
+         "message": "failed: cjson-parse-string-empty.click\ntactic error:\n  type mismatch"},
+        {"kind": "integration", "name": "json-c-version", "passed": True, "seconds": 6.0},
+    ))
     jobs = root / "jobs"
     jobs.mkdir()
-    (jobs / "jobs.tsv").write_text("slow-tests\tfailure\nexpansion-audit\tfailure\n")
+    (jobs / "jobs.tsv").write_text(
+        "slow-tests\tfailure\nexpansion-audit\tfailure\nintegrations\tfailure\n")
     previous = root / "previous.json"
     previous.write_text(json.dumps({"commit": "0" * 40, "failures": [
         {"id": "mdtest:rb_next.md"},  # still failing
@@ -90,7 +98,8 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
 
     result = subprocess.run(
         ["python3", "-I", str(Path(__file__).with_name("nightly-report.py")),
-         "--input", str(nightly), "--input", str(audit), "--input", str(jobs),
+         "--input", str(nightly), "--input", str(audit),
+         "--input", str(integrations), "--input", str(jobs),
          "--previous", str(previous), "--out", str(out), "--commit", "f" * 40,
          "--date", "2026-11-17", "--run-url", "https://example.invalid/run"],
         capture_output=True, text=True,
@@ -103,7 +112,13 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
         "mdtest:rb_next.md", "mdtest:rb_prev.md", "mdtest:reads.md", "example:arena",
         "audit:examples/arena/cells.click:12:5", "test:clicklang surface::tests::breaks",
         "test:clicklang::examples prints_source", "test:clicklang::examples debug_error",
+        "integration:cjson",
     }, sorted(by_id)
+    # An integration failure names the sidecar and reproduces with the runner;
+    # its recorded failure keeps the job from being reported on its own.
+    assert by_id["integration:cjson"]["summary"].startswith(
+        "failed: cjson-parse-string-empty.click"), by_id["integration:cjson"]
+    assert by_id["integration:cjson"]["reproduce"] == "scripts/integrations.sh cjson"
     # A panic whose message is the checked Click source names its location.
     assert by_id["test:clicklang::examples prints_source"]["summary"] == (
         "panicked at src/surface/tests/loop_tests.rs:369:5; "
@@ -135,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix="click-nightly-report-") as directory:
     assert by_id["example:arena"]["summary"] == (
         "sidecar `arena.click` failed: `requires x` proves the same obligation")
     markdown = (out / "report.md").read_text()
-    assert "1 new" not in markdown and "7 new, 1 persisting; 1 fixed" in markdown, markdown
+    assert "1 new" not in markdown and "8 new, 1 persisting; 1 fixed" in markdown, markdown
     assert "## New failures" in markdown and "## Fixed since the previous night" in markdown
     assert "&lt;state A&gt;" in markdown and "<state A>" not in markdown, markdown
     # A summary within GitHub's limit is the whole report.
