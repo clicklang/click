@@ -27,13 +27,10 @@ fn uninitialized_cell_spec() -> ResourceSpec {
 }
 
 fn caller_state(pointer: &Address) -> ExecutionState {
-    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own(
-        Resource::Memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )),
-    ));
+    let resources =
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Memory(
+            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
+        )));
     ExecutionState::new()
         .with_population_creation_tracking()
         .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
