@@ -3551,7 +3551,8 @@ impl Elaborator<'_> {
             ),
             // Mathematical Integer division has no form yet: C division of
             // an Integer operand is refused as that, not by the operand.
-            SyntaxTerm::Divide(ref left, ref right) | SyntaxTerm::Remainder(ref left, ref right)
+            SyntaxTerm::Divide(ref left, ref right)
+            | SyntaxTerm::Remainder(ref left, ref right)
                 if self.contract_expression_is_integer(left, typing)
                     || self.contract_expression_is_integer(right, typing) =>
             {
