@@ -54,8 +54,10 @@ fn exact_block_fingerprint(block: &AddressBase) -> u64 {
     let mut hash = crate::id_hash::FingerprintHasher::default();
     match block {
         AddressBase::PureFunctionApplication(call) => {
+            // Equality compares the payload; the fingerprint hashes its
+            // creation number, which does not change between runs.
             10u64.hash(&mut hash);
-            call.payload_id().hash(&mut hash);
+            call.payload_creation().hash(&mut hash);
         }
         block => block.hash(&mut hash),
     }

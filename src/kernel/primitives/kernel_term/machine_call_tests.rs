@@ -639,3 +639,30 @@ fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
         "a fingerprint depends on content and creation order, never on an address"
     );
 }
+
+#[test]
+fn held_count_fingerprints_follow_creation_order_not_addresses() {
+    let build = || {
+        let application = SharedPureApplication::intern(
+            "fingerprinted_count".into(),
+            vec![PureFunctionArgument::Integer(
+                IntegerTerm::constant_i64(3).into(),
+            )],
+        );
+        let count = OldMachineTerm::PureApplicationCount(application.clone());
+        let fingerprint = crate::kernel::primitives::memory_state::held_term_fingerprint(&count);
+        (application, fingerprint)
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first producer stays alive, so the second is a new allocation.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = build();
+    assert_ne!(first.0.payload_id(), second.0.payload_id());
+    assert_eq!(
+        first.1, second.1,
+        "a held count's bucket depends on creation order, never on an address"
+    );
+}
