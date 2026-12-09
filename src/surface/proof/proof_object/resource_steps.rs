@@ -1300,7 +1300,7 @@ impl<'a> Proof<'a> {
             }
             OpenTarget::Composite(resource) => {
                 let (transition, preserve_exposed_body) =
-                    self.open_outcome_composite(resource, resource, ResourceBodyAccess::Open)?;
+                    self.open_outcome_composite(resource, resource, &[], ResourceBodyAccess::Open)?;
                 (
                     transition,
                     OpenResourceRestoration::Declared {
@@ -2788,47 +2788,6 @@ impl<'a> Proof<'a> {
         )
     }
 
-    pub(super) fn apply_execution_resource_unfold_naming_witnesses(
-        &self,
-        resource: &ResourceClause,
-        names: &[(String, String)],
-    ) -> Result<CheckedFocusedTransition, ClickError> {
-        let ProofContext::Execution(context) = self.context.as_ref() else {
-            return Err(self.step_error("`let { ... } = unfold(...)` requires an execution proof"));
-        };
-        let execution = self
-            .execution()
-            .ok_or_else(|| self.step_error("execution-frontier proof lost its semantic state"))?;
-        if let ResourceClause::Named { binding, .. } = resource {
-            return self.apply_instance_rewrite(binding, resource, true, None, names);
-        }
-        if self.focused_outcome_data().is_some() {
-            return Err(
-                self.step_error("naming witnesses at function exit requires a named resource")
-            );
-        }
-        let witnesses = super::super::resources::declared_resource_witness_values(
-            context.resource_environment,
-            resource,
-            context.parameter_binding(),
-            &execution.core.state,
-            self.facts().assumptions(),
-            context.spec_definitions,
-            context.claim_label.printed(),
-            context.tactic_index,
-        )?;
-        let mut transition = super::super::resources::with_unfold_witness_names(names, || {
-            self.apply_execution_resource_unfold(resource, resource)
-        })?;
-        self.bind_unfold_witness_outputs(
-            &mut transition.locals,
-            &execution.core.state,
-            names,
-            witnesses.iter().map(|(slot, value)| (slot.as_str(), value)),
-        )?;
-        Ok(transition)
-    }
-
     fn bind_unfold_witness_outputs<'w, V: Clone + Into<crate::kernel::StoredProgramValue> + 'w>(
         &self,
         locals: &mut ProofLocals,
@@ -2836,6 +2795,9 @@ impl<'a> Proof<'a> {
         names: &[(String, String)],
         witnesses: impl IntoIterator<Item = (&'w str, &'w V)>,
     ) -> Result<(), ClickError> {
+        if names.is_empty() {
+            return Ok(());
+        }
         let witnesses = witnesses.into_iter().collect::<BTreeMap<_, _>>();
         let ProofContext::Execution(context) = self.context.as_ref() else {
             unreachable!("resource witnesses require an execution proof");
@@ -2881,6 +2843,7 @@ impl<'a> Proof<'a> {
         &self,
         resource: &ResourceClause,
         source_resource: &ResourceClause,
+        names: &[(String, String)],
     ) -> Result<CheckedFocusedTransition, ClickError> {
         if self.execution().is_some()
             && !matches!(resource, ResourceClause::Named { .. })
@@ -2889,6 +2852,9 @@ impl<'a> Proof<'a> {
             && !self.is_authority_transfer_wrapper(resource)
             && !self.names_unauthorized_family(resource)
         {
+            if !names.is_empty() {
+                return Err(self.step_error("a population member unfold exposes no witnesses"));
+            }
             return self.apply_execution_population_member_exchange(
                 resource,
                 source_resource,
@@ -2896,9 +2862,12 @@ impl<'a> Proof<'a> {
             );
         }
         if let ResourceClause::Named { binding, .. } = resource {
-            return self.apply_instance_rewrite(binding, resource, true, None, &[]);
+            return self.apply_instance_rewrite(binding, resource, true, None, names);
         }
         if matches!(resource, ResourceClause::Declared { name, .. } if name == "authority") {
+            if !names.is_empty() {
+                return Err(self.step_error("an authority unfold exposes no witnesses"));
+            }
             return self.apply_execution_population_authority_exchange(resource, false);
         }
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -2929,7 +2898,18 @@ impl<'a> Proof<'a> {
             context.spec_definitions,
             context.claim_label.printed(),
             context.tactic_index,
+            names,
             true,
+        )?;
+        let mut locals = self.state().locals().clone();
+        self.bind_unfold_witness_outputs(
+            &mut locals,
+            &execution.core.state,
+            names,
+            checked
+                .witnesses
+                .iter()
+                .map(|(slot, value)| (slot.as_str(), value)),
         )?;
         let successor = if let Some(opening) = &checked.opening {
             execution.core.record_resource_opening(
@@ -2965,7 +2945,7 @@ impl<'a> Proof<'a> {
                 execution: Some(Arc::new(execution)),
             });
         Ok(CheckedFocusedTransition {
-            locals: self.state().locals().clone(),
+            locals,
             branch: Some(branch),
             added_facts: checked.added_facts.clone(),
             checked_facts: checked.added_facts,
@@ -3188,6 +3168,7 @@ impl<'a> Proof<'a> {
         &self,
         resource: &ResourceClause,
         source_resource: &ResourceClause,
+        names: &[(String, String)],
     ) -> Result<CheckedFocusedTransition, ClickError> {
         if self.execution().is_some()
             && !self.is_authority_transfer_wrapper(resource)
@@ -3202,16 +3183,22 @@ impl<'a> Proof<'a> {
             ));
         }
         if let ResourceClause::Named { binding, .. } = resource {
-            return self.apply_instance_rewrite(binding, resource, true, None, &[]);
+            return self.apply_instance_rewrite(binding, resource, true, None, names);
         }
-        self.open_outcome_composite(resource, source_resource, ResourceBodyAccess::Finalize)
-            .map(|(transition, _)| transition)
+        self.open_outcome_composite(
+            resource,
+            source_resource,
+            names,
+            ResourceBodyAccess::Finalize,
+        )
+        .map(|(transition, _)| transition)
     }
 
     fn open_outcome_composite(
         &self,
         resource: &ResourceClause,
         source_resource: &ResourceClause,
+        names: &[(String, String)],
         access: ResourceBodyAccess,
     ) -> Result<(CheckedFocusedTransition, bool), ClickError> {
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -3252,7 +3239,18 @@ impl<'a> Proof<'a> {
             context.claim_label.printed(),
             context.tactic_index,
             access,
+            names,
             access == ResourceBodyAccess::Open,
+        )?;
+        let mut locals = self.state().locals().clone();
+        self.bind_unfold_witness_outputs(
+            &mut locals,
+            &before,
+            names,
+            checked
+                .witnesses
+                .iter()
+                .map(|(slot, value)| (slot.as_str(), value)),
         )?;
         let proposal = match &checked.opening {
             Some(opening) => ReturnCompositeRewrite::Opening(opening, checked.state.resources()),
@@ -3277,7 +3275,7 @@ impl<'a> Proof<'a> {
         updated.data = Arc::new(data);
         Ok((
             CheckedFocusedTransition {
-                locals: self.state().locals().clone(),
+                locals,
                 branch: Some(OpenBranch::function_outcome(
                     updated,
                     BranchState {
