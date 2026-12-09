@@ -48,6 +48,15 @@ Remove `OldMachineTerm`, legacy operand alternatives, old-tree caches, and
 compatibility constructors and exporters. Merge when the supported targets
 compile without either old enum and the branch gate passes.
 
+A machine word passed to a pure function has two argument forms,
+`PureFunctionArgument::Value` and `PureFunctionArgument::SharedMachine`, which
+denote the same value. Until `SharedMachineIntegerTerm` carries exact producer
+payloads (selected read spellings, call producers, 64-bit producer keys),
+`ArgumentKey::shared_machine` and the hand-written `PureFunctionArgument`
+comparisons make the two forms equal. Once it does, build only
+`SharedMachine` for machine words, keep `Value` for other program values, and
+delete both transitional pieces.
+
 ## Validation for closure
 
 Run the integration gate, deterministic scaling tests, regular-corpus
