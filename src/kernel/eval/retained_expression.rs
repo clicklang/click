@@ -728,7 +728,6 @@ fn evaluate_binary_paths(
                         }
                         Err(facts) => match retained_promoted_integer_comparison(
                             operator,
-                            equality,
                             &left_value,
                             &right_value,
                             facts,
@@ -1167,32 +1166,31 @@ fn retained_float_comparison(
 
 /// An integer comparison or equality of two operands of at most 64 bits,
 /// each converted to their usual arithmetic format with the retained
-/// execution cast. An ordered comparison of two different formats whose
-/// common format is 64-bit, and every operand that is not such an integer,
-/// is left to the native comparison.
+/// execution cast and compared as machine words of that format, as the
+/// native comparison does. Every operand that is not such an integer is
+/// left to the native comparison.
 fn retained_promoted_integer_comparison(
     operator: ComparisonOperator,
-    equality: bool,
     left: &ExecutionValue,
     right: &ExecutionValue,
     facts: ExecutionFacts,
     obligations: &[ProofObligation],
     assumptions: &PureFactContext,
 ) -> Result<Vec<ExecutionValuePath>, ExecutionFacts> {
-    let Some((format, [left, right])) = promoted_integer_operands(left, right, !equality) else {
+    let Some((format, [left, right])) = promoted_integer_operands(left, right) else {
         return Err(facts);
     };
-    let condition = if equality {
-        let (Some((_, left)), Some((_, right))) = (left.machine(), right.machine()) else {
-            return Err(facts);
-        };
-        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [left, right])
-    } else {
-        let Some(condition) = retained_comparison(operator, &left, &right) else {
-            return Err(facts);
-        };
-        condition
+    let relation = match operator {
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual => CompareRelation::Equal,
+        ComparisonOperator::LessThan => CompareRelation::LessThan,
+        ComparisonOperator::LessEqual => CompareRelation::LessEqual,
+        ComparisonOperator::GreaterThan => CompareRelation::GreaterThan,
+        ComparisonOperator::GreaterEqual => CompareRelation::GreaterEqual,
     };
+    let (Some((_, left)), Some((_, right))) = (left.machine(), right.machine()) else {
+        return Err(facts);
+    };
+    let condition = StoredConditionTerm::machine_compare_views(format, relation, [left, right]);
     Ok(condition_as_program_int32_paths_valued(
         condition,
         facts,
@@ -1210,7 +1208,6 @@ fn retained_promoted_integer_comparison(
 fn promoted_integer_operands(
     left: &ExecutionValue,
     right: &ExecutionValue,
-    ordered: bool,
 ) -> Option<(MachineIntegerType, [ExecutionValue; 2])> {
     let format = |value: &ExecutionValue| {
         if value.is_pointer_integer() {
@@ -1224,9 +1221,6 @@ fn promoted_integer_operands(
         left_format,
         right_format,
     )?;
-    if ordered && common.format().bits() == 64 && left_format != right_format {
-        return None;
-    }
     let convert = |value: &ExecutionValue, format: MachineIntegerType| {
         if format == common {
             return Some(value.clone());
@@ -5509,7 +5503,7 @@ mod mixed_float_tests {
 #[cfg(test)]
 mod promoted_integer_comparison_tests {
     use super::*;
-    use crate::kernel::{KernelType, MachineIntegerType as T};
+    use crate::kernel::{Address, KernelMemoryRead, KernelType, LoadKind, MachineIntegerType as T};
 
     const FORMATS: [T; 8] = [
         T::Int8,
@@ -5522,22 +5516,33 @@ mod promoted_integer_comparison_tests {
         T::UInt64,
     ];
 
-    /// A variable, a literal, and each as a native value, of one format.
-    fn operands(format: T, index: u64) -> [ExecutionValue; 4] {
+    /// A variable, a literal, each as a native value, and a written memory
+    /// read, of one format.
+    fn operands(format: T, index: u64) -> [ExecutionValue; 5] {
         let variable =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(index));
-        let literal = KernelTerm::machine_word(format, 5);
+        let literal = KernelTerm::machine_word(format, 48);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let read = KernelMemoryRead::at(point, &Address::symbolic(Variable(index + 500)))
+            .written_read(LoadKind::of_type(format.program_type()).unwrap());
         [
             ExecutionValue::Shared(variable.clone()),
             ExecutionValue::Shared(literal.clone()),
             ExecutionValue::Native(ExecutionValue::Shared(variable).into_native()),
             ExecutionValue::Native(ExecutionValue::Shared(literal).into_native()),
+            ExecutionValue::Shared(KernelTerm::owned_written_machine_operand(
+                format,
+                read.into_word(),
+            )),
         ]
     }
 
-    /// The retained comparison gives the native comparison's paths exactly
-    /// for each operand pair of these formats, and declines only an ordered
-    /// comparison of two formats whose common format is 64-bit.
+    /// The retained comparison gives the native comparison's paths exactly,
+    /// facts and obligations included, for each operand pair of these
+    /// formats.
     fn check_formats(pairs: &[(T, T)], combinations: &[(usize, usize)]) {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new();
@@ -5549,11 +5554,6 @@ mod promoted_integer_comparison_tests {
                 operands(left_format, index),
                 operands(right_format, index + 1),
             );
-            let common = crate::kernel::machine_integer::conversion::usual_arithmetic_format(
-                left_format,
-                right_format,
-            )
-            .unwrap();
             for &(left, right) in combinations {
                 let (left, right) = (&lefts[left], &rights[right]);
                 for operator in [
@@ -5564,26 +5564,19 @@ mod promoted_integer_comparison_tests {
                     Equal,
                     NotEqual,
                 ] {
-                    let equality = matches!(operator, Equal | NotEqual);
-                    let retained = retained_promoted_integer_comparison(
+                    let retained: Vec<_> = retained_promoted_integer_comparison(
                         operator,
-                        equality,
                         left,
                         right,
                         ExecutionFacts::default(),
                         &[],
                         &context,
-                    );
-                    if !equality && common.format().bits() == 64 && left_format != right_format {
-                        assert!(retained.is_err(), "{left:?} {operator:?} {right:?}");
-                        continue;
-                    }
-                    let retained: Vec<_> = retained
-                        .unwrap_or_else(|_| panic!("{left:?} {operator:?} {right:?}"))
-                        .into_iter()
-                        .map(ExecutionValuePath::into_native)
-                        .collect();
-                    let native = if equality {
+                    )
+                    .unwrap_or_else(|_| panic!("{left:?} {operator:?} {right:?}"))
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect();
+                    let native = if matches!(operator, Equal | NotEqual) {
                         super::super::operators::apply_program_equality(
                             &state,
                             operator,
@@ -5625,23 +5618,82 @@ mod promoted_integer_comparison_tests {
 
     #[test]
     fn a_promoted_integer_comparison_keeps_its_operands_retained() {
-        check_formats(&all_pairs(), &[(0, 0)]);
+        // Each format against itself, a promoted 32-bit format and the
+        // widest unsigned one; the nightly test takes every pair.
+        let pairs: Vec<_> = FORMATS
+            .iter()
+            .flat_map(|&format| [(format, format), (format, T::Int32), (T::UInt64, format)])
+            .collect();
+        check_formats(&pairs, &[(0, 0)]);
+        // A promoted read against a literal, as `input[i] >= '0'` over a
+        // `char` array compares, and the other operand kinds.
         check_formats(
-            &[
-                (T::Int8, T::UInt16),
-                (T::UInt32, T::Int16),
-                (T::Int64, T::Int64),
-            ],
-            &[(0, 1), (2, 1), (3, 0), (1, 3)],
+            &[(T::UInt8, T::UInt8), (T::Int16, T::UInt64)],
+            &[(4, 1), (0, 4), (3, 2)],
         );
+    }
+
+    /// A narrow read converted by `convert_value` compares exactly as the
+    /// written conversion term it replaced.
+    #[test]
+    fn a_converted_narrow_read_compares_as_its_written_conversion() {
+        use crate::kernel::KernelTermExport;
+        use crate::kernel::machine_integer::conversion::{convert_term, convert_value};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let context = PureFactContext::new();
+        let narrow = [T::Int8, T::Int16, T::Int32, T::UInt8, T::UInt16, T::UInt32];
+        for (index, source) in narrow.into_iter().enumerate() {
+            let read = operands(source, 996_700 + index as u64)[4].clone();
+            let word = KernelTermExport::machine(read.shared().unwrap()).unwrap();
+            for destination in narrow {
+                if destination == source {
+                    continue;
+                }
+                let converted = convert_value(read.clone().into_native(), destination).unwrap();
+                let written = destination
+                    .value_from_term(convert_term(source, destination, word.clone()))
+                    .unwrap();
+                let literal =
+                    ExecutionValue::Shared(KernelTerm::machine_word(destination, 48)).into_native();
+                let compare = |value: ProgramValue| {
+                    super::super::operators::apply_program_comparison(
+                        &state,
+                        ComparisonOperator::GreaterEqual,
+                        value,
+                        literal.clone(),
+                        None,
+                        None,
+                        ExecutionFacts::default(),
+                        Vec::new(),
+                        &context,
+                    )
+                };
+                // Term ids differ only by interning order.
+                let shape = |value: ProgramValue| {
+                    let text = format!("{:?}", compare(value));
+                    let mut parts = text.split("id: ");
+                    let mut shape = parts.next().unwrap_or_default().to_string();
+                    for part in parts {
+                        shape.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+                    }
+                    shape
+                };
+                assert_eq!(
+                    shape(converted),
+                    shape(written),
+                    "{source:?} to {destination:?}"
+                );
+            }
+        }
     }
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: 2s in the parallel gate"]
+    #[ignore = "nightly: 7s in the parallel gate"]
     fn every_promoted_integer_operand_pair_keeps_the_native_comparison() {
-        let combinations: Vec<_> = (0..4)
-            .flat_map(|left| (0..4).map(move |right| (left, right)))
+        let combinations: Vec<_> = (0..5)
+            .flat_map(|left| (0..5).map(move |right| (left, right)))
             .collect();
         check_formats(&all_pairs(), &combinations);
     }
