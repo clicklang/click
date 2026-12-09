@@ -70,7 +70,7 @@ pub use resource_description::{ResourceDescription, ResourceReference};
 pub(crate) use thread_confinement::propagate_population_reach;
 mod iterated;
 pub(in crate::kernel) use iterated::plan_iterated_guard_store;
-pub(crate) use iterated::{IteratedStep, apply_iterated_step};
+pub(crate) use iterated::{IteratedStep, apply_iterated_step, iterated_scope_is_restored};
 // V0-V6 of the stable-view migration build the checked semantic spine before
 // V7 routes ordinary calls through it.
 mod borrows;
