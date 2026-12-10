@@ -1095,7 +1095,7 @@ impl WideArithmetic {
                 apply_retained_int64_binary(left, right, op, facts, obligations, assumptions)
             }
             ScalarWidth::UInt64 => {
-                apply_retained_uint64_binary(left, right, op, facts, obligations)
+                apply_retained_uint64_binary(left, right, op, facts, obligations, assumptions)
             }
             ScalarWidth::Int32 | ScalarWidth::UInt32 => unreachable!(),
         }
@@ -1124,6 +1124,7 @@ fn apply_retained_uint64_binary(
     op: MachineBinaryOp,
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let (Some(left), Some(right)) = (
         promote_uint64_operator_input(left),
@@ -1149,6 +1150,7 @@ fn apply_retained_uint64_binary(
             equals(&right, &zero),
             || equals(&zero, &right),
             &mut obligations,
+            assumptions,
         );
     }
     retained_uint64_operator_path(left.operator_binary(op, right), facts, obligations)
@@ -1867,6 +1869,7 @@ pub(in crate::kernel) fn apply_program_divide(
             right,
             facts,
             obligations,
+            assumptions,
             OldMachineTerm::unsigned_divide,
         )
     } else {
@@ -1920,6 +1923,7 @@ pub(in crate::kernel) fn apply_program_remainder(
             right,
             facts,
             obligations,
+            assumptions,
             OldMachineTerm::unsigned_remainder,
         )
     } else {
@@ -2046,7 +2050,8 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
             BitwiseOperation::Or => MachineBinaryOp::BitwiseOr,
             BitwiseOperation::Xor => MachineBinaryOp::BitwiseXor,
         };
-        let mut paths = apply_retained_uint64_binary(left, right, op, facts, obligations);
+        let mut paths =
+            apply_retained_uint64_binary(left, right, op, facts, obligations, assumptions);
         if op == MachineBinaryOp::BitwiseAnd {
             for path in &mut paths {
                 if let ExpressionOutcome::Value(ProgramValue::UInt64(word)) = &path.outcome {
@@ -5118,6 +5123,7 @@ fn apply_program_uint32_division_like(
     right: OldMachineTerm,
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
     #[cfg(test)]
@@ -5137,6 +5143,7 @@ fn apply_program_uint32_division_like(
         zero_divisor,
         || equals(zero, right.clone()),
         &mut obligations,
+        assumptions,
     );
     vec![ExpressionPath {
         outcome: ExpressionOutcome::Value(uint32(result(left, right))),

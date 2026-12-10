@@ -202,6 +202,7 @@ pub(in crate::kernel::eval) fn retained_paths(
             zero_divisor,
             || equal(zero_view, right),
             &mut obligations,
+            assumptions,
         );
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value),
@@ -243,12 +244,16 @@ pub(super) fn unsigned_requirement(
     zero: StoredConditionTerm,
     reverse: impl FnOnce() -> StoredConditionTerm,
     obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
 ) {
     let present = |condition| {
         facts.contains_indexed_proposition(&Proposition::condition_is(condition, false))
     };
-    if facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
-        obligations.push(ProofObligation::nonzero_unsigned_divisor(zero));
+    let retain = retains_written_arithmetic_domains(assumptions);
+    if retain || facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
+        obligations.push(
+            ProofObligation::nonzero_unsigned_divisor(zero).with_statement_entry_required(retain),
+        );
     }
 }
 
