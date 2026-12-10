@@ -901,6 +901,7 @@ mod tests {
                 body: OldMachineTerm::ClickFunctionApplication {
                     name: "opaque_body".into(),
                     arguments: vec![],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             }],
         };

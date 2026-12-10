@@ -252,6 +252,7 @@ mod tests {
             OldMachineTerm::ClickFunctionApplication {
                 name: "word_result".into(),
                 arguments: vec![],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let source = AlgebraicTerm {
@@ -273,7 +274,7 @@ mod tests {
                     Address::symbolic(Variable(999730)),
                     ProgramType::Int32Pointer,
                 );
-                let application = SharedPureApplication::intern(
+                let application = SharedPureApplication::intern_declared(
                     "carrier_pointer".into(),
                     vec![PureFunctionArgument::Value(ProgramValue::Pointer(
                         pointer.with_declared_object_class(qualified.then_some(
@@ -282,6 +283,7 @@ mod tests {
                             ),
                         )),
                     ))],
+                    crate::kernel::DeclaredResultType::int32(),
                 );
                 let carrier = if exact {
                     SharedMachineIntegerTerm::from_shared(

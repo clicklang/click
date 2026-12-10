@@ -1216,11 +1216,12 @@ mod tests {
         let to = OldMachineTerm::var(Variable(995881));
         let missing = OldMachineTerm::var(Variable(995882));
         for format in crate::kernel::machine_integer::FORMATS {
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_declared(
                 "exact_call".into(),
                 vec![PureFunctionArgument::Value(crate::kernel::int32(
                     from.clone(),
                 ))],
+                crate::kernel::DeclaredResultType::int32(),
             );
             let root = KernelTermImport::default().machine_call(format, &application);
             let native = KernelTermExport::machine(&root).unwrap();
@@ -1799,7 +1800,7 @@ mod tests {
     #[test]
     fn exact_rewrite_of_a_retained_call_guard_keeps_both_machine_arms() {
         let _session = VerificationSession::enter();
-        let guard = KernelTerm::checked_call(
+        let guard = KernelTerm::fixture_call(
             KernelType::Bool,
             "step24_guard".into(),
             vec![KernelTerm::int32_literal(7)],
@@ -1844,7 +1845,7 @@ mod tests {
         let y = OldMachineTerm::var(Variable(1006202));
         let word = |v: &OldMachineTerm| imported(T::Int32, v);
         let call =
-            KernelTerm::checked_call(KernelType::Bool, "guard_argument".into(), vec![word(&x)]);
+            KernelTerm::fixture_call(KernelType::Bool, "guard_argument".into(), vec![word(&x)]);
         let input = KernelTerm::machine_if_shared(
             T::Int32,
             [
@@ -2093,7 +2094,7 @@ mod tests {
             "pure_index".into(),
             vec![read.clone(), matched.clone()],
         );
-        let mixed = KernelTerm::checked_call(
+        let mixed = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "mixed_index".into(),
             vec![read, matched.clone(), KernelTerm::integer_literal(7.into())],

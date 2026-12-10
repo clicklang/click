@@ -5348,12 +5348,15 @@ fn spec_integer_to_term(
         crate::kernel::SpecIntegerExpression::Term(term) => Some(term.shared().clone()),
         crate::kernel::SpecIntegerExpression::PureFunctionApplication { name, arguments } => Some(
             crate::kernel::IntegerTerm::PureFunctionApplication(
-                crate::kernel::SharedPureApplication::intern(
+                // An Integer application is one of a function declared at
+                // `Integer`, as the expression's variant records.
+                crate::kernel::SharedPureApplication::intern_declared(
                     name.clone(),
                     arguments
                         .iter()
                         .map(spec_argument_to_pure_term)
                         .collect::<Option<Vec<_>>>()?,
+                    crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
                 ),
             )
             .into(),
@@ -12253,7 +12256,11 @@ pub(super) fn integer_function_application(
     {
         return SpecIntegerExpression::Term(
             crate::kernel::IntegerTerm::PureFunctionApplication(
-                crate::kernel::SharedPureApplication::intern(name.to_string(), arguments),
+                crate::kernel::SharedPureApplication::intern_declared(
+                    name.to_string(),
+                    arguments,
+                    crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
+                ),
             )
             .into(),
         );

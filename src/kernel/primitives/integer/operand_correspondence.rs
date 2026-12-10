@@ -166,14 +166,16 @@ fn shared_operand_leaf_pairs_with_policy(
                             OldMachineTerm::ClickFunctionApplication {
                                 name: an,
                                 arguments: aa,
+                                ..
                             },
                             OldMachineTerm::ClickFunctionApplication {
                                 name: bn,
                                 arguments: ba,
+                                ..
                             },
                         ) if an == bn => {
-                            SharedPureApplication::intern(an.clone(), aa.clone())
-                                == SharedPureApplication::intern(bn.clone(), ba.clone())
+                            SharedPureApplication::identity_for(an, aa)
+                                == SharedPureApplication::identity_for(bn, ba)
                         }
                         _ => false,
                     };
@@ -763,6 +765,7 @@ mod tests {
                             element_type: ProgramType::Int32,
                         },
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             );
             KernelTerm::machine_observation_input(format, observation, true)

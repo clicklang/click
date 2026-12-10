@@ -264,9 +264,9 @@ impl ExactLeaf {
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 ExactCallKey::from_native(name, arguments).map(Self::Call)
             }
-            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-                ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall)
-            }
+            OldMachineTerm::ClickFunctionApplication {
+                name, arguments, ..
+            } => ExactMixedCallKey::for_written_arguments(name, arguments).map(Self::MixedCall),
             OldMachineTerm::RetainedBinary { format, .. } => {
                 let root = KernelTerm::owned_written_machine_operand(*format, word.clone());
                 RetainedArithmeticWord::from_cast_source(root)
@@ -412,7 +412,10 @@ pub(super) fn owned_atom_from_native(
     if let OldMachineTerm::MemoryLoad(_, cell, kind) = word {
         return Some(Key::Read(cell.load().clone(), *kind));
     }
-    if let OldMachineTerm::ClickFunctionApplication { name, arguments } = word {
+    if let OldMachineTerm::ClickFunctionApplication {
+        name, arguments, ..
+    } = word
+    {
         return ExactMixedCallKey::for_written_arguments(name, arguments).map(Key::MixedCall);
     }
     if let OldMachineTerm::FloatArithmetic(operation) = word {

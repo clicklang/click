@@ -4551,7 +4551,7 @@ mod tests {
         let format = MachineIntegerType::UInt32;
         let value =
             KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(998323));
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt32),
             "held_call".into(),
             vec![value.clone()],
@@ -4622,7 +4622,7 @@ mod tests {
                 996_032,
             )))],
         );
-        let mixed = KernelTerm::checked_call(
+        let mixed = KernelTerm::fixture_call(
             KernelType::Program(ty),
             "mixed".into(),
             vec![KernelTerm::variable(KernelType::Integer, Variable(996_033))],
@@ -4646,6 +4646,7 @@ mod tests {
                     arguments: vec![PureFunctionArgument::Integer(
                         IntegerTerm::constant_i64(1).into(),
                     )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
         );
@@ -4812,7 +4813,7 @@ mod tests {
             }
         }
         let guard =
-            KernelTerm::checked_call(KernelType::Bool, "execution_cast_guard".into(), vec![]);
+            KernelTerm::fixture_call(KernelType::Bool, "execution_cast_guard".into(), vec![]);
         let input =
             ProgramValue::of_stored_bool(StoredConditionTerm::from_root(guard.clone()).unwrap());
         for mode in [
@@ -5154,10 +5155,9 @@ mod tests {
     #[test]
     fn boolean_temporary_results_keep_the_producer_root() {
         let _session = crate::kernel::VerificationSession::enter();
-        let root = KernelTermImport::default().boolean_call(&SharedPureApplication::intern(
-            "boolean_step".into(),
-            vec![],
-        ));
+        let root = KernelTermImport::default().boolean_call(
+            &SharedPureApplication::intern_fixture("boolean_step".into(), vec![]),
+        );
         for value_type in [None, Some(ProgramType::Bool)] {
             let mut state = ExecutionState::new();
             state.locals.set_retained_typed_with_all_qualifiers(
@@ -5268,7 +5268,7 @@ mod tests {
         );
         let read_root = read.shared().unwrap().clone();
         let call_root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32Pointer),
                 "nested".into(),
                 vec![read_root.clone()],

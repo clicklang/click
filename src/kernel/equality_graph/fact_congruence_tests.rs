@@ -9,6 +9,7 @@ fn call(name: &str, arguments: Vec<PureFunctionArgument>) -> OldMachineTerm {
     OldMachineTerm::ClickFunctionApplication {
         name: name.into(),
         arguments,
+        declared: crate::kernel::DeclaredResultType::int32(),
     }
 }
 fn scalar(term: OldMachineTerm) -> PureFunctionArgument {
@@ -531,6 +532,7 @@ fn selected_cursor_chain() -> (Proposition, Vec<Proposition>) {
                 crate::kernel::RetainedUInt64::from_test_word(remaining),
             )),
         ],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let first = prefix(remaining);
     let count = prefix(after.clone());

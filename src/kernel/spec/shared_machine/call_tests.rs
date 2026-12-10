@@ -11,9 +11,10 @@ const FORMATS: [MachineIntegerType; 8] = [
     MachineIntegerType::UInt64,
 ];
 fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_declared(
         name.into(),
         vec![PureFunctionArgument::Value(crate::kernel::test_terms::int32_variable_value(995810))],
+        crate::kernel::DeclaredResultType::int32(),
     );
     KernelTermImport::default().machine_call(format, &application)
 }
@@ -21,7 +22,7 @@ fn call(format: MachineIntegerType, name: &str) -> KernelTerm {
 // the call's typed value. Production readers keep these handles retained.
 fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
     match value {
-        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+        OldMachineTerm::ClickFunctionApplication { name, arguments, .. } => {
             OldMachineTerm::ClickFunctionApplication {
                 name: name.clone(),
                 arguments: arguments
@@ -50,7 +51,7 @@ fn native_term(value: &OldMachineTerm) -> OldMachineTerm {
                         }
                         arg => arg.clone(),
                     })
-                    .collect(),
+                    .collect(), declared: crate::kernel::DeclaredResultType::int32(),
             }
         }
         OldMachineTerm::Cast {

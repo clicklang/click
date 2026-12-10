@@ -33,6 +33,7 @@ fn boxed_float_call_keys_leave_the_legacy_word_cold() {
         let call = |operand| OldMachineTerm::ClickFunctionApplication {
             name: "boxed_float_storage_input".into(),
             arguments: vec![PureFunctionArgument::Value(format.retain(operand))],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let written = call(producer);
         let reversed = call(reversed);
@@ -73,7 +74,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 },
             ];
             let application =
-                SharedPureApplication::intern("stored_capture".into(), arguments.clone());
+                SharedPureApplication::intern_fixture("stored_capture".into(), arguments.clone());
             let root =
                 KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
             assert_eq!(
@@ -85,6 +86,7 @@ fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "stored_capture".into(),
                     arguments,
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ));
             assert_eq!(key.cmp(&expected), std::cmp::Ordering::Equal);
@@ -351,7 +353,7 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             };
             assert!(output.get().is_none());
             assert_eq!(local.native_payload(), Some(word));
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "complete_pointer_argument".into(),
                 vec![PureFunctionArgument::Value(word.clone())],
             );
@@ -696,7 +698,7 @@ fn scalar_atom_keys_find_native_and_typed_entries_in_either_direction() {
         KernelTerm::thread_handle(ThreadHandleId(8))
             .retained_machine_leaf()
             .unwrap(),
-        OldMachineTerm::PureApplicationCount(SharedPureApplication::intern(
+        OldMachineTerm::PureApplicationCount(SharedPureApplication::intern_fixture(
             "bytes_of".into(),
             vec![PureFunctionArgument::Value(
                 crate::kernel::test_terms::int32_literal_value(8),
@@ -1806,6 +1808,7 @@ fn float_calls_over_the_two_word_argument_forms_are_one_value() {
         crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
             name: "storage_contract".into(),
             arguments: vec![argument],
+            declared: crate::kernel::DeclaredResultType::int32(),
         })
     });
     assert_eq!(values[0], values[1]);
@@ -1846,6 +1849,7 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
             crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "stored_float_argument".into(),
                 arguments: vec![PureFunctionArgument::Value(crate::kernel::float64(word))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             })
         });
         let exports = KernelTermExport::float_export_count();
@@ -1981,7 +1985,7 @@ fn boolean_connective_keys_keep_native_condition_identity_and_order() {
             crate::kernel::StoredConditionTerm::boolean_if_raw(a.clone(), b.clone(), a.clone())
                 .kernel_operand(),
             crate::kernel::StoredConditionTerm::boolean_equal_raw(a, b).kernel_operand(),
-            KernelTerm::checked_call(KernelType::Bool, "key_bool".into(), vec![]),
+            KernelTerm::fixture_call(KernelType::Bool, "key_bool".into(), vec![]),
         ])
         .collect::<Vec<_>>();
     let native = roots
@@ -2596,6 +2600,7 @@ fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "memory_carrier_key".into(),
                 arguments: vec![arg],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         ))
     };
@@ -2682,6 +2687,7 @@ fn mixed_call_storage_keys_keep_each_arguments_written_read() {
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::from_test_word(read),
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let value = ProgramValue::UInt8(crate::kernel::RetainedUInt8::from_written_word(call));
             let key = ProgramStorageKey::native(&value);
@@ -3068,6 +3074,7 @@ fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
                 crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
                     name: "word_argument_forms".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 })
             };
             let calls = [call(value.clone()), call(shared.clone())];

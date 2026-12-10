@@ -27,6 +27,7 @@ fn graph_condition_reduction_scales_with_the_expression_not_ambient_facts() {
         let input = OldMachineTerm::ClickFunctionApplication {
             name: "many".into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(choice())); size],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let expected = OldMachineTerm::ClickFunctionApplication {
             name: "many".into(),
@@ -36,6 +37,7 @@ fn graph_condition_reduction_scales_with_the_expression_not_ambient_facts() {
                 ));
                 size
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
             TermRewrite::for_conditions_with_graph(&empty, &graph).bits(&input)

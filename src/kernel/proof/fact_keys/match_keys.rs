@@ -309,6 +309,7 @@ mod tests {
                     algebraic_type: crate::kernel::AlgebraicType::parameter("Other".into()),
                     node: AlgebraicTermNode::Variable(Variable(bound)),
                 })],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             term
         };

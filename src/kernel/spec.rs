@@ -6076,9 +6076,10 @@ fn evaluate_spec_integer_pure_function_application_paths_in(
     Ok(paths
         .into_iter()
         .map(|(arguments, facts, obligations)| SpecIntegerPath {
-            value: (IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            value: (IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_declared(
                 name.to_string(),
                 call_arguments(arguments),
+                crate::kernel::DeclaredResultType::declared(KernelType::Integer),
             )))
             .into(),
             facts,
@@ -8763,10 +8764,11 @@ fn evaluate_spec_pure_function_application_paths_in(
         if !budget.machine_result_production_disabled
             && MachineIntegerType::from_program_type(result_type).is_some()
         {
-            let value = KernelTerm::checked_call(
+            let value = KernelTerm::declared_call(
                 KernelType::Program(result_type),
                 name.to_owned(),
                 SpecCallArgument::call_operands(arguments),
+                KernelType::Program(result_type),
             );
             results.push(SpecExpressionPath {
                 value: value.into(),
@@ -8796,8 +8798,11 @@ fn evaluate_spec_pure_function_application_paths_in(
         if result_type == ProgramType::Bool {
             let value = if budget.machine_result_production_disabled {
                 // Keep the native byte result while retaining the Boolean call and its written arguments.
-                let application =
-                    SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
+                let application = SharedPureApplication::intern_declared(
+                    name.to_owned(),
+                    call_arguments(arguments),
+                    crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+                );
                 ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
                     StoredConditionTerm::from_written_call(&application),
@@ -8832,8 +8837,13 @@ fn evaluate_spec_pure_function_application_paths_in(
                     SpecCallArgument::Native(_) => None,
                 })
                 .collect();
-            let application = (!all_null)
-                .then(|| SharedPureApplication::intern(name.to_owned(), call_arguments(arguments)));
+            let application = (!all_null).then(|| {
+                SharedPureApplication::intern_declared(
+                    name.to_owned(),
+                    call_arguments(arguments),
+                    crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+                )
+            });
             let value = Pointer::new(
                 if all_null {
                     Address::null()
@@ -8881,8 +8891,11 @@ fn evaluate_spec_pure_function_application_paths_in(
                     SpecCallArgument::Native(_) => None,
                 })
                 .collect();
-            let application =
-                SharedPureApplication::intern(name.to_owned(), call_arguments(arguments));
+            let application = SharedPureApplication::intern_declared(
+                name.to_owned(),
+                call_arguments(arguments),
+                crate::kernel::DeclaredResultType::declared(KernelType::Program(result_type)),
+            );
             let value = pure_slice_application_value(&application, element, result_type)
                 .with_declared_object_class(result_object_class.cloned())
                 .with_object_type_evidence(object_class);
@@ -8934,6 +8947,9 @@ fn evaluate_spec_pure_function_application_paths_in(
                 OldMachineTerm::ClickFunctionApplication {
                     name: name.to_string(),
                     arguments: call_arguments(arguments),
+                    declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
+                        result_type,
+                    )),
                 },
             )
             .ok_or(ExecutionLimit::UnsupportedPureFunctionResult(result_type))?

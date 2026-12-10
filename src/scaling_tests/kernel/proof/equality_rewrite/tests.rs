@@ -673,6 +673,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
                     };
                     count
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
             OldMachineTerm::constant(1),
         )

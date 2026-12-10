@@ -406,7 +406,7 @@ mod tests {
         let _session = VerificationSession::enter();
         let visible = Variable(1005401);
         let hidden = Variable(1005402);
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             KernelType::Bool,
             "hidden_atom".into(),
             vec![KernelTerm::variable(
@@ -517,6 +517,7 @@ mod tests {
                 arguments: vec![PureFunctionArgument::Value(
                     crate::kernel::test_terms::int32_variable_value(1005393),
                 )],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }),
         };
         let mut expected = BTreeSet::new();
@@ -546,7 +547,7 @@ mod tests {
             &pointer,
             AddressObjectClass::NONE,
         );
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "opaque_body".into(),
             vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
                 Variable(1005397),
@@ -599,6 +600,7 @@ mod tests {
             arguments: vec![PureFunctionArgument::Value(
                 crate::kernel::test_terms::int32_variable_value(1005394),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let call_atom = bitvector_equality_atom_key(&call).expect("opaque call atom");
         let native = OldMachineTerm::written_binary(

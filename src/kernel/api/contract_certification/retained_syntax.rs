@@ -545,10 +545,12 @@ impl Comparison {
                 Operand::Old(OldMachineTerm::ClickFunctionApplication {
                     name: an,
                     arguments: aa,
+                    ..
                 }),
                 Operand::Old(OldMachineTerm::ClickFunctionApplication {
                     name: bn,
                     arguments: ba,
+                    ..
                 }),
             ) = (a, b)
             {
@@ -929,9 +931,9 @@ fn numeric_call(view: Operand<'_>) -> Option<(&str, CallArguments<'_>)> {
             }
             _ => None,
         },
-        Operand::Old(OldMachineTerm::ClickFunctionApplication { name, arguments }) => {
-            Some((name, CallArguments::Native(arguments)))
-        }
+        Operand::Old(OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        }) => Some((name, CallArguments::Native(arguments))),
         _ => None,
     }
 }
@@ -985,7 +987,7 @@ mod tests {
                 RetainedUInt64::from_read(read).unwrap(),
             ))
         };
-        let application = crate::kernel::SharedPureApplication::intern(
+        let application = crate::kernel::SharedPureApplication::intern_fixture(
             "certificate_boxed_word".into(),
             vec![boxed(selected)],
         );
@@ -1163,7 +1165,7 @@ mod tests {
             KernelTerm::variable(KernelType::Integer, Variable(999973)),
         )
         .unwrap();
-        let wrap = |value| KernelTerm::checked_call(ty.clone(), "width".into(), vec![value]);
+        let wrap = |value| KernelTerm::fixture_call(ty.clone(), "width".into(), vec![value]);
         let trees = [
             var.clone(),
             one.clone(),
@@ -1381,7 +1383,7 @@ mod tests {
         let other = Address::symbolic(Variable(999_776));
         let format = MachineIntegerType::Int32;
         let guard = |slot| {
-            let word = KernelTerm::checked_call(
+            let word = KernelTerm::fixture_call(
                 KernelType::Program(ProgramType::Int32),
                 "measured_width".into(),
                 vec![slot],
@@ -1763,6 +1765,7 @@ mod tests {
             let native = OldMachineTerm::ClickFunctionApplication {
                 name: "numeric_boundary".into(),
                 arguments: vec![argument],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let root = crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int32, &native);
@@ -1792,6 +1795,7 @@ mod tests {
             )))
             .chain((1..arity).map(|_| A::Integer(IntegerTerm::constant_i64(7).into())))
             .collect(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut costs = Vec::new();
         for arity in [2, 32, 256] {
@@ -1861,6 +1865,7 @@ mod tests {
                     ),
                     A::Value(ProgramValue::bool_constant(true)),
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let written = call(Variable(999_985));
             let changed = call(Variable(999_986));
@@ -1930,6 +1935,7 @@ mod tests {
                 arguments: vec![A::Value(crate::kernel::test_terms::int32_literal_value(
                     value,
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         )
     }
@@ -1953,12 +1959,13 @@ mod tests {
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, argument)
                     .unwrap(),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         StoredConditionTerm::from_written_machine_comparison(format, relation, [&left, &right])
     }
 
     fn algebraic_call(argument: AlgebraicTerm, name: &str) -> AlgebraicTerm {
-        let application = crate::kernel::SharedPureApplication::intern(
+        let application = crate::kernel::SharedPureApplication::intern_fixture(
             "retained_length".into(),
             vec![A::algebraic(argument.clone())],
         );
@@ -2122,6 +2129,7 @@ mod tests {
         let call = |a, b| OldMachineTerm::ClickFunctionApplication {
             name: "ordered_call".into(),
             arguments: vec![a, b],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let argument = |value| {
             A::SharedMachine(
@@ -2315,6 +2323,7 @@ mod float_call_tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "float_certification".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             );
             let root = crate::kernel::KernelTermImport::default()

@@ -47,7 +47,7 @@ fn machine_call_roots_retain_growing_shared_arguments_without_exports() {
                     MachineBinaryOp::Add,
                     [operand.clone(), operand],
                 );
-                let application = SharedPureApplication::intern(
+                let application = SharedPureApplication::intern_fixture(
                     "f".into(),
                     vec![PureFunctionArgument::SharedMachine(
                         SharedMachineIntegerTerm::from_shared(format, operand.clone()).unwrap(),
@@ -82,12 +82,10 @@ fn common_call_numeric_identity_is_linear_cold_and_constant_warm() {
         let mut root =
             KernelTerm::variable(KernelType::Program(format.program_type()), Variable(995830));
         for _ in 0..size {
-            root = KernelTerm::intern(
+            root = KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
-                KernelTermNode::Call {
-                    name: "identity_chain".into(),
-                    arguments: vec![root.clone(), root],
-                },
+                "identity_chain".into(),
+                vec![root.clone(), root],
             );
         }
         let exports = KernelTermExport::machine_export_count();
@@ -125,6 +123,7 @@ fn common_call_import_keeps_growing_shared_arguments_without_exporting() {
                 let native = OldMachineTerm::ClickFunctionApplication {
                     name: "imported_call".into(),
                     arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 };
                 root = KernelTermImport::default().machine(format, &native);
                 assert!(matches!(root.node(), KernelTermNode::Call { .. }));
@@ -236,13 +235,16 @@ fn opaque_call_slots_scale_with_argument_count() {
             let _session = crate::kernel::VerificationSession::enter();
             let _other_calls = (0..unrelated)
                 .map(|i| {
-                    SharedPureApplication::intern(format!("unrelated_opaque_call_{i}"), vec![])
+                    SharedPureApplication::intern_fixture(
+                        format!("unrelated_opaque_call_{i}"),
+                        vec![],
+                    )
                 })
                 .collect::<Vec<_>>();
             let argument = PureFunctionArgument::Value(ProgramValue::from_written_bool(
                 OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
             ));
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "many_opaque_arguments".into(),
                 vec![argument; count],
             );

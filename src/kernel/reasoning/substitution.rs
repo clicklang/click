@@ -2606,7 +2606,7 @@ mod resource_frame_substitution_tests {
         )
         .unwrap();
         let call = |left: &Address| {
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Bool,
                 "within".into(),
                 vec![
@@ -7281,15 +7281,18 @@ fn substitute_written_bits(
                     .collect(),
             )
         }
-        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            OldMachineTerm::ClickFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| walk_pure_function_argument(argument, substitution))
-                    .collect(),
-            }
-        }
+        OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } => OldMachineTerm::ClickFunctionApplication {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| walk_pure_function_argument(argument, substitution))
+                .collect(),
+            declared: declared.clone(),
+        },
         // A slice application's count is rewritten as its application is.
         OldMachineTerm::PureApplicationCount(application) => {
             OldMachineTerm::PureApplicationCount(substitution.counted_application(application))
@@ -7687,7 +7690,7 @@ fn count_argument_bound_variables_keep_both_nested_fold_binders() {
     let first = fold(variables[0], variables[1]);
     let second = fold(variables[2], variables[3]);
     let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &second);
-    let call = SharedPureApplication::intern(
+    let call = SharedPureApplication::intern_fixture(
         "rows".into(),
         vec![
             PureFunctionArgument::Value(crate::kernel::int32(first)),
@@ -7720,8 +7723,10 @@ fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
     let argument = |term| PureFunctionArgument::Value(crate::kernel::int32(term));
-    let call =
-        SharedPureApplication::intern("bytes_of".into(), vec![argument(OldMachineTerm::var(from))]);
+    let call = SharedPureApplication::intern_fixture(
+        "bytes_of".into(),
+        vec![argument(OldMachineTerm::var(from))],
+    );
     let size = AllocationSize::new(
         OldMachineTerm::PureApplicationCount(call.clone()),
         AllocationSizeKind::UInt64,
@@ -9884,7 +9889,7 @@ mod integer_function_traversal_tests {
         let from = Variable(817);
         let machine = OldMachineTerm::var(from);
         let make = |machine: OldMachineTerm| {
-            IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "observed".into(),
                 vec![
                     PureFunctionArgument::Value(crate::kernel::int32(machine.clone())),
@@ -10097,7 +10102,7 @@ mod integer_match_substitution_scope_tests {
                 },
             }],
         };
-        let typed = KernelTerm::checked_call(
+        let typed = KernelTerm::fixture_call(
             KernelType::Program(format.program_type()),
             "inner".into(),
             vec![
@@ -10120,6 +10125,7 @@ mod integer_match_substitution_scope_tests {
                 PureFunctionArgument::Value(crate::kernel::int32(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let wrap = |word| OldMachineTerm::PureFunctionApplication {
             name: "outer".into(),
@@ -10254,7 +10260,7 @@ mod integer_match_substitution_scope_tests {
     fn substitution_freshens_match_binder_while_preserving_free_replacement() {
         let x = Variable(9001);
         let y = Variable(9002);
-        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
             vec![
                 PureFunctionArgument::Value(ProgramValue::int32_variable(y)),
@@ -10348,7 +10354,7 @@ mod integer_match_substitution_scope_tests {
     fn substitution_does_not_rewrite_a_match_binder_or_its_bound_body() {
         let y = Variable(9010);
         let z = Variable(9011);
-        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
             vec![PureFunctionArgument::Value(ProgramValue::int32_variable(y))],
         ));
@@ -10405,7 +10411,7 @@ mod integer_match_substitution_scope_tests {
             .expect("written UInt64 binder"),
         ];
         for carrier in carriers {
-            let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "observe".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::int32_variable(
                     source,
@@ -10457,7 +10463,7 @@ mod integer_mixed_quantifier_tests {
     use super::*;
 
     fn application(integer: IntegerTerm, machine: OldMachineTerm) -> IntegerTerm {
-        IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "opaque".into(),
             vec![
                 PureFunctionArgument::Integer(integer.into()),
@@ -10801,7 +10807,7 @@ mod integer_mixed_quantifier_tests {
     }
 
     fn algebraic_projection(algebraic_type: &AlgebraicType, variable: Variable) -> IntegerTerm {
-        IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "projection".into(),
             vec![PureFunctionArgument::algebraic(algebraic_variable(
                 algebraic_type,
@@ -12328,6 +12334,7 @@ mod scalar_producer_bound_variable_tests {
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(variable)).into()),
                 PureFunctionArgument::algebraic(seed(variable + 1)),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let pointer = Pointer::new(
             Address::symbolic(Variable(1_012_900)),
@@ -12343,6 +12350,7 @@ mod scalar_producer_bound_variable_tests {
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::Variable(Variable(1_012_950)),
             })],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         vec![
             crate::kernel::float32(bound),
@@ -12478,6 +12486,7 @@ mod scalar_producer_bound_variable_tests {
                 .into_iter()
                 .map(PureFunctionArgument::Value)
                 .collect(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let stored = RetainedProgramValue::from(ProgramValue::UInt8(
             crate::kernel::RetainedUInt8::from_written_word(call),

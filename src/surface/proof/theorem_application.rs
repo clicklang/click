@@ -1654,7 +1654,7 @@ mod observed_integer_argument_tests {
         use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType, Pointer};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let word = KernelTerm::checked_call(
+        let word = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt64),
             "selected_word".into(),
             Vec::new(),

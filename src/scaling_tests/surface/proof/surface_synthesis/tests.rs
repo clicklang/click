@@ -486,7 +486,7 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
         }
         names.insert(Variable(9000), "flag".into());
         let flag = KernelTerm::variable(KernelType::Bool, Variable(9000));
-        let call = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "choose".into(), vec![flag]);
         let fact = Proposition::condition_is(StoredConditionTerm::from_root(call).unwrap(), true);
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             synthesize_surface_proposition_with_bound_variable_names(
@@ -507,7 +507,7 @@ fn boolean_synthesis_tracks_expression_size_not_unrelated_names() {
         let mut condition = KernelTerm::boolean_literal(false);
         for i in 0..size {
             condition = KernelTerm::boolean_if([
-                KernelTerm::checked_call(KernelType::Bool, format!("p{i}"), vec![]),
+                KernelTerm::fixture_call(KernelType::Bool, format!("p{i}"), vec![]),
                 KernelTerm::boolean_literal(true),
                 condition,
             ]);
@@ -711,7 +711,7 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
                 )
                 .unwrap()
                 .into_term();
-                root = KernelTerm::checked_call(ty.clone(), "wrapped".into(), vec![folded]);
+                root = KernelTerm::fixture_call(ty.clone(), "wrapped".into(), vec![folded]);
             }
             let names = (BTreeMap::<_, String>::from([(Variable(991900), "payload".into())]))
                 .into_iter()

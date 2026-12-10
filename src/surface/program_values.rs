@@ -187,6 +187,7 @@ mod tests {
             crate::kernel::int32(OldMachineTerm::ClickFunctionApplication {
                 name: "retained_argument".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::uint64_literal(9))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }),
             ProgramValue::typed_pointer(
                 Address::symbolic(Variable(996937)),
@@ -216,6 +217,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "retained_call_identity".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ))
         };

@@ -69,6 +69,7 @@ fn an_application_count_is_not_an_integer_application() {
     let integer = OldMachineTerm::ClickFunctionApplication {
         name: "bytes_of".into(),
         arguments: application("bytes_of", 956_010).arguments().to_vec(),
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     assert!(!graph.are_uint64_equal(&count_of("bytes_of", 956_010), &integer));
 }

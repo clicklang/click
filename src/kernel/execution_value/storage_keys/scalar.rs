@@ -721,6 +721,7 @@ impl ScalarStorageKey {
                     OldMachineTerm::ClickFunctionApplication {
                         name: written,
                         arguments,
+                        ..
                     },
                 ) if name == written && keys.len() == arguments.len() => {
                     if !keys
@@ -830,7 +831,9 @@ impl ScalarStorageKey {
                     pending.push(Task::Application(name, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Task::Term));
                 }
-                Task::Term(OldMachineTerm::ClickFunctionApplication { name, arguments }) => {
+                Task::Term(OldMachineTerm::ClickFunctionApplication {
+                    name, arguments, ..
+                }) => {
                     pending.push(Task::Call(name, arguments.len()));
                     pending.extend(arguments.iter().rev().map(Task::Argument));
                 }

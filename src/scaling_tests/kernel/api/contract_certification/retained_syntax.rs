@@ -39,7 +39,7 @@ fn algebraic_call_certification_visits_retained_numeric_pairs_once() {
             node: AlgebraicTermNode::Variable(Variable(995952)),
         };
         let build = || {
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "length".into(),
                 vec![A::algebraic(variable.clone())],
             );
@@ -88,6 +88,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "numeric_boundary".into(),
             arguments: vec![A::Value(crate::kernel::float32(source))],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root =
             crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int32, &native);

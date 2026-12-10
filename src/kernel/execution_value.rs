@@ -1770,6 +1770,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "payload_identity".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ))
         };
@@ -2641,9 +2642,13 @@ impl StoredProgramPayload {
                     .with_machine_observation_type(carrier);
                 return Self::Value(root.into());
             }
-            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-                WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
-            }
+            OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } => WrittenMachineProducer::MixedCall(SharedPureApplication::intern_carried(
+                name, arguments, declared,
+            )),
             read @ OldMachineTerm::MemoryLoad(..) => {
                 return Self::from_written_read(
                     carrier,

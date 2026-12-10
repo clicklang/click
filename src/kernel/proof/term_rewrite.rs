@@ -5384,7 +5384,11 @@ impl<'a> TermRewrite<'a> {
                     }
                 })
                 .collect::<Option<_>>()?;
-            SharedPureApplication::intern(application.name().to_owned(), args)
+            SharedPureApplication::intern_declared(
+                application.name().to_owned(),
+                args,
+                application.declared().clone(),
+            )
         } else {
             application.clone()
         };
@@ -5888,9 +5892,10 @@ impl<'a> TermRewrite<'a> {
                         return exhausted_integer(input());
                     }
                 }
-                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_declared(
                     application.name().to_string(),
                     arguments,
+                    application.declared().clone(),
                 ))
             }
             IntegerTerm::Machine(value) => {
@@ -8871,14 +8876,16 @@ impl<'a> TermRewrite<'a> {
                         OldMachineTerm::ClickFunctionApplication {
                             name: a,
                             arguments: av,
+                            ..
                         },
                         OldMachineTerm::ClickFunctionApplication {
                             name: b,
                             arguments: bv,
+                            ..
                         },
                     ) if a == b => {
-                        if SharedPureApplication::intern(a.clone(), av.clone())
-                            != SharedPureApplication::intern(b.clone(), bv.clone())
+                        if SharedPureApplication::identity_for(a, av)
+                            != SharedPureApplication::identity_for(b, bv)
                         {
                             return false;
                         }
@@ -9120,7 +9127,9 @@ impl<'a> TermRewrite<'a> {
                 KernelTermNode::MachineObservationInput { observation, .. }
                     if let Some(application) = observation.captured_machine_application() =>
                 {
-                    let OldMachineTerm::ClickFunctionApplication { name, arguments } = native
+                    let OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = native
                     else {
                         return false;
                     };
@@ -9136,7 +9145,9 @@ impl<'a> TermRewrite<'a> {
                     name: written_name,
                     arguments: written_arguments,
                 } if shared.is_shared_machine_operand() => {
-                    let OldMachineTerm::ClickFunctionApplication { name, arguments } = native
+                    let OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = native
                     else {
                         return false;
                     };
@@ -9664,7 +9675,11 @@ impl<'a> TermRewrite<'a> {
                 }
                 OldMachineTerm::rebuild_pure_application(name.clone(), rewritten)
             }
-            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } => {
                 let mut rewritten = Vec::with_capacity(arguments.len());
                 for argument in arguments {
                     rewritten.push(self.argument(argument));
@@ -9675,6 +9690,7 @@ impl<'a> TermRewrite<'a> {
                 OldMachineTerm::ClickFunctionApplication {
                     name: name.clone(),
                     arguments: rewritten,
+                    declared: declared.clone(),
                 }
             }
             // A slice application's count is a numeric child of its slice:
@@ -10050,7 +10066,7 @@ mod tests {
     fn bounded_uint64_index_refuses_an_oversized_bound_without_opening_the_index() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let index = KernelTerm::checked_call(
+        let index = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt64),
             "opaque_bounded_index".into(),
             vec![],
@@ -10128,7 +10144,7 @@ mod tests {
         let data = Variable(120471);
         let machine = Variable(120472);
         let integer = Variable(120473);
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "counted_bytes".into(),
             vec![
                 PureFunctionArgument::Value(ProgramValue::int32_variable(machine)),
@@ -10248,13 +10264,14 @@ mod tests {
                 PureFunctionArgument::Value(crate::kernel::int32(word.clone())),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(number).into()),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let native = call(7);
         let observation = SharedMachineIntegerTerm::intern(format, native.clone());
         let application = observation.captured_machine_application().unwrap().clone();
         let retained = KernelTerm::machine_observation_leaf(format, observation);
         let integer: SharedIntegerTerm = IntegerTerm::constant_i64(7).into();
-        let typed = KernelTerm::checked_call(
+        let typed = KernelTerm::fixture_call(
             KernelType::Program(format.program_type()),
             application.name().into(),
             vec![
@@ -10289,7 +10306,7 @@ mod tests {
         let format = MachineIntegerType::Int32;
         let ty = KernelType::Program(format.program_type());
         let application = |name: &str| {
-            SharedPureApplication::intern(
+            SharedPureApplication::intern_fixture(
                 name.into(),
                 vec![PureFunctionArgument::Value(crate::kernel::int32(
                     OldMachineTerm::var(Variable(10_993_711)),
@@ -10298,7 +10315,7 @@ mod tests {
         };
         let count = KernelTerm::application_count(&application("counted"))
             .with_machine_observation_type(format);
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             ty.clone(),
             "matched_call".into(),
             vec![KernelTerm::variable(ty, Variable(10_993_712))],
@@ -10321,10 +10338,12 @@ mod tests {
                             _ => unreachable!(),
                         },
                     ),
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 OldMachineTerm::ClickFunctionApplication {
                     name: "other_call".into(),
                     arguments: Vec::new(),
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
         ] {
@@ -10343,7 +10362,7 @@ mod tests {
         let ty = KernelType::Program(format.program_type());
         let argument = Variable(10_993_701);
         let other = Variable(10_993_702);
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             ty.clone(),
             "carrier_leaf_call".into(),
             vec![KernelTerm::variable(ty.clone(), argument)],
@@ -10753,6 +10772,7 @@ mod tests {
                     OldMachineTerm::ClickFunctionApplication {
                         name: "observe".into(),
                         arguments: vec![PureFunctionArgument::algebraic(value.clone())],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                 ))
             };
@@ -10760,6 +10780,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "many".into(),
                     arguments: vec![argument(&from); size],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 }
                 .into(),
             );
@@ -10767,6 +10788,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "many".into(),
                     arguments: vec![argument(&to); size],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 }
                 .into(),
             );
@@ -11308,7 +11330,7 @@ mod tests {
         };
         let observed_array = |memory: SymbolicMemory, pointer: Address| {
             Term::Integer(
-                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                     "observe_array".into(),
                     vec![PureFunctionArgument::ArrayRef {
                         point: Some(crate::kernel::ProgramPoint::of_memory(&memory)),
@@ -11431,6 +11453,7 @@ mod tests {
                 let fanout = OldMachineTerm::ClickFunctionApplication {
                     name: "wide_condition".into(),
                     arguments,
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 };
                 right = OldMachineTerm::If {
                     condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -11574,7 +11597,7 @@ mod tests {
                 ],
             },
         };
-        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(bound_integer).into()),
@@ -11614,7 +11637,7 @@ mod tests {
             &algebraic_replacements,
         );
         let output = rewrite.integer(&input);
-        let expected = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        let expected = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(field_integer).into()),
@@ -11845,7 +11868,7 @@ mod tests {
                 reads[1].clone(),
             ],
         );
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             ty.clone(),
             "mixed".into(),
             vec![
@@ -11853,7 +11876,7 @@ mod tests {
                 KernelTerm::variable(KernelType::Integer, integer),
             ],
         );
-        let outer = KernelTerm::checked_call(ty, "outer_mixed".into(), vec![call.clone()]);
+        let outer = KernelTerm::fixture_call(ty, "outer_mixed".into(), vec![call.clone()]);
         let mut carriers = CarrierVariables {
             read_terms: Some(CollectedReads::default()),
             ..CarrierVariables::default()
@@ -11897,7 +11920,7 @@ mod tests {
         );
         let sum =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [read.clone(), read]);
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "sample".into(),
             vec![sum.clone()],
@@ -11983,7 +12006,7 @@ mod tests {
             address.shared(),
             LoadKind::UInt32,
         );
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             KernelType::Bool,
             "same_reads".into(),
             vec![word.clone(), word],
@@ -12009,8 +12032,10 @@ mod tests {
                 LoadKind::UInt32,
             )),
         ));
-        let application =
-            SharedPureApplication::intern("same_reads".into(), vec![written.clone(), written]);
+        let application = SharedPureApplication::intern_fixture(
+            "same_reads".into(),
+            vec![written.clone(), written],
+        );
         let field = StoredConditionTerm::from_written_call(&application).kernel_operand();
         assert_eq!(pointers(field), [address.clone(), address.clone()]);
         assert_eq!(pointers(call), std::slice::from_ref(&address));
@@ -12618,7 +12643,7 @@ mod tests {
                     1,
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(9).into()),
                 );
-                let application = crate::kernel::SharedPureApplication::intern(
+                let application = crate::kernel::SharedPureApplication::intern_fixture(
                     "mixed_scalar_reads".into(),
                     arguments,
                 );
@@ -12896,7 +12921,7 @@ mod tests {
         integer_replacements.insert(replacement, IntegerTerm::constant_i64(7));
         let mut algebraic_replacements = BTreeMap::new();
         algebraic_replacements.insert(algebraic_source, algebraic_to.clone());
-        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+        let body = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
             "observe".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::var(integer_source).into()),
@@ -13052,7 +13077,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "matched_argument".into(),
                 vec![PureFunctionArgument::Value(argument)],
             );
@@ -13094,7 +13119,8 @@ mod tests {
                 (1..arity)
                     .map(|_| PureFunctionArgument::Value(crate::kernel::int32(source.clone()))),
             );
-            let application = SharedPureApplication::intern("checked_call".into(), arguments);
+            let application =
+                SharedPureApplication::intern_fixture("checked_call".into(), arguments);
             let mut rewrite = TermRewrite::for_bits(&source, MachineOperandView::Old(&target));
             rewrite.enforce_integer_work_limit = true;
             let result =
@@ -13997,7 +14023,7 @@ mod tests {
                     AlgebraicValue::Integer(IntegerTerm::var(integer_x)),
                     AlgebraicValue::Program(ProgramValue::int32_variable(c_x)),
                 ],
-                body: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                body: IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                     "observe_typed_capture".into(),
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(integer_x).into()),

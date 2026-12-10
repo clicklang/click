@@ -3333,7 +3333,9 @@ impl Renderer<'_> {
         let v = written.as_ref();
         match v {
             OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
-            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            OldMachineTerm::ClickFunctionApplication {
+                name, arguments, ..
+            } => {
                 self.push(name);
                 self.push("(");
                 self.pure_arguments(arguments);

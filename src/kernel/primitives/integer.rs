@@ -154,6 +154,8 @@ struct SharedPureApplicationNode {
     creation: u64,
     name: String,
     arguments: ApplicationArguments,
+    /// The callee's declared result type: a payload, not part of `identity`.
+    declared: crate::kernel::DeclaredResultType,
     native_output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
 }
@@ -376,7 +378,12 @@ impl PureApplicationInterner {
         let keys = application_argument_keys(&arguments);
         let fingerprint = application_fingerprint(&name, &keys);
         let identity = self.intern_identity(&name, keys, fingerprint);
-        SharedPureApplication::with_identity(identity, name, arguments)
+        SharedPureApplication::with_identity(
+            identity,
+            name,
+            arguments,
+            crate::kernel::DeclaredResultType::none(),
+        )
     }
 
     fn intern_identity(
@@ -447,6 +454,7 @@ impl SharedPureApplication {
         identity: Arc<PureApplicationIdentity>,
         name: String,
         arguments: Vec<PureFunctionArgument>,
+        declared: crate::kernel::DeclaredResultType,
     ) -> Self {
         // Semantic identity is interned separately from the exact payload.
         // A caller never receives a previous producer's native/shared reading,
@@ -465,19 +473,21 @@ impl SharedPureApplication {
         } else {
             ApplicationArguments::Descriptors(arguments)
         };
-        Self::with_arguments(identity, name, arguments)
+        Self::with_arguments(identity, name, arguments, declared)
     }
 
     fn with_arguments(
         identity: Arc<PureApplicationIdentity>,
         name: String,
         arguments: ApplicationArguments,
+        declared: crate::kernel::DeclaredResultType,
     ) -> Self {
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
             creation: crate::kernel::creation_sequence::next(),
             name,
             arguments,
+            declared,
             native_output: OnceLock::new(),
             common_arguments: Mutex::new(None),
         }))
@@ -559,6 +569,7 @@ impl SharedPureApplication {
                 written: OnceLock::new(),
                 rebuilt: true,
             },
+            self.0.declared.clone(),
         ))
     }
 
@@ -623,8 +634,47 @@ impl SharedPureApplication {
             .clone()
     }
     pub(crate) fn intern(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
+        Self::intern_declared(name, arguments, crate::kernel::DeclaredResultType::none())
+    }
+
+    /// Intern an application with the result type its callee declares,
+    /// taken from the declaration (or a carrier that retains it), never from
+    /// the format a context reads the result at.
+    pub(crate) fn intern_declared(
+        name: String,
+        arguments: Vec<PureFunctionArgument>,
+        declared: crate::kernel::DeclaredResultType,
+    ) -> Self {
         let identity = Self::identity_for(&name, &arguments);
-        Self::with_identity(identity, name, arguments)
+        Self::with_identity(identity, name, arguments, declared)
+    }
+
+    /// A test fixture's application, of a callee declared at `int32`.
+    #[cfg(test)]
+    pub(crate) fn intern_fixture(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
+        Self::intern_declared(name, arguments, crate::kernel::DeclaredResultType::int32())
+    }
+
+    /// Re-intern a Click function call from a carrier that kept its declared
+    /// result type: an old call, a written call or a call node's leaf. A
+    /// carrier that lost it names a producer that dropped the declaration.
+    #[track_caller]
+    pub(crate) fn intern_carried(
+        name: String,
+        arguments: Vec<PureFunctionArgument>,
+        declared: crate::kernel::DeclaredResultType,
+    ) -> Self {
+        debug_assert!(
+            declared.get().is_some(),
+            "the call of `{name}` was re-interned without its declared result type"
+        );
+        Self::intern_declared(name, arguments, declared)
+    }
+
+    /// The result type the callee declares, where the application's maker
+    /// had its declaration.
+    pub(crate) fn declared(&self) -> &crate::kernel::DeclaredResultType {
+        &self.0.declared
     }
 
     pub(crate) fn identity_for(
@@ -875,6 +925,7 @@ impl SharedPureApplication {
             OldMachineTerm::ClickFunctionApplication {
                 name: self.0.name.clone(),
                 arguments: self.arguments().to_vec(),
+                declared: self.0.declared.clone(),
             }
         })
     }
@@ -1644,8 +1695,15 @@ impl SharedMachineIntegerTerm {
             let root = KernelTerm::count_for_observation(ty, application, false);
             return Self::observe_shared(ty, root).expect("count observation");
         }
-        if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
-            let producer = SharedPureApplication::intern(name, arguments);
+        if let OldMachineTerm::ClickFunctionApplication {
+            name,
+            arguments,
+            declared,
+        } = value
+        {
+            // `ty` is the format this observation reads the call at, not the
+            // callee's declaration; the call keeps its own.
+            let producer = SharedPureApplication::intern_carried(name, arguments, declared);
             let observation = Self::application_observation(ty, &producer);
             let identity = Self::from_shared(ty, observation).expect("opaque call observation");
             return Self(Arc::new(SharedMachineIntegerNode {
@@ -2370,7 +2428,10 @@ impl MachineIntegerKey {
     }
 
     fn native_key(ty: MachineIntegerType, value: &OldMachineTerm, indexed: bool) -> Option<Self> {
-        if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
+        if let OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } = value
+        {
             return Some(Self::application(
                 ty,
                 SharedPureApplication::identity_for(name, arguments),
@@ -4242,7 +4303,11 @@ mod tests {
                 element_type: ProgramType::Int32,
             },
         ];
-        let application = SharedPureApplication::intern("selected_array".into(), arguments);
+        let application = SharedPureApplication::intern_declared(
+            "selected_array".into(),
+            arguments,
+            crate::kernel::DeclaredResultType::int32(),
+        );
         let root =
             KernelTermImport::default().machine_call(MachineIntegerType::UInt64, &application);
         let exports = KernelTermExport::machine_export_count();
@@ -4280,7 +4345,10 @@ mod tests {
 
         let written = root.machine_conversion_leaf().unwrap();
         assert!(std::ptr::eq(written, call.native_call()));
-        let OldMachineTerm::ClickFunctionApplication { name, arguments } = written else {
+        let OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } = written
+        else {
             panic!("explicit whole-call output")
         };
         assert_eq!(name, call.name());
@@ -4327,8 +4395,11 @@ mod tests {
                     pointer: pointer.clone(),
                     element_type: ProgramType::Int32,
                 };
-                let application =
-                    SharedPureApplication::intern("selected_read".into(), vec![argument]);
+                let application = SharedPureApplication::intern_declared(
+                    "selected_read".into(),
+                    vec![argument],
+                    crate::kernel::DeclaredResultType::int32(),
+                );
                 let slot = application.common_argument(0).unwrap();
                 let root = KernelTermImport::for_exact_field_inputs()
                     .machine_call(MachineIntegerType::Int32, &application);
@@ -5359,6 +5430,7 @@ mod tests {
                     arguments: vec![PureFunctionArgument::Value(
                         crate::kernel::test_terms::int32_variable_value(912_002),
                     )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             );
             let index = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, index);

@@ -739,7 +739,7 @@ mod tests {
             address.clone(),
             ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into())),
         );
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "state_call".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(ProgramPoint::at(&before), address, LoadKind::Int32),
