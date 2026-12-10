@@ -293,15 +293,18 @@ impl TermRewrite<'_> {
                     value.root()?.with_machine_observation_type(format)
                 }
                 KernelTermNode::Variable(variable) => {
-                    let rewritten = self.bits(&OldMachineTerm::var(*variable));
-                    if rewritten.written_variable() == Some(variable) {
+                    // Transitional, a deletion blocker: the old-type leaf goes
+                    // when `rewrite_leaf` takes a view (with the
+                    // MachineObservationInput and FloatConvert leaves).
+                    match self.rewrite_leaf(&OldMachineTerm::var(*variable)) {
+                        Some(rewritten) if rewritten.written_variable() != Some(variable) => {
+                            KernelTerm::retained_machine_operand(
+                                format,
+                                MachineOperandView::Old(&rewritten),
+                            )
+                        }
                         // Re-importing an untouched declaration can select its registered load.
-                        term.clone()
-                    } else {
-                        KernelTerm::retained_machine_operand(
-                            format,
-                            MachineOperandView::Old(&rewritten),
-                        )
+                        _ => term.clone(),
                     }
                 }
                 KernelTermNode::MemoryLoad { .. } | KernelTermNode::IntegerAddress { .. } => {

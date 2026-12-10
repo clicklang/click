@@ -1107,7 +1107,7 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                         if let Some(root) = producer.root() {
                             collect_numeric_program_carriers(root, variables);
                         } else {
-                            collect_program_value_carriers(producer.old_form(), variables);
+                            collect_rootless_scalar_carriers(producer, variables);
                         }
                     }
                 }
@@ -1494,14 +1494,43 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
                 collect_machine_operand_carriers(operand, variables);
             }
         }
-        ProgramValue::Pointer(pointer) => {
-            for component in pointer.pointers() {
-                collect_pointer_carriers(component, variables);
-            }
-            for count in pointer.metadata_operands() {
-                collect_machine_operand_carriers(count, variables);
+        ProgramValue::Pointer(pointer) => collect_pointer_value_components(pointer, variables),
+    }
+}
+
+/// Read a rootless scalar slot from what its producer stores. A native
+/// value is read in place. A written pointer-sized integer is read as
+/// `ProgramValue::PointerInteger` is: its numeric value, then its pointer.
+/// Other stored producers keep their compatibility reading.
+fn collect_rootless_scalar_carriers(
+    producer: &crate::kernel::execution_value::RetainedProgramValue,
+    variables: &mut CarrierVariables,
+) {
+    if let Some(value) = producer.stored_native_value() {
+        collect_program_value_carriers(value, variables);
+    } else if let Some((numeric, pointer)) = producer.written_pointer_integer_parts()
+        && let Some(numeric) = numeric.stored_native_value()
+    {
+        if variables.visit() {
+            collect_program_value_carriers(numeric, variables);
+            if variables.visit() {
+                collect_pointer_value_components(pointer, variables);
             }
         }
+    } else {
+        collect_program_value_carriers(producer.old_form(), variables);
+    }
+}
+
+fn collect_pointer_value_components(
+    pointer: &crate::kernel::Pointer,
+    variables: &mut CarrierVariables,
+) {
+    for component in pointer.pointers() {
+        collect_pointer_carriers(component, variables);
+    }
+    for count in pointer.metadata_operands() {
+        collect_machine_operand_carriers(count, variables);
     }
 }
 
@@ -9364,23 +9393,30 @@ impl<'a> TermRewrite<'a> {
         Some(exact(&point, &rewritten, kind, bytes))
     }
 
-    fn bits_with_match_reduction(
-        &mut self,
-        v: &OldMachineTerm,
-        reduce_match: bool,
-    ) -> OldMachineTerm {
+    /// The leaf steps of [`Self::bits`], shared with the shared walker's
+    /// Variable leaf: variable renaming and typed replacement, a slice
+    /// binder's count, a comparison read, the bitvector source and a
+    /// registered load. Each is one keyed lookup for the leaf. `None` leaves
+    /// the leaf to the caller; exhausted work yields a zero word, as
+    /// `bits()` does.
+    ///
+    /// Transitional, a deletion blocker for `bits()`: the result is a written
+    /// word because its producers still build words (renamed and sliced
+    /// variables, typed `Bitvector` and machine replacements, comparison read
+    /// slots, registered loads). It becomes a root when they build roots.
+    fn rewrite_leaf(&mut self, v: &OldMachineTerm) -> Option<OldMachineTerm> {
         self.reserve_bitvector_variables_once(v);
         if self.checked_work_exhausted() {
-            return OldMachineTerm::constant(0);
+            return Some((OldMachineTerm::constant(0)));
         }
         self.visit();
         if self.checked_work_exhausted() {
-            return OldMachineTerm::constant(0);
+            return Some((OldMachineTerm::constant(0)));
         }
         if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
-            return OldMachineTerm::var(*mapped);
+            return Some((OldMachineTerm::var(*mapped)));
         }
         if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
@@ -9390,7 +9426,7 @@ impl<'a> TermRewrite<'a> {
                 .and_then(TypedProgramValueReplacement::written_word)
         {
             self.changed = true;
-            return replacement.clone();
+            return Some((replacement.clone()));
         }
         // A slice binder's count goes with its binder
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
@@ -9400,7 +9436,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
-                return OldMachineTerm::var(mapped.element_count());
+                return Some((OldMachineTerm::var(mapped.element_count())));
             }
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
@@ -9408,12 +9444,12 @@ impl<'a> TermRewrite<'a> {
                 && let Some(count) = replacement.written_element_count()
             {
                 self.changed = true;
-                return count.clone();
+                return Some((count.clone()));
             }
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
-            return replacement.written().clone();
+            return Some((replacement.written().clone()));
         }
         if let Some((from, to)) = self.bitvector
             && !self.source_disabled
@@ -9421,16 +9457,16 @@ impl<'a> TermRewrite<'a> {
         {
             self.changed = true;
             // Native output carriers still require a written machine term.
-            // Shared observation rewrites replace the retained node directly
-            // before entering this legacy-output construction.
-            return match to {
+            // The shared walker replaces a node matching a shared `to` before
+            // it reaches this leaf.
+            return Some(match to {
                 MachineOperandView::Old(term) => term.clone(),
                 MachineOperandView::Shared(root) => {
                     root.written_machine_atom().unwrap_or_else(|| {
                         KernelTermExport::machine(root).expect("shared machine replacement")
                     })
                 }
-            };
+            });
         }
         if self.resolve_registered_loads
             && let Some(variable) = v.written_variable()
@@ -9451,22 +9487,35 @@ impl<'a> TermRewrite<'a> {
                     && let Some(value) = materialized_registered_load_value(rewritten)
                 {
                     self.changed = true;
-                    return value;
+                    return Some((value));
                 }
-                return if self.comparison_arithmetic {
-                    crate::kernel::registered_load_read_for_variable(&rewritten)
-                        .map(WrittenMachineRead::into_word)
-                        .unwrap_or(OldMachineTerm::var(rewritten))
-                } else {
-                    OldMachineTerm::var(rewritten)
-                };
+                return Some(
+                    (if self.comparison_arithmetic {
+                        crate::kernel::registered_load_read_for_variable(&rewritten)
+                            .map(WrittenMachineRead::into_word)
+                            .unwrap_or(OldMachineTerm::var(rewritten))
+                    } else {
+                        OldMachineTerm::var(rewritten)
+                    }),
+                );
             }
             if self.checked_work_exhausted() {
-                return OldMachineTerm::constant(0);
+                return Some((OldMachineTerm::constant(0)));
             }
             if self.unsupported_integer_scope {
-                return OldMachineTerm::var(*variable);
+                return Some((OldMachineTerm::var(*variable)));
             }
+        }
+        None
+    }
+
+    fn bits_with_match_reduction(
+        &mut self,
+        v: &OldMachineTerm,
+        reduce_match: bool,
+    ) -> OldMachineTerm {
+        if let Some(word) = self.rewrite_leaf(v) {
+            return word;
         }
         let result = match v {
             OldMachineTerm::Cast {
@@ -10265,6 +10314,42 @@ mod tests {
         assert!(carriers.program_values.contains(&other));
         assert!(!call.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn rootless_pointer_integer_scalar_is_read_from_its_stored_parts() {
+        use crate::kernel::execution_value::RetainedProgramValue;
+        use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
+        let _session = VerificationSession::enter();
+        let numeric = Variable(10_993_711);
+        let block = Variable(10_993_712);
+        let value = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(crate::kernel::test_terms::uint64_variable_value(numeric.0)),
+            pointer: Box::new(Pointer::new(
+                Address::symbolic(block),
+                ProgramType::Int32Pointer,
+            )),
+            kind: PointerIntegerKind::Tagged,
+        });
+        let producer = RetainedProgramValue::from(value.clone());
+        assert!(producer.root().is_none());
+        assert!(producer.written_pointer_integer_parts().is_some());
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut stored = CarrierVariables::for_rewrite(false);
+            stored.pointer_terms = pointer_terms.clone();
+            collect_rootless_scalar_carriers(&producer, &mut stored);
+            let mut native = CarrierVariables::for_rewrite(false);
+            native.pointer_terms = pointer_terms;
+            collect_program_value_carriers(&value, &mut native);
+            assert!(stored.program_values.contains(&numeric));
+            assert!(stored.program_values.contains(&block));
+            assert_eq!(stored.program_values, native.program_values);
+            assert_eq!(stored.integer, native.integer);
+            assert_eq!(stored.pointer_terms, native.pointer_terms);
+            assert_eq!(stored.read_terms, native.read_terms);
+            assert_eq!(stored.nodes, native.nodes);
+        }
+        assert!(!producer.has_pointer_integer_output());
     }
 
     #[test]

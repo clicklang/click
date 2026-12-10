@@ -29,9 +29,7 @@ fn shape_pointer(fact: &ResourceFact) -> Option<(Shape, &Address)> {
     else {
         return None;
     };
-    let Some(pointer) = arguments.pointer(0) else {
-        return None;
-    };
+    let pointer = arguments.pointer(0)?;
     Some((
         (fact.family(), name.clone(), arguments.len(), fact.is_own()),
         pointer.address(),

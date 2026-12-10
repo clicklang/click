@@ -84,6 +84,7 @@ theorem length_nonnegative(xs: List<int32>) {
             List::Cons(value, rest) => {
                 apply(ih(rest));
                 reveal(length(List<int32>::Cons(value, rest)));
+                rewrite(length(List<int32>::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }

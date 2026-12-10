@@ -3665,12 +3665,20 @@ impl MemoryRange {
     /// whose size is the type's and no number Click knows.
     pub(crate) fn access(pointer: Address, program_type: ProgramType) -> Self {
         match program_type {
-            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => Self::new_wide(
-                pointer,
-                OldMachineTerm::uint64_constant(0),
-                parameter.size_term(),
-                1,
-            ),
+            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+                let start = StoredMachineTerm::from_root(KernelTerm::machine_word(
+                    MachineIntegerType::UInt64,
+                    0,
+                ))
+                .expect("uint64 range start");
+                let end = StoredMachineTerm::from_root(KernelTerm::machine_word_call(
+                    MachineIntegerType::UInt64,
+                    parameter.size_call_name(),
+                    Vec::new(),
+                ))
+                .expect("uint64 sizeof range end");
+                Self::from_bound_operands(pointer, start, end, 1, RangeIndexKind::UInt64)
+            }
             other => Self::new_with_element_width(
                 pointer,
                 OldMachineTerm::constant(0),

@@ -3505,6 +3505,7 @@ fn induction_application_proves_missing_premises_and_cold_replays() {
                     Chain::Link(tail) => {
                         apply(ih(tail, n + 1));
                         reveal(copy(Chain::Link(tail)));
+                        rewrite(copy(Chain::Link(tail)), Chain::Link(copy(tail)));
                         rewrite(copy(tail), tail);
                         close();
                     }
@@ -6965,8 +6966,6 @@ theorem check_wrapped(lo: uint64, hi: uint64) {
         have (if old(p[1]) == x {{ 1 }} else {{ 0 }}) == {second} by close();
         have to_integer(my_count(p, 0, 2, x)) == {total} by {{
             reveal(my_count(p, 0, 2, x));
-            rewrite((if old(p[0]) == x {{ 1 }} else {{ 0 }}), {first});
-            rewrite((if old(p[1]) == x {{ 1 }} else {{ 0 }}), {second});
             close();
         }}
         deduce(to_integer(my_count(p, 0, 2, x)) == {total});"#
@@ -29442,7 +29441,7 @@ fn explicit_entry_witnesses_for_cstr_calls_expand_without_search() {
             &crate::surface::claim_labels::claim(
                 &expanded,
                 &sources,
-                "unfold(string::readable(src));",
+                "reveal(string::readable(src));",
             ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.to_string()),
         )
@@ -32725,7 +32724,12 @@ fn whole_iterated_clause_expands_and_rechecks() {
         }
     "#;
     let c_source = "void init_cells(int32* data, int32* occupied, int32 capacity) {}";
-    check_whole_iterated_clause_expansion(source, &[("cells.c", c_source)], "} ‸by");
+    check_whole_iterated_clause_expansion(
+        source,
+        &[("cells.c", c_source)],
+        "} ‸by",
+        "unfold(at(clause_args, arena_cells(data, occupied, capacity))[..]);",
+    );
 }
 
 #[test]
@@ -32741,6 +32745,7 @@ fn whole_iterated_clause_expands_and_rechecks_after_initialization_loop() {
         &source,
         &sources,
         "consumes data[0..capacity];\n    produces arena_cells(data, occupied, capacity);\n} ‸by",
+        "unfold(at(region(5).entry, arena_cells(data, occupied, capacity))[..]);",
     );
 }
 
@@ -32774,15 +32779,18 @@ fn returning_iterated_ownership_expands_and_rechecks() {
     }
 }
 
-fn check_whole_iterated_clause_expansion(source: &str, sources: &[(&str, &str)], contract: &str) {
+fn check_whole_iterated_clause_expansion(
+    source: &str,
+    sources: &[(&str, &str)],
+    contract: &str,
+    expected_unfold: &str,
+) {
     let selected_claim = crate::surface::claim_labels::claim(source, sources, contract);
     let expanded = expand_c_claim_source_by_label(source, sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(
         expanded.contains("fold(arena_cells(data, occupied, capacity)[..]);")
-            && expanded.contains(
-                "unfold(at(region(5).entry, arena_cells(data, occupied, capacity))[..]);"
-            ),
+            && expanded.contains(expected_unfold),
         "{expanded}"
     );
     without_implicit_solve_for_claim(

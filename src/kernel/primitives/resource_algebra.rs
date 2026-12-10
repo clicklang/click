@@ -13040,7 +13040,8 @@ fn wide_bounds_cover(
     assumptions: &PureFactContext,
 ) -> bool {
     let holds = |lower: MachineOperandView<'_>, upper: MachineOperandView<'_>| {
-        lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
+        lower.same_predicate_operand(upper)
+            || lower.retain(MachineIntegerType::UInt64) == upper.retain(MachineIntegerType::UInt64)
             || assumptions.decide_boolean_operand(
                 wide_index_comparison(CompareRelation::LessEqual, lower, upper).producer_view(),
             ) == Some(true)
@@ -13689,7 +13690,9 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
     let retain = |operand: &StoredMachineTerm| {
         let view = operand.operand_view();
         if let MachineOperandView::Old(value) = view
-            && (view.written_literal_bits().is_some() || view.variable().is_some())
+            && (view.written_literal_bits().is_some()
+                || view.variable().is_some()
+                || view.word_call().is_some_and(|(_, words)| words.len() == 0))
         {
             let root =
                 KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
@@ -13799,6 +13802,9 @@ pub(in crate::kernel) fn split_memory_range(
         };
         let holds = |lower: &SharedMachineIntegerTerm, upper: &SharedMachineIntegerTerm| {
             lower == upper
+                || lower
+                    .operand_view()
+                    .same_predicate_operand(upper.operand_view())
                 || assumptions.decide_boolean_operand(
                     wide_index_comparison(
                         CompareRelation::LessEqual,
@@ -13815,6 +13821,9 @@ pub(in crate::kernel) fn split_memory_range(
         }
         let equal = |left: &SharedMachineIntegerTerm, right: &SharedMachineIntegerTerm| {
             left == right
+                || left
+                    .operand_view()
+                    .same_predicate_operand(right.operand_view())
                 || assumptions.decide_boolean_operand(
                     wide_index_comparison(
                         CompareRelation::Equal,
@@ -15615,6 +15624,57 @@ mod shared_wide_bound_tests {
             Some(whole)
         );
         assert!(merge_abutting_memory_ranges(&residues[0], &residues[1], &facts).is_none());
+    }
+
+    #[test]
+    fn symbolic_sizeof_access_covered_by_written_word_call_allocation() {
+        let _session = VerificationSession::enter();
+        let base = Address::new("symbolic_sizeof_alloc".into(), AddressOffset::constant(0));
+        let layout = SymbolicLayoutName::intern(
+            "SymbolicSizeofAlloc",
+            vec![("value".into(), ProgramType::UInt8)],
+        );
+        let size_name = layout.value_type().size_call_name();
+        let start =
+            StoredMachineTerm::from_root(KernelTerm::machine_word(MachineIntegerType::UInt64, 0))
+                .expect("uint64 start");
+        let written_end = StoredMachineTerm::from_root(KernelTerm::written_word_call(
+            MachineIntegerType::UInt64,
+            size_name,
+            [],
+        ))
+        .expect("written sizeof end");
+        let available = MemoryRange::from_bound_operands(
+            base.clone(),
+            start,
+            written_end,
+            1,
+            RangeIndexKind::UInt64,
+        );
+        let required = MemoryRange::object(base.clone(), LayoutSize::Of(layout));
+        let legacy_required = MemoryRange::new_wide(
+            base.clone(),
+            OldMachineTerm::uint64_constant(0),
+            layout.size_term(),
+            1,
+        );
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        assert!(wide_memory_range_covers(&available, &required, &facts));
+        assert_eq!(
+            split_memory_range(&available, &required, &facts),
+            Some(vec![])
+        );
+        assert!(wide_memory_range_covers(
+            &available,
+            &legacy_required,
+            &facts
+        ));
+        assert_eq!(
+            split_memory_range(&available, &legacy_required, &facts),
+            Some(vec![])
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     mod scaling_tests {

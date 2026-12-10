@@ -71,7 +71,7 @@ theorem length_nonnegative<T>(xs: List<T>) {
             }
             List::Cons(value, rest) => {
                 apply(ih(rest));
-                reveal(length(List<T>::Cons(value, rest)));
+                reveal(length(List<T>::Cons(value, rest))); rewrite(length(List<T>::Cons(value, rest)), length(rest) + 1);
                 deduce(length(rest) >= 0);
             }
         }

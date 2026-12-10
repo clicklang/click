@@ -39,6 +39,7 @@ void mark_other(int32 a[], int32 b[], int32 n, int32 j) {
     have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
         apply(integer_range_fold_append(icount(a, 0, 0)));
+        rewrite(icount(a, 0, 1), icount(a, 0, 0) + to_integer(a[0]));
         deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
     have contains(memory(b[0..n]), memory(b[j])) by {

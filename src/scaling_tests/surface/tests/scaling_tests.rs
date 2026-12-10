@@ -467,7 +467,8 @@ theorem count_step(n: uint64{parameters}) {{
     requires full_width_count(n - 1u64) == to_integer(n - 1u64);
     requires to_integer(n - 1u64) == to_integer(n) - to_integer(1u64);
     ensures full_width_count(n) == to_integer(n) by {{
-        reveal(full_width_count(n));
+        apply(integer_range_fold_append(full_width_count(n - 1u64)));
+        rewrite(full_width_count(n), full_width_count(n - 1u64) + 1);
         rewrite(full_width_count(n - 1u64), to_integer(n - 1u64));
         rewrite(to_integer(n - 1u64), to_integer(n) - to_integer(1u64));
         deduce();
@@ -3245,6 +3246,7 @@ fn model_ranked_loops(loop_count: usize) -> (String, String) {
          \x20           Chain::Link(rest) => {\n\
          \x20               apply(ih(rest));\n\
          \x20               reveal(chain_len(Chain::Link(rest)));\n\
+         \x20               rewrite(chain_len(Chain::Link(rest)), chain_len(rest) + 1);\n\
          \x20               deduce(0 <= chain_len(rest));\n\
          \x20           }\n\
          \x20       }\n\

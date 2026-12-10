@@ -2026,7 +2026,7 @@ mod tests {
             "{report}"
         );
         assert!(report.contains("required evidence: at(loop(0).head, occupied[start]) == at(statement(1).exit, occupied[start])"), "{report}");
-        assert!(report.contains("old(i) >= end"), "{report}");
+        assert!(report.contains("i >= end"), "{report}");
     }
 
     #[test]

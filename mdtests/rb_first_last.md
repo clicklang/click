@@ -520,6 +520,14 @@ theorem rb_inorder_last_at_rightmost(tree: RbTree, node: struct rb_node*) {
                         reveal(rb_list_ends_with(
                             List<struct rb_node*>::Cons(identity,
                                 List<struct rb_node*>::Nil), node));
+                        rewrite(rb_list_ends_with(
+                            List<struct rb_node*>::Cons(identity,
+                                List<struct rb_node*>::Nil), node),
+                            if List<struct rb_node*>::Nil == List<struct rb_node*>::Nil {
+                                if node == identity { 1 } else { 0 }
+                            } else {
+                                rb_list_ends_with(List<struct rb_node*>::Nil, node)
+                            });
                         deduce(node == identity);
                     }
                     have rb_list_ends_with(
@@ -735,6 +743,7 @@ struct rb_node* rb_first(const struct rb_root* root) {
             have plug(ctx.model, sub.model) == old(t.model) by {
                 rewrite(ctx.model, Context::Top);
                 reveal(plug(Context::Top, sub.model));
+                rewrite(plug(Context::Top, sub.model), sub.model);
                 rewrite(sub.model, RbTree::Empty);
                 close();
             }
@@ -779,8 +788,8 @@ struct rb_node* rb_first(const struct rb_root* root) {
                             have plug(Context::Left(identity, parent, color, right_model,
                                                   ctx.model), left_model)
                                 == old(t.model) by {
-                                reveal(plug(Context::Left(identity, parent, color,
-                                                        right_model, ctx.model), left_model));
+                                reveal(plug(Context::Left(identity, parent, color, right_model, ctx.model), left_model));
+                                rewrite(plug(Context::Left(identity, parent, color, right_model, ctx.model), left_model), plug(ctx.model, RbTree::Node(identity, parent, color, left_model, right_model)));
                                 rewrite(RbTree::Node(identity, parent, color, left_model,
                                                      right_model), t.model);
                                 close();
@@ -848,6 +857,9 @@ struct rb_node* rb_first(const struct rb_root* root) {
                         rewrite(sub.model, RbTree::Node(identity, parent, color, left_model, right_model));
                         reveal(rb_identity_is(
                             RbTree::Node(identity, parent, color, left_model, right_model), n));
+                        rewrite(rb_identity_is(
+                            RbTree::Node(identity, parent, color, left_model, right_model), n),
+                            if n == identity { 1 } else { 0 });
                         deduce(n == identity);
                     }
                     have rb_list_starts_with(rb_inorder(sub.model), n) == 1 by {
@@ -897,6 +909,7 @@ struct rb_node* rb_last(const struct rb_root* root) {
             have plug(ctx.model, sub.model) == old(t.model) by {
                 rewrite(ctx.model, Context::Top);
                 reveal(plug(Context::Top, sub.model));
+                rewrite(plug(Context::Top, sub.model), sub.model);
                 rewrite(sub.model, RbTree::Empty);
                 close();
             }
@@ -941,8 +954,8 @@ struct rb_node* rb_last(const struct rb_root* root) {
                             have plug(Context::Right(identity, parent, color, left_model,
                                                   ctx.model), right_model)
                                 == old(t.model) by {
-                                reveal(plug(Context::Right(identity, parent, color,
-                                                        left_model, ctx.model), right_model));
+                                reveal(plug(Context::Right(identity, parent, color, left_model, ctx.model), right_model));
+                                rewrite(plug(Context::Right(identity, parent, color, left_model, ctx.model), right_model), plug(ctx.model, RbTree::Node(identity, parent, color, left_model, right_model)));
                                 rewrite(RbTree::Node(identity, parent, color, left_model,
                                                      right_model), t.model);
                                 close();
@@ -1010,6 +1023,9 @@ struct rb_node* rb_last(const struct rb_root* root) {
                         rewrite(sub.model, RbTree::Node(identity, parent, color, left_model, right_model));
                         reveal(rb_identity_is(
                             RbTree::Node(identity, parent, color, left_model, right_model), n));
+                        rewrite(rb_identity_is(
+                            RbTree::Node(identity, parent, color, left_model, right_model), n),
+                            if n == identity { 1 } else { 0 });
                         deduce(n == identity);
                     }
                     have rb_list_ends_with(rb_inorder(sub.model), n) == 1 by {

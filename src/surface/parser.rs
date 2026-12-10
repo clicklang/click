@@ -286,6 +286,9 @@ pub(in crate::surface) struct ProgramLayouts {
     pub(in crate::surface) function_addresses:
         BTreeMap<String, Option<(String, crate::kernel::CallbackSignature)>>,
     pub(in crate::surface) program_object_names: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
+    /// By function, the block-scope locals among its program objects: names
+    /// a contract clause reads only at a point of the body, under `at(...)`.
+    pub(in crate::surface) local_object_names: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     pub(in crate::surface) c_library_names_by_function:
         BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     /// Native declarations that can supply a const library value, with a
@@ -1136,6 +1139,7 @@ struct Parser {
     loop_proof_value_names: crate::persistent::PersistentSet<String>,
     resource_parameters: BTreeMap<String, usize>,
     program_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
+    local_object_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names_by_function: BTreeMap<String, std::sync::Arc<BTreeSet<String>>>,
     c_library_names: Option<std::sync::Arc<BTreeSet<String>>>,
     c_library_globals: std::sync::Arc<BTreeMap<String, (syntax::CGlobal, u64)>>,
@@ -2026,6 +2030,7 @@ impl Parser {
         parser.string_literal_values = layouts.string_literal_values;
         parser.string_literal_owners = layouts.string_literal_owners;
         parser.program_object_names_by_function = layouts.program_object_names;
+        parser.local_object_names_by_function = layouts.local_object_names;
         parser.c_library_names_by_function = layouts.c_library_names_by_function;
         parser.c_library_globals = layouts.c_library_globals;
         parser.rust_enum_types = layouts.rust_enum_types;
@@ -2428,6 +2433,7 @@ impl Parser {
             reference_binding_binders: BTreeMap::new(),
             reference_binding_function: None,
             program_object_names_by_function: BTreeMap::new(),
+            local_object_names_by_function: BTreeMap::new(),
             c_library_names_by_function: BTreeMap::new(),
             c_library_names: None,
             c_library_globals: Default::default(),
@@ -6453,6 +6459,11 @@ impl Parser {
                 )));
             }
         }
+        let local_object_names = table_name
+            .as_ref()
+            .and_then(|name| self.local_object_names_by_function.get(name))
+            .cloned()
+            .unwrap_or_default();
         let program_object_names = table_name
             .as_ref()
             .and_then(|name| self.program_object_names_by_function.get(name))
@@ -6630,6 +6641,7 @@ impl Parser {
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
             },
             program_object_names,
+            local_object_names,
             recursion_peers,
             signature,
             external,
