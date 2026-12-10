@@ -2688,6 +2688,87 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_complete_word_cast_raises_after_its_c_place_leaves_scope() {
+        let records = round_trip_records(
+            "list_prepend.md",
+            r#"
+```c filename=list_prepend.c
+struct node {
+    int32 value;
+    unsigned long word;
+};
+
+struct node *list_prepend(int32 value, struct node *tail) {
+    struct node *node = malloc(sizeof(struct node));
+    if (node == 0) {
+        return tail;
+    }
+    node->value = value;
+    node->word = (unsigned long)tail;
+    return node;
+}
+```
+```click
+import click::separation;
+import click::integer;
+
+resource marked_list(node: struct node*) {
+    if node != 0 {
+        owns allocation(node, sizeof(struct node));
+        owns *node;
+        fact aligned(node, 8);
+        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((node->word & ~1) as (struct node *)) == next;
+        owns marked_list(next);
+    }
+}
+
+verifying "list_prepend.c";
+struct node* list_prepend(int32 value, struct node* tail) {
+    requires aligned(tail, 8);
+    consumes marked_list(tail);
+    produces marked_list(result);
+    ensures result == tail or result != 0;
+    ensures aligned(result, 8);
+} by {
+    step_until(statement(1).entry);
+    if node == 0 {
+        step_until(function.exit);
+    } else {
+        step_until(function.exit);
+        have aligned(tail, 8) by close();
+        have result->word == address(tail) by close();
+        have (result->word & 1) == 0u64 by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have result->word == address(tail) + (result->word & 1) by {
+            rewrite((result->word & 1), 0u64);
+            rewrite(result->word, address(tail));
+            close();
+        }
+        have (result->word & ~1) == address(tail) by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have ((result->word & ~1) as (struct node *)) == tail by { close(); }
+        fold(marked_list(result));
+    }
+}
+```
+"#,
+        );
+        let cast = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "condition:PointerEqual" && fields[4] == "have"
+        });
+        let cast = cast.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(cast[0], "same", "{cast:#?}");
+        assert!(
+            cast[7].starts_with("at(statement(4).exit, ((node->word & "),
+            "{cast:#?}"
+        );
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_rewritten_guarded_constructor_match_round_trips() {

@@ -12952,16 +12952,16 @@ fn synthesize_pointer_equality_operand(
                 && origin.point != **numeric)
                 .then_some(origin)
         });
-        let cast_at = |selected: &ExecutionState| {
+        let cast_at = |selected: &ExecutionState, cell: Option<&Address>| {
             let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
             else {
                 note_reason(|| "integer-converted pointer: its word has no spelling".into());
                 return None;
             };
-            let read_at_cast = if let Some(origin) = &split_origin {
+            let read_at_cast = if let Some(cell) = cell {
                 Some(
                     synthesize_cell_place(
-                        &origin.defining_address,
+                        cell,
                         format.program_type(),
                         parameter_binding,
                         selected,
@@ -12980,16 +12980,39 @@ fn synthesize_pointer_equality_operand(
                 read_at_cast,
             )
         };
-        let cast = match &split_origin {
-            Some(origin)
-                if state
-                    .program_point()
-                    .pointer_read_point(&origin.defining_address)
-                    != origin.point =>
-            {
-                synthesize_at_read_origin(&origin.point, state, cast_at)
-            }
-            _ => cast_at(state),
+        let cast = if let Some(origin) = &split_origin
+            && state
+                .program_point()
+                .pointer_read_point(&origin.defining_address)
+                != origin.point
+        {
+            synthesize_at_read_origin(&origin.point, state, |selected| {
+                cast_at(selected, Some(&origin.defining_address))
+            })
+        } else {
+            cast_at(
+                state,
+                split_origin.as_ref().map(|origin| &origin.defining_address),
+            )
+            .or_else(|| {
+                // Equal bytes can outlive the C name that reads them.
+                // Scope the entire cast at the retained origin, where its
+                // C place still names the recorded numeric word.
+                let (numeric, cell, kind) = read.as_ref()?;
+                let point = split_origin
+                    .as_ref()
+                    .map_or(*numeric, |origin| &origin.point);
+                synthesize_at_read_origin(point, state, |selected| {
+                    let selected_point = selected.program_point();
+                    if selected_point.point_for_read(cell, *kind).as_ref() == Some(*numeric)
+                        || selected_point.names_exact_read(numeric)
+                    {
+                        cast_at(selected, Some(cell))
+                    } else {
+                        None
+                    }
+                })
+            })
         };
         if cast.is_none() {
             note_reason(|| {
@@ -13088,6 +13111,9 @@ fn synthesize_integer_pointer_cast(
         (SyntaxTerm::BitwiseAnd(left, right), Some(false)) => (*left, Some((right, false))),
         (word, _) => (word, None),
     };
+    if read_at_cast.is_some() && mask_on_left.is_some() && mask.is_none() {
+        return None;
+    }
     let cast = |read| {
         let word = match mask {
             Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),
