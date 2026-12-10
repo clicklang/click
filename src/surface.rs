@@ -14215,7 +14215,9 @@ impl ClickError {
             call_site: obligation.call_requirement_site().cloned(),
             assertion_condition: None,
             theorem_source: None,
-            statement_safety: obligation.is_signed_arithmetic_bound(),
+            statement_safety: obligation.is_signed_arithmetic_bound()
+                || (obligation.requires_statement_entry()
+                    && obligation.call_requirement_site().is_none()),
             surface: None,
         }));
         self
