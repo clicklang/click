@@ -6580,15 +6580,26 @@ fn raise_kernel_term_dispatch(
         )?,
         Node::Call { name, arguments } => {
             let call = raise_call(name, arguments, parameter_binding, state, bound_variables)?;
-            // The root may read a call's word at the other signedness. Its
-            // declaration alone cannot recover that selected interpretation.
+            // The call node keeps its callee's declared result type. A root
+            // that reads the call at that type is the call as written; one
+            // that reads its word at the other signedness is a cast of it.
             // Native 128-bit calls refuse even identity casts, so their
             // unchanged declaration remains the supported spelling.
             if let KernelType::Program(ty) = term.ty()
                 && MachineIntegerType::from_program_type(*ty)
                     .is_some_and(|format| format.format().bits() <= 64)
             {
-                synthesize_observation_operand(call, *ty)?
+                let Some(declared) = term.declared_result().get() else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!("machine call `{name}`: no declared result type is retained")
+                    });
+                    return None;
+                };
+                if declared == term.ty() {
+                    call
+                } else {
+                    synthesize_observation_operand(call, *ty)?
+                }
             } else {
                 call
             }
