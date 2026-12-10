@@ -1845,6 +1845,9 @@ pub struct FunctionBlock {
     body: parser::DeclarationBody,
     /// C objects visible in this declaration, supplied by the source frontend.
     program_object_names: std::sync::Arc<BTreeSet<String>>,
+    /// The block-scope locals among those objects, which exist only while
+    /// the body runs.
+    local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
@@ -9394,6 +9397,14 @@ pub(crate) fn program_point_can_name_result(selector: Option<&ProgramPointSelect
             point.region == CodeRegionRef::Function && point.kind == ProgramPointKind::Exit
         }
     }
+}
+
+/// The names a proposition reads outside any nested state: not under
+/// `old(...)` or `at(...)`.
+pub(crate) fn proposition_current_names(proposition: &SyntaxProposition) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    collect_current_proposition_variables(proposition, &mut names);
+    names
 }
 
 /// Whether `result` occurs in a proposition outside any nested state.

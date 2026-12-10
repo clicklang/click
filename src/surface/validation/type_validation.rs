@@ -492,6 +492,18 @@ fn validate_scoped_integer_proposition_one(
                             "mathematical Integer expressions do not support `in` comparisons in {context}"
                         )));
                     }
+                    // Each side is typed, as a comparison's operands are:
+                    // `to_integer(Step::Next(1))` converts no machine integer.
+                    for side in [left, right] {
+                        infer_scoped_spec_value_type(
+                            side,
+                            variables,
+                            integer_bindings,
+                            click_functions,
+                            context,
+                            true,
+                        )?;
+                    }
                     return Ok(());
                 }
                 return validate_comparison_expression_types(

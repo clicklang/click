@@ -432,6 +432,15 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                     "requires",
                     &context,
                 )?;
+                refuse_a_local_outside_the_body(proposition, function, &context)?;
+                if proposition_names_a_point_after_entry(proposition) {
+                    return Err(ClickError::new(format!(
+                        "`at(...)` past `function.entry`, and call results or parameters, name \
+                         points of `{}`'s body, which a requirement precedes; they are not \
+                         available in {context}",
+                        function.signature().name()
+                    )));
+                }
                 reject_held_outside_execution(proposition, &context)?;
                 validate_predicate_calls_in_proposition(
                     proposition,
@@ -483,6 +492,7 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                         "ensures",
                         &context,
                     )?;
+                    refuse_a_local_outside_the_body(proposition, function, &context)?;
                     reject_held_outside_execution(proposition, &context)?;
                     validate_predicate_calls_in_proposition(
                         proposition,
@@ -576,6 +586,40 @@ fn validate_contract_proposition_names(
         )));
     }
     Ok(())
+}
+
+/// A block-scope local exists only while the body runs: a clause reads it
+/// at a point of the body, under `at(...)`, never bare at entry or exit.
+fn refuse_a_local_outside_the_body(
+    proposition: &SyntaxProposition,
+    function: &FunctionBlock,
+    context: &str,
+) -> Result<(), ClickError> {
+    if function.local_object_names.is_empty() {
+        return Ok(());
+    }
+    let parameters = function
+        .signature()
+        .parameters()
+        .iter()
+        .map(|parameter| parameter.name())
+        .collect::<BTreeSet<_>>();
+    match crate::surface::proposition_current_names(proposition)
+        .into_iter()
+        .find(|name| {
+            // A bare `result` is the contract's result, never a local
+            // the body happens to name `result`.
+            name != "result"
+                && function.local_object_names.contains(name)
+                && !parameters.contains(name.as_str())
+        }) {
+        Some(name) => Err(ClickError::new(format!(
+            "`{name}` is a local of `{}`, which exists only while its body runs; \
+             read it at a point of the body, as `at(statement(i).exit, {name})`, in {context}",
+            function.signature().name()
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// A function cannot hand back two owners of one place. `owns X` already

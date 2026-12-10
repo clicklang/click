@@ -1428,6 +1428,10 @@ pub(super) fn record_function_tables(
     // Statement states can name locals at the recorded boundary. Index
     // their declarations once, alongside the function's ambient objects;
     // state lowering still checks whether each local is available there.
+    // A local that shares a file-scope object's spelling leaves a contract's
+    // bare name to that object.
+    let ambient = names.clone();
+    let mut locals = BTreeSet::new();
     let mut pending = vec![function.body()];
     while let Some(statement) = pending.pop() {
         match statement {
@@ -1435,6 +1439,9 @@ pub(super) fn record_function_tables(
             | syntax::CStatement::DeclareStructValue { name, .. } => {
                 library_names.remove(name.source_name());
                 names.insert(name.source_name().to_owned());
+                if !ambient.contains(name.source_name()) {
+                    locals.insert(name.source_name().to_owned());
+                }
             }
             syntax::CStatement::Seq(first, second) => {
                 pending.push(second);
@@ -1491,6 +1498,13 @@ pub(super) fn record_function_tables(
             .c_library_names_by_function
             .insert(function.name().to_owned(), library_names);
     }
+    let locals = std::sync::Arc::new(locals);
+    tables
+        .local_object_names
+        .insert(function.source_name().to_string(), locals.clone());
+    tables
+        .local_object_names
+        .insert(function.name().to_string(), locals);
     let names = std::sync::Arc::new(names);
     tables
         .program_object_names

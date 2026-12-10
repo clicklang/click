@@ -1308,8 +1308,14 @@ impl AnnotationLowerer<'_> {
                         },
                     )
                 }
-                crate::surface::SurfaceLetValue::Integer(_) => {
-                    unreachable!("a native let elaborates no Integer value")
+                crate::surface::SurfaceLetValue::Integer(value) => {
+                    let value = self.lower_surface_integer(value, environment)?;
+                    let mut body_environment = environment.clone();
+                    body_environment.values.remove(name);
+                    body_environment.algebraic_values.remove(name);
+                    body_environment.array_refs.remove(name);
+                    body_environment.integer_values.insert(name.clone(), value);
+                    self.lower_surface_native(body, &body_environment)
                 }
             },
             // As the Syntax lowering casts a native operand.
@@ -4425,10 +4431,17 @@ impl Elaborator<'_> {
                 declared,
             ));
         }
+        // An Integer value binds a mathematical Integer the native body
+        // reads in its own Integer subterms.
         if matches!(click_type, Some(ClickType::Integer))
             || self.contract_expression_is_integer(value, typing)
         {
-            return None;
+            return Some((
+                crate::surface::SurfaceLetValue::Integer(
+                    self.integer_surface_term(value.clone(), typing),
+                ),
+                Some(ClickType::Integer),
+            ));
         }
         let term = self.native_operand(value, typing)?;
         // The body sees the name at its stated type, or else at its C
