@@ -2673,8 +2673,16 @@ pub(in crate::kernel) fn assumptions_with_path_context(
     for fact in facts.fact_iter() {
         assumptions = assumptions.assume_execution_pure_fact(fact);
     }
+    // A written statement's private candidate can use the source domains
+    // it has already recorded. They remain obligations and the statement
+    // driver checks them against its original frontier before publishing it.
+    let preparing_written_domains = assumptions.retains_written_statement_domains();
     for obligation in obligations {
-        if obligation.is_assumable() {
+        if obligation.is_assumable()
+            || (preparing_written_domains
+                && obligation.requires_statement_entry()
+                && obligation.call_requirement_site().is_none())
+        {
             assumptions = assumptions.assume_proposition(obligation.proposition().clone());
         }
     }

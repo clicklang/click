@@ -1170,8 +1170,7 @@ fn apply_retained_machine_operator(
         None
     };
     let mut obligations = obligations;
-    let formation_context = if op == Op::Add
-        && !matches!(pointer_result_use, PointerResultUse::Access)
+    let formation_context = if !matches!(pointer_result_use, PointerResultUse::Access)
         && retains_written_statement_domains(assumptions)
         && let Some((width, _)) = &pointer_arithmetic
     {
@@ -1179,6 +1178,7 @@ fn apply_retained_machine_operator(
             state,
             [left_value, &right_value],
             *width,
+            op,
             pointer_result_use,
             assumptions,
             &mut obligations,
@@ -1480,25 +1480,40 @@ fn retain_written_pointer_index_bounds(
     state: &ExecutionState,
     [left, right]: [&ExecutionValue; 2],
     byte_width: u32,
+    operation: Op,
     result_use: PointerResultUse,
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<Box<PureFactContext>> {
-    let [lower, upper] = written_pointer_index_bounds(state, left, right, byte_width, result_use)?;
-    let context = assumptions
+    let domain =
+        written_pointer_index_domain(state, left, right, byte_width, operation, result_use)?;
+    let [lower, upper] = domain.bounds;
+    let mut context = assumptions
         .clone()
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
-    let requirement = match result_use {
+    if let Some((guard, requirement)) = domain.accumulated_offset {
+        // The guard is the machine overflow check for the same arithmetic
+        // whose representability the driver proves in the written domain.
+        context = context.assume_proposition(guard);
+        obligations.push(requirement);
+    }
+    obligations.push(pointer_index_requirement([lower, upper], result_use));
+    Some(Box::new(context))
+}
+
+fn pointer_index_requirement(
+    [lower, upper]: [Proposition; 2],
+    result_use: PointerResultUse,
+) -> ProofObligation {
+    match result_use {
         PointerResultUse::Value => pointer_formation_requirement([lower, upper]),
         PointerResultUse::IndexedRead => indexed_read_requirement([lower, upper]),
         PointerResultUse::IndexedWrite => {
             super::statements::indexed_store_requirement([lower, upper], true)
         }
         PointerResultUse::Access => unreachable!("the access has a separate memory domain"),
-    };
-    obligations.push(requirement);
-    Some(Box::new(context))
+    }
 }
 
 fn pointer_formation_requirement([lower, upper]: [Proposition; 2]) -> ProofObligation {
@@ -1507,22 +1522,30 @@ fn pointer_formation_requirement([lower, upper]: [Proposition; 2]) -> ProofOblig
         .with_statement_entry_required(true)
 }
 
-fn written_pointer_index_bounds(
+struct WrittenPointerIndexDomain {
+    bounds: [Proposition; 2],
+    accumulated_offset: Option<(Proposition, ProofObligation)>,
+}
+
+fn written_pointer_index_domain(
     state: &ExecutionState,
     left: &ExecutionValue,
     right: &ExecutionValue,
     byte_width: u32,
+    operation: Op,
     result_use: PointerResultUse,
-) -> Option<[Proposition; 2]> {
+) -> Option<WrittenPointerIndexDomain> {
     let inclusive = matches!(result_use, PointerResultUse::Value);
-    let (pointer, index) = [(left, right), (right, left)]
-        .into_iter()
-        .find_map(|(pointer, index)| Some((pointer.pointer()?, index)))?;
+    let (pointer, index) = match operation {
+        Op::Add => [(left, right), (right, left)]
+            .into_iter()
+            .find_map(|(pointer, index)| Some((pointer.pointer()?, index)))?,
+        Op::Subtract => (left.pointer()?, right),
+        _ => return None,
+    };
     let address = pointer.address();
-    if address != &address.object_base()
-        || pointer.provenance() != &address.object_identity()
-        || pointer.bounds().is_some()
-    {
+    let base = address.object_base();
+    if pointer.provenance() != &base.object_identity() || pointer.bounds().is_some() {
         return None;
     }
     // A pointer-sized integer's representation record stays with the value
@@ -1534,13 +1557,56 @@ fn written_pointer_index_bounds(
     } else {
         index.written_machine()?
     };
+    if operation == Op::Subtract && format != MachineIntegerType::Int32 {
+        return None;
+    }
     let upper_relation = if inclusive {
         CompareRelation::LessEqual
     } else {
         CompareRelation::LessThan
     };
+    let previous = if *address == base {
+        None
+    } else if operation == Op::Add && format == MachineIntegerType::Int32 {
+        // One exact prior displacement. A narrowed residue of a wider or
+        // compound byte offset would not justify bounds on the new address.
+        let previous = address.offset_from_base(&base)?;
+        let stride = i64::from(byte_width);
+        Some(match previous.view() {
+            OffsetView::Int32Scaled { index, byte_width } if byte_width == stride => {
+                index.structural_value().clone()
+            }
+            OffsetView::Constant(bytes) if bytes.checked_rem(stride)? == 0 => {
+                let index = i32::try_from(bytes.checked_div(stride)?).ok()?;
+                OldMachineTerm::constant(index as u32)
+            }
+            _ => return None,
+        })
+    } else {
+        return None;
+    };
+    let mut accumulated_offset = None;
     let signed_bounds = |start, end| {
         let index = index.try_written_predicate_operand().ok()?.into_owned();
+        let index = if operation == Op::Subtract {
+            OldMachineTerm::subtract(OldMachineTerm::constant(0), index)
+        } else {
+            index
+        };
+        let index = if let Some(previous) = previous {
+            let guard = StoredConditionTerm::signed_add_overflows(previous.clone(), index.clone());
+            if PureFactContext::decide_intrinsic_operand(guard.producer_view()) != Some(false) {
+                let requirement = super::operators::signed_arithmetic_requirement(
+                    MachineIntegerType::Int32,
+                    Op::Add,
+                    [&previous, &index].map(MachineOperandView::Old),
+                );
+                accumulated_offset = Some((Proposition::condition_is(guard, false), requirement));
+            }
+            OldMachineTerm::add(previous, index)
+        } else {
+            index
+        };
         let upper = if inclusive {
             StoredConditionTerm::signed_less_equal(index.clone(), end)
         } else {
@@ -1562,8 +1628,8 @@ fn written_pointer_index_bounds(
         let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
         let range = state
             .resources()
-            .unique_memory_member_with_base(address, include_views)?;
-        if range.element_width() != byte_width || inclusive && range.start_pointer() != *address {
+            .unique_memory_member_with_base(&base, include_views)?;
+        if range.element_width() != byte_width || inclusive && range.start_pointer() != base {
             return None;
         }
         match (format, range.wide_bounds()) {
@@ -1587,16 +1653,20 @@ fn written_pointer_index_bounds(
     } else {
         return None;
     };
-    if [lower.producer_view(), upper.producer_view()]
-        .into_iter()
-        .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
+    if accumulated_offset.is_none()
+        && [lower.producer_view(), upper.producer_view()]
+            .into_iter()
+            .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
     {
         return None;
     }
-    Some([
-        Proposition::condition_is(lower, true),
-        Proposition::condition_is(upper, true),
-    ])
+    Some(WrittenPointerIndexDomain {
+        bounds: [
+            Proposition::condition_is(lower, true),
+            Proposition::condition_is(upper, true),
+        ],
+        accumulated_offset,
+    })
 }
 
 fn retain_pointer_arithmetic_path(
@@ -1700,6 +1770,21 @@ fn retained_comparison(
     )
 }
 
+fn conditional_indexed_read_operands(
+    expression: &ProgramExpression,
+) -> Option<[&ProgramExpression; 2]> {
+    match expression {
+        ProgramExpression::Index(base, index) => Some([base, index]),
+        ProgramExpression::Load(pointer)
+        | ProgramExpression::TypedLoad {
+            pointer,
+            volatile: false,
+            ..
+        } if let ProgramExpression::Add(base, index) = pointer.as_ref() => Some([base, index]),
+        _ => None,
+    }
+}
+
 /// These operands observe scalar values without a volatile access.
 fn scalar_arithmetic_operand(
     state: &ExecutionState,
@@ -1707,7 +1792,8 @@ fn scalar_arithmetic_operand(
     allow_pointer: bool,
 ) -> bool {
     use ProgramExpression as E;
-    let pure_operand = |operand| scalar_arithmetic_operand(state, operand, allow_pointer);
+    let pure_operand =
+        |operand: &ProgramExpression| scalar_arithmetic_operand(state, operand, allow_pointer);
     let scalar = |ty: ProgramType| {
         if allow_pointer && ty.is_pointer() {
             return true;
@@ -1717,7 +1803,7 @@ fn scalar_arithmetic_operand(
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
         ) || MachineIntegerType::from_program_type(ty).is_some_and(|ty| ty.format().bits() <= 64)
     };
-    let prepare_read = |base: &ProgramExpression| {
+    let prepare_read = |[base, index]: [&ProgramExpression; 2]| {
         if let E::Variable(name) = base
             && matches!(
                 state.locals.binding(name),
@@ -1730,7 +1816,7 @@ fn scalar_arithmetic_operand(
                 )
             )
         {
-            has_written_indexed_read_plan(state, expression)
+            has_written_indexed_read_plan(state, expression) || pure_operand(index)
         } else {
             false
         }
@@ -1769,13 +1855,9 @@ fn scalar_arithmetic_operand(
         E::AddressOf(target) if allow_pointer && let E::Index(base, index) = target.as_ref() => {
             pure_operand(base) && pure_operand(index)
         }
-        E::Index(base, _) => prepare_read(base),
-        E::Load(pointer)
-        | E::TypedLoad {
-            pointer,
-            volatile: false,
-            ..
-        } if let E::Add(base, _) = pointer.as_ref() => prepare_read(base),
+        E::Index(..) | E::Load(_) | E::TypedLoad { .. } => {
+            conditional_indexed_read_operands(expression).is_some_and(prepare_read)
+        }
         E::Equal(left, right)
         | E::NotEqual(left, right)
         | E::LessThan(left, right)
@@ -1854,26 +1936,49 @@ impl PreparedConditionalArm {
     }
 }
 
-fn prepare_conditional_pointer_formation(
+/// Prepare a guarded address's obligations without using the address for a read.
+fn prepare_conditional_address_requirements(
     state: &ExecutionState,
     arm: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ProofObligation>>> {
-    let (left, right) = match arm {
-        ProgramExpression::Add(left, right)
-            if program_expression_pointee_type(state, arm).is_some() =>
-        {
-            (left, right)
-        }
-        ProgramExpression::AddressOf(target)
-            if let ProgramExpression::Index(base, index) = target.as_ref() =>
-        {
-            (base, index)
-        }
-        _ => return Ok(None),
-    };
-    let op = Binary::Machine(Op::Add);
+    let (operation, [left, right], result_use) =
+        if let Some(operands) = conditional_indexed_read_operands(arm) {
+            (Op::Add, operands, PointerResultUse::IndexedRead)
+        } else {
+            match arm {
+                ProgramExpression::Add(left, right)
+                    if program_expression_pointee_type(state, arm).is_some() =>
+                {
+                    (
+                        Op::Add,
+                        [left.as_ref(), right.as_ref()],
+                        PointerResultUse::Value,
+                    )
+                }
+                ProgramExpression::Subtract(left, right)
+                    if program_expression_pointee_type(state, arm).is_some() =>
+                {
+                    (
+                        Op::Subtract,
+                        [left.as_ref(), right.as_ref()],
+                        PointerResultUse::Value,
+                    )
+                }
+                ProgramExpression::AddressOf(target)
+                    if let ProgramExpression::Index(base, index) = target.as_ref() =>
+                {
+                    (
+                        Op::Add,
+                        [base.as_ref(), index.as_ref()],
+                        PointerResultUse::Value,
+                    )
+                }
+                _ => return Ok(None),
+            }
+        };
+    let op = Binary::Machine(operation);
     let Ok([left_path]) = <[_; 1]>::try_from(evaluate_arithmetic_operand(
         state,
         left,
@@ -1900,10 +2005,12 @@ fn prepare_conditional_pointer_formation(
     let ExpressionOutcome::Value(right_value) = right_path.outcome else {
         return Ok(None);
     };
-    let Some((pointer, expression)) = [(&left_value, left), (&right_value, right)]
-        .into_iter()
-        .find_map(|(value, expression)| Some((value.pointer()?, expression)))
-    else {
+    let Some((pointer, index, expression)) = [
+        (&left_value, &right_value, left),
+        (&right_value, &left_value, right),
+    ]
+    .into_iter()
+    .find_map(|(value, index, expression)| Some((value.pointer()?, index, expression))) else {
         return Ok(None);
     };
     let Some(width) = super::operators::pointer_value_step_width(
@@ -1912,18 +2019,47 @@ fn prepare_conditional_pointer_formation(
     ) else {
         return Ok(None);
     };
-    let Some(bounds) = written_pointer_index_bounds(
+    let Some(domain) = written_pointer_index_domain(
         state,
         &left_value,
         &right_value,
         width,
-        PointerResultUse::Value,
+        operation,
+        result_use,
     ) else {
         return Ok(None);
     };
     let mut obligations = left_path.obligations;
     obligations.extend(right_path.obligations);
-    obligations.push(pointer_formation_requirement(bounds));
+    obligations.extend(
+        domain
+            .accumulated_offset
+            .map(|(_, requirement)| requirement),
+    );
+    obligations.push(pointer_index_requirement(domain.bounds, result_use));
+    if matches!(result_use, PointerResultUse::IndexedRead) {
+        let Some(value_type) = program_expression_lvalue_type(state, arm) else {
+            return Ok(None);
+        };
+        let numeric = index.native();
+        let Some((format, index)) = numeric.numeric_value().written_integer_operand() else {
+            return Ok(None);
+        };
+        let Ok(index) = index.try_written_predicate_operand() else {
+            return Ok(None);
+        };
+        let wide = format == MachineIntegerType::UInt64;
+        let address =
+            pointer
+                .address()
+                .offset_by_typed_elements(index.into_owned(), width, wide, wide);
+        obligations.extend(super::memory_loads::written_initialization_requirement(
+            state.memory(),
+            state.path_link(),
+            &address,
+            value_type,
+        ));
+    }
     Ok(Some(obligations))
 }
 
@@ -1957,14 +2093,15 @@ fn prepare_scalar_conditional_paths(
     });
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
-        if !retain_value && let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
-            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
-        }
-        if !retain_value
-            && let Some(requirements) =
-                prepare_conditional_pointer_formation(state, arm, &entry, budget)?
-        {
-            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+        if !retain_value {
+            if let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
+                return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+            }
+            if let Some(requirements) =
+                prepare_conditional_address_requirements(state, arm, &entry, budget)?
+            {
+                return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+            }
         }
         let _boolean = super::ConditionValueScope::enter();
         let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
