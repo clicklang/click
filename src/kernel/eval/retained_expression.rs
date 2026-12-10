@@ -24,9 +24,32 @@ enum OperandReading {
     Numeric,
 }
 
+#[derive(Clone, Copy)]
+struct ScalarPreparation {
+    reading: OperandReading,
+    operands_validated: bool,
+}
+
 thread_local! {
-    static ARITHMETIC_OPERAND_READING: std::cell::Cell<OperandReading> =
-        const { std::cell::Cell::new(OperandReading::Selected) };
+    static SCALAR_PREPARATION: std::cell::Cell<ScalarPreparation> =
+        const { std::cell::Cell::new(ScalarPreparation {
+            reading: OperandReading::Selected,
+            operands_validated: false,
+        }) };
+}
+
+struct ScalarPreparationScope(ScalarPreparation);
+
+impl ScalarPreparationScope {
+    fn enter(preparation: ScalarPreparation) -> Self {
+        Self(SCALAR_PREPARATION.replace(preparation))
+    }
+}
+
+impl Drop for ScalarPreparationScope {
+    fn drop(&mut self) {
+        SCALAR_PREPARATION.set(self.0);
+    }
 }
 
 fn evaluate_arithmetic_operand(
@@ -46,13 +69,10 @@ fn evaluate_arithmetic_operand(
         Binary::Machine(_) | Binary::CShift(_) | Binary::RustShift(_) => OperandReading::Written,
         _ => return evaluate_expression_value_paths(state, expression, assumptions, budget),
     };
-    struct Restore(OperandReading);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            ARITHMETIC_OPERAND_READING.set(self.0);
-        }
-    }
-    let _restore = Restore(ARITHMETIC_OPERAND_READING.replace(reading));
+    let _scope = ScalarPreparationScope::enter(ScalarPreparation {
+        reading,
+        ..SCALAR_PREPARATION.get()
+    });
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
@@ -556,6 +576,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         expression,
         operation,
         [left, right],
+        PointerResultUse::Value,
         assumptions,
         budget,
     )
@@ -598,11 +619,42 @@ pub(super) fn inline_array_address_paths(
     Ok(paths)
 }
 
+#[derive(Clone, Copy)]
+enum PointerResultUse {
+    Value,
+    Access,
+}
+
+/// A dereference consumes the address produced by its outer addition. Its
+/// own access domain already requires that address to designate an element.
+pub(super) fn evaluate_access_address_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    if retains_written_statement_domains(assumptions)
+        && let ProgramExpression::Add(left, right) = expression
+    {
+        return evaluate_binary_paths(
+            state,
+            expression,
+            Binary::Machine(Op::Add),
+            [left, right],
+            PointerResultUse::Access,
+            assumptions,
+            budget,
+        );
+    }
+    evaluate_expression_value_paths(state, expression, assumptions, budget)
+}
+
 fn evaluate_binary_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
     operation: Binary,
     [left, right]: [&ProgramExpression; 2],
+    pointer_result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
@@ -1119,6 +1171,23 @@ fn evaluate_binary_paths(
                 });
                 continue;
             }
+            let mut obligations = obligations;
+            let formation_context = if op == Op::Add
+                && matches!(pointer_result_use, PointerResultUse::Value)
+                && retains_written_statement_domains(assumptions)
+                && let Some((width, _)) = &pointer_arithmetic
+            {
+                retain_written_pointer_formation(
+                    state,
+                    [&left_value, &right_value],
+                    *width,
+                    assumptions,
+                    &mut obligations,
+                )
+            } else {
+                None
+            };
+            let assumptions = formation_context.as_deref().unwrap_or(assumptions);
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
@@ -1368,6 +1437,75 @@ fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
         .or_else(|| RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64))
 }
 
+// Keep the temporary propositions and fact context off the recursive evaluator's stack.
+#[inline(never)]
+fn retain_written_pointer_formation(
+    state: &ExecutionState,
+    [left, right]: [&ExecutionValue; 2],
+    byte_width: u32,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) -> Option<Box<PureFactContext>> {
+    let [lower, upper] = written_pointer_formation_bounds(state, left, right, byte_width)?;
+    let context = assumptions
+        .clone()
+        .assume_proposition(lower.clone())
+        .assume_proposition(upper.clone());
+    obligations.push(
+        ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+            .with_context("pointer formation requires an in-bounds offset or the endpoint")
+            .with_statement_entry_required(true),
+    );
+    Some(Box::new(context))
+}
+
+fn written_pointer_formation_bounds(
+    state: &ExecutionState,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    byte_width: u32,
+) -> Option<[Proposition; 2]> {
+    let (pointer, index) =
+        [(left, right), (right, left)]
+            .into_iter()
+            .find_map(|(pointer, index)| {
+                let (MachineIntegerType::Int32, index) = index.written_machine()? else {
+                    return None;
+                };
+                Some((pointer.pointer()?, index))
+            })?;
+    let address = pointer.address();
+    if address.base != AddressBase::ExternalArgument
+        || address != &address.object_base()
+        || pointer.provenance() != &address.object_identity()
+        || pointer.bounds().is_some()
+    {
+        return None;
+    }
+    let range = state
+        .resources()
+        .unique_memory_member_with_base(address, true)?;
+    if range.has_wide_bounds()
+        || range.element_width() != byte_width
+        || range.start().as_const() != Some(0)
+    {
+        return None;
+    }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
+    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
+    let upper = StoredConditionTerm::signed_less_equal(index, range.end().clone());
+    if [lower.producer_view(), upper.producer_view()]
+        .into_iter()
+        .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
+    {
+        return None;
+    }
+    Some([
+        Proposition::condition_is(lower, true),
+        Proposition::condition_is(upper, true),
+    ])
+}
+
 fn retain_pointer_arithmetic_path(
     path: ExpressionPath,
     operation: Op,
@@ -1469,12 +1607,30 @@ fn retained_comparison(
     )
 }
 
-/// These operands only observe initialized scalar bindings and literals.
+/// These operands observe scalar values without a volatile access.
 fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpression) -> bool {
     use ProgramExpression as E;
     let scalar = |ty| {
-        matches!(ty, ProgramType::Bool)
-            || MachineIntegerType::from_program_type(ty).is_some_and(|ty| ty.format().bits() <= 64)
+        matches!(
+            ty,
+            ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
+        ) || MachineIntegerType::from_program_type(ty).is_some_and(|ty| ty.format().bits() <= 64)
+    };
+    let prepare_read = |base: &ProgramExpression| {
+        if let E::Variable(name) = base
+            && matches!(
+                state.locals.binding(name),
+                Some(LocalBinding::Object {
+                    volatile: false,
+                    pointee_volatile: false,
+                    ..
+                })
+            )
+        {
+            indexed_access_bounds(state, expression, IndexedAccess::Read).is_some()
+        } else {
+            false
+        }
     };
     crate::instrumentation::record_deterministic_work(1);
     match expression {
@@ -1495,34 +1651,102 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
             target_type,
             ..
         } => scalar(*target_type) && scalar_arithmetic_operand(state, expression),
-        E::Not(operand) | E::BitwiseNot(operand) | E::Negate(operand) => {
-            scalar_arithmetic_operand(state, operand)
-        }
-        E::Add(left, right)
-        | E::Subtract(left, right)
-        | E::Multiply(left, right)
-        | E::Divide(left, right)
-        | E::Remainder(left, right)
-        | E::ShiftLeft(left, right)
-        | E::ShiftRight(left, right) => {
-            scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
-        }
-        _ => false,
-    }
-}
-
-fn scalar_conditional_test(state: &ExecutionState, condition: &ProgramExpression) -> bool {
-    use ProgramExpression as E;
-    match condition {
+        E::Not(operand)
+        | E::BitwiseNot(operand)
+        | E::Negate(operand)
+        | E::FloatNegate(operand)
+        | E::FloatClassification {
+            expression: operand,
+            ..
+        } => scalar_arithmetic_operand(state, operand),
+        E::Index(base, _) => prepare_read(base),
+        E::Load(pointer)
+        | E::TypedLoad {
+            pointer,
+            volatile: false,
+            ..
+        } if let E::Add(base, _) = pointer.as_ref() => prepare_read(base),
         E::Equal(left, right)
         | E::NotEqual(left, right)
         | E::LessThan(left, right)
         | E::LessEqual(left, right)
         | E::GreaterThan(left, right)
-        | E::GreaterEqual(left, right) => {
+        | E::GreaterEqual(left, right)
+        | E::Add(left, right)
+        | E::Subtract(left, right)
+        | E::Multiply(left, right)
+        | E::Divide(left, right)
+        | E::Remainder(left, right)
+        | E::ShiftLeft(left, right)
+        | E::ShiftRight(left, right)
+        | E::RustShiftLeft(left, right)
+        | E::RustShiftRight(left, right)
+        | E::BitwiseAnd(left, right)
+        | E::BitwiseOr(left, right)
+        | E::BitwiseXor(left, right)
+        | E::And(left, right)
+        | E::Or(left, right) => {
             scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
         }
-        _ => scalar_arithmetic_operand(state, condition),
+        E::Ternary {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            scalar_arithmetic_operand(state, condition)
+                && scalar_arithmetic_operand(state, then_branch)
+                && scalar_arithmetic_operand(state, else_branch)
+        }
+        _ => false,
+    }
+}
+
+/// A C short-circuit condition has the same proposition as its logical
+/// conjunction or disjunction once its own evaluation domains are proved.
+fn conditional_guard_proposition(condition: BooleanOperandView<'_>, holds: bool) -> Proposition {
+    if let Some([left, right]) = condition.equality() {
+        if let Some(truth) = right.constant() {
+            return conditional_guard_proposition(left, holds == truth);
+        }
+        if let Some(truth) = left.constant() {
+            return conditional_guard_proposition(right, holds == truth);
+        }
+    }
+    if let Some([guard, yes, no]) = condition.conditional() {
+        if yes.constant() == Some(false) && no.constant() == Some(true) {
+            return conditional_guard_proposition(guard, !holds);
+        }
+        let parts = if no.constant() == Some(false) {
+            Some((yes, true))
+        } else if yes.constant() == Some(true) {
+            Some((no, false))
+        } else {
+            None
+        };
+        if let Some((arm, is_and)) = parts {
+            let guard = Box::new(conditional_guard_proposition(guard, holds));
+            let arm = Box::new(conditional_guard_proposition(arm, holds));
+            return if is_and == holds {
+                Proposition::And(guard, arm)
+            } else {
+                Proposition::Or(guard, arm)
+            };
+        }
+    }
+    condition.truth_claim(holds)
+}
+
+enum PreparedConditionalArm {
+    Scalar(ExecutionValuePath),
+    IndexedRead(ProofObligation),
+}
+
+impl PreparedConditionalArm {
+    fn obligations(&self) -> &[ProofObligation] {
+        match self {
+            Self::Scalar(path) => &path.obligations,
+            Self::IndexedRead(requirement) => std::slice::from_ref(requirement),
+        }
     }
 }
 
@@ -1537,14 +1761,32 @@ fn prepare_scalar_conditional_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
-    if !scalar_conditional_test(state, condition)
-        || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm))
+    let preparation = SCALAR_PREPARATION.get();
+    if !preparation.operands_validated
+        && (!scalar_arithmetic_operand(state, condition)
+            || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm)))
     {
         return Ok(None);
     }
 
+    let reading = preparation.reading;
+    let retain_value = as_truth
+        || super::ConditionValueScope::is_active()
+        || !matches!(reading, OperandReading::Selected);
+    let _validated = ScalarPreparationScope::enter(ScalarPreparation {
+        operands_validated: true,
+        ..preparation
+    });
     let entry = assumptions.without_facts();
-    let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
+    let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
+        if !retain_value
+            && let Some(bounds) = indexed_access_bounds(state, arm, IndexedAccess::Read)
+        {
+            return Ok(Some(PreparedConditionalArm::IndexedRead(
+                indexed_read_requirement(bounds),
+            )));
+        }
+        let _boolean = super::ConditionValueScope::enter();
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
@@ -1553,9 +1795,10 @@ fn prepare_scalar_conditional_paths(
             return Ok(None);
         };
         let value = if as_truth {
-            let Some(truth) = retained_program_nonzero_test(&value) else {
+            let Ok(Proposition::ConditionIs(test, holds)) = value.program_truth_claim() else {
                 return Ok(None);
             };
+            let truth = if holds { test } else { test.negated() };
             int32(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::Int32,
                 truth,
@@ -1564,15 +1807,15 @@ fn prepare_scalar_conditional_paths(
         } else {
             value
         };
-        Ok(Some(ExecutionValuePath {
+        Ok(Some(PreparedConditionalArm::Scalar(ExecutionValuePath {
             outcome: ExpressionOutcome::Value(value),
             ..path
-        }))
+        })))
     };
     let (Some(then_path), Some(else_path)) = (prepare(arms[0])?, prepare(arms[1])?) else {
         return Ok(None);
     };
-    let arms = [then_path, else_path];
+    let prepared = [then_path, else_path];
     let conditions = {
         let _boolean = super::ConditionValueScope::enter();
         evaluate_retained_condition_paths(state, condition, &entry, budget)?
@@ -1589,18 +1832,20 @@ fn prepare_scalar_conditional_paths(
         let Proposition::ConditionIs(test, truth) = &holds else {
             unreachable!("prepared scalar guard is a condition")
         };
-        for (arm, expected) in arms.iter().zip([*truth, !*truth]) {
-            let guard = Proposition::condition_is(test.clone(), expected);
+        for (arm, expected) in prepared.iter().zip([*truth, !*truth]) {
+            let guard = conditional_guard_proposition(test.producer_view(), expected);
             path.obligations
-                .extend(arm.obligations.iter().cloned().map(|obligation| {
+                .extend(arm.obligations().iter().cloned().map(|obligation| {
                     obligation.map_proposition(|goal| {
                         Proposition::Implies(Box::new(guard.clone()), Box::new(goal))
                     })
                 }));
         }
-        let reading = ARITHMETIC_OPERAND_READING.get();
-        if !matches!(reading, OperandReading::Selected) {
-            let [then_value, else_value] = arms.each_ref().map(|arm| {
+        if retain_value {
+            let [then_value, else_value] = prepared.each_ref().map(|arm| {
+                let PreparedConditionalArm::Scalar(arm) = arm else {
+                    unreachable!("a scalar conditional value uses prepared value arms")
+                };
                 let ExpressionOutcome::Value(value) = &arm.outcome else {
                     unreachable!("prepared arithmetic arm is a value")
                 };
@@ -1610,32 +1855,89 @@ fn prepare_scalar_conditional_paths(
                     value.clone()
                 }
             });
-            let Some(value) = ExecutionValue::conditional(&holds, &then_value, &else_value, true)?
-            else {
-                return Ok(None);
+            let value = if as_truth {
+                // A short-circuit expression still yields a C int. Retain
+                // the Boolean conditional under its conversion to int so
+                // its truth test can use the original component conditions.
+                let (Some(then_truth), Some(else_truth)) = (
+                    retained_program_nonzero_test(&then_value),
+                    retained_program_nonzero_test(&else_value),
+                ) else {
+                    return Ok(None);
+                };
+                let (yes, no) = if *truth {
+                    (then_truth, else_truth)
+                } else {
+                    (else_truth, then_truth)
+                };
+                let root = KernelTerm::boolean_if([
+                    test.kernel_operand(),
+                    yes.kernel_operand(),
+                    no.kernel_operand(),
+                ]);
+                int32(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::Int32,
+                    StoredConditionTerm::from_root(root).expect("short-circuit truth"),
+                ))
+                .into()
+            } else {
+                let Some(value) =
+                    ExecutionValue::conditional(&holds, &then_value, &else_value, true)?
+                else {
+                    return Ok(None);
+                };
+                value
             };
             path.outcome = ExpressionOutcome::Value(value);
             paths.push(path);
         } else {
-            for truthiness in retained_program_truthiness_paths(
-                condition,
+            for truthiness in truthiness_from_condition(
+                test.clone(),
+                *truth,
                 path.facts,
                 path.obligations,
                 assumptions,
             ) {
-                let arm = &arms[usize::from(!truthiness.is_true)];
-                if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                    &truthiness.facts,
-                    &truthiness.obligations,
-                    &arm.facts,
-                    &[],
-                    assumptions,
-                ) {
-                    paths.push(ExecutionValuePath {
-                        outcome: arm.outcome.clone(),
-                        facts,
-                        obligations,
-                    });
+                let index = usize::from(!truthiness.is_true);
+                let mut deferred;
+                let (selected, use_selected_obligations) = match &prepared[index] {
+                    PreparedConditionalArm::Scalar(arm) => (std::slice::from_ref(arm), false),
+                    PreparedConditionalArm::IndexedRead(requirement) => {
+                        let context = assumptions_with_path_context(
+                            assumptions,
+                            &truthiness.facts,
+                            &truthiness.obligations,
+                        );
+                        deferred =
+                            evaluate_expression_value_paths(state, arms[index], &context, budget)?;
+                        // The read's bounds are already in the guarded list.
+                        for arm in &mut deferred {
+                            arm.obligations.retain(|obligation| {
+                                obligation.proposition() != requirement.proposition()
+                            });
+                        }
+                        (deferred.as_slice(), true)
+                    }
+                };
+                for arm in selected {
+                    let selected_obligations = if use_selected_obligations {
+                        arm.obligations.as_slice()
+                    } else {
+                        &[]
+                    };
+                    if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
+                        &truthiness.facts,
+                        &truthiness.obligations,
+                        &arm.facts,
+                        selected_obligations,
+                        assumptions,
+                    ) {
+                        paths.push(ExecutionValuePath {
+                            outcome: arm.outcome.clone(),
+                            facts,
+                            obligations,
+                        });
+                    }
                 }
             }
         }
