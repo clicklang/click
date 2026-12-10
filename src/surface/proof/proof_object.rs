@@ -1848,6 +1848,9 @@ impl DiagnosticSourceValue {
                 _ => {}
             }
         }
+        if let Some(pointer) = value.pointer() {
+            return Some(Self::Pointer(pointer.clone()));
+        }
         let native = value.native();
         let numeric = native.numeric_value();
         if let ProgramValue::Pointer(pointer) = numeric {
