@@ -480,12 +480,12 @@ Anonymous struct definitions are also accepted in a typedef, such as
 alignment, and copy rules as named structs. Each anonymous declaration has
 its own private identity within its translation unit; aliasing that typedef
 preserves the identity and does not introduce a `struct pair` tag. Separate
-anonymous declarations are not interchangeable. Anonymous unions and inline
-tagged definitions in typedefs also retain their nominal identity and ABI
-layout. Compound union member operations and whole-union values are not
+anonymous declarations are not interchangeable. Anonymous unions in typedefs
+or in named struct members retain their nominal identity and ABI layout. Inline
+tagged definitions in typedefs have the same support. Compound union member operations and whole-union values are not
 supported. Multiple typedef declarators remain unsupported, and Click
 sidecars read typedef names only in function heads.
-See `mdtests/c_anonymous_struct_typedef.md`.
+See `mdtests/c_anonymous_struct_typedef.md` and `mdtests/c_inline_union_member_layout.md`.
 
 GNU integer typedef attributes `mode(word)` and `__mode__(__word__)` select
 64-bit machine-word storage on both supported x86-64 targets. Signedness and
@@ -3087,7 +3087,8 @@ can be used for a read without materializing a whole-union value. The tag check
 remains an ordinary C branch or Click precondition; Click
 does not infer a mapping between arbitrary tag values and member
 names. Union member writes, whole-union expressions, union locals or
-parameters, and arrays inside unions are not supported.
+parameters, and access to array members remain unsupported. Array members
+contribute their size and alignment to the union layout.
 Structs containing supported named unions can be copied by value while
 preserving the overlapping typed member views.
 
