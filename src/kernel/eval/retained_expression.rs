@@ -1490,12 +1490,7 @@ fn retain_written_pointer_index_bounds(
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
     let requirement = match result_use {
-        PointerResultUse::Value => ProofObligation::verification_condition(Proposition::And(
-            Box::new(lower),
-            Box::new(upper),
-        ))
-        .with_context("pointer formation requires an in-bounds offset or the endpoint")
-        .with_statement_entry_required(true),
+        PointerResultUse::Value => pointer_formation_requirement([lower, upper]),
         PointerResultUse::IndexedRead => indexed_read_requirement([lower, upper]),
         PointerResultUse::IndexedWrite => {
             super::statements::indexed_store_requirement([lower, upper], true)
@@ -1504,6 +1499,12 @@ fn retain_written_pointer_index_bounds(
     };
     obligations.push(requirement);
     Some(Box::new(context))
+}
+
+fn pointer_formation_requirement([lower, upper]: [Proposition; 2]) -> ProofObligation {
+    ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+        .with_context("pointer formation requires an in-bounds offset or the endpoint")
+        .with_statement_entry_required(true)
 }
 
 fn written_pointer_index_bounds(
@@ -1841,16 +1842,89 @@ fn conditional_guard_proposition(condition: BooleanOperandView<'_>, holds: bool)
 
 enum PreparedConditionalArm {
     Scalar(ExecutionValuePath),
-    IndexedRead(Vec<ProofObligation>),
+    Deferred(Vec<ProofObligation>),
 }
 
 impl PreparedConditionalArm {
     fn obligations(&self) -> &[ProofObligation] {
         match self {
             Self::Scalar(path) => &path.obligations,
-            Self::IndexedRead(requirements) => requirements,
+            Self::Deferred(requirements) => requirements,
         }
     }
+}
+
+fn prepare_conditional_pointer_formation(
+    state: &ExecutionState,
+    arm: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Vec<ProofObligation>>> {
+    let (left, right) = match arm {
+        ProgramExpression::Add(left, right)
+            if program_expression_pointee_type(state, arm).is_some() =>
+        {
+            (left, right)
+        }
+        ProgramExpression::AddressOf(target)
+            if let ProgramExpression::Index(base, index) = target.as_ref() =>
+        {
+            (base, index)
+        }
+        _ => return Ok(None),
+    };
+    let op = Binary::Machine(Op::Add);
+    let Ok([left_path]) = <[_; 1]>::try_from(evaluate_arithmetic_operand(
+        state,
+        left,
+        op,
+        assumptions,
+        budget,
+    )?) else {
+        return Ok(None);
+    };
+    let ExpressionOutcome::Value(left_value) = left_path.outcome else {
+        return Ok(None);
+    };
+    let right_context =
+        assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+    let Ok([right_path]) = <[_; 1]>::try_from(evaluate_arithmetic_operand(
+        state,
+        right,
+        op,
+        &right_context,
+        budget,
+    )?) else {
+        return Ok(None);
+    };
+    let ExpressionOutcome::Value(right_value) = right_path.outcome else {
+        return Ok(None);
+    };
+    let Some((pointer, expression)) = [(&left_value, left), (&right_value, right)]
+        .into_iter()
+        .find_map(|(value, expression)| Some((value.pointer()?, expression)))
+    else {
+        return Ok(None);
+    };
+    let Some(width) = super::operators::pointer_value_step_width(
+        pointer,
+        program_expression_pointer_step_width(state, expression),
+    ) else {
+        return Ok(None);
+    };
+    let Some(bounds) = written_pointer_index_bounds(
+        state,
+        &left_value,
+        &right_value,
+        width,
+        PointerResultUse::Value,
+    ) else {
+        return Ok(None);
+    };
+    let mut obligations = left_path.obligations;
+    obligations.extend(right_path.obligations);
+    obligations.push(pointer_formation_requirement(bounds));
+    Ok(Some(obligations))
 }
 
 /// Prepare guarded domains where both arms can be read as scalar terms.
@@ -1884,7 +1958,13 @@ fn prepare_scalar_conditional_paths(
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
         if !retain_value && let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
-            return Ok(Some(PreparedConditionalArm::IndexedRead(requirements)));
+            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+        }
+        if !retain_value
+            && let Some(requirements) =
+                prepare_conditional_pointer_formation(state, arm, &entry, budget)?
+        {
+            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
         }
         let _boolean = super::ConditionValueScope::enter();
         let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
@@ -2006,7 +2086,7 @@ fn prepare_scalar_conditional_paths(
                 let mut deferred;
                 let (selected, use_selected_obligations) = match &prepared[index] {
                     PreparedConditionalArm::Scalar(arm) => (std::slice::from_ref(arm), false),
-                    PreparedConditionalArm::IndexedRead(requirements) => {
+                    PreparedConditionalArm::Deferred(requirements) => {
                         let context = assumptions_with_path_context(
                             assumptions,
                             &truthiness.facts,
@@ -2014,7 +2094,7 @@ fn prepare_scalar_conditional_paths(
                         );
                         deferred =
                             evaluate_expression_value_paths(state, arms[index], &context, budget)?;
-                        // The written access conditions are already guarded.
+                        // The written conditions are already guarded.
                         for arm in &mut deferred {
                             arm.obligations.retain(|obligation| {
                                 !requirements.iter().any(|requirement| {
