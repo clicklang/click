@@ -7861,9 +7861,8 @@ impl<'a> TermRewrite<'a> {
         {
             // Without a Match the native path's only mode is the 32-bit
             // literal word, which the shared walker applies itself, so these
-            // roots need no native operand. Arithmetic and choice roots stay
-            // native: the shared walker does not yet decide every comparison
-            // and guard their native rewrite folds.
+            // roots need no native operand. The walker folds arithmetic and
+            // selects a choice's arm as the native rewrite does.
             let word_leaf = |root: &KernelTerm| {
                 matches!(
                     root.node(),
@@ -7871,6 +7870,8 @@ impl<'a> TermRewrite<'a> {
                         | KernelTermNode::Variable(_)
                         | KernelTermNode::MemoryLoad { .. }
                         | KernelTermNode::MachineCast { .. }
+                        | KernelTermNode::MachineBinary { .. }
+                        | KernelTermNode::MachineIf { .. }
                         | KernelTermNode::WrittenMachine(_)
                         | KernelTermNode::IntegerAddress { .. }
                 )
