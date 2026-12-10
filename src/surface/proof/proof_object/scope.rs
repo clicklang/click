@@ -471,6 +471,17 @@ impl<'a> ProofScope<'a> {
         )
     }
 
+    pub(in crate::surface::proof) fn try_execution_outcome_join(
+        &self,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| matches!(step, ProofStep::CallOutcomes { .. }),
+            advance,
+        )
+    }
+
     fn advance_execution_join(
         &self,
         prepared: Proof<'a>,

@@ -700,7 +700,7 @@ step's obligations. State any index disequality a store needs before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
-This also applies at function exit and at the current loop’s back edge.
+This also applies at function entry, function exit, and the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
 
@@ -1389,6 +1389,9 @@ at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler. When both arms reach
 the same continuation, they rejoin there and keep their common facts. Each
 joining arm also owes any assertion in the `ensuring` interface.
+Inside `with`, caught arms that reach the same live program point join in
+the open scope. The shared continuation can use their common facts before
+the resource is restored.
 Inside `maintain`, a call caught within the iteration can use `outcomes`
 when both arms reach the same live point in the loop. The rest of
 `maintain` is checked once with their common facts.
