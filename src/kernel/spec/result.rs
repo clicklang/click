@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::kernel) use crate::kernel::execution_value::ExecutionValue as SpecValue;
 
 impl SpecValue {
-    pub(super) fn program_truth_claim(&self) -> ExecutionResult<Proposition> {
+    pub(in crate::kernel) fn program_truth_claim(&self) -> ExecutionResult<Proposition> {
         if matches!(self, Self::Shared(_))
             && let Some(truth) = self.boolean()
         {
@@ -84,7 +84,7 @@ impl SpecValue {
         )
     }
 
-    pub(super) fn conditional(
+    pub(in crate::kernel) fn conditional(
         proposition: &Proposition,
         then_value: &Self,
         else_value: &Self,

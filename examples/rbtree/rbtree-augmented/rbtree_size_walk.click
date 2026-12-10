@@ -172,10 +172,14 @@ tactic advance_sized_path(child: struct rb_node*, parent_node: struct rb_node*,
                         rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model)));
                         rewrite(old(path.model), SizedPath::Path(root, context));
                         reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model))));
+                        rewrite(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model))), sized_context_depth(sized_path_context(SizedPath::Path(root, up_model))) + 1);
                         reveal(sized_path_context(SizedPath::Path(root, context)));
+                        rewrite(sized_path_context(SizedPath::Path(root, context)), context);
                         reveal(sized_path_context(SizedPath::Path(root, up_model)));
+                        rewrite(sized_path_context(SizedPath::Path(root, up_model)), up_model);
                         rewrite(context, SizedContext::Left(node, parent, color, value, sibling_model, up_model));
                         reveal(sized_context_depth(SizedContext::Left(node, parent, color, value, sibling_model, up_model)));
+                        rewrite(sized_context_depth(SizedContext::Left(node, parent, color, value, sibling_model, up_model)), sized_context_depth(up_model) + 1);
                         deduce();
                     }
                     have sized_walk_pending(next.model) == 1 by {
@@ -184,7 +188,12 @@ tactic advance_sized_path(child: struct rb_node*, parent_node: struct rb_node*,
                     apply(sized_context_depth_nonnegative(up_model));
                     have address(parent_node) != address(stop) or sized_walk_pending(next.model) == 0 by { close(); }
                     have 0 <= sized_walk_rank(next.model) by {
-                        rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model))); reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model)))); reveal(sized_path_context(SizedPath::Path(root, up_model))); deduce(0 <= sized_context_depth(up_model));
+                        rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model)));
+                        reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model))));
+                        rewrite(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, old(sub.model), sibling_model), SizedPath::Path(root, up_model))), sized_context_depth(sized_path_context(SizedPath::Path(root, up_model))) + 1);
+                        reveal(sized_path_context(SizedPath::Path(root, up_model)));
+                        rewrite(sized_path_context(SizedPath::Path(root, up_model)), up_model);
+                        deduce(0 <= sized_context_depth(up_model));
                     }
                 },
                 SizedContext::Right(node, parent, color, value, sibling_model, up_model) => {
@@ -225,10 +234,14 @@ tactic advance_sized_path(child: struct rb_node*, parent_node: struct rb_node*,
                         rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model)));
                         rewrite(old(path.model), SizedPath::Path(root, context));
                         reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model))));
+                        rewrite(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model))), sized_context_depth(sized_path_context(SizedPath::Path(root, up_model))) + 1);
                         reveal(sized_path_context(SizedPath::Path(root, context)));
+                        rewrite(sized_path_context(SizedPath::Path(root, context)), context);
                         reveal(sized_path_context(SizedPath::Path(root, up_model)));
+                        rewrite(sized_path_context(SizedPath::Path(root, up_model)), up_model);
                         rewrite(context, SizedContext::Right(node, parent, color, value, sibling_model, up_model));
                         reveal(sized_context_depth(SizedContext::Right(node, parent, color, value, sibling_model, up_model)));
+                        rewrite(sized_context_depth(SizedContext::Right(node, parent, color, value, sibling_model, up_model)), sized_context_depth(up_model) + 1);
                         deduce();
                     }
                     have sized_walk_pending(next.model) == 1 by {
@@ -237,7 +250,12 @@ tactic advance_sized_path(child: struct rb_node*, parent_node: struct rb_node*,
                     apply(sized_context_depth_nonnegative(up_model));
                     have address(parent_node) != address(stop) or sized_walk_pending(next.model) == 0 by { close(); }
                     have 0 <= sized_walk_rank(next.model) by {
-                        rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model))); reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model)))); reveal(sized_path_context(SizedPath::Path(root, up_model))); deduce(0 <= sized_context_depth(up_model));
+                        rewrite(next.model, SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model)));
+                        reveal(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model))));
+                        rewrite(sized_walk_rank(SizedWalk::Active(value, SizedTree::Node(node, parent, color, value, sibling_model, old(sub.model)), SizedPath::Path(root, up_model))), sized_context_depth(sized_path_context(SizedPath::Path(root, up_model))) + 1);
+                        reveal(sized_path_context(SizedPath::Path(root, up_model)));
+                        rewrite(sized_path_context(SizedPath::Path(root, up_model)), up_model);
+                        deduce(0 <= sized_context_depth(up_model));
                     }
                 },
             }
@@ -285,7 +303,9 @@ tactic prepare_sized_focus(p: struct rb_node*) {
             }
             have rb_subtree_size(sized_shape(SizedTree::Node(node, parent, color, value, left_model, right_model))) == 1 + rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) by {
                 reveal(sized_shape(SizedTree::Node(node, parent, color, value, left_model, right_model)));
+                rewrite(sized_shape(SizedTree::Node(node, parent, color, value, left_model, right_model)), RbTree::Node(node, parent, color, sized_shape(left_model), sized_shape(right_model)));
                 reveal(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                rewrite(rb_subtree_size(RbTree::Node(node, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                 deduce();
             }
             have 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) <= 2147483647 by {

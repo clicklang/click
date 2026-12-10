@@ -2597,6 +2597,41 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn viewability_over_a_recorded_call_result_round_trips() {
+        let records = round_trip_records(
+            "result.md",
+            r#"
+```c filename=result.c
+int32* echo(int32 *p) { return p; }
+void caller(int32 *p) {
+    int32 *copy = echo(p);
+}
+```
+```click
+verifying "result.c";
+int32* echo(int32 *p) {
+    views p[0..1];
+    ensures viewable(result[0..1]);
+}
+void caller(int32 *p) {
+    views p[0..1];
+} by {
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let view = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
+        });
+        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(view[0], "same", "{view:#?}");
+        assert!(view[7].contains("memory(at("), "{view:#?}");
+        assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+    }
+
+    #[test]
     fn a_predicate_array_argument_raises_through_its_current_version() {
         let records = round_trip_records(
             "array.md",
@@ -2636,6 +2671,103 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_tactic_output_raises_at_the_entry_of_the_call_using_it() {
+        let records = round_trip_records(
+            "cell.md",
+            r#"
+```c filename=cell.c
+struct slot { int32 value; };
+int32 read_slot(struct slot *p) { return p->value; }
+int32 caller(struct slot *p) { return read_slot(p); }
+```
+```click
+verifying "cell.c";
+resource cell(p: struct slot*) {
+    field tag: int32;
+    owns p->value;
+}
+tactic remake(p: struct slot*) {
+    consumes before: cell(p);
+    produces after: cell(p);
+} by {
+    unfold(before);
+    let after = fold(cell(p), { tag: 0 });
+}
+int32 read_slot(struct slot* p) {
+    owns state: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    unfold(state);
+    step();
+    fold(state);
+    close();
+}
+int32 caller(struct slot* p) {
+    consumes input_cell: cell(p);
+    produces output_cell: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    let { after: output_cell } = remake(p, { before: input_cell });
+    step(read_slot, { state: output_cell });
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let containment = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[4] == "step"
+                && fields[6].contains(".footprint")
+        });
+        let containment = containment.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert!(
+            containment[7].contains(".entry, output_cell)"),
+            "{containment:#?}"
+        );
+    }
+
+    #[test]
+    fn a_pure_call_argument_keeps_its_struct_pointer_allocation_view() {
+        let records = round_trip_records(
+            "argument.md",
+            r#"
+```c filename=argument.c
+struct node { int32 value; };
+void check(struct node *node) {}
+```
+```click
+verifying "argument.c";
+function pointer_value(p: struct node*) -> int32 { if p == 0 { 0 } else { 1 } }
+void check(struct node* node) {
+    views *node;
+    requires node != 0;
+} by {
+    have pointer_value((node as (uint8 *)) as (struct node *)) == 1 by {
+        reveal(pointer_value((node as (uint8 *)) as (struct node *)));
+        close();
+    }
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let call = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[4] == "have" && fields[6] == "pointer_value(node) == 1"
+        });
+        let call = call.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(call[0], "same", "{call:#?}");
+        assert!(
+            call[7].contains("((node as (uint8 *)) as (struct node *))"),
+            "{call:#?}"
+        );
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",
@@ -2649,6 +2781,87 @@ int32 fill(int32* p) {
         assert!(
             casts.iter().all(|(result, _)| result == "same"),
             "{casts:#?}"
+        );
+    }
+
+    #[test]
+    fn a_complete_word_cast_raises_after_its_c_place_leaves_scope() {
+        let records = round_trip_records(
+            "list_prepend.md",
+            r#"
+```c filename=list_prepend.c
+struct node {
+    int32 value;
+    unsigned long word;
+};
+
+struct node *list_prepend(int32 value, struct node *tail) {
+    struct node *node = malloc(sizeof(struct node));
+    if (node == 0) {
+        return tail;
+    }
+    node->value = value;
+    node->word = (unsigned long)tail;
+    return node;
+}
+```
+```click
+import click::separation;
+import click::integer;
+
+resource marked_list(node: struct node*) {
+    if node != 0 {
+        owns allocation(node, sizeof(struct node));
+        owns *node;
+        fact aligned(node, 8);
+        let next: struct node* where aligned(next, 8) and node->word == address(next) + (node->word & 1) and ((node->word & ~1) as (struct node *)) == next;
+        owns marked_list(next);
+    }
+}
+
+verifying "list_prepend.c";
+struct node* list_prepend(int32 value, struct node* tail) {
+    requires aligned(tail, 8);
+    consumes marked_list(tail);
+    produces marked_list(result);
+    ensures result == tail or result != 0;
+    ensures aligned(result, 8);
+} by {
+    step_until(statement(1).entry);
+    if node == 0 {
+        step_until(function.exit);
+    } else {
+        step_until(function.exit);
+        have aligned(tail, 8) by close();
+        have result->word == address(tail) by close();
+        have (result->word & 1) == 0u64 by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have result->word == address(tail) + (result->word & 1) by {
+            rewrite((result->word & 1), 0u64);
+            rewrite(result->word, address(tail));
+            close();
+        }
+        have (result->word & ~1) == address(tail) by {
+            rewrite(result->word, address(tail));
+            deduce(aligned(tail, 8));
+        }
+        have ((result->word & ~1) as (struct node *)) == tail by { close(); }
+        fold(marked_list(result));
+    }
+}
+```
+"#,
+        );
+        let cast = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "condition:PointerEqual" && fields[4] == "have"
+        });
+        let cast = cast.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(cast[0], "same", "{cast:#?}");
+        assert!(
+            cast[7].starts_with("at(statement(4).exit, ((node->word & "),
+            "{cast:#?}"
         );
     }
 
@@ -3546,6 +3759,30 @@ pass
                 .iter()
                 .all(|(result, original)| original != fact || result == "same"),
             "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_narrowed_unsigned_sum_raises_with_its_signed_comparison() {
+        let records = round_trip_records(
+            "narrowing_retains_opaque_length_equalities.md",
+            include_str!("../../../mdtests/narrowing_retains_opaque_length_equalities.md"),
+        );
+        let sums = records
+            .iter()
+            .filter(|fields| {
+                fields[2] == "condition:Compare(int32 ==)"
+                    && fields[6].contains("1u32 + click::c::stdio::padded_length")
+            })
+            .collect::<Vec<_>>();
+        assert!(!sums.is_empty(), "{records:#?}");
+        assert!(
+            sums.iter().all(|fields| {
+                fields[0] == "same"
+                    && fields[7].contains("1u64 + click::c::stdio::padded_length")
+                    && fields[7].contains(") as int32) == 4")
+            }),
+            "{sums:#?}"
         );
     }
 

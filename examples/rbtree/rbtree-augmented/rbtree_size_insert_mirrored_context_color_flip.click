@@ -482,7 +482,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(state.context, at(iteration,state.outer));
                                 rewrite(at(iteration,state.context), SizedContext::Right(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
                                 reveal(sized_context_depth(SizedContext::Right(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))));
+                                rewrite(sized_context_depth(SizedContext::Right(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))), sized_context_depth(SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))) + 1);
                                 reveal(sized_context_depth(SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
+                                rewrite(sized_context_depth(SizedContext::Right(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))), sized_context_depth(at(iteration,state.outer)) + 1);
                                 deduce();
                             }
                             reveal(sized_mirrored_context_flip_focus(SizedMirroredContextFlipPhase::After(x, y, z),old(node)));
@@ -491,6 +493,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have sized_mirrored_context_flip_finish(state.phase) == sized_mirrored_context_flip_finish(old(state.phase)) by {
                                 rewrite(state.phase, SizedMirroredContextFlipPhase::After(x, y, z));
                                 reveal(sized_mirrored_context_flip_finish(SizedMirroredContextFlipPhase::After(x, y, z)));
+                                rewrite(sized_mirrored_context_flip_finish(SizedMirroredContextFlipPhase::After(x, y, z)), SizedMirroredContextFlipPhase::Done(x, y, z));
                                 rewrite(SizedMirroredContextFlipPhase::Done(x, y, z), sized_mirrored_context_flip_finish(SizedMirroredContextFlipPhase::Before(x, y, z)));
                                 rewrite(SizedMirroredContextFlipPhase::Before(x, y, z), at(iteration,state.phase)); close();
                             }
