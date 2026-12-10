@@ -526,15 +526,18 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
                         &context,
                     )?;
                 }
-                Ensure::Resource(resource) => validate_resource_clause(
-                    resource,
-                    resources,
-                    &recursive_resources,
-                    click_functions,
-                    &click_function_types,
-                    &ensures_type_environment,
-                    &format!("ensures clause in `{}`", function.signature().name()),
-                )?,
+                Ensure::Resource(resource) => {
+                    let context = format!("ensures clause in `{}`", function.signature().name());
+                    validate_resource_clause(
+                        resource,
+                        resources,
+                        &recursive_resources,
+                        click_functions,
+                        &click_function_types,
+                        &ensures_type_environment,
+                        &context,
+                    )?
+                }
             }
         }
 
@@ -1458,6 +1461,21 @@ fn validate_iterated_resource_clauses(
         }
         let shape = crate::surface::lowering::iterated_clause_shape(clause)
             .map_err(|message| ClickError::new(format!("{context}: {message}")))?;
+        // The range counts indices: its bounds are integers.
+        for bound in [&shape.lower, &shape.upper] {
+            let bound = SyntaxTerm::ProgramExpression(bound.clone());
+            if let Some(bound_type) =
+                infer_contract_expression_type(&bound, variables, click_function_types, &context)?
+                && (bound_type.to_kernel_type().is_pointer() || type_is_float(bound_type))
+            {
+                return Err(ClickError::new(format!(
+                    "{context}: the index range bound `{}` has type `{}`; `{index}` ranges over integers",
+                    crate::surface::diagnostics::describe_contract_expression(&bound),
+                    describe_interface_type(bound_type)
+                ))
+                .with_kind(crate::surface::ClickErrorKind::Type));
+            }
+        }
         let guard = shape.guard.as_ref().ok_or_else(|| {
             ClickError::new(format!(
                 "{context}: an unguarded clause is the plain range `owns base[lo..hi]`"

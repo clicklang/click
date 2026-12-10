@@ -5112,7 +5112,7 @@ fn pointer_arithmetic_type(
     }
 }
 
-fn type_is_float(interface_type: InterfaceType) -> bool {
+pub(super) fn type_is_float(interface_type: InterfaceType) -> bool {
     matches!(
         interface_type,
         InterfaceType::Float32 | InterfaceType::Float64
@@ -5282,18 +5282,22 @@ fn validate_contract_segment_expression_types(
         click_functions,
         context,
     )?;
-    let _ = infer_contract_expression_type(
-        &SyntaxTerm::ProgramExpression(segment.start.clone()),
-        variables,
-        click_functions,
-        context,
-    )?;
-    let _ = infer_contract_expression_type(
-        &SyntaxTerm::ProgramExpression(segment.end.clone()),
-        variables,
-        click_functions,
-        context,
-    )?;
+    // A range counts elements: its bounds are integers, never a pointer or
+    // a float.
+    for (which, bound) in [("start", &segment.start), ("end", &segment.end)] {
+        let bound = SyntaxTerm::ProgramExpression(bound.clone());
+        if let Some(bound_type) =
+            infer_contract_expression_type(&bound, variables, click_functions, context)?
+            && (bound_type.to_kernel_type().is_pointer() || type_is_float(bound_type))
+        {
+            return Err(ClickError::new(format!(
+                "the range {which} `{}` has type `{}`; a range bound counts elements and must be an integer, in {context}",
+                crate::surface::diagnostics::describe_contract_expression(&bound),
+                describe_interface_type(bound_type)
+            ))
+            .with_kind(crate::surface::ClickErrorKind::Type));
+        }
+    }
     Ok(())
 }
 
@@ -5365,6 +5369,12 @@ pub(super) fn validate_resource_clause(
             context,
         ),
         ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment) => {
+            validate_contract_segment_expression_types(
+                segment,
+                variables,
+                click_function_types,
+                context,
+            )?;
             refuse_pointee_less_range(segment, variables, click_function_types, context)
         }
         ResourceClause::MemoryAggregate { .. } => Ok(()),
