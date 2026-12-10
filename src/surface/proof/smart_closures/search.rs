@@ -11103,19 +11103,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
-            let is_pointer_value = matches!(&equality, Proposition::ConditionIs(field, true)
-                if field.operand_view().pointer_values().is_some());
-            let reverse_kernel = reverse_kernel_equality(equality.clone());
-            let forward_applies =
-                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, &equality);
-            let reverse_applies = reverse_kernel.as_ref().is_some_and(|reverse| {
-                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, reverse)
-            });
-            if !is_pointer_value && !forward_applies && !reverse_applies {
-                continue;
-            }
             // A held equality is cited as the fact it is; a goal-operand
             // equality is proved in its own `have` and rewritten as written.
+            // Check source availability before walking `goal` so unrecorded
+            // store equalities are skipped in O(1) per fact.
             let (surface, candidate_proof, held) =
                 match crate::kernel::search::ProofSearch::available_rewrite_equality(
                     proof, &equality,
@@ -11130,6 +11121,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         }
                     }
                 };
+            let is_pointer_value = matches!(&equality, Proposition::ConditionIs(field, true)
+                if field.operand_view().pointer_values().is_some());
+            let reverse_kernel = reverse_kernel_equality(equality.clone());
+            let forward_applies =
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, &equality);
+            let reverse_applies = reverse_kernel.as_ref().is_some_and(|reverse| {
+                crate::kernel::proof::equality_rewrite::equality_rewrite_applies(&goal, reverse)
+            });
+            if !is_pointer_value && !forward_applies && !reverse_applies {
+                continue;
+            }
             has_source_candidate = true;
             let proof = &candidate_proof;
             // `available_surface_fact` has already resolved the spelling

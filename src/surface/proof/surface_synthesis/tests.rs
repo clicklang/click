@@ -14492,3 +14492,43 @@ fn native_offset_element_index_raises_the_same_from_its_shared_index() {
     }
     assert!(raised >= pairs.len(), "{raised}");
 }
+
+#[test]
+fn local_scalar_address_in_byte_view_keeps_cast() {
+    let state = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("local:obj", 4))
+        .with_local(
+            "obj",
+            ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
+                OldMachineTerm::uint32_constant(0),
+            )),
+        );
+    let slot = Address::new(
+        AddressBase::Concrete("local:obj".into()),
+        AddressOffset::constant(0),
+    );
+    let byte_view = synthesize_pointer_equality_address(
+        &slot,
+        ProgramType::UInt8Pointer,
+        ParameterBinding::default(),
+        &state,
+        &BTreeMap::new(),
+    )
+    .expect("byte-viewed local scalar address should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&byte_view),
+        "(&obj as (uint8 *))"
+    );
+    let native_view = synthesize_pointer_equality_address(
+        &slot,
+        ProgramType::UInt32Pointer,
+        ParameterBinding::default(),
+        &state,
+        &BTreeMap::new(),
+    )
+    .expect("native-typed local scalar address should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&native_view),
+        "&obj"
+    );
+}
