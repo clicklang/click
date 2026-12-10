@@ -243,7 +243,7 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
                 let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if ordinary {
                         lowerer
-                            .lower_contract_integer_to_spec(&expression, &context)
+                            .lower_written_integer_term(&expression, &context)
                             .unwrap()
                     } else {
                         lower_contract_integer_to_spec(&expression, &bindings).unwrap()

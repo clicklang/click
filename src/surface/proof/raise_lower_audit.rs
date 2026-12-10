@@ -1108,6 +1108,25 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_resource_over_local_record_storage_round_trips() {
+        let records = round_trip_records(
+            "authority_family_exchange_stack_object.md",
+            include_str!("../../../mdtests/authority_family_exchange_stack_object.md"),
+        );
+        let containment = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[4] == "step"
+                && fields[6].starts_with("contains(item(&pool, &first),")
+        });
+        let containment = containment.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert!(
+            containment[7].starts_with("contains(item(&pool, &first), memory((&first"),
+            "{containment:#?}"
+        );
+    }
+
+    #[test]
     fn an_unnamed_entry_resource_round_trips_in_call_containment() {
         let name = "a_hidden_record_resource_is_held_without_a_name.md";
         let lines = round_trip_records(
@@ -1849,6 +1868,93 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn discarded_memcpy_result_keeps_the_destination_byte_view() {
+        let records = raised_round_trips(
+            "memcpy_character_view.md",
+            r#"
+```c filename=copy.c
+void *memcpy(void *destination, const void *source, unsigned long count);
+
+void copy(char *dst, const char *src) {
+    memcpy(dst, src, 1);
+}
+```
+```click
+verifying "copy.c";
+
+void copy(char *dst, const char *src) {
+    views src[0u64..1u64];
+    owns uninitialized(dst[0u64..1u64]);
+    requires separate(memory(dst[0u64..1u64]), memory(src[0u64..1u64]));
+    ensures true;
+} by { step(); }
+```
+"#,
+        );
+        let equalities: Vec<_> = records
+            .iter()
+            .filter(|(_, raised)| raised.contains(".result ==") && raised.contains("dst"))
+            .collect();
+        assert_eq!(equalities.len(), 1, "{records:#?}");
+        let (outcome, raised) = equalities[0];
+        assert_eq!(outcome, "same", "{raised}");
+        assert!(raised.ends_with("== (dst as (uint8 *))"), "{raised}");
+    }
+
+    #[test]
+    fn bytes_of_a_static_struct_array_round_trip() {
+        let records = raised_round_trips(
+            "static_struct_array_byte_reads.md",
+            r#"
+```c filename=counter.c
+#include <stdint.h>
+struct counter { int32_t value; uint8_t name; };
+struct counter counters[] = {{10, 97}, {20, 98}};
+int lookup(void) { return counters[0].name; }
+```
+```click
+verifying "counter.c";
+
+int32 lookup() {
+    requires counters[0].name == 97;
+    requires counters[1].name == 98;
+    ensures result == 97;
+    ensures counters[1].name == 98;
+}
+```
+"#,
+        );
+        let byte_reads: Vec<_> = records
+            .iter()
+            .filter(|(_, raised)| raised.contains("load<uint8>") && raised.contains("counters"))
+            .collect();
+        assert_eq!(byte_reads.len(), 2, "{records:#?}");
+        assert!(
+            byte_reads.iter().all(|(outcome, _)| outcome == "same"),
+            "{byte_reads:#?}"
+        );
+    }
+
+    #[test]
+    fn a_defined_read_rewritten_to_null_round_trips_as_false() {
+        let records = round_trip_records(
+            "pointer_existential_deref_requires_viewable.md",
+            include_str!("../../../mdtests/pointer_existential_deref_requires_viewable.md"),
+        );
+        let rewritten: Vec<_> = records
+            .iter()
+            .filter(|fields| fields[1] == "goal" && fields[4] == "rewrite")
+            .collect();
+        assert!(!rewritten.is_empty(), "{records:#?}");
+        assert!(
+            rewritten
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7] == "false"),
+            "{rewritten:#?}"
+        );
+    }
+
+    #[test]
     fn implicit_return_model_match_names_the_folded_field() {
         for (name, text, expected) in [
             (
@@ -2045,6 +2151,25 @@ int32 keep(int32* p) {
             constructor,
             [("same", "not Link::Node(p, 0, 1) == Link::End()")],
             "{records:?}"
+        );
+    }
+
+    #[test]
+    fn a_constructor_pointer_field_keeps_its_parameter_struct_cast() {
+        let records = round_trip_records(
+            "model_pointer_c_calls_accept_known_null.md",
+            include_str!("../../../mdtests/model_pointer_c_calls_accept_known_null.md"),
+        );
+        let constructor = records.iter().find(|fields| {
+            fields[2] == "equal:algebraic"
+                && fields[4] == "step"
+                && fields[6].starts_with("held.model == NodeRef::At(")
+        });
+        let constructor = constructor.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(constructor[0], "same", "{constructor:#?}");
+        assert!(
+            constructor[7].contains("p as (struct model_node *)"),
+            "{constructor:#?}"
         );
     }
 

@@ -1741,11 +1741,13 @@ fn drift_rules_separate_slow_drift_from_warm_up() {
 /// verification parses shared prelude definitions later ones reuse, so
 /// callers discard one run first.
 fn owned_parameter_entry(n: usize) -> (usize, Vec<crate::instrumentation::VerificationEvent>) {
+    // Fixed-width names keep identifier byte length constant across sizes so
+    // crossing `b99` -> `b100` does not add a source-length step at `n = 128`.
     let params = (0..n)
-        .map(|i| format!("struct box* b{i}"))
+        .map(|i| format!("struct box* b{i:03}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let owns = lines(n, |i| format!("    owns *b{i};"));
+    let owns = lines(n, |i| format!("    owns *b{i:03};"));
     let c = format!(
         "struct box {{
     int32 v;

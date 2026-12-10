@@ -347,6 +347,13 @@ impl Declarations<'_> {
                         .and_then(|state| state.locals().get(&name))
                         .map(|value| value.program_type())
                 })
+                // A reference is never reseated, so its carrier has the type
+                // its entry binding has, after the call's locals are gone.
+                .or_else(|| {
+                    self.entry_state
+                        .and_then(|state| state.locals().get(&name))
+                        .map(|value| value.program_type())
+                })
                 .or_else(|| typing.point_reference_type(&name));
         }
         if name.unresolved_name().is_none() {

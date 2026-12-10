@@ -739,3 +739,108 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
         "{observed:?}"
     );
 }
+
+/// A numeric operand keyed at the other signedness of its own width is the
+/// observation of its erased root: the same atom the typed twin keys to,
+/// built without the twin, and the typed reading only when its root is read.
+/// A conditional or match root retypes its arms and keeps the memoized twin,
+/// so its first keying is linear in its depth and its second is constant;
+/// an operator over a deep conditional is keyed in constant work.
+#[test]
+fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
+    use crate::kernel::{
+        KernelMatchArm, KernelTermImport, MachineBinaryOp, MachineOperandView,
+        PureFunctionArgument, SharedMachineIntegerTerm,
+    };
+    let unsigned = MachineIntegerType::UInt32;
+    let signed = MachineIntegerType::Int32;
+    let program = KernelType::Program(unsigned.program_type());
+    for size in [8_usize, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let leaf = KernelTerm::variable(program.clone(), Variable(1_210_000));
+        let mut chain = leaf.clone();
+        for _ in 0..size {
+            chain = KernelTerm::arithmetic_binary(
+                unsigned,
+                MachineBinaryOp::Add,
+                [chain.clone(), chain],
+            )
+            .unwrap();
+        }
+        let guard = KernelTermImport::default().stored_condition(
+            &StoredConditionTerm::unsigned_less_equal(
+                OldMachineTerm::var(Variable(1_210_001)),
+                OldMachineTerm::var(Variable(1_210_002)),
+            ),
+        );
+        let mut conditional = leaf.clone();
+        for _ in 0..size {
+            conditional = KernelTerm::machine_if_shared(
+                unsigned,
+                [guard.clone(), conditional.clone(), conditional],
+            );
+        }
+        let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
+            crate::kernel::KernelMatch::test_scrutinee(vec![]),
+        ));
+        let mut matched = leaf.clone();
+        for _ in 0..size {
+            let arm = KernelMatchArm {
+                variant: "Arm".into(),
+                binding_names: Default::default(),
+                bindings: vec![],
+            };
+            matched = crate::kernel::KernelMatch::new(
+                program.clone(),
+                scrutinee.clone(),
+                vec![(arm, matched)],
+            )
+            .unwrap()
+            .into_term();
+        }
+        let over_conditional = KernelTerm::arithmetic_binary(
+            unsigned,
+            MachineBinaryOp::Add,
+            [conditional.clone(), leaf.clone()],
+        )
+        .unwrap();
+        for (root, erased) in [
+            (&chain, true),
+            (&over_conditional, true),
+            (&conditional, false),
+            (&matched, false),
+        ] {
+            let (first, first_work) = crate::instrumentation::measure_deterministic_work(|| {
+                MachineAtom::from_numeric_operand(signed, MachineOperandView::Shared(root))
+            });
+            let (second, second_work) = crate::instrumentation::measure_deterministic_work(|| {
+                MachineAtom::from_numeric_operand(signed, MachineOperandView::Shared(root))
+            });
+            assert_eq!(first, second);
+            assert!(second_work <= 16, "size={size}, work={second_work}");
+            if erased {
+                // Keyed in constant work, and no typed reading is built.
+                assert!(first_work <= 16, "size={size}, work={first_work}");
+                assert!(!first.0.built_same_width_reading());
+            } else {
+                assert!(
+                    first_work <= 4 * (size + 1),
+                    "size={size}, work={first_work}"
+                );
+            }
+            // The twin keys to the same observation, and reading the
+            // observation's root builds exactly that twin.
+            let twin = root.with_machine_observation_type(signed);
+            let typed = SharedMachineIntegerTerm::observe_shared(signed, twin.clone()).unwrap();
+            assert_eq!(first.0.id(), typed.id());
+            assert_eq!(first.0.shared_operand(), Some(&twin));
+            // Width-changing keys keep the twin path.
+            let wide = MachineAtom::from_numeric_operand(
+                MachineIntegerType::Int64,
+                MachineOperandView::Shared(root),
+            );
+            assert!(!wide.0.built_same_width_reading());
+            assert_ne!(wide.0.id(), first.0.id());
+        }
+    }
+}

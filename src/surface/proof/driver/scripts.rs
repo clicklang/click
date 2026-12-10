@@ -1146,6 +1146,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         let pure_source = matches!(driver_proof.context.as_ref(), ProofContext::Pure(_));
         let fixed_state_frontier = driver_proof.is_fixed_state_frontier();
+        let joining_source = fixed_state_frontier
+            || pure_source
+            || driver_proof.goal().is_some() && driver_proof.focused_outcome_data().is_some();
         if tactics.is_empty() && !implicit_tail {
             *declined = Some(LinearScriptDecline::Shape);
             return Ok(None);
@@ -1379,7 +1382,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     proof = selected.join()?;
                 }
                 ProofTactic::If(proof_if) => {
-                    if (fixed_state_frontier || pure_source) && common.is_none() {
+                    if joining_source && common.is_none() {
                         let interface = proof_if
                             .ensuring
                             .as_deref()
@@ -1589,7 +1592,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         return Err(proof
                             .step_error("a structural induction match does not take `ensuring`"));
                     }
-                    let joining = (fixed_state_frontier || pure_source) && common.is_none();
+                    let joining = joining_source && common.is_none();
                     if joining {
                         let interface = source
                             .ensuring
@@ -1694,7 +1697,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     return finish(proof, unfinished);
                 }
                 ProofTactic::Cases(proof_cases) => {
-                    if (fixed_state_frontier || pure_source) && common.is_none() {
+                    if joining_source && common.is_none() {
                         let interface = proof_cases
                             .ensuring
                             .as_deref()

@@ -700,7 +700,7 @@ step's obligations. State any index disequality a store needs before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
-This also applies at function exit and at the current loop’s back edge.
+This also applies at function entry, function exit, and the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
 
@@ -1389,6 +1389,12 @@ at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler. When both arms reach
 the same continuation, they rejoin there and keep their common facts. Each
 joining arm also owes any assertion in the `ensuring` interface.
+Inside `with`, caught arms that reach the same live program point join in
+the open scope. The shared continuation can use their common facts before
+the resource is restored. In a function's named resource scope, one outcome
+can leave through function exit while the other continues. The scope restores
+the resource on each path, and only the continuing arm owes the interface.
+See `mdtests/outcomes_one_arm_leaves_with.md`.
 Inside `maintain`, a call caught within the iteration can use `outcomes`
 when both arms reach the same live point in the loop. The rest of
 `maintain` is checked once with their common facts.
@@ -3080,7 +3086,9 @@ At a returned or thrown outcome, `if ... ensuring` can join arms written with
 `have`, `apply`, and `close()` over the same resource state. Each arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
-See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
+The arms can use nested logical splits and local marks. See
+`mdtests/return_join_with_nested_splits_and_mark.md` and
+[the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
 After execution, arms written with `have`, `apply`, and `instantiate` can rejoin
 over the shared outcome state (`mdtests/if_after_execution_rejoins.md`). Arms can

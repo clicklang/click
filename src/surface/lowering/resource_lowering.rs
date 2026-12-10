@@ -1438,7 +1438,8 @@ fn materialize_access_segment_cells(
     if end < start {
         return Err(ClickError::new(format!(
             "resource segment has an end before its start: {start}..{end}"
-        )));
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::Contract));
     }
 
     let entry = entry_frame.program_point();
@@ -3303,16 +3304,28 @@ fn lower_resource_segment_with_values(
     };
     if range.kind() == crate::kernel::RangeIndexKind::Int32 {
         let (start, end) = range.retained_bounds();
-        if let Some(crate::kernel::WrittenMachineLeaf::Literal(
-            crate::kernel::MachineIntegerType::Int32,
-            start,
-        )) = start.operand_view().written_leaf()
-            && let Some(end) = end.as_const()
-            && end < start as u32
+        // Each literal bound is read at its own signedness: a negative
+        // start names elements before the base.
+        let literal =
+            |bound: &crate::kernel::StoredMachineTerm| match bound.operand_view().written_leaf() {
+                Some(crate::kernel::WrittenMachineLeaf::Literal(
+                    crate::kernel::MachineIntegerType::Int32,
+                    bits,
+                )) => Some(i64::from(bits as u32 as i32)),
+                Some(crate::kernel::WrittenMachineLeaf::Literal(
+                    crate::kernel::MachineIntegerType::UInt32,
+                    bits,
+                )) => Some(i64::from(bits as u32)),
+                _ => None,
+            };
+        if let Some(start) = literal(start)
+            && let Some(end) = literal(end).or_else(|| end.as_const().map(i64::from))
+            && end < start
         {
             return Err(ClickError::new(format!(
                 "`{resource_name}` segment has an end before its start: {start}..{end}"
-            )));
+            ))
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract));
         }
     }
     refuse_past_bounds(range)
@@ -3606,7 +3619,8 @@ pub(in crate::surface) fn concrete_access_resource_blocks(
         if end < start {
             return Err(ClickError::new(format!(
                 "resource segment has an end before its start: {start}..{end}"
-            )));
+            ))
+            .with_proof_refusal(crate::surface::ProofRefusal::Contract));
         }
         if let Some(layout) = object_segment_layout(source_segment)
             && start == 0
@@ -3664,7 +3678,8 @@ pub(in crate::surface) fn loadable_base_and_bytes(
             {
                 return Err(ClickError::new(format!(
                     "`viewable` segment has an end before its start: {start}..{end}"
-                )));
+                ))
+                .with_proof_refusal(crate::surface::ProofRefusal::Contract));
             }
             let bytes = segment.range.loadable_byte_count();
             // A written `viewable(p[a..b])` states the same range a `views

@@ -5605,12 +5605,18 @@ fn raise_pointer_comparison(
                 {
                     return Some(member);
                 }
-                synthesize_pointer_equality_address(
+                let expression = synthesize_pointer_equality_address(
                     &address,
                     value.node().program_type,
                     parameter_binding,
                     state,
                     bound_variables,
+                )?;
+                spelled_with_checked_root_bounds(
+                    expression,
+                    &address,
+                    value.node().program_type,
+                    value.node().array.is_known() && value.node().array.bounds().is_none(),
                 )
             };
             let left = operand(left)?;
@@ -5818,6 +5824,7 @@ fn raise_algebraic_read(
 // scalar fields currently require a named variable.
 fn raise_constructor_field(
     term: &crate::kernel::KernelTerm,
+    field_type: Option<&crate::kernel::AlgebraicValueType>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -5846,7 +5853,28 @@ fn raise_constructor_field(
         if pointer.address() == &Address::null() {
             return Some(SyntaxTerm::IntegerLiteral("0".into()));
         }
-        return raise_constructor_pointer(pointer, parameter_binding, state, bound_variables);
+        let expression =
+            raise_constructor_pointer(pointer, parameter_binding, state, bound_variables)?;
+        if let Some(crate::kernel::AlgebraicValueType::ObjectPointer(
+            ProgramType::Int32Pointer,
+            crate::kernel::effective_type::CAccessClass::Struct(record),
+        )) = field_type
+            && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+            && let Some(parameter) = parameter_binding.parameters.iter().find(|parameter| {
+                parameter.interface_type().to_kernel_type() == ProgramType::VoidPointer
+                    && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+            })
+            && let Some(cast) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                let owners = slot.borrow();
+                let layout = owners.as_ref()?.structs.get(record.tag())?;
+                Some(parameter_struct_cast(parameter, record.tag(), layout))
+            })
+        {
+            // The constructor requires this nominal pointer type. A bare
+            // name would lower as the parameter's original void pointer.
+            return Some(SyntaxTerm::ProgramExpression(cast));
+        }
+        return Some(expression);
     }
     if term.ty() == &KernelType::Integer {
         return raise_kernel_term(term, parameter_binding, state, bound_variables)
@@ -6504,17 +6532,32 @@ fn raise_kernel_term_dispatch(
         Node::Constructor(_) if let Some(field) = raise_folded_constructor_field(term, state) => {
             field
         }
-        Node::Constructor(constructor) => SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
-            variant: constructor.variant.clone(),
-            arguments: constructor
-                .fields
+        Node::Constructor(constructor) => {
+            let schema = constructor
+                .algebraic_type
+                .variants
                 .iter()
-                .map(|field| {
-                    raise_constructor_field(field, parameter_binding, state, bound_variables)
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
+                .find(|variant| variant.name == constructor.variant);
+            SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
+                variant: constructor.variant.clone(),
+                arguments: constructor
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        let field_type = schema.and_then(|variant| variant.fields.get(index));
+                        raise_constructor_field(
+                            field,
+                            field_type,
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            }
+        }
         Node::AlgebraicRead(_) => {
             raise_algebraic_read(term, parameter_binding, state, bound_variables)?
         }
@@ -6580,15 +6623,26 @@ fn raise_kernel_term_dispatch(
         )?,
         Node::Call { name, arguments } => {
             let call = raise_call(name, arguments, parameter_binding, state, bound_variables)?;
-            // The root may read a call's word at the other signedness. Its
-            // declaration alone cannot recover that selected interpretation.
+            // The call node keeps its callee's declared result type. A root
+            // that reads the call at that type is the call as written; one
+            // that reads its word at the other signedness is a cast of it.
             // Native 128-bit calls refuse even identity casts, so their
             // unchanged declaration remains the supported spelling.
             if let KernelType::Program(ty) = term.ty()
                 && MachineIntegerType::from_program_type(*ty)
                     .is_some_and(|format| format.format().bits() <= 64)
             {
-                synthesize_observation_operand(call, *ty)?
+                let Some(declared) = term.declared_result().get() else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!("machine call `{name}`: no declared result type is retained")
+                    });
+                    return None;
+                };
+                if declared == term.ty() {
+                    call
+                } else {
+                    synthesize_observation_operand(call, *ty)?
+                }
             } else {
                 call
             }
@@ -7689,15 +7743,18 @@ fn synthesize_resource_local_address(
     address: &Address,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let name = state.locals().name_for_slot(address)?;
+    let locals = state.locals();
+    let name = locals.name_for_slot(address)?;
     let object = ProgramExpression::Variable(surface_local_name(name));
-    Some(SyntaxTerm::ProgramExpression(
-        if state.locals().array_object_element_type(name).is_some() {
-            object
-        } else {
-            ProgramExpression::AddressOf(Box::new(object))
-        },
-    ))
+    // A record's C binding can have a byte-array storage type. Only a
+    // source array can use its name as a pointer to its first element.
+    let array = locals.array_object_element_type(name).is_some()
+        && (name.array_shape().is_some() || locals.aggregate_layout(name).is_none());
+    Some(SyntaxTerm::ProgramExpression(if array {
+        object
+    } else {
+        ProgramExpression::AddressOf(Box::new(object))
+    }))
 }
 
 fn synthesize_resource_thin_pointer_argument(
@@ -8321,14 +8378,8 @@ pub(super) fn synthesize_surface_resource_subject(
             return None;
         };
         base
-    } else if let Some(name) = state.locals().name_for_slot(range.base()) {
-        let object = ProgramExpression::Variable(surface_local_name(name));
-        let address = if state.locals().array_object_element_type(name).is_some() {
-            object
-        } else {
-            ProgramExpression::AddressOf(Box::new(object))
-        };
-        SyntaxTerm::ProgramExpression(address)
+    } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
+        object
     } else {
         let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
@@ -9203,6 +9254,13 @@ fn synthesize_cell_place(
         value_type
     };
     let address = if value_type == ProgramType::UInt8 {
+        // Static storage can be named by an aggregate declaration rather
+        // than a scalar pointer. Take its byte view through `void *`.
+        let address = if pointer.base.is_static_storage_block() {
+            synthesize_observation_operand(address, ProgramType::VoidPointer)?
+        } else {
+            address
+        };
         retype_pointer_arithmetic(
             address,
             ProgramType::UInt8Pointer,
@@ -11923,16 +11981,7 @@ fn synthesis_element_index(
     if let Some(index) = pointer.shared_element_index_from_base_with_width(base, element_width) {
         return Some(pointer_indices::SourceIndex::Shared(index));
     }
-    if pointer.base != base.base {
-        return None;
-    }
-    let displacement = match pointer.offset.view() {
-        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => &pointer.offset,
-        OffsetView::Add(left, right) if left == &base.offset => right,
-        OffsetView::Add(left, right) if right == &base.offset => left,
-        _ => return None,
-    };
-    match displacement.view() {
+    match direct_element_displacement(pointer, base)?.view() {
         OffsetView::Int64Scaled {
             index,
             byte_width,
@@ -11940,6 +11989,21 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        _ => None,
+    }
+}
+
+fn direct_element_displacement<'a>(
+    pointer: &'a Address,
+    base: &Address,
+) -> Option<&'a AddressOffset> {
+    if pointer.base != base.base {
+        return None;
+    }
+    match pointer.offset.view() {
+        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => Some(&pointer.offset),
+        OffsetView::Add(left, right) if left == &base.offset => Some(right),
+        OffsetView::Add(left, right) if right == &base.offset => Some(left),
         _ => None,
     }
 }
@@ -12293,9 +12357,9 @@ fn local_element_name(
     } else {
         surface
     };
-    Some(match size {
-        None => (surface, Ok(element_width)),
-        Some(crate::kernel::LayoutSize::Bytes(size)) => (surface, Ok(size)),
+    let element_width = match size {
+        None => element_width,
+        Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
         // spelled only at its own address.
         Some(crate::kernel::LayoutSize::Of(_)) => {
@@ -12304,9 +12368,24 @@ fn local_element_name(
                 .operand_view()
                 .word32_constant()
                 == Some(0);
-            (surface.clone(), Err(at_base.then_some(surface)))
+            return Some((surface.clone(), Err(at_base.then_some(surface))));
         }
-    })
+    };
+    // A retained byte index steps the representation of the object. Cast
+    // the named base before raising the addition so it uses that stride.
+    if element_width != 1
+        && matches!(
+            direct_element_displacement(pointer, base.address()).map(|offset| offset.view()),
+            Some(
+                OffsetView::Int32Scaled { byte_width: 1, .. }
+                    | OffsetView::Int64Scaled { byte_width: 1, .. }
+            )
+        )
+    {
+        let surface = crate::kernel::program_expression::cast(surface, ProgramType::UInt8Pointer);
+        return Some((surface, Ok(1)));
+    }
+    Some((surface, Ok(element_width)))
 }
 
 fn synthesize_surface_pointer(
@@ -12816,6 +12895,12 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
+    expression = spelled_with_checked_root_bounds(
+        expression,
+        value.address(),
+        value.program_type(),
+        value.bounds_are_known() && value.bounds().is_none(),
+    )?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
@@ -12956,6 +13041,50 @@ fn synthesize_member_subobject_address(
     None
 }
 
+/// A pointer with checked whole-allocation bounds (`ArrayObject::allocation()`)
+/// on a base whose bare address has opaque bounds (such as a symbolic parameter
+/// cast via `node as (uint8 *) as (struct rb_node *)`) loses its byte-view root
+/// bounds if spelled bare. Restore the character-view cast (and retag to
+/// `program_type` when non-character) so the spelling lowers back to the exact
+/// pointer.
+fn spelled_with_checked_root_bounds(
+    expression: SyntaxTerm,
+    address: &Address,
+    program_type: ProgramType,
+    checked_root_bounds: bool,
+) -> Option<SyntaxTerm> {
+    if !checked_root_bounds
+        || program_type == ProgramType::Pointer
+        || *address == Address::null()
+        || address.base.is_function()
+        || matches!(program_type, ProgramType::FunctionPointer(_))
+        || crate::kernel::Pointer::new(address.clone(), program_type).bounds_are_known()
+    {
+        return Some(expression);
+    }
+    if program_type.is_character_pointer() {
+        let mut inner = &expression;
+        while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+            inner = expression;
+        }
+        let already_cast = matches!(
+            inner,
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Cast(shape),
+                ..
+            } if shape.target_type == program_type
+        );
+        if already_cast {
+            Some(expression)
+        } else {
+            synthesize_observation_operand(expression, program_type)
+        }
+    } else {
+        let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8Pointer)?;
+        synthesize_observation_operand(byte_view, program_type)
+    }
+}
+
 fn synthesize_pointer_equality_address(
     pointer: &Address,
     program_type: ProgramType,
@@ -12965,6 +13094,20 @@ fn synthesize_pointer_equality_address(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // An address can name a parameter whose declaration uses another byte
+    // view. Write the comparison's retained view explicitly on that name.
+    if program_type.is_character_pointer()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, _)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+    {
+        let declared = parameter.interface_type().to_kernel_type();
+        if declared.is_character_pointer() && declared != program_type {
+            return synthesize_observation_operand(expression, program_type);
+        }
+    }
     let mut inner = &expression;
     while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
         inner = expression;

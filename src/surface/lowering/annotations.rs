@@ -815,8 +815,7 @@ fn contract_expression_is_algebraic(
 use crate::kernel::PredicateUnfolding;
 use crate::kernel::{
     AlgebraicSchemas, AlgebraicType, AlgebraicValueType, AlgebraicVariantType,
-    SpecAlgebraicExpression, SpecAlgebraicExpressionNode, SpecAlgebraicResultMatchArm,
-    SpecAlgebraicValue,
+    SpecAlgebraicExpression, SpecAlgebraicExpressionNode, SpecAlgebraicValue,
 };
 
 type FunctionContractSummary = (
@@ -928,8 +927,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
         let Some(body) = definition.body() else {
             continue;
         };
-        let Ok(body) =
-            lowerer.lower_contract_integer_to_spec(body, &SpecElaborationContext::default())
+        let Ok(body) = lowerer.lower_written_integer_term(body, &SpecElaborationContext::default())
         else {
             continue;
         };
@@ -1038,13 +1036,19 @@ fn resource_parameter_types(definition: &ResourceDefinition) -> BTreeMap<String,
 }
 
 /// The C names a composite resource's body clauses are written over, at
-/// their declared types: the resource's C parameters and the body's
+/// their declared types: the resource's C parameters, its scalar fields as
+/// a child argument spells them (`resource_body_children`), and the body's
 /// witnesses (`let base: int32* where ...`), each in scope for the facts.
 fn resource_body_name_types(
     definition: &ResourceDefinition,
     body: &CompositeResourceBody,
 ) -> BTreeMap<String, ProgramType> {
     let mut types = resource_parameter_types(definition);
+    for field in definition.fields() {
+        if let ClickType::Program(interface_type) = field.click_type() {
+            types.insert(field.name().to_string(), interface_type.to_kernel_type());
+        }
+    }
     for witness in body.witnesses() {
         types.insert(
             witness.name().to_string(),
@@ -1299,7 +1303,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
                         match resource_argument_to_program_expression(argument) {
                             Ok(expression) => Ok(SpecExpression::ProgramExpression(expression)),
                             Err(_) => lowerer
-                                .lower_contract_expression_to_spec(argument, &environment)
+                                .lower_written_native_term(argument, &environment)
                                 .map_err(|message| {
                                     ClickError::new(message)
                                         .with_kind(crate::surface::ClickErrorKind::Type)
@@ -2920,7 +2924,7 @@ pub(in crate::surface) fn elaborate_fixed_state_algebraic_expression(
     context.integer_values = integer_values.clone();
     lowerer.capture_referenced_names =
         Some(Arc::new(contract_expression_referenced_names(expression)));
-    lowerer.lower_contract_algebraic_to_spec(expression, &context)
+    lowerer.lower_written_algebraic_term(expression, &context)
 }
 
 /// Elaborates an Integer expression at a fixed proof state without
@@ -3024,7 +3028,7 @@ pub(in crate::surface) fn elaborate_fixed_state_integer_expression_with_integer_
             );
         }
     }
-    lowerer.lower_contract_integer_to_spec(expression, &context)
+    lowerer.lower_written_integer_term(expression, &context)
 }
 
 // The same lexical walk selects named bindings and captures already embedded
@@ -5785,13 +5789,7 @@ impl AnnotationLowerer<'_> {
     ) -> Result<Vec<crate::kernel::RankingComponent>, ClickError> {
         // The measure is read at the loop head: its names are declared by
         // the head's bindings, as the loop's invariants' are.
-        let saved = match source_bindings {
-            Some(bindings) => Some(std::mem::replace(
-                &mut self.source_bindings,
-                Some(bindings.clone()),
-            )),
-            None => None,
-        };
+        let saved = source_bindings.map(|bindings| self.source_bindings.replace(bindings.clone()));
         let components = self.loop_ranking_components_at_head(loop_index, clause, source_bindings);
         if let Some(saved) = saved {
             self.source_bindings = saved;
@@ -6543,8 +6541,8 @@ impl AnnotationLowerer<'_> {
         // A range with a `uint64` endpoint ranges over `uint64` values, as a
         // range fold's does: its item is a `size_t` index.
         let wide = self.range_bounds_are_uint64(start, end, environment);
-        let start = self.lower_contract_expression_to_spec(start, environment)?;
-        let end = self.lower_contract_expression_to_spec(end, environment)?;
+        let start = self.lower_written_native_term(start, environment)?;
+        let end = self.lower_written_native_term(end, environment)?;
         self.lower_range_binder(
             true,
             item,
@@ -6694,8 +6692,8 @@ impl AnnotationLowerer<'_> {
         // A range with a `uint64` endpoint ranges over `uint64` values, as a
         // range fold's does: its item is a `size_t` index.
         let wide = self.range_bounds_are_uint64(start, end, environment);
-        let start = self.lower_contract_expression_to_spec(start, environment)?;
-        let end = self.lower_contract_expression_to_spec(end, environment)?;
+        let start = self.lower_written_native_term(start, environment)?;
+        let end = self.lower_written_native_term(end, environment)?;
         self.lower_range_binder(
             false,
             item,
@@ -6708,8 +6706,8 @@ impl AnnotationLowerer<'_> {
         )
     }
 
-    /// Apply an elaborated user predicate whose parameters are C values, as
-    /// the Syntax lowering applies one: an array argument at its point,
+    /// Apply an elaborated user predicate whose parameters are C values: an
+    /// array argument at its point,
     /// cast to the parameter's element pointer when viewed, and a value
     /// argument converted to its parameter's type.
     pub(super) fn lower_user_predicate(
@@ -6776,8 +6774,7 @@ impl AnnotationLowerer<'_> {
         })
     }
 
-    /// Lower an elaborated inlined predicate as the Syntax lowering inlines
-    /// one: its body, elaborated in the parameters' scope, lowered where the
+    /// Lower an elaborated inlined predicate: its body, elaborated in the parameters' scope, lowered where the
     /// parameters are bound to their arguments and nothing else is.
     pub(super) fn lower_inlined_predicate(
         &mut self,
@@ -7213,413 +7210,6 @@ impl AnnotationLowerer<'_> {
         ))
     }
 
-    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
-    /// it hands the level back, so one written term lowers to one term
-    /// wherever it occurs at the same depth.
-    fn lower_contract_integer_to_spec(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
-        self.binder_scope(|lowerer| {
-            lowerer.lower_contract_integer_to_spec_at_level(expression, environment)
-        })
-    }
-
-    fn lower_contract_integer_to_spec_at_level(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
-        if let Some(id) = expression.generated_binder()
-            && let Some(value) = environment.integer_values.get(&id)
-        {
-            return Ok(value.clone());
-        }
-
-        if let Some(reduced) = lambdas::reduce_head(expression)? {
-            return self.lower_contract_integer_to_spec(&reduced, environment);
-        }
-        use crate::kernel::SpecIntegerExpression;
-        check_integer_lowering_work(1)?;
-        match expression {
-            SyntaxTerm::IntegerContext(value) => {
-                return self.lower_contract_integer_to_spec(value, environment);
-            }
-            SyntaxTerm::Old(inner) => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                return self.lower_contract_integer_to_spec(inner, &old_environment);
-            }
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => {
-                let scope = self.integer_point_scope(selector, environment)?;
-                return self.lower_contract_integer_to_spec(expression, &scope);
-            }
-            _ => {}
-        }
-        if let SyntaxTerm::ResourceField(access) = expression {
-            return self.integer_resource_field_to_spec(access, environment);
-        }
-        if let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = expression {
-            let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;
-            let mut lowered_arms = Vec::new();
-            let mut seen = std::collections::BTreeSet::new();
-            for arm in arms {
-                if !seen.insert(arm.variant.clone()) {
-                    return Err(format!("duplicate match arm `{}`", arm.variant));
-                }
-                let variant = scrutinee
-                    .algebraic_type
-                    .variants
-                    .iter()
-                    .find(|variant| variant.name == arm.variant)
-                    .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                if arm.bindings.len() != variant.fields.len() {
-                    return Err(format!(
-                        "match arm `{}` has the wrong number of bindings",
-                        arm.variant
-                    ));
-                }
-                let body_environment =
-                    self.symbolic_match_scope(environment, &arm.bindings, &variant.fields)?;
-                let body = self.lower_contract_integer_to_spec(&arm.body, &body_environment)?;
-                lowered_arms.push(crate::kernel::SpecIntegerMatchArm {
-                    variant: arm.variant.clone(),
-                    bindings: arm
-                        .bindings
-                        .iter()
-                        .map(SurfaceBinder::kernel_name)
-                        .collect(),
-                    binding_types: variant.fields.clone(),
-                    binding_variables: match_binding_variables(
-                        &body_environment,
-                        &arm.bindings,
-                        &variant.fields,
-                    ),
-                    body: Box::new(body),
-                });
-            }
-            if seen.len() != scrutinee.algebraic_type.variants.len() {
-                return Err("symbolic Integer-valued datatype matches must be exhaustive".into());
-            }
-            return Ok(SpecIntegerExpression::AlgebraicMatch {
-                scrutinee: Box::new(scrutinee),
-                arms: lowered_arms,
-            });
-        }
-        if let SyntaxTerm::If {
-            condition,
-            then_branch,
-            else_branch,
-        } = expression
-        {
-            return Ok(SpecIntegerExpression::If {
-                condition: Box::new(
-                    self.click_proposition_to_spec_proposition(condition, environment)?,
-                ),
-                then_branch: Box::new(
-                    self.lower_contract_integer_to_spec(then_branch, environment)?,
-                ),
-                else_branch: Box::new(
-                    self.lower_contract_integer_to_spec(else_branch, environment)?,
-                ),
-            });
-        }
-        // The proof parser preserves a variable reference as a C fragment
-        // until contextual typing identifies it as an Integer.  Resolve it
-        // through the active scoped environment so fold accumulator and
-        // captured Integer references retain their preallocated kernel terms.
-        if let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) = expression
-            && let Some(value) = environment.integer_values.get(name)
-        {
-            return Ok(value.clone());
-        }
-        match expression {
-            SyntaxTerm::Call { name, arguments } if is_integer_truncation(name) => {
-                let (left, right) = integer_truncation_arguments(name, arguments)?;
-                let left = self.lower_contract_integer_to_spec(left, environment)?;
-                let right = self.lower_contract_integer_to_spec(right, environment)?;
-                integer_truncation(name == "truncating_remainder", left, right)
-            }
-            SyntaxTerm::Call { name, arguments } if name != "to_integer" => {
-                let definition = self
-                    .spec_definitions
-                    .functions
-                    .get(name)
-                    .ok_or_else(|| format!("unknown function `{name}`"))?
-                    .clone();
-                let definition =
-                    self.instantiate_click_function_for_call(&definition, arguments, environment)?;
-                if let Some(body) = lambdas::specialize_call(&definition, arguments)? {
-                    return self.lower_contract_integer_to_spec(&body, environment);
-                }
-
-                if definition.return_type() != &ClickType::Integer {
-                    return Err(format!(
-                        "function `{name}` does not return an Integer value"
-                    ));
-                }
-                let arguments = self.lower_click_function_arguments_to_spec(
-                    &definition,
-                    arguments,
-                    environment,
-                )?;
-                Ok(integer_function_application(definition.name(), arguments))
-            }
-            SyntaxTerm::Binding(name) => {
-                let value = environment
-                    .integer_values
-                    .get(name)
-                    .ok_or_else(|| format!("`{name}` is not an Integer binding"))?;
-                if let SpecIntegerExpression::Term(term) = value {
-                    check_integer_lowering_work(integer_root_work(term))?;
-                }
-                Ok(value.clone())
-            }
-            SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
-                let argument = integer_conversion_argument(name, arguments)?;
-                // An Integer is its own exact value.
-                if self
-                    .contract_expression_is_integer(argument, &TypingEnvironment::of(environment))
-                {
-                    return self.lower_contract_integer_to_spec(argument, environment);
-                }
-                if let Ok(nat) = self.lower_contract_algebraic_to_spec(argument, environment)
-                    && crate::kernel::is_conversion_nat_type(&nat.algebraic_type)
-                {
-                    return Ok(SpecIntegerExpression::PureFunctionApplication {
-                        name: "to_integer".to_string(),
-                        arguments: vec![crate::kernel::SpecPureFunctionArgument::Algebraic(nat)],
-                    });
-                }
-                let argument = self.lower_contract_expression_to_spec(argument, environment)?;
-                machine_value_to_integer(argument)
-            }
-            SyntaxTerm::Negate(inner) => {
-                if let Some(literal) = integer_literal_spelling(expression) {
-                    return self.lower_contract_integer_to_spec(
-                        &SyntaxTerm::IntegerLiteral(literal),
-                        environment,
-                    );
-                }
-                let inner = self.lower_contract_integer_to_spec(inner, environment)?;
-                match inner {
-                    SpecIntegerExpression::Term(term) => {
-                        check_integer_lowering_work(integer_root_work(&term))?;
-                        construct_integer_operation(
-                            crate::kernel::KernelIntegerOperator::Negate,
-                            vec![term.into_shared()],
-                        )
-                    }
-                    inner => Ok(SpecIntegerExpression::Negate(Box::new(inner))),
-                }
-            }
-            SyntaxTerm::Add(left, right)
-            | SyntaxTerm::Subtract(left, right)
-            | SyntaxTerm::Multiply(left, right) => {
-                let left = self.lower_contract_integer_to_spec(left, environment)?;
-                let right = self.lower_contract_integer_to_spec(right, environment)?;
-                let operation = match expression {
-                    SyntaxTerm::Add(..) => IntegerOperation::Add,
-                    SyntaxTerm::Subtract(..) => IntegerOperation::Subtract,
-                    _ => IntegerOperation::Multiply,
-                };
-                match (&left, &right) {
-                    (SpecIntegerExpression::Term(_), SpecIntegerExpression::Term(_)) => {
-                        lower_integer_operation(left, right, operation)
-                    }
-                    _ => Ok(match operation {
-                        IntegerOperation::Add => {
-                            SpecIntegerExpression::Add(Box::new(left), Box::new(right))
-                        }
-                        IntegerOperation::Subtract => {
-                            SpecIntegerExpression::Subtract(Box::new(left), Box::new(right))
-                        }
-                        IntegerOperation::Multiply => {
-                            SpecIntegerExpression::Multiply(Box::new(left), Box::new(right))
-                        }
-                    }),
-                }
-            }
-            SyntaxTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let initial = self.lower_contract_integer_to_spec(initial, environment)?;
-                let accumulator_variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                let item_variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                // Bare numerals inherit the range's index carrier. Only an
-                // explicitly mathematical operand selects Integer indices.
-                fn integer_index_expression(
-                    expression: &SyntaxTerm,
-                    environment: &SpecElaborationContext,
-                    functions: &ClickFunctionEnvironment,
-                ) -> bool {
-                    if let Some(id) = expression.generated_binder() {
-                        return environment.integer_values.contains_key(&id);
-                    }
-                    match expression {
-                        SyntaxTerm::IntegerContext(_) => true,
-                        SyntaxTerm::Binding(name)
-                        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                            crate::kernel::BindingName::Named(name),
-                        )) => environment.integer_values.contains_key(name),
-                        SyntaxTerm::ResourceField(access) => {
-                            access.click_type == Some(ClickType::Integer)
-                        }
-                        SyntaxTerm::Call { name, .. } => {
-                            is_integer_truncation(name)
-                                || functions.get(name).is_some_and(|function| {
-                                    function.return_type() == &ClickType::Integer
-                                })
-                        }
-                        SyntaxTerm::Add(left, right)
-                        | SyntaxTerm::Subtract(left, right)
-                        | SyntaxTerm::Multiply(left, right) => {
-                            integer_index_expression(left, environment, functions)
-                                || integer_index_expression(right, environment, functions)
-                        }
-                        _ => false,
-                    }
-                }
-                let integer_index = [start, end].into_iter().any(|expression| {
-                    integer_index_expression(
-                        expression,
-                        environment,
-                        self.spec_definitions.functions,
-                    )
-                });
-                let mut body_environment = environment.clone();
-                body_environment.integer_values.insert(
-                    accumulator.clone(),
-                    SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::var(accumulator_variable).into(),
-                    ),
-                );
-                body_environment.integer_values.insert(
-                    item.clone(),
-                    SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::var(item_variable).into(),
-                    ),
-                );
-                if integer_index {
-                    let start = self.lower_contract_integer_to_spec(start, environment)?;
-                    let end = self.lower_contract_integer_to_spec(end, environment)?;
-                    let body = self.lower_contract_integer_to_spec(body, &body_environment)?;
-                    return Ok(SpecIntegerExpression::RangeFold {
-                        index: crate::kernel::SpecIntegerRangeFoldIndex::Integer {
-                            start: Box::new(start),
-                            end: Box::new(end),
-                        },
-                        initial: Box::new(initial),
-                        accumulator: accumulator_variable,
-                        item: item_variable,
-                        body: Box::new(body),
-                        names: SurfaceBinder::fold_names(accumulator, item),
-                    });
-                }
-                body_environment.integer_values.remove(item);
-                let start = self.lower_contract_expression_to_spec(start, environment)?;
-                let end = self.lower_contract_expression_to_spec(end, environment)?;
-                // A range with a `uint64` endpoint ranges over `uint64`
-                // values, and its item has that type: the index type of the
-                // code a model function describes. A nonnegative literal at
-                // the other endpoint is that number.
-                let (start, end, unsigned64) = range_fold_native_endpoints(start, end);
-                let item_term = OldMachineTerm::var(item_variable);
-                body_environment.values.insert(
-                    item.clone(),
-                    SpecExpression::value(if unsigned64 {
-                        crate::kernel::MachineIntegerType::UInt64.symbolic_value(item_variable)
-                    } else {
-                        crate::kernel::int32(item_term)
-                    }),
-                );
-                let body = self.lower_contract_integer_to_spec(body, &body_environment)?;
-                let (start, end) = (Box::new(start), Box::new(end));
-                Ok(SpecIntegerExpression::RangeFold {
-                    index: if unsigned64 {
-                        crate::kernel::SpecIntegerRangeFoldIndex::UInt64 { start, end }
-                    } else {
-                        crate::kernel::SpecIntegerRangeFoldIndex::Int32 { start, end }
-                    },
-                    initial: Box::new(initial),
-                    accumulator: accumulator_variable,
-                    item: item_variable,
-                    body: Box::new(body),
-                    names: SurfaceBinder::fold_names(accumulator, item),
-                })
-            }
-            SyntaxTerm::Let {
-                name,
-                click_type: Some(ClickType::Integer),
-                value,
-                body,
-            } => {
-                let value = self.lower_contract_integer_to_spec(value, environment)?;
-                let mut body_environment = environment.clone();
-                body_environment.values.remove(name);
-                body_environment.algebraic_values.remove(name);
-                body_environment.array_refs.remove(name);
-                body_environment.integer_values.insert(name.clone(), value);
-                self.lower_contract_integer_to_spec(body, &body_environment)
-            }
-            // A `let` of a C value around Integer arithmetic, as
-            // specification arithmetic makes `entry + 1`: the body reads the
-            // name as that C value.
-            SyntaxTerm::Let {
-                name,
-                click_type: click_type @ (None | Some(ClickType::Program(_))),
-                value,
-                body,
-            } if !self
-                .contract_expression_is_integer(value, &TypingEnvironment::of(environment)) =>
-            {
-                let value = typed_let_program_value(
-                    self.lower_contract_expression_to_spec(value, environment)?,
-                    click_type.as_ref(),
-                );
-                let mut body_environment = environment.clone();
-                body_environment.integer_values.remove(name);
-                body_environment.algebraic_values.remove(name);
-                body_environment.array_refs.remove(name);
-                body_environment.values.insert(name.clone(), value);
-                self.lower_contract_integer_to_spec(body, &body_environment)
-            }
-            _ => lower_contract_integer_to_spec(expression, &environment.integer_values),
-        }
-    }
-
-    /// Lower a field whose base pointer is named in another state. The
-    /// base expression supplies the pointer value from that state, while
-    /// the field itself is read from the surrounding environment's memory.
-    /// This is the meaning of `old(p->kid)->payload`.
-    fn lower_program_point_field_to_spec(
-        &mut self,
-        base: &SyntaxTerm,
-        lowered: &ProgramExpression,
-        offset_bytes: crate::kernel::LayoutOffset,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        let pointer = self.lower_contract_expression_to_spec(base, environment)?;
-        self.program_point_field_read(pointer, lowered, offset_bytes, environment)
-    }
-
     /// The field at `offset_bytes` from `pointer`, the lowered base of a
     /// field read through a state reference or `result`, read as the front
     /// end's `lowered` read says: an array field is its address, any other
@@ -7666,20 +7256,6 @@ impl AnnotationLowerer<'_> {
             }),
             _ => Ok(pointer),
         }
-    }
-
-    /// `exact(place)` (`design/exact-reads.md`): the place lowers as an
-    /// ordinary read in the state in scope, and its outermost read is then
-    /// named by that state itself instead of the cell's version point. The
-    /// reads that compute the place's address stay ordinary. The term depends
-    /// only on the place and the state, never on facts.
-    fn lower_exact_read_to_spec(
-        &mut self,
-        place: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        let read = self.lower_contract_expression_to_spec(place, environment)?;
-        exact_memory_read(read, &diagnostics::describe_contract_expression(place))
     }
 
     /// `count(R(arguments))` of the declared resource `name`, each argument
@@ -7791,715 +7367,23 @@ impl AnnotationLowerer<'_> {
         self.lower_surface_integer(&surface, environment)
     }
 
-    fn lower_contract_expression_to_spec(
+    /// A written algebraic term, elaborated and lowered from its Surface form.
+    fn lower_written_algebraic_term(
         &mut self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        self.binder_scope(|lowerer| {
-            lowerer.lower_contract_expression_to_spec_at_level(expression, environment)
-        })
-    }
-
-    fn lower_contract_expression_to_spec_at_level(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        if let Some(reduced) = lambdas::reduce_head(expression)? {
-            return self.lower_contract_expression_to_spec(&reduced, environment);
-        }
-        self.refuse_untyped_pointer_access(expression, environment)?;
-        let mut operands = Vec::new();
-        let mut current = expression;
-        while let SyntaxTerm::Add(left, right) = current {
-            if !matches!(right.as_ref(), SyntaxTerm::IntegerLiteral(_)) {
-                return self.lower_contract_expression_to_spec_one(expression, environment);
-            }
-            operands.push(right.as_ref());
-            current = left;
-        }
-        if !operands.is_empty()
-            && self
-                .contract_pointer_element_type(current, &TypingEnvironment::of(environment))
-                .is_none()
-            && self
-                .call_pointer_element_width(current, environment)?
-                .is_none()
-        {
-            operands.push(current);
-            let mut lowered = self.lower_contract_expression_to_spec_one(
-                operands.pop().expect("the additive base is present"),
-                environment,
-            )?;
-            for operand in operands.into_iter().rev() {
-                let right = self.lower_contract_expression_to_spec_one(operand, environment)?;
-                lowered = SpecExpression::Add(Box::new(lowered), Box::new(right));
-            }
-            return Ok(lowered);
-        }
-        self.lower_contract_expression_to_spec_one(expression, environment)
-    }
-
-    fn lower_contract_expression_to_spec_one(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        if let Some(id) = expression.generated_binder() {
-            if let Some(value) = environment.values.get(&id) {
-                return Ok(value.clone());
-            }
-            return Err(format!("unbound specification binder `{id}`"));
-        }
-
-        if let Some((region, accesses, through_pointer)) =
-            region_result_record_read(self.retained_states, expression)?
-        {
-            return self.lower_region_result_read(region, &accesses, through_pointer, environment);
-        }
-        if let Some((region, name, accesses)) = region_parameter_read(expression) {
-            return self.lower_region_parameter_read(region, name, &accesses, environment);
-        }
-        match expression {
-            SyntaxTerm::IntegerContext(_) => {
-                Err("an Integer context is not a C-valued expression".into())
-            }
-
-            SyntaxTerm::Proposition(_) => Err("a Prop is not a C scalar value".into()),
-            SyntaxTerm::Resource(_) => Err("a Resource descriptor is not a C value".into()),
-            SyntaxTerm::Lambda { .. } => {
-                Err("a specification lambda must be applied to produce a scalar".into())
-            }
-            SyntaxTerm::Apply { .. } => {
-                let reduced = lambdas::reduce_head(expression)?
-                    .ok_or("application needs a concrete lambda")?;
-                self.lower_contract_expression_to_spec(&reduced, environment)
-            }
-
-            SyntaxTerm::MemoryLoad {
-                pointer,
-                value_type,
-                ..
-            } => Ok(SpecExpression::MemoryLoad {
-                point: environment.current_point.clone(),
-                pointer: Box::new(self.lower_contract_expression_to_spec(pointer, environment)?),
-                value_type: *value_type,
-                exact: false,
-            }),
-            SyntaxTerm::CUnary {
-                op: CUnaryOp::FunctionAddress { key, signature },
-                ..
-            } => self.lower_contract_expression_to_spec(
-                &SyntaxTerm::ProgramExpression(crate::surface::c_unary::function_address(
-                    key, *signature,
-                )),
-                environment,
-            ),
-            SyntaxTerm::CUnary { operand, op } => {
-                let value = self.lower_contract_expression_to_spec(operand, environment)?;
-                match op {
-                    CUnaryOp::Cast(CastShape {
-                        target_type,
-                        pointee_struct,
-                        integer_mode,
-                        ..
-                    }) => {
-                        if *target_type == ProgramType::UInt8Pointer
-                            && pointee_struct.is_none()
-                            && *integer_mode != crate::kernel::IntegerCastMode::PointerCoercion
-                            && !matches!(
-                                self.contract_expression_click_type(operand, &TypingEnvironment::of(environment)),
-                                Some(ClickType::Program(
-                                    InterfaceType::Int64(_) | InterfaceType::UInt64(_)
-                                ))
-                            )
-                            // A `Pointer` states no pointee; the cast keeps
-                            // its value. A `void *` operand converts to the
-                            // byte view as the C conversion does (C11
-                            // 6.3.2.3p7).
-                            && self.pointee_less_operand(operand, environment).is_none()
-                            && !self
-                                .contract_pointer_element_type(operand, &TypingEnvironment::of(environment))
-                                .is_some_and(|element| {
-                                    !element.is_pointer() && element.byte_width() > 0
-                                })
-                        {
-                            return Err(
-                                "native byte-view cast expects a scalar object pointer operand"
-                                    .to_string(),
-                            );
-                        }
-                        Ok(cast_to_spec(value, *target_type, *integer_mode))
-                    }
-                    CUnaryOp::PointerOffsetBytes(bytes) => Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(value),
-                        elements: Box::new(layout_offset_elements(*bytes)),
-                        byte_width: 1,
-                    }),
-                    CUnaryOp::Subobject { width } => Ok(SpecExpression::Subobject {
-                        pointer: Box::new(value),
-                        width: *width,
-                    }),
-                    CUnaryOp::TypedLoad(shape) => Ok(SpecExpression::MemoryLoad {
-                        point: environment.current_point.clone(),
-                        pointer: Box::new(value),
-                        value_type: shape.value_type,
-                        exact: false,
-                    }),
-                    CUnaryOp::Load => Ok(SpecExpression::MemoryLoad {
-                        point: environment.current_point.clone(),
-                        pointer: Box::new(value),
-                        value_type: self.contract_array_element_type(operand, environment)?,
-                        exact: false,
-                    }),
-                    CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress => {
-                        // Rebuild from the authoritative surface operand,
-                        // including values already bound into a postcondition.
-                        // Keep the address operation and selected member bounds.
-                        let values = if environment.contract_result_in_scope {
-                            BTreeMap::from([(
-                                "result".to_string(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                                    crate::kernel::CONTRACT_RESULT,
-                                )),
-                            )])
-                        } else {
-                            BTreeMap::new()
-                        };
-                        let rebound = substitute_contract_expression_in(
-                            expression,
-                            &ContractSubstitutions::for_contract_result(&values),
-                        )?;
-                        let lowered = contract_expression_as_program_expression(&rebound)
-                            .ok_or("address operand is not a C expression")?;
-                        // Substitution has resolved the built-in result while
-                        // retaining explicit C bindings such as `program::result`.
-                        let mut rebound_environment = environment.clone();
-                        rebound_environment.contract_result_in_scope = false;
-                        self.lower_program_expression_to_spec(&lowered, &rebound_environment)
-                    }
-                    CUnaryOp::FunctionAddress { .. } => unreachable!("matched above"),
-                }
-            }
-
-            SyntaxTerm::MethodCall { method, .. } => Err(format!(
-                "the method `{method}` was not resolved by its receiver's type"
-            )),
-            SyntaxTerm::Call { name, arguments } if integer_conversion_target(name).is_some() => {
-                let argument = integer_conversion_argument(name, arguments)?;
-                let destination = crate::kernel::MachineIntegerType::from_program_type(
-                    integer_conversion_target(name).unwrap().to_kernel_type(),
-                )
-                .expect("conversion target is an integral machine type");
-                Ok(SpecExpression::IntegerToMachine {
-                    value: Box::new(self.lower_contract_integer_to_spec(argument, environment)?),
-                    destination,
-                })
-            }
-            SyntaxTerm::IntegerLiteral(value) => {
-                let value = value.parse::<u64>().map_err(|_| {
-                    "an arbitrary Integer literal requires Integer context".to_string()
-                })?;
-                let value = if value <= i32::MAX as u64 {
-                    crate::kernel::int32(OldMachineTerm::constant(value as u32))
-                } else if value <= i64::MAX as u64 {
-                    ProgramValue::int64_literal(value as i64)
-                } else {
-                    return Ok(SpecExpression::uint64_literal(value));
-                };
-                Ok(SpecExpression::value(value))
-            }
-            SyntaxTerm::ResourceField(access) => {
-                self.lower_native_resource_field(access, environment)
-            }
-            SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => {
-                Err("a sequence value is only valid as an operand of `==` or `!=`".to_string())
-            }
-            SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. } => Err(
-                "an algebraic value is valid only as a comparison operand or match scrutinee"
-                    .to_string(),
-            ),
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;
-                let lowered_arms = arms
-                    .iter()
-                    .map(|arm| {
-                        let variant = scrutinee
-                            .algebraic_type
-                            .variants
-                            .iter()
-                            .find(|variant| variant.name == arm.variant)
-                            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                        let body_environment =
-                            self.symbolic_match_scope(environment, &arm.bindings, &variant.fields)?;
-                        Ok(crate::kernel::SpecAlgebraicMatchArm {
-                            variant: arm.variant.clone(),
-                            bindings: arm
-                                .bindings
-                                .iter()
-                                .map(SurfaceBinder::kernel_name)
-                                .collect(),
-                            binding_types: variant.fields.clone(),
-                            body: self
-                                .lower_contract_expression_to_spec(&arm.body, &body_environment)?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
-                Ok(SpecExpression::AlgebraicMatch {
-                    scrutinee: Box::new(scrutinee),
-                    arms: lowered_arms,
-                })
-            }
-            SyntaxTerm::Field {
-                base,
-                lowered,
-                offset_bytes,
-                ..
-            } if contract_expression_has_explicit_program_result_reference(base) => {
-                self.lower_program_point_field_to_spec(base, lowered, *offset_bytes, environment)
-            }
-            SyntaxTerm::ArrayIndex {
-                base,
-                indexes,
-                dimensions,
-                lowered,
-            } if contract_expression_has_explicit_program_result_reference(base)
-                || indexes
-                    .iter()
-                    .any(contract_expression_has_explicit_program_result_reference) =>
-            {
-                let pointer = self.lower_contract_expression_to_spec(base, environment)?;
-                let mut offset = None;
-                for (index, expression) in indexes.iter().enumerate() {
-                    let stride =
-                        dimensions[index + 1..]
-                            .iter()
-                            .try_fold(1u32, |stride, dimension| {
-                                stride
-                                    .checked_mul(*dimension)
-                                    .ok_or_else(|| "array stride overflow".to_string())
-                            })?;
-                    let mut term =
-                        self.lower_contract_expression_to_spec(expression, environment)?;
-                    if stride != 1 {
-                        term = SpecExpression::Multiply(
-                            Box::new(term),
-                            Box::new(SpecExpression::int32_literal(stride)),
-                        );
-                    }
-                    offset = Some(match offset {
-                        None => term,
-                        Some(previous) => SpecExpression::Add(Box::new(previous), Box::new(term)),
-                    });
-                }
-                let offset = offset.ok_or_else(|| "array access requires an index".to_string())?;
-                match lowered {
-                    ProgramExpression::Index(lowered_base, _) => {
-                        let value_type = self.known_pointee_type(lowered_base, environment)?;
-                        Ok(SpecExpression::MemoryLoad {
-                            point: environment.current_point.clone(),
-                            pointer: Box::new(SpecExpression::PointerOffset {
-                                pointer: Box::new(pointer),
-                                elements: Box::new(offset),
-                                byte_width: value_type.byte_width(),
-                            }),
-                            value_type,
-                            exact: false,
-                        })
-                    }
-                    ProgramExpression::Add(lowered_base, stride) => {
-                        let ProgramExpression::Multiply(_, width) = stride.as_ref() else {
-                            return Err("invalid struct array stride".to_string());
-                        };
-                        Ok(SpecExpression::PointerOffset {
-                            pointer: Box::new(pointer),
-                            elements: Box::new(SpecExpression::Multiply(
-                                Box::new(offset),
-                                Box::new(
-                                    self.lower_program_expression_to_spec(width, environment)?,
-                                ),
-                            )),
-                            byte_width: self
-                                .program_expression_array_element_width(lowered_base, environment)?
-                                .unwrap_or(1),
-                        })
-                    }
-                    _ => Err("invalid array access lowering".to_string()),
-                }
-            }
-            SyntaxTerm::QualifiedC {
-                lowered: expression,
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(expression)
-            | SyntaxTerm::ArrayIndex {
-                lowered: expression,
-                ..
-            } => self.lower_program_expression_to_spec(expression, environment),
-            SyntaxTerm::Field {
-                base,
-                lowered,
-                offset_bytes,
-                ..
-            } if matches!(
-                base.as_ref(),
-                SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
-            ) =>
-            {
-                self.lower_program_point_field_to_spec(base, lowered, *offset_bytes, environment)
-            }
-            SyntaxTerm::Field {
-                base,
-                field,
-                lowered,
-                ..
-            } => {
-                if let Some(ClickType::Program(interface_type)) =
-                    self.contract_expression_click_type(base, &TypingEnvironment::of(environment))
-                    && !interface_type.is_pointer()
-                {
-                    return Err(format!(
-                        "cannot read field `{field}` of `{}`: `{}` has no fields",
-                        diagnostics::describe_contract_expression(base),
-                        describe_interface_type(interface_type),
-                    ));
-                }
-                self.lower_program_expression_to_spec(lowered, environment)
-            }
-            SyntaxTerm::Binding(name) => {
-                if environment.algebraic_values.contains_key(name) {
-                    return Err(format!(
-                        "algebraic binding `{name}` is not valid in a C-valued expression"
-                    ));
-                }
-                self.lower_program_expression_to_spec(
-                    &ProgramExpression::Variable((name.clone()).into()),
-                    environment,
-                )
-            }
-            SyntaxTerm::ProgramBinding(name) => {
-                self.lower_program_binding_to_spec(name, environment)
-            }
-            SyntaxTerm::ResourceCount(resource) => {
-                let ResourceClause::Declared {
-                    name, arguments, ..
-                } = resource.as_ref()
-                else {
-                    return Err("`count(...)` expects a declared resource".to_string());
-                };
-                if !resource_count_pattern_is_valid(arguments) {
-                    return Err(
-                        "count requires R(anchor), R(anchor, _, ...), or an exact member"
-                            .to_string(),
-                    );
-                }
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| match argument {
-                        SyntaxTerm::ResourceWildcard => Ok(None),
-                        argument => self
-                            .lower_contract_expression_to_spec(argument, environment)
-                            .map(Some),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.lower_resource_count(name, arguments, environment)
-            }
-            SyntaxTerm::ResourceWildcard => {
-                Err("`_` is only valid inside a `count(...)` resource pattern".to_string())
-            }
-            SyntaxTerm::RegionAllocation(region) => {
-                let retained_states = self
-                    .retained_states
-                    .ok_or("`.allocation` requires a function execution")?;
-                Ok(SpecExpression::value(
-                    retained_states.region_allocation(region)?,
-                ))
-            }
-            SyntaxTerm::RegionResult(region) => {
-                let retained_states = self
-                    .retained_states
-                    .ok_or("`.result` names a region of a function body being executed")?;
-                Ok(SpecExpression::value(
-                    retained_states
-                        .region_result_value_at(region, environment.call_result_point.as_ref())?,
-                ))
-            }
-            SyntaxTerm::RegionParameter { region, name } => {
-                self.lower_region_parameter_object(region, name, environment)
-            }
-
-            SyntaxTerm::Old(expression) => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_contract_expression_to_spec(expression, &old_environment)
-            }
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => self.lower_at_expression_to_spec(selector, expression, environment),
-            SyntaxTerm::Exact(place) => self.lower_exact_read_to_spec(place, environment),
-            SyntaxTerm::Negate(expression) => {
-                if self
-                    .contract_expression_is_integer(expression, &TypingEnvironment::of(environment))
-                {
-                    return Err(
-                        "an Integer expression must be lowered as a comparison operand".to_string(),
-                    );
-                }
-                if let SyntaxTerm::IntegerLiteral(value) = expression.as_ref()
-                    && let Ok(value) = value.parse::<u64>()
-                    && value <= (i32::MAX as u64) + 1
-                {
-                    return Ok(SpecExpression::int32_literal(
-                        0u32.wrapping_sub(value as u32),
-                    ));
-                }
-                Ok(SpecExpression::Negate(Box::new(
-                    self.lower_contract_expression_to_spec(expression, environment)?,
-                )))
-            }
-            // Arithmetic on a pointer offsets it by whole elements, as C does.
-            SyntaxTerm::Add(left, right) => {
-                // A pointer-valued pure call steps by its result's pointee,
-                // `slice::as_ptr(s) + k`, on either side.
-                for (pointer, elements) in [(left, right), (right, left)] {
-                    if let Some(element_width) =
-                        self.call_pointer_element_width(pointer, environment)?
-                    {
-                        return Ok(SpecExpression::PointerOffset {
-                            pointer: Box::new(
-                                self.lower_contract_expression_to_spec(pointer, environment)?,
-                            ),
-                            elements: Box::new(
-                                self.lower_contract_expression_to_spec(elements, environment)?,
-                            ),
-                            byte_width: element_width,
-                        });
-                    }
-                }
-                if let Some(element_width) =
-                    self.contract_pointer_element_width(left, environment)?
-                {
-                    return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_contract_expression_to_spec(left, environment)?,
-                        ),
-                        elements: Box::new(
-                            self.lower_contract_expression_to_spec(right, environment)?,
-                        ),
-                        byte_width: element_width,
-                    });
-                }
-                if let Some(element_width) =
-                    self.contract_pointer_element_width(right, environment)?
-                {
-                    return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_contract_expression_to_spec(right, environment)?,
-                        ),
-                        elements: Box::new(
-                            self.lower_contract_expression_to_spec(left, environment)?,
-                        ),
-                        byte_width: element_width,
-                    });
-                }
-                let lowered_left =
-                    Box::new(self.lower_contract_expression_to_spec(left, environment)?);
-                let lowered_right =
-                    Box::new(self.lower_contract_expression_to_spec(right, environment)?);
-                // The copied parameter's field type is known once its
-                // recorded layout has been selected. Its parsed C fragment
-                // does not carry a type.
-                if let Some(byte_width) = copied_parameter_pointer_width(left, &lowered_left) {
-                    return Ok(SpecExpression::PointerOffset {
-                        pointer: lowered_left,
-                        elements: lowered_right,
-                        byte_width,
-                    });
-                }
-                if let Some(byte_width) = copied_parameter_pointer_width(right, &lowered_right) {
-                    return Ok(SpecExpression::PointerOffset {
-                        pointer: lowered_right,
-                        elements: lowered_left,
-                        byte_width,
-                    });
-                }
-                Ok(SpecExpression::Add(lowered_left, lowered_right))
-            }
-            SyntaxTerm::Subtract(left, right) => {
-                if let Some(element_width) =
-                    self.contract_pointer_element_width(left, environment)?
-                    && self
-                        .contract_pointer_element_width(right, environment)?
-                        .is_none()
-                {
-                    return Ok(SpecExpression::PointerOffset {
-                        pointer: Box::new(
-                            self.lower_contract_expression_to_spec(left, environment)?,
-                        ),
-                        elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::int32_literal(0)),
-                            Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-                        )),
-                        byte_width: element_width,
-                    });
-                }
-                Ok(SpecExpression::Subtract(
-                    Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                    Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-                ))
-            }
-            SyntaxTerm::Multiply(left, right) => Ok(SpecExpression::Multiply(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::Divide(left, right) => Ok(SpecExpression::Divide(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::Remainder(left, right) => Ok(SpecExpression::Remainder(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::ShiftLeft(left, right) => Ok(SpecExpression::ShiftLeft(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::RustShiftLeft(left, right) => Ok(SpecExpression::RustShiftLeft(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::ShiftRight(left, right) => Ok(SpecExpression::ShiftRight(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::RustShiftRight(left, right) => Ok(SpecExpression::RustShiftRight(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::BitwiseAnd(left, right) => Ok(SpecExpression::BitwiseAnd(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::BitwiseOr(left, right) => Ok(SpecExpression::BitwiseOr(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::BitwiseXor(left, right) => Ok(SpecExpression::BitwiseXor(
-                Box::new(self.lower_contract_expression_to_spec(left, environment)?),
-                Box::new(self.lower_contract_expression_to_spec(right, environment)?),
-            )),
-            SyntaxTerm::BitwiseNot(expression) => Ok(SpecExpression::BitwiseNot(Box::new(
-                self.lower_contract_expression_to_spec(expression, environment)?,
-            ))),
-            SyntaxTerm::Index(base, index) => {
-                let projection = match base.as_ref() {
-                    SyntaxTerm::Field { lowered, .. }
-                    | SyntaxTerm::ArrayIndex { lowered, .. }
-                    | SyntaxTerm::ProgramExpression(lowered) => aggregate_projection_root(lowered),
-                    _ => None,
-                }
-                .filter(|root| self.projects_aggregate(root, environment));
-                let array_ref = self.lower_array_ref_to_spec(
-                    base,
-                    &aggregate_projection_environment(projection, environment),
-                )?;
-                let index = self.lower_contract_expression_to_spec(index, environment)?;
-                Ok(indexed_array_read(
-                    projection,
-                    array_ref.point,
-                    array_ref.pointer,
-                    index,
-                    array_ref.element_type,
-                ))
-            }
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => Ok(SpecExpression::If {
-                condition: Box::new(
-                    self.click_proposition_to_spec_proposition(condition, environment)?,
-                ),
-                then_branch: Box::new(
-                    self.lower_contract_expression_to_spec(then_branch, environment)?,
-                ),
-                else_branch: Box::new(
-                    self.lower_contract_expression_to_spec(else_branch, environment)?,
-                ),
-            }),
-            SyntaxTerm::RangeFold {
-                start,
-                end,
-                initial,
-                accumulator,
-                item,
-                body,
-            } => {
-                let start = self.lower_contract_expression_to_spec(start, environment)?;
-                let end = self.lower_contract_expression_to_spec(end, environment)?;
-                let initial = self.lower_contract_expression_to_spec(initial, environment)?;
-                self.native_range_fold(
-                    start,
-                    end,
-                    initial,
-                    accumulator,
-                    item,
-                    environment,
-                    |lowerer, body_environment| {
-                        lowerer.lower_contract_expression_to_spec(body, body_environment)
-                    },
-                )
-            }
-            SyntaxTerm::Let {
-                name,
-                click_type,
-                value,
-                body,
-            } => {
-                let value_is_algebraic = contract_expression_is_algebraic(
-                    value,
-                    self.spec_definitions.functions,
-                    &TypingEnvironment::of(environment),
-                    &mut Vec::new(),
-                );
-                if value_is_algebraic {
-                    let value = self.lower_contract_algebraic_to_spec(value, environment)?;
-                    return self.algebraic_let_to_spec(
-                        name,
-                        click_type.as_ref(),
-                        value,
-                        environment,
-                        |lowerer, body_environment| {
-                            lowerer.lower_contract_expression_to_spec(body, body_environment)
-                        },
-                    );
-                }
-                if matches!(click_type, Some(ClickType::Integer))
-                    || self
-                        .contract_expression_is_integer(value, &TypingEnvironment::of(environment))
-                {
-                    return Err(
-                        "an Integer let expression must be lowered as a comparison operand"
-                            .to_string(),
-                    );
-                }
-                let value = self.lower_contract_expression_to_spec(value, environment)?;
-                self.native_let_to_spec(
-                    name,
-                    click_type.as_ref(),
-                    value,
-                    environment,
-                    |lowerer, body_environment| {
-                        lowerer.lower_contract_expression_to_spec(body, body_environment)
-                    },
-                )
-            }
-            SyntaxTerm::Call { name, arguments } => {
-                self.lower_click_function_call_to_spec(name, arguments, environment)
-            }
-        }
+    ) -> Result<SpecAlgebraicExpression, String> {
+        let declarations = self.declarations();
+        let scope = declared_scope::DeclaredScope::of_context(
+            &declarations,
+            environment,
+            self.retained_states,
+        );
+        let typing = TypingEnvironment::in_scope(&scope);
+        let surface = self.with_elaborator(|elaborator| {
+            elaborator.algebraic_surface_term(expression.clone(), &typing)
+        });
+        self.lower_surface_algebraic(&surface, environment)
     }
 
     /// `let name = value in body` of a lowered algebraic value: the body,
@@ -8588,317 +7472,6 @@ impl AnnotationLowerer<'_> {
         })
     }
 
-    /// The enum or library value type named by a program binding or read.
-    fn enum_program_value_type(
-        &self,
-        expression: &SyntaxTerm,
-        typing: &TypingEnvironment<'_>,
-    ) -> Option<crate::kernel::TypeParameterName> {
-        self.elaborator()
-            .enum_program_value_type(expression, typing)
-    }
-
-    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
-    /// it hands the level back, so one written term lowers to one term
-    /// wherever it occurs at the same depth.
-    pub(super) fn lower_contract_algebraic_to_spec(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecAlgebraicExpression, String> {
-        self.binder_scope(|lowerer| {
-            lowerer.lower_contract_algebraic_to_spec_at_level(expression, environment)
-        })
-    }
-
-    fn lower_contract_algebraic_to_spec_at_level(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecAlgebraicExpression, String> {
-        if let Some(id) = expression.generated_binder()
-            && let Some(value) = environment.algebraic_values.get(&id)
-        {
-            return Ok(value.clone());
-        }
-
-        if let Some(reduced) = lambdas::reduce_head(expression)? {
-            return self.lower_contract_algebraic_to_spec(&reduced, environment);
-        }
-        if let Some(enum_type) =
-            self.enum_program_value_type(expression, &TypingEnvironment::of(environment))
-        {
-            return Ok(SpecAlgebraicExpression {
-                algebraic_type: enum_type.algebraic_type(),
-                node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(
-                    self.lower_contract_expression_to_spec(expression, environment)?,
-                )),
-            });
-        }
-        match expression {
-            SyntaxTerm::ResourceField(access) => {
-                self.lower_algebraic_resource_field(access, environment)
-            }
-            SyntaxTerm::AlgebraicVariable {
-                name,
-                algebraic_type,
-                binder_index,
-            } => {
-                if let Some(value) = environment.algebraic_values.get(name) {
-                    return Ok(value.clone());
-                }
-                self.symbolic_algebraic_variable(name, algebraic_type, *binder_index)
-            }
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => environment
-                .algebraic_values
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("`{name}` is not an algebraic binding in this scope")),
-            // A program's constructor of a `spec enum`, such as the
-            // `List<VarArg>` a variadic C call passes, is that constructor
-            // applied to its fields, each the program value it names.
-            SyntaxTerm::ProgramExpression(ProgramExpression::EnumConstruct {
-                enum_type,
-                variant,
-                fields,
-            }) => {
-                let algebraic_type = AlgebraicTypeApplication::of_enum_interface_type(
-                    InterfaceType::Parameter(*enum_type),
-                )
-                .ok_or("a program constructor of a type that is not a `spec enum`")?;
-                self.lower_contract_algebraic_to_spec(
-                    &SyntaxTerm::AlgebraicConstructor {
-                        algebraic_type,
-                        variant: variant.clone(),
-                        arguments: fields
-                            .iter()
-                            .cloned()
-                            .map(SyntaxTerm::ProgramExpression)
-                            .collect(),
-                    },
-                    environment,
-                )
-            }
-            SyntaxTerm::AlgebraicConstructor {
-                algebraic_type,
-                variant,
-                arguments,
-            } => {
-                if algebraic_type.arguments.is_empty()
-                    && !algebraic_type.rigid
-                    && let Some(definition) = self
-                        .spec_definitions
-                        .functions
-                        .algebraic_type_definitions
-                        .get(&algebraic_type.name)
-                    && !definition.type_parameters().is_empty()
-                {
-                    return Err(crate::surface::validation::unapplied_constructor_message(
-                        definition.name(),
-                        variant,
-                        definition.type_parameters(),
-                    ));
-                }
-                let algebraic_type = self.cached_algebraic_kernel_type(algebraic_type)?;
-                let schema = algebraic_type
-                    .variants
-                    .iter()
-                    .find(|schema| schema.name == *variant)
-                    .ok_or_else(|| format!("unknown match variant `{variant}`"))?;
-                if arguments.len() != schema.fields.len() {
-                    return Err(format!(
-                        "constructor `{variant}` expects {} argument(s), got {}",
-                        schema.fields.len(),
-                        arguments.len(),
-                    ));
-                }
-                let fields = arguments
-                    .iter()
-                    .zip(&schema.fields)
-                    .map(|(argument, field_type)| match field_type {
-                        AlgebraicValueType::Integer => self
-                            .lower_contract_integer_to_spec(argument, environment)
-                            .map(SpecAlgebraicValue::Integer),
-                        AlgebraicValueType::Algebraic { .. } | AlgebraicValueType::Parameter(_) => {
-                            self.lower_contract_algebraic_to_spec(argument, environment)
-                                .map(SpecAlgebraicValue::Algebraic)
-                        }
-                        AlgebraicValueType::Program(_) | AlgebraicValueType::ObjectPointer(..) => {
-                            self.lower_algebraic_program_field(
-                                argument,
-                                field_type,
-                                variant,
-                                environment,
-                            )
-                        }
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(SpecAlgebraicExpression {
-                    algebraic_type,
-                    node: SpecAlgebraicExpressionNode::Constructor {
-                        variant: variant.clone(),
-                        fields,
-                    },
-                })
-            }
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
-                let scrutinee = self.lower_contract_algebraic_to_spec(scrutinee, environment)?;
-                let mut lowered_arms = Vec::new();
-                let mut result_type = None;
-                for arm in arms {
-                    let variant = scrutinee
-                        .algebraic_type
-                        .variants
-                        .iter()
-                        .find(|variant| variant.name == arm.variant)
-                        .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                    let body_environment =
-                        self.symbolic_match_scope(environment, &arm.bindings, &variant.fields)?;
-                    let body =
-                        self.lower_contract_algebraic_to_spec(&arm.body, &body_environment)?;
-                    result_type.get_or_insert_with(|| body.algebraic_type.clone());
-                    lowered_arms.push(SpecAlgebraicResultMatchArm {
-                        variant: arm.variant.clone(),
-                        bindings: arm
-                            .bindings
-                            .iter()
-                            .map(SurfaceBinder::kernel_name)
-                            .collect(),
-                        binding_types: variant.fields.clone(),
-                        binding_variables: match_binding_variables(
-                            &body_environment,
-                            &arm.bindings,
-                            &variant.fields,
-                        ),
-                        body: Box::new(body),
-                    });
-                }
-                Ok(SpecAlgebraicExpression {
-                    algebraic_type: result_type
-                        .ok_or_else(|| "an algebraic match must have an arm".to_string())?,
-                    node: SpecAlgebraicExpressionNode::Match {
-                        scrutinee: Box::new(scrutinee),
-                        arms: lowered_arms,
-                    },
-                })
-            }
-            SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                let condition =
-                    self.click_proposition_to_spec_proposition(condition, environment)?;
-                let then_branch =
-                    self.lower_contract_algebraic_to_spec(then_branch, environment)?;
-                let else_branch =
-                    self.lower_contract_algebraic_to_spec(else_branch, environment)?;
-                if then_branch.algebraic_type != else_branch.algebraic_type {
-                    return Err("an algebraic `if` has branches of two types".to_string());
-                }
-                Ok(SpecAlgebraicExpression {
-                    algebraic_type: then_branch.algebraic_type.clone(),
-                    node: SpecAlgebraicExpressionNode::If {
-                        condition: Box::new(condition),
-                        then_branch: Box::new(then_branch),
-                        else_branch: Box::new(else_branch),
-                    },
-                })
-            }
-            SyntaxTerm::Old(inner) => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_contract_algebraic_to_spec(inner, &old_environment)
-            }
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => {
-                let retained_state = self.point_environment(selector, environment)?.ok_or_else(|| {
-                    "algebraic values at unresolved program points are not supported in this slice"
-                        .to_string()
-                })?;
-                self.lower_contract_algebraic_to_spec(expression, &retained_state)
-            }
-            SyntaxTerm::Let {
-                name,
-                click_type,
-                value,
-                body,
-            } => {
-                let mut body_environment = environment.clone();
-                body_environment.values.remove(name);
-                body_environment.integer_values.remove(name);
-                body_environment.algebraic_values.remove(name);
-                body_environment.array_refs.remove(name);
-                if *click_type == Some(ClickType::Integer)
-                    || (click_type.is_none()
-                        && self.contract_expression_is_integer(
-                            value,
-                            &TypingEnvironment::of(environment),
-                        ))
-                {
-                    let value = self.lower_contract_integer_to_spec(value, environment)?;
-                    body_environment.integer_values.insert(name.clone(), value);
-                } else if matches!(click_type, Some(ClickType::Algebraic(_)))
-                    || contract_expression_is_algebraic(
-                        value,
-                        self.spec_definitions.functions,
-                        &TypingEnvironment::of(environment),
-                        &mut Vec::new(),
-                    )
-                {
-                    let value = self.lower_contract_algebraic_to_spec(value, environment)?;
-                    body_environment
-                        .algebraic_values
-                        .insert(name.clone(), value);
-                } else {
-                    let value = typed_let_program_value(
-                        self.lower_contract_expression_to_spec(value, environment)?,
-                        click_type.as_ref(),
-                    );
-                    body_environment.values.insert(name.clone(), value);
-                }
-                self.lower_contract_algebraic_to_spec(body, &body_environment)
-            }
-            SyntaxTerm::Call { name, arguments } => {
-                if name == "to_nat" {
-                    let argument = integer_conversion_argument(name, arguments)?;
-                    let value = self.lower_contract_integer_to_spec(argument, environment)?;
-                    let algebraic_type = self
-                        .cached_algebraic_kernel_type(&AlgebraicTypeApplication::concrete("Nat"))?;
-                    return Ok(SpecAlgebraicExpression {
-                        algebraic_type,
-                        node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                            name: "to_nat".to_string(),
-                            arguments: vec![crate::kernel::SpecPureFunctionArgument::Integer(
-                                value,
-                            )],
-                        },
-                    });
-                }
-                self.lower_click_function_call_to_algebraic_spec(name, arguments, environment)
-            }
-            // A region result that is no enum value: say why, as a call the
-            // function does not make.
-            SyntaxTerm::RegionResult(region) => {
-                let retained_states = self
-                    .retained_states
-                    .ok_or("`.result` names a region of a function body being executed")?;
-                retained_states
-                    .region_result_value_at(region, environment.call_result_point.as_ref())?;
-                Err(format!(
-                    "`{}.result` is not an algebraic value",
-                    diagnostics::describe_code_region_ref(region)
-                ))
-            }
-            _ => Err("expected an algebraic value".to_string()),
-        }
-    }
-
     /// An algebraic resource field: the value a recorded point fixes, or
     /// the field's projection of the resource.
     pub(super) fn lower_algebraic_resource_field(
@@ -8954,102 +7527,6 @@ impl AnnotationLowerer<'_> {
         };
         self.algebraic_variables.insert(name, value.clone());
         Ok(value)
-    }
-
-    /// A constructor's C-valued field `argument` at its field type: the null
-    /// pointer constant at a pointer field, an integer constant at its
-    /// field's type, and any other value widened to an integer field's type
-    /// or coerced to a pointer field's.
-    pub(super) fn lower_algebraic_program_field(
-        &mut self,
-        argument: &SyntaxTerm,
-        field_type: &AlgebraicValueType,
-        variant: &str,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecAlgebraicValue, String> {
-        match field_type {
-            // A pointer-typed payload takes the C null pointer
-            // constant, exactly as a resource argument and a pure
-            // call's argument do: `RbTree::Node(node, 0, ...)` is
-            // how a model says this node is the root. Without the
-            // field's declared type the literal lowers as an
-            // `int32` zero and the constructor denotes no value.
-            AlgebraicValueType::Program(interface_type)
-            | AlgebraicValueType::ObjectPointer(interface_type, _)
-                if interface_type.is_pointer()
-                    && matches!(
-                        argument,
-                        SyntaxTerm::IntegerLiteral(text) if text == "0"
-                    ) =>
-            {
-                Ok(SpecAlgebraicValue::Program(SpecExpression::value(
-                    crate::kernel::ProgramValue::typed_pointer(
-                        crate::kernel::Address::null(),
-                        *interface_type,
-                    ),
-                )))
-            }
-            // An integer literal is a value of its field's type,
-            // as a C initializer's is. Without the type it lowers
-            // at the narrowest width that holds it, so `2` in an
-            // `int64` field is an `int32` and the constructor
-            // compares with no `Seq<int64>` value. A constant of
-            // literals, `3 - 1`, is the literal it denotes. A
-            // literal the type cannot hold is refused, never
-            // wrapped.
-            AlgebraicValueType::Program(interface_type)
-                if crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                    .is_some()
-                    && integer_constant_spelling(argument).is_some() =>
-            {
-                let text = integer_constant_spelling(argument)
-                    .expect("the guard matched an integer constant");
-                let ty = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                    .expect("the guard matched an integer type");
-                crate::kernel::MachineIntegerConstant::parse_decimal(ty.format(), &text)
-                    .and_then(|value| ty.constant_value(value))
-                    .map(|value| SpecAlgebraicValue::Program(SpecExpression::value(value)))
-                    .ok_or_else(|| {
-                        format!(
-                            "the literal `{text}` is not a value of field type `{}` of `{variant}`",
-                            crate::surface::printing::machine_integer_type_name(ty)
-                        )
-                    })
-            }
-            AlgebraicValueType::Program(interface_type)
-            | AlgebraicValueType::ObjectPointer(interface_type, _) => {
-                // Validation admits only an argument whose type
-                // converts to the field's exactly, so an integer
-                // argument of another type is widened, as a pure
-                // call's argument is. One of the field's own type
-                // is left as it is, so a constructor rebuilt from
-                // its fields is the value it was built from.
-                let widens = crate::kernel::MachineIntegerType::from_program_type(*interface_type)
-                    .is_some()
-                    && self
-                        .infer_unconstrained_call_argument_type(argument, environment)?
-                        .and_then(|actual| actual.interface_type())
-                        .is_some_and(|actual| actual.to_kernel_type() != *interface_type);
-                let value = self.lower_contract_expression_to_spec(argument, environment)?;
-                Ok(SpecAlgebraicValue::Program(
-                    if matches!(
-                        *interface_type,
-                        ProgramType::VoidPointer | ProgramType::Pointer
-                    ) {
-                        SpecExpression::PointerCoercion(Box::new(value), *interface_type)
-                    } else if widens {
-                        SpecExpression::Cast(Box::new(value), *interface_type)
-                    } else {
-                        value
-                    },
-                ))
-            }
-            AlgebraicValueType::Integer
-            | AlgebraicValueType::Algebraic { .. }
-            | AlgebraicValueType::Parameter(_) => {
-                unreachable!("a C-valued field has a program type")
-            }
-        }
     }
 
     pub(super) fn cached_algebraic_kernel_type(
@@ -9139,70 +7616,6 @@ impl AnnotationLowerer<'_> {
             algebraic_kernel_type_from_parts(self.spec_definitions.functions, name, arguments)?;
         self.algebraic_types.insert(key, algebraic_type.clone());
         Ok(algebraic_type)
-    }
-
-    fn lower_click_function_call_to_algebraic_spec(
-        &mut self,
-        name: &str,
-        arguments: &[SyntaxTerm],
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecAlgebraicExpression, String> {
-        let definition = self
-            .spec_definitions
-            .functions
-            .get(name)
-            .ok_or_else(|| format!("unknown function `{name}`"))?
-            .clone();
-        let definition =
-            self.instantiate_click_function_for_call(&definition, arguments, environment)?;
-        if let Some(body) = lambdas::specialize_call(&definition, arguments)? {
-            return self.lower_contract_algebraic_to_spec(&body, environment);
-        }
-        let ClickType::Algebraic(result_type) = definition.return_type() else {
-            return Err(format!(
-                "function `{name}` does not return an algebraic value"
-            ));
-        };
-        if arguments.len() != definition.parameters().len() {
-            return Err(format!(
-                "function `{}` expects {} argument(s), got {}",
-                definition.name(),
-                definition.parameters().len(),
-                arguments.len()
-            ));
-        }
-        Ok(SpecAlgebraicExpression {
-            algebraic_type: self.cached_algebraic_kernel_type(result_type)?,
-            node: SpecAlgebraicExpressionNode::PureFunctionApplication {
-                name: definition.name().to_string(),
-                arguments: self.lower_click_function_arguments_to_spec(
-                    &definition,
-                    arguments,
-                    environment,
-                )?,
-            },
-        })
-    }
-
-    fn lower_click_function_arguments_to_spec(
-        &mut self,
-        definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
-        environment: &SpecElaborationContext,
-    ) -> Result<Vec<crate::kernel::SpecPureFunctionArgument>, String> {
-        definition
-            .parameters()
-            .iter()
-            .zip(arguments)
-            .map(|(parameter, argument)| {
-                self.lower_click_function_argument_to_spec(
-                    definition,
-                    parameter,
-                    argument,
-                    environment,
-                )
-            })
-            .collect()
     }
 
     /// Lower the arguments of an application elaboration typed: an Integer
@@ -9310,99 +7723,6 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn lower_click_function_argument_to_spec(
-        &mut self,
-        definition: &ClickFunctionDefinition,
-        parameter: &FunctionParameter,
-        argument: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<crate::kernel::SpecPureFunctionArgument, String> {
-        let memory_independent = self
-            .spec_definitions
-            .functions
-            .is_memory_independent(definition.name());
-        {
-            {
-                let lowered = match parameter.click_type() {
-                    ClickType::Proposition | ClickType::Function { .. } => {
-                        Err("specification function parameters are not supported yet".into())
-                    }
-                    ClickType::Resource => {
-                        Err("Resource function parameters are not supported".into())
-                    }
-                    ClickType::Parameter(name) => Err(format!(
-                        "function `{}` has unresolved type parameter `{name}`",
-                        definition.name()
-                    )),
-                    ClickType::Integer => self
-                        .lower_contract_integer_to_spec(argument, environment)
-                        .map(crate::kernel::SpecPureFunctionArgument::Integer),
-                    ClickType::Algebraic(_) => self
-                        .lower_contract_algebraic_to_spec(argument, environment)
-                        .map(crate::kernel::SpecPureFunctionArgument::Algebraic),
-                    // The C null pointer constant stands at a pointer-typed pure
-                    // parameter and lowers to that pointer type's null value, not
-                    // to an `int32` zero, so `rb_parent_is(sub, 0)` compares the
-                    // model's parent payload with a pointer.
-                    ClickType::Program(interface_type)
-                    | ClickType::CObjectPointer { interface_type, .. }
-                        if crate::surface::lowering::argument_is_null_pointer_constant(
-                            argument,
-                            *interface_type,
-                        ) =>
-                    {
-                        Ok(self.null_pointer_argument(definition, parameter, environment))
-                    }
-                    ClickType::Program(_) | ClickType::CObjectPointer { .. }
-                        if parameter_is_click_array_ref(parameter) =>
-                    {
-                        let mut array_ref = self.lower_array_ref_to_spec(argument, environment)?;
-                        // A character array of the other signedness is passed
-                        // as the parameter's own element pointer, as a
-                        // predicate's is: a string literal of signed `char`
-                        // passed for `s: uint8[]` is the same application
-                        // wherever it is written, including the recursive
-                        // calls an `unfold` exposes.
-                        if let Some(expected_element_type) =
-                            click_array_element_type(parameter.interface_type())
-                            && array_ref.element_type != expected_element_type
-                            && crate::surface::validation::array_ref_elements_compatible(
-                                array_ref.element_type,
-                                expected_element_type,
-                            )
-                            && let Some(pointer_type) = expected_element_type.pointer_to()
-                        {
-                            array_ref.pointer =
-                                cast_pure_function_array_pointer(array_ref.pointer, pointer_type);
-                            array_ref.element_type = expected_element_type;
-                        }
-                        Ok(crate::kernel::SpecPureFunctionArgument::ArrayRef {
-                            // A function that reads no memory is a function of
-                            // its argument values, so its pointer arguments are
-                            // read at no state instead of the ambient one.
-                            // Without this the same proposition is a different
-                            // term on either side of a C write, and a `fold`
-                            // cannot discharge a body fact that applies a pure
-                            // predicate to a pointer (gap 42).
-                            point: (!memory_independent).then_some(array_ref.point),
-                            pointer: array_ref.pointer,
-                            element_type: array_ref.element_type,
-                        })
-                    }
-                    ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
-                        // Lower the borrowed argument once: wrapping its
-                        // surface tree first would clone every nested call's
-                        // subtree.
-                        let value =
-                            self.lower_contract_expression_to_spec(argument, environment)?;
-                        Ok(native_parameter_argument(parameter, value))
-                    }
-                }?;
-                Ok(object_pointer_argument(parameter, lowered))
-            }
-        }
-    }
-
     /// Lower a binder form's body: from its Syntax, elaborating it in the
     /// body context, or from the Surface elaboration already gave it.
     fn lower_binder_body(
@@ -9474,34 +7794,6 @@ impl AnnotationLowerer<'_> {
         } else {
             error
         }
-    }
-
-    fn instantiate_click_function_for_call(
-        &mut self,
-        definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
-        environment: &SpecElaborationContext,
-    ) -> Result<ClickFunctionDefinition, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.instantiate_click_function_for_call(
-                definition,
-                arguments,
-                &TypingEnvironment::of(environment),
-            )
-        })
-    }
-
-    fn infer_unconstrained_call_argument_type(
-        &mut self,
-        argument: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<ClickType>, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.infer_unconstrained_call_argument_type(
-                argument,
-                &TypingEnvironment::of(environment),
-            )
-        })
     }
 
     /// A C-valued range fold of lowered endpoints and seed, as the kernel
@@ -9729,25 +8021,6 @@ impl AnnotationLowerer<'_> {
         )
     }
 
-    /// Read a scalar field of an aggregate result at its producer's exit,
-    /// or, `through_pointer`, of the record a pointer result points at, in
-    /// this state.
-    fn lower_region_result_read(
-        &mut self,
-        region: &CodeRegionRef,
-        accesses: &[RegionParameterAccess<'_>],
-        through_pointer: bool,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        let (read, exit) =
-            resolve_region_result_read(self.retained_states, region, accesses, through_pointer)?;
-        let read = SyntaxTerm::ProgramExpression(read);
-        match exit {
-            None => self.lower_contract_expression_to_spec_one(&read, environment),
-            Some(selector) => self.lower_at_expression_to_spec(&selector, &read, environment),
-        }
-    }
-
     /// `R.parameter(name)`: the object itself, as an aggregate local is, its
     /// address. Out of line, so the recursive lowering's frame stays small.
     #[inline(never)]
@@ -9765,10 +8038,7 @@ impl AnnotationLowerer<'_> {
         })?;
         let (object, _) = retained_states.region_parameter(region, name)?;
         region_parameter_lives(region, name, &object, environment)?;
-        self.lower_contract_expression_to_spec(
-            &SyntaxTerm::ProgramExpression(ProgramExpression::Variable(object)),
-            environment,
-        )
+        self.lower_program_expression_to_spec(&ProgramExpression::Variable(object), environment)
     }
 
     /// `memory(R.parameter(name))`: the object's whole storage, one element
@@ -9800,46 +8070,6 @@ impl AnnotationLowerer<'_> {
             Some(SpecExpression::int32_literal(1)),
             element_width,
         ))
-    }
-
-    /// `R.parameter(name).field[i]`: a field (and element) of the object the
-    /// call at `R` receives as its by-value aggregate parameter `name`. The
-    /// caller initializes that object before the call and it lives until the
-    /// call returns; like a local, it is read in the current state, so a read
-    /// after the call is written `at(R.entry, ...)`.
-    fn lower_region_parameter_read(
-        &mut self,
-        region: &CodeRegionRef,
-        name: &str,
-        accesses: &[RegionParameterAccess<'_>],
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        if let Some(view) = resolve_region_view_read(self.retained_states, region, name, accesses) {
-            return self.lower_native_resource_field(&view?, environment);
-        }
-        let read = resolve_region_parameter_read(self.retained_states, region, name, accesses)?;
-        if let Some(retained_states) = self.retained_states {
-            let (object, _) = retained_states.region_parameter(region, name)?;
-            region_parameter_lives(region, name, &object, environment)?;
-        }
-        self.lower_contract_expression_to_spec_one(
-            &SyntaxTerm::ProgramExpression(read),
-            environment,
-        )
-    }
-
-    fn lower_at_expression_to_spec(
-        &mut self,
-        selector: &ProgramPointSelector,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        match self.native_point_scope(selector, environment)? {
-            PointScope::At(scope) => self.lower_contract_expression_to_spec(expression, &scope),
-            PointScope::LoopEntry => Ok(SpecExpression::LoopEntryState(Box::new(
-                self.lower_contract_expression_to_spec(expression, environment)?,
-            ))),
-        }
     }
 
     /// Where a native `at(selector, ..)` reads its operand: in a recorded
@@ -10753,46 +8983,6 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    fn lower_click_function_call_to_spec(
-        &mut self,
-        name: &str,
-        arguments: &[SyntaxTerm],
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecExpression, String> {
-        let definition = self
-            .spec_definitions
-            .functions
-            .get(name)
-            .ok_or_else(|| format!("unknown function `{name}`"))?
-            .clone();
-        let definition =
-            self.instantiate_click_function_for_call(&definition, arguments, environment)?;
-        if let Some(lowered) =
-            self.lower_slice_operation_to_spec(&definition, arguments, environment)?
-        {
-            return Ok(lowered);
-        }
-        if let Some(body) = lambdas::specialize_call(&definition, arguments)? {
-            return self.lower_contract_expression_to_spec(&body, environment);
-        }
-
-        if arguments.len() != definition.parameters().len() {
-            return Err(format!(
-                "function `{}` expects {} argument(s), got {}",
-                definition.name(),
-                definition.parameters().len(),
-                arguments.len()
-            ));
-        }
-
-        let Some(result_type) = definition.return_type().interface_type() else {
-            return Err(format!("function `{name}` does not return a C value"));
-        };
-        let arguments =
-            self.lower_click_function_arguments_to_spec(&definition, arguments, environment)?;
-        Ok(self.native_function_application(&definition, result_type, arguments))
-    }
-
     /// The C-valued application of the pure function `definition`, at its
     /// `result_type`, to lowered arguments.
     pub(super) fn native_function_application(
@@ -10817,8 +9007,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Whether `name` is a name-table entry of the built-in slice or `str`
-    /// type, which `lower_slice_operation_to_spec` reads as the kernel's
-    /// slice operation.
+    /// type, which lowering reads as the kernel's slice operation.
     pub(super) fn is_slice_operation(name: &str) -> bool {
         matches!(
             generic_instance_source_name(name),
@@ -10831,136 +9020,6 @@ impl AnnotationLowerer<'_> {
                 | crate::surface::RUST_SLICE_FROM_RAW_PARTS
                 | crate::surface::RUST_SUBSLICE
         )
-    }
-
-    /// A call of a name-table entry of the built-in slice type
-    /// (`design/rust-slice-values.md`), as the kernel's slice operation:
-    /// `slice::len(s)` and `slice::as_ptr(s)` read the slice's components in
-    /// place, `slice::from_raw_parts(p, n)` builds one, and
-    /// `slice::subslice(s, a, b)`, Rust's `s[a..b]`, builds
-    /// `from_raw_parts(s.as_ptr() + a, b - a)` owing `a <= b <= s.len()`
-    /// where it is evaluated, as Rust panics otherwise. A subslice from the
-    /// start, `s[..b]`, is `from_raw_parts(s.as_ptr(), b)` and owes only
-    /// `b <= s.len()`. `None` for any other function.
-    fn lower_slice_operation_to_spec(
-        &mut self,
-        definition: &ClickFunctionDefinition,
-        arguments: &[SyntaxTerm],
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<SpecExpression>, String> {
-        let name = generic_instance_source_name(definition.name());
-        let operation = |count: usize| -> Result<(), String> {
-            if arguments.len() == count {
-                Ok(())
-            } else {
-                Err(format!(
-                    "function `{name}` expects {count} argument(s), got {}",
-                    arguments.len()
-                ))
-            }
-        };
-        // A component of a subslice is the subslice's own component, owing
-        // its bounds: `s[a..b].len()` is `b - a` and `s[a..b].as_ptr()` is
-        // `s.as_ptr() + a`, read in place as a component of a construction
-        // is, with no other component evaluated.
-        let subslice_component = |argument: &SyntaxTerm| match argument {
-            SyntaxTerm::Call { name, arguments }
-                if generic_instance_source_name(name) == crate::surface::RUST_SUBSLICE =>
-            {
-                match arguments.as_slice() {
-                    [slice, start, end] => Some(subslice_parts(slice, start, end)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        let lowered = match name {
-            // A string slice's components are the wide pointer's, read in
-            // place as a byte slice's are.
-            crate::surface::RUST_STR_LEN | crate::surface::RUST_STR_AS_PTR => {
-                operation(1)?;
-                let slice =
-                    Box::new(self.lower_contract_expression_to_spec(&arguments[0], environment)?);
-                if name == crate::surface::RUST_STR_LEN {
-                    SpecExpression::SliceLength(slice)
-                } else {
-                    SpecExpression::SliceData(slice)
-                }
-            }
-            // `as_bytes` and `from_utf8_unchecked` retype the wide pointer
-            // between `Str` and `Slice<uint8>`: a cast between slice types
-            // keeps its data pointer and count.
-            crate::surface::RUST_STR_AS_BYTES | crate::surface::RUST_STR_FROM_UTF8_UNCHECKED => {
-                operation(1)?;
-                let target = if name == crate::surface::RUST_STR_AS_BYTES {
-                    crate::kernel::SliceElement::UInt8
-                } else {
-                    crate::kernel::SliceElement::Str
-                };
-                SpecExpression::Cast(
-                    Box::new(self.lower_contract_expression_to_spec(&arguments[0], environment)?),
-                    ProgramType::SlicePointer(target),
-                )
-            }
-            crate::surface::RUST_SLICE_LEN | crate::surface::RUST_SLICE_AS_PTR => {
-                operation(1)?;
-                if let Some((requirement, data, count)) = subslice_component(&arguments[0]) {
-                    let component = if name == crate::surface::RUST_SLICE_LEN {
-                        count
-                    } else {
-                        data
-                    };
-                    SpecExpression::Requires {
-                        requirement: Box::new(
-                            self.click_proposition_to_spec_proposition(&requirement, environment)?,
-                        ),
-                        value: Box::new(
-                            self.lower_contract_expression_to_spec(&component, environment)?,
-                        ),
-                    }
-                } else {
-                    let slice = Box::new(
-                        self.lower_contract_expression_to_spec(&arguments[0], environment)?,
-                    );
-                    if name == crate::surface::RUST_SLICE_LEN {
-                        SpecExpression::SliceLength(slice)
-                    } else {
-                        SpecExpression::SliceData(slice)
-                    }
-                }
-            }
-            crate::surface::RUST_SLICE_FROM_RAW_PARTS => {
-                operation(2)?;
-                SpecExpression::SliceFromRawParts {
-                    data: Box::new(
-                        self.lower_contract_expression_to_spec(&arguments[0], environment)?,
-                    ),
-                    count: Box::new(
-                        self.lower_contract_expression_to_spec(&arguments[1], environment)?,
-                    ),
-                }
-            }
-            crate::surface::RUST_SUBSLICE => {
-                operation(3)?;
-                let [slice, start, end] = arguments else {
-                    unreachable!("three arguments were checked")
-                };
-                let (requirement, data, count) = subslice_parts(slice, start, end);
-                SpecExpression::Requires {
-                    requirement: Box::new(
-                        self.click_proposition_to_spec_proposition(&requirement, environment)?,
-                    ),
-                    value: Box::new(SpecExpression::SliceFromRawParts {
-                        data: Box::new(self.lower_contract_expression_to_spec(&data, environment)?),
-                        count: Box::new(
-                            self.lower_contract_expression_to_spec(&count, environment)?,
-                        ),
-                    }),
-                }
-            }
-            _ => return Ok(None),
-        };
-        Ok(Some(lowered))
     }
 
     /// Whether an index through the projection root `root` reads the
@@ -10979,172 +9038,8 @@ impl AnnotationLowerer<'_> {
                 || self.entry_state.locals().aggregate_layout(root).is_some())
     }
 
-    fn lower_array_ref_to_spec(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecArrayRef, String> {
-        match expression {
-            SyntaxTerm::Old(expression) => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_array_ref_to_spec(expression, &old_environment)
-            }
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => self.lower_at_array_ref_to_spec(selector, expression, environment),
-            SyntaxTerm::Binding(name)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                crate::kernel::BindingName::Named(name),
-            )) => {
-                if let Some(array_ref) = environment.array_refs.get(name) {
-                    return Ok(array_ref.clone());
-                }
-                Ok(SpecArrayRef {
-                    // A binding that names a state of its own reads there.
-                    // The pointer is still the name's own, so a physical
-                    // pointee width the context carries is preserved.
-                    point: environment
-                        .array_points
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| environment.current_point.clone()),
-                    pointer: self.lower_program_expression_to_spec(
-                        &ProgramExpression::Variable((name.clone()).into()),
-                        environment,
-                    )?,
-                    element_type: self
-                        .array_ref_element_type_for_name_in_environment(name, environment)?,
-                })
-            }
-            SyntaxTerm::Add(left, right) => {
-                if let Ok(array_ref) = self.lower_array_ref_to_spec(left, environment) {
-                    let offset = self.lower_contract_expression_to_spec(right, environment)?;
-                    let element_type = array_ref.element_type;
-                    return Ok(SpecArrayRef {
-                        point: array_ref.point,
-                        pointer: SpecExpression::PointerOffset {
-                            pointer: Box::new(array_ref.pointer),
-                            elements: Box::new(offset),
-                            byte_width: element_type.byte_width(),
-                        },
-                        element_type,
-                    });
-                }
-                if let Ok(array_ref) = self.lower_array_ref_to_spec(right, environment) {
-                    let offset = self.lower_contract_expression_to_spec(left, environment)?;
-                    let element_type = array_ref.element_type;
-                    return Ok(SpecArrayRef {
-                        point: array_ref.point,
-                        pointer: SpecExpression::PointerOffset {
-                            pointer: Box::new(array_ref.pointer),
-                            elements: Box::new(offset),
-                            byte_width: element_type.byte_width(),
-                        },
-                        element_type,
-                    });
-                }
-                Ok(SpecArrayRef {
-                    point: environment.current_point.clone(),
-                    pointer: self.lower_contract_expression_to_spec(expression, environment)?,
-                    element_type: self.contract_array_element_type(expression, environment)?,
-                })
-            }
-            SyntaxTerm::Subtract(left, right) => {
-                if let Ok(array_ref) = self.lower_array_ref_to_spec(left, environment) {
-                    let offset = self.lower_contract_expression_to_spec(right, environment)?;
-                    let negative_offset = SpecExpression::Subtract(
-                        Box::new(SpecExpression::int32_literal(0)),
-                        Box::new(offset),
-                    );
-                    let element_type = array_ref.element_type;
-                    return Ok(SpecArrayRef {
-                        point: array_ref.point,
-                        pointer: SpecExpression::PointerOffset {
-                            pointer: Box::new(array_ref.pointer),
-                            elements: Box::new(negative_offset),
-                            byte_width: element_type.byte_width(),
-                        },
-                        element_type,
-                    });
-                }
-                Ok(SpecArrayRef {
-                    point: environment.current_point.clone(),
-                    pointer: self.lower_contract_expression_to_spec(expression, environment)?,
-                    element_type: self.contract_array_element_type(expression, environment)?,
-                })
-            }
-            // A pointer-valued pure call steps by its result's pointee:
-            // `slice::as_ptr::<uint8>(s)[1]` reads the byte at offset 1, not
-            // the `int32` at offset 4.
-            SyntaxTerm::Call { .. } => {
-                let element_type = match self
-                    .infer_unconstrained_call_argument_type(expression, environment)?
-                    .and_then(|result| result.interface_type())
-                    .and_then(|result| result.pointee_type())
-                {
-                    Some(element_type) => element_type.to_kernel_type(),
-                    None => self.contract_array_element_type(expression, environment)?,
-                };
-                let pointer = self.lower_contract_expression_to_spec(expression, environment)?;
-                Ok(SpecArrayRef {
-                    point: environment.current_point.clone(),
-                    pointer,
-                    element_type,
-                })
-            }
-            _ => Ok(SpecArrayRef {
-                point: environment.current_point.clone(),
-                pointer: self.lower_contract_expression_to_spec(expression, environment)?,
-                element_type: self.contract_array_element_type(expression, environment)?,
-            }),
-        }
-    }
-
-    fn lower_at_array_ref_to_spec(
-        &mut self,
-        selector: &ProgramPointSelector,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecArrayRef, String> {
-        if let Some(retained_state) = self.point_environment(selector, environment)? {
-            return self.lower_array_ref_to_spec(expression, &retained_state);
-        }
-        match self.resolve_visit_selector(selector, environment)? {
-            ResolvedProgramPoint::Current => self.lower_array_ref_to_spec(expression, environment),
-            ResolvedProgramPoint::FunctionEntry => {
-                let old_environment = environment
-                    .old_state(&self.entry_values, Some(&self.entry_state.program_point()))?;
-                self.lower_array_ref_to_spec(expression, &old_environment)
-            }
-            ResolvedProgramPoint::LoopEntry(loop_index) => {
-                if environment.current_loop_entry != Some(loop_index) {
-                    return Err(format!(
-                        "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
-                    ));
-                }
-                let SpecArrayRef {
-                    point: memory,
-                    pointer,
-                    element_type,
-                } = self.lower_array_ref_to_spec(expression, environment)?;
-                let memory = match memory {
-                    SpecPoint::Current => SpecPoint::LoopEntry,
-                    memory => memory,
-                };
-                Ok(SpecArrayRef {
-                    point: memory,
-                    pointer: SpecExpression::LoopEntryState(Box::new(pointer)),
-                    element_type,
-                })
-            }
-        }
-    }
-
     /// Where the array `array` is read: its pointer, and the state whose
-    /// memory holds it, as `lower_array_ref_to_spec` and
-    /// `lower_at_array_ref_to_spec` resolve the array as written.
+    /// memory holds it.
     pub(super) fn lower_surface_array(
         &mut self,
         array: &crate::surface::SurfaceArray,
@@ -11186,13 +9081,13 @@ impl AnnotationLowerer<'_> {
                     }
                 }
             }
-            // As the Syntax lowering reads a pointer-valued base: the
+            // Reads a pointer-valued base: the
             // pointer, at the current state.
             SurfaceArray::Pointer(pointer) => Ok((
                 environment.current_point.clone(),
                 self.lower_surface_native(pointer, environment)?,
             )),
-            // As the Syntax lowering steps an array: `a - k` moves by
+            // Steps an array: `a - k` moves by
             // `0 - k` elements.
             SurfaceArray::Step {
                 array,
@@ -11222,8 +9117,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// Where the array the name `name` holds is read: its pointer, and the
-    /// state whose memory holds it, as `lower_array_ref_to_spec` resolves a
-    /// name.
+    /// state whose memory holds it.
     pub(super) fn array_name_location(
         &mut self,
         name: &str,
@@ -11245,65 +9139,6 @@ impl AnnotationLowerer<'_> {
         ))
     }
 
-    fn array_ref_element_type_for_name_in_environment(
-        &self,
-        name: &str,
-        environment: &SpecElaborationContext,
-    ) -> Result<ProgramType, String> {
-        if let Some(element_type) =
-            self.array_ref_element_type_for_name_in_environment_opt(name, environment)
-        {
-            return Ok(element_type);
-        }
-        let binding = SyntaxTerm::Binding(name.to_string());
-        if let Some(spelling) = self.pointee_less_operand(&binding, environment) {
-            return Err(pointee_less_access_message(spelling));
-        }
-        Ok(unrepresented_pointee_placeholder())
-    }
-
-    fn array_ref_element_type_for_name_in_environment_opt(
-        &self,
-        name: &str,
-        environment: &SpecElaborationContext,
-    ) -> Option<ProgramType> {
-        self.elaborator()
-            .name_pointee_element_type(name, &TypingEnvironment::of(environment))
-    }
-
-    fn contract_array_element_type(
-        &self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<ProgramType, String> {
-        if let Some(element_type) = self.contract_array_element_type_opt(expression, environment) {
-            return Ok(element_type);
-        }
-        if let Some(spelling) = self.pointee_less_operand(expression, environment) {
-            return Err(pointee_less_access_message(spelling));
-        }
-        Ok(unrepresented_pointee_placeholder())
-    }
-
-    fn contract_array_element_type_opt(
-        &self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Option<ProgramType> {
-        self.elaborator()
-            .pointee_element_type(expression, &TypingEnvironment::of(environment))
-    }
-
-    fn call_pointer_element_width(
-        &mut self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<u32>, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.call_pointer_element_width(expression, &TypingEnvironment::of(environment))
-        })
-    }
-
     fn pointee_less_program_operand(
         &self,
         operand: &ProgramExpression,
@@ -11313,33 +9148,6 @@ impl AnnotationLowerer<'_> {
             .pointee_less_program_operand(operand, &TypingEnvironment::of(environment))
     }
 
-    fn pointee_less_operand(
-        &self,
-        operand: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Option<&'static str> {
-        self.elaborator()
-            .pointee_less_operand(operand, &TypingEnvironment::of(environment))
-    }
-
-    fn refuse_untyped_pointer_access(
-        &self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<(), String> {
-        self.elaborator()
-            .refuse_untyped_pointer_access(expression, &TypingEnvironment::of(environment))
-    }
-
-    fn contract_pointer_element_width(
-        &self,
-        expression: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<u32>, String> {
-        self.elaborator()
-            .contract_pointer_element_width(expression, &TypingEnvironment::of(environment))
-    }
-
     fn program_expression_array_element_width(
         &self,
         expression: &ProgramExpression,
@@ -11347,15 +9155,6 @@ impl AnnotationLowerer<'_> {
     ) -> Result<Option<u32>, String> {
         self.elaborator()
             .program_expression_array_element_width(expression, &TypingEnvironment::of(environment))
-    }
-
-    fn contract_pointer_element_type(
-        &self,
-        expression: &SyntaxTerm,
-        typing: &TypingEnvironment<'_>,
-    ) -> Option<ProgramType> {
-        self.elaborator()
-            .contract_pointer_element_type(expression, typing)
     }
 
     /// The type `*pointer` and `pointer[i]` read at. A pointer without one
@@ -12081,26 +9880,6 @@ pub(in crate::surface) fn opaque_contract_refusal(function: &str, message: Strin
 pub(in crate::surface) enum RegionParameterAccess<'a> {
     Field(&'a str),
     Index(&'a SyntaxTerm),
-}
-
-fn copied_parameter_pointer_width(
-    mut expression: &SyntaxTerm,
-    lowered: &SpecExpression,
-) -> Option<u32> {
-    let SpecExpression::MemoryLoad { value_type, .. } = lowered else {
-        return None;
-    };
-    let pointee = value_type.pointee_type()?;
-    while let SyntaxTerm::At {
-        expression: inner, ..
-    }
-    | SyntaxTerm::Old(inner)
-    | SyntaxTerm::Exact(inner) = expression
-    {
-        expression = inner;
-    }
-    region_parameter_read(expression)?;
-    Some(pointee.byte_width())
 }
 
 /// The call region, parameter and accesses of `expression` when it reads
