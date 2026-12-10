@@ -242,7 +242,7 @@ pub(super) fn execute_program_call_paths(
             None,
             arguments,
             assumptions,
-            environment,
+            execution_context,
             budget,
         );
     }
@@ -422,7 +422,7 @@ pub(super) fn execute_reference_binding_paths(
         Some(binding),
         arguments,
         assumptions,
-        environment,
+        execution_context,
         budget,
     )
 }
@@ -433,9 +433,10 @@ fn execute_external_transition(
     binding: Option<&ReferenceBindingContract>,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &ExecutionEnvironment,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let environment = execution_context.environment;
     if environment.selected_call_contract.is_some() {
         return Ok(vec![StatementExecutionPath::new(
             StatementOutcome::RuntimeError(RuntimeError::FunctionContract(
@@ -458,9 +459,14 @@ fn execute_external_transition(
         binding,
         arguments,
         assumptions,
-        environment,
+        ExecutionContext {
+            semantics: ExecutionSemantics {
+                statement_free_application: false,
+                ..execution_context.semantics
+            },
+            ..execution_context
+        },
         budget,
-        false,
     )?;
     call_statement_paths(paths, budget)
 }
@@ -1495,7 +1501,7 @@ fn execute_program_indirect_call_paths(
                             &contracts,
                             arguments,
                             &target_assumptions,
-                            execution_context.environment,
+                            execution_context,
                             budget,
                         )? {
                             let mut merged_facts = facts.clone();

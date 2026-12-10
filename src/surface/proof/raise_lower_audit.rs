@@ -1925,6 +1925,21 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_returned_record_fields_resource_round_trips_at_call_exit() {
+        let records = round_trip_records(
+            "c_produced_resource_over_returned_struct_field.md",
+            include_str!("../../../mdtests/c_produced_resource_over_returned_struct_field.md"),
+        );
+        let viewability = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "step"
+                && fields[6].contains(".call(wrap, 0).result")
+        });
+        let viewability = viewability.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(viewability[0], "same", "{viewability:#?}");
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",

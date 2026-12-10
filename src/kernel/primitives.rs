@@ -8181,6 +8181,8 @@ impl ExecutionSemantics {
 pub(crate) struct ExecutionContext<'a> {
     pub(crate) environment: &'a ExecutionEnvironment,
     pub(crate) semantics: ExecutionSemantics,
+    /// The typed anonymous destination of the call being executed.
+    pub(crate) aggregate_call_result: Option<&'a AggregateResultLayout>,
 }
 
 impl<'a> ExecutionContext<'a> {
@@ -8191,6 +8193,7 @@ impl<'a> ExecutionContext<'a> {
         Self {
             environment,
             semantics,
+            aggregate_call_result: None,
         }
     }
 

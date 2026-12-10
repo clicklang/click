@@ -2403,7 +2403,7 @@ pub(super) fn execute_program_function_call_paths(
             &contracts,
             arguments,
             assumptions,
-            execution_context.environment,
+            execution_context,
             budget,
         );
     }
@@ -2417,9 +2417,8 @@ pub(super) fn execute_program_function_call_paths(
             None,
             arguments,
             assumptions,
-            execution_context.environment,
+            execution_context,
             budget,
-            execution_context.semantics.statement_free_application,
         );
     }
     // A header-provided `static inline` or `static __always_inline` helper
@@ -2471,9 +2470,8 @@ pub(super) fn execute_program_function_call_paths(
             rule,
             arguments,
             assumptions,
-            execution_context.environment,
+            execution_context,
             budget,
-            execution_context.semantics.statement_free_application,
         );
     }
     budget.consume_function_call()?;
@@ -2605,7 +2603,10 @@ pub(super) fn execute_program_function_call_paths(
             &callee_state,
             function,
             &body_assumptions,
-            execution_context,
+            ExecutionContext {
+                aggregate_call_result: None,
+                ..execution_context
+            },
             budget,
         );
         budget.inline_call_name = previous_inline_call;
@@ -2650,10 +2651,11 @@ pub(super) fn execute_external_function_rule(
     binding: Option<&ReferenceBindingContract>,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &ExecutionEnvironment,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-    statement_free: bool,
 ) -> ExecutionResult<Vec<FunctionPath>> {
+    let environment = execution_context.environment;
+    let statement_free = execution_context.semantics.statement_free_application;
     // External summaries use the same body-independent application
     // interface as verified rules, but remain an assumption: do not
     // repackage one as `VerifiedFunctionRule`, whose type carries body
@@ -2686,6 +2688,7 @@ pub(super) fn execute_external_function_rule(
             representation_copy: rule.representation_copy(),
             value_arguments: &[],
             statement_free,
+            aggregate_result: execution_context.aggregate_call_result,
         }],
         None,
         binder_application
@@ -2813,10 +2816,11 @@ fn execute_verified_function_rule(
     rule: &VerifiedFunctionRule,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &ExecutionEnvironment,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
-    statement_free: bool,
 ) -> ExecutionResult<Vec<FunctionPath>> {
+    let environment = execution_context.environment;
+    let statement_free = execution_context.semantics.statement_free_application;
     // A call step's binder map names exactly this call.
     // The map is the whole binding: every instance binder the callee declares
     // is looked up once, and nothing else is consulted.
@@ -2845,6 +2849,7 @@ fn execute_verified_function_rule(
             representation_copy: None,
             value_arguments: &[],
             statement_free,
+            aggregate_result: execution_context.aggregate_call_result,
         }],
         None,
         binder_application
@@ -2893,6 +2898,7 @@ pub(super) fn suspend_verified_worker(
             representation_copy: None,
             value_arguments: &[],
             statement_free: false,
+            aggregate_result: None,
         }],
         None,
         None,
@@ -3381,6 +3387,7 @@ struct FunctionContractApplication<'a> {
     /// effect or exit point, so a rule that stages nothing leaves the state
     /// at the point it stood at.
     statement_free: bool,
+    aggregate_result: Option<&'a AggregateResultLayout>,
 }
 
 fn representation_copy_arguments(
@@ -5276,6 +5283,18 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        if let Some(layout) = application.aggregate_result
+            && let Some(pointer) = result.pointer()
+        {
+            // Finish the temporary in the call's exit transition so its
+            // published facts quote the state that the call's exit names.
+            post_state.stage_memory(
+                post_state
+                    .memory()
+                    .clone()
+                    .freeze_aggregate_result(&pointer.base, layout.declared_class.clone()),
+            );
+        }
         if application.statement_free {
             post_state.complete_staged_memory();
         } else {
@@ -8026,7 +8045,7 @@ pub(super) fn execute_program_function_contracts_paths(
     contracts: &[&EstablishedFunctionContract],
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &ExecutionEnvironment,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<FunctionPath>> {
     let applications = contracts
@@ -8041,7 +8060,7 @@ pub(super) fn execute_program_function_contracts_paths(
         &applications,
         arguments,
         assumptions,
-        environment,
+        execution_context,
         budget,
     )
 }
@@ -8051,9 +8070,10 @@ fn execute_named_contract_applications_paths(
     contracts: &[NamedContractApplication<'_>],
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
-    environment: &ExecutionEnvironment,
+    execution_context: ExecutionContext<'_>,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<FunctionPath>> {
+    let environment = execution_context.environment;
     let selected = environment.selected_call_contract.as_deref();
     let contracts = contracts
         .iter()
@@ -8151,6 +8171,7 @@ fn execute_named_contract_applications_paths(
                 representation_copy: None,
                 value_arguments: contract.value_arguments(),
                 statement_free: false,
+                aggregate_result: execution_context.aggregate_call_result,
             }
         })
         .collect::<Vec<_>>();
