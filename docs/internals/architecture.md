@@ -170,6 +170,10 @@ address them. Known facts can discharge an obligation, including by an
 inline check for a tactic with an omitted proof. An author can still
 supply a proof of that same obligation explicitly.
 
+Preparing a step can use its recorded entry conditions to construct a candidate
+successor. The verifier proves each condition at the original frontier before
+publishing the successor.
+
 Conditional execution follows the same rule. For a statement that evaluates
 `flag ? x + 1 : 0`, the overflow obligation for the addition is guarded by
 `flag`. A fact that `flag` is false discharges the guarded obligation.

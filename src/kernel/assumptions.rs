@@ -12022,12 +12022,12 @@ impl ProofObligation {
                 // right side of `and`, `or` or `implies`), is established
                 // where the guard establishes it: check the requirement in
                 // the persistent extension that assumes the guard.
-                Proposition::Implies(guard, requirement) => established(
-                    &assumptions
+                Proposition::Implies(guard, requirement) => {
+                    let guarded = assumptions
                         .clone()
-                        .assume_proposition(guard.as_ref().clone()),
-                    requirement,
-                ),
+                        .assume_proposition(guard.as_ref().clone());
+                    guarded.has_retained_contradiction() || established(&guarded, requirement)
+                }
                 Proposition::Or(left, right) => {
                     established(assumptions, left) || established(assumptions, right)
                 }
