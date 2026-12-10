@@ -1165,6 +1165,23 @@ fn apply_retained_machine_operator(
     } else {
         None
     };
+    let mut obligations = obligations;
+    let formation_context = if op == Op::Add
+        && matches!(pointer_result_use, PointerResultUse::Value)
+        && retains_written_statement_domains(assumptions)
+        && let Some((width, _)) = &pointer_arithmetic
+    {
+        retain_written_pointer_formation(
+            state,
+            [left_value, &right_value],
+            *width,
+            assumptions,
+            &mut obligations,
+        )
+    } else {
+        None
+    };
+    let assumptions = formation_context.as_deref().unwrap_or(assumptions);
     if op == Op::Add
         && let Some((width, operands)) = &pointer_arithmetic
         && let Some((pointer, offset)) = [(left_value, &right_value), (&right_value, left_value)]
@@ -1213,23 +1230,6 @@ fn apply_retained_machine_operator(
         });
         return;
     }
-    let mut obligations = obligations;
-    let formation_context = if op == Op::Add
-        && matches!(pointer_result_use, PointerResultUse::Value)
-        && retains_written_statement_domains(assumptions)
-        && let Some((width, _)) = &pointer_arithmetic
-    {
-        retain_written_pointer_formation(
-            state,
-            [left_value, &right_value],
-            *width,
-            assumptions,
-            &mut obligations,
-        )
-    } else {
-        None
-    };
-    let assumptions = formation_context.as_deref().unwrap_or(assumptions);
     // Full ProgramValue payloads cross this boundary, including pointer
     // provenance and qualifications. No numeric projection is used.
     let left_value = left_value.clone().into_native();
@@ -1497,35 +1497,70 @@ fn written_pointer_formation_bounds(
     right: &ExecutionValue,
     byte_width: u32,
 ) -> Option<[Proposition; 2]> {
-    let (pointer, index) =
-        [(left, right), (right, left)]
-            .into_iter()
-            .find_map(|(pointer, index)| {
-                let (MachineIntegerType::Int32, index) = index.written_machine()? else {
-                    return None;
-                };
-                Some((pointer.pointer()?, index))
-            })?;
+    let (pointer, index) = [(left, right), (right, left)]
+        .into_iter()
+        .find_map(|(pointer, index)| Some((pointer.pointer()?, index)))?;
     let address = pointer.address();
-    if address.base != AddressBase::ExternalArgument
-        || address != &address.object_base()
+    if address != &address.object_base()
         || pointer.provenance() != &address.object_identity()
         || pointer.bounds().is_some()
     {
         return None;
     }
-    let range = state
-        .resources()
-        .unique_memory_member_with_base(address, true)?;
-    if range.has_wide_bounds()
-        || range.element_width() != byte_width
-        || range.start().as_const() != Some(0)
-    {
+    // A pointer-sized integer's representation record stays with the value
+    // passed to the native operator. Its bound concerns the numeric index.
+    let numeric;
+    let (format, index) = if index.is_pointer_integer() {
+        numeric = index.native();
+        numeric.numeric_value().written_integer_operand()?
+    } else {
+        index.written_machine()?
+    };
+    let signed_bounds = |start, end| {
+        let index = index.try_written_predicate_operand().ok()?.into_owned();
+        Some((
+            StoredConditionTerm::signed_less_equal(start, index.clone()),
+            StoredConditionTerm::signed_less_equal(index, end),
+        ))
+    };
+    let (lower, upper) = if address.base.is_local_block() && format == MachineIntegerType::Int32 {
+        let bytes = state.memory().block_size(&address.base)?.as_const()?;
+        let elements = bytes.checked_div(byte_width)?;
+        if bytes % byte_width != 0 || elements > i32::MAX as u32 {
+            return None;
+        }
+        signed_bounds(
+            OldMachineTerm::constant(0),
+            OldMachineTerm::constant(elements),
+        )?
+    } else if address.base == AddressBase::ExternalArgument {
+        let range = state
+            .resources()
+            .unique_memory_member_with_base(address, true)?;
+        if range.element_width() != byte_width || range.start_pointer() != *address {
+            return None;
+        }
+        match (format, range.wide_bounds()) {
+            (MachineIntegerType::Int32, None) => {
+                signed_bounds(range.start().clone(), range.end().clone())?
+            }
+            (MachineIntegerType::UInt64, Some((start, end))) => (
+                StoredConditionTerm::unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    start.operand_view(),
+                    index,
+                ),
+                StoredConditionTerm::unsigned_word64_order_views(
+                    CompareRelation::LessEqual,
+                    index,
+                    end.operand_view(),
+                ),
+            ),
+            _ => return None,
+        }
+    } else {
         return None;
-    }
-    let index = index.try_written_predicate_operand().ok()?.into_owned();
-    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
-    let upper = StoredConditionTerm::signed_less_equal(index, range.end().clone());
+    };
     if [lower.producer_view(), upper.producer_view()]
         .into_iter()
         .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
