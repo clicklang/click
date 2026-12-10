@@ -3506,6 +3506,11 @@ fn retained_value_accepted(ty: ProgramType, value: &ExecutionValue) -> bool {
     {
         return value.program_type() == ty;
     }
+    if (ty.is_pointer() || ty.is_slice_pointer())
+        && let Some(pointer) = value.pointer()
+    {
+        return ty.accepts_pointer(pointer);
+    }
     ty.accepts(&value.native())
 }
 
@@ -3806,6 +3811,8 @@ fn read_retained_lvalue_paths_without_ranges(
                         let value =
                             if value.shared().is_some() && !value.program_type().is_pointer() {
                                 value.clone().into_value()
+                            } else if let Some(pointer) = value.pointer() {
+                                value.retain_checked_pointer(ProgramValue::Pointer(pointer.clone()))
                             } else {
                                 let native = value.native();
                                 let native = native.into_owned();

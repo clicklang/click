@@ -4028,24 +4028,30 @@ impl ProgramType {
             | (Self::Float32, ProgramValue::Float32(_))
             | (Self::Float64, ProgramValue::Float64(_))
             | (Self::UInt32, ProgramValue::UInt32(_)) => true,
-            // A wide pointer is a value of its own slice pointer type only:
-            // a thin pointer is never one, and a slice pointer never
-            // converts implicitly to another type.
-            (Self::SlicePointer(_), ProgramValue::Pointer(pointer)) => {
-                pointer.is_wide() && pointer.program_type() == self
-            }
-            (target, ProgramValue::Pointer(pointer)) if target.is_pointer() => {
-                pointer.is_null()
-                    || (pointer.program_type().pointer_types_compatible(target)
-                        && if target.is_function_pointer() {
-                            pointer.base.is_function()
-                                || pointer.address().as_loaded_value().is_some()
-                        } else {
-                            !pointer.base.is_function()
-                        })
+            (target, ProgramValue::Pointer(pointer))
+                if target.is_pointer() || target.is_slice_pointer() =>
+            {
+                target.accepts_pointer(pointer)
             }
             _ => false,
         }
+    }
+
+    /// Whether a value of this pointer type may hold `pointer`.
+    pub(crate) fn accepts_pointer(self, pointer: &Pointer) -> bool {
+        // A wide pointer is a value of its own slice pointer type only:
+        // a thin pointer is never one, and a slice pointer never
+        // converts implicitly to another type.
+        if let Self::SlicePointer(_) = self {
+            return pointer.is_wide() && pointer.program_type() == self;
+        }
+        pointer.is_null()
+            || (pointer.program_type().pointer_types_compatible(self)
+                && if self.is_function_pointer() {
+                    pointer.base.is_function() || pointer.address().as_loaded_value().is_some()
+                } else {
+                    !pointer.base.is_function()
+                })
     }
 
     /// The LP64 alignment of an object of this type: scalar and pointer
