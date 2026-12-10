@@ -638,18 +638,12 @@ fn expand_source<'a>(
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
-                        "string.h" | "stdlib.h" | "stdio.h" | "stdarg.h" | "sys/types.h",
+                        "assert.h" | "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h"
+                        | "stdarg.h" | "sys/types.h" | "unistd.h",
                     ) => {
-                        let (name, text) = match header.as_str() {
-                            "stdio.h" => ("<stdio.h>", include_str!("modeled_stdio.h")),
-                            "string.h" => ("<string.h>", include_str!("modeled_string.h")),
-                            "stdlib.h" => ("<stdlib.h>", include_str!("modeled_stdlib.h")),
-                            "stdarg.h" => ("<stdarg.h>", include_str!("modeled_stdarg.h")),
-                            _ => ("<sys/types.h>", include_str!("modeled_sys_types.h")),
-                        };
                         expand_source(
-                            name,
-                            text,
+                            &format!("<{header}>"),
+                            super::system_headers::declaration_header(header),
                             sources,
                             target,
                             stack,
@@ -882,6 +876,32 @@ fn collect_local_include_paths(
                                 MacroDefinition::ObjectLike("((void*)0)".into()),
                             );
                             defined_macros.insert("NULL".into());
+                        }
+                    }
+                    (
+                        super::target::CTarget::X86_64LinuxUserspace,
+                        "assert.h" | "errno.h" | "math.h" | "unistd.h",
+                    ) => {
+                        if active == ConditionalTruth::True && !may_have_external_macros {
+                            // Discover the same macro definitions that the source expander uses.
+                            expand_source(
+                                &format!("<{header}>"),
+                                super::system_headers::declaration_header(header),
+                                &BTreeMap::new(),
+                                target,
+                                &mut Vec::new(),
+                                &mut BTreeSet::new(),
+                                &mut BTreeSet::new(),
+                                &mut macros,
+                                &mut defined_macros,
+                                Some((source_path, line_number)),
+                                false,
+                                &mut String::new(),
+                                &mut ExpandedLineMap::default(),
+                                &mut BTreeMap::new(),
+                            )?;
+                        } else {
+                            may_have_external_macros = true;
                         }
                     }
                     (

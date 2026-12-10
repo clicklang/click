@@ -313,6 +313,68 @@ fn library_syntax_errors_name_the_module_file_and_line() {
 }
 
 #[test]
+fn library_contract_schema_supports_an_errno_round_trip() {
+    const RESOURCE: &str = "abstract resource current_thread() { field cell: int32*; }";
+    let interface = format!(
+        "{RESOURCE}\n{}",
+        r#"
+int32* __errno_location() {
+    owns thread: current_thread();
+    ensures thread.cell == old(thread.cell);
+    ensures result == thread.cell;
+    ensures result != 0;
+}
+"#
+    );
+    let modules = load_library_modules(&[("library/c/errno.interface.click", &interface)]).unwrap();
+    let (library, _) = build_library_selection(&modules, 1).unwrap();
+    let sidecar = format!(
+        "{RESOURCE}\n{}",
+        r#"
+verifying "main.c";
+int32 set_error(int32* cell) {
+    owns thread: current_thread();
+    owns *cell;
+    requires thread.cell == cell;
+    ensures thread.cell == cell;
+    ensures *cell == 22;
+    ensures result == 22;
+}
+"#
+    );
+    let mut file = parser::parse_with_interface_catalog(&sidecar, Default::default(), "").unwrap();
+    let algebraic_types = combined_algebraic_type_definitions(&file).unwrap();
+    crate::surface::lowering::annotate_resource_field_schemas(
+        &mut file,
+        &[],
+        &algebraic_types,
+        modules[0].next_resource_field_variable,
+    )
+    .unwrap();
+    // Keep the test interface local. The callable block comes directly from
+    // the library loader, just as it does when verification loads a library.
+    file.function_blocks.extend(library.function_blocks);
+    let sources = crate::surface::ProgramSourceContext::bundle(&[(
+        "main.c",
+        "#include <errno.h>\nint set_error(int *cell) { errno = EINVAL; return errno; }",
+    )]);
+    let (verified, _) = crate::surface::verify_program_with_context(
+        &sidecar,
+        &sources,
+        None,
+        None,
+        None,
+        Some(file),
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        verified
+            .iter()
+            .any(|theorem| theorem.function_block.signature().name() == "set_error")
+    );
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn standard_library_cache_preserves_all_declarations() {

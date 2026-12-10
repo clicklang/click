@@ -48,7 +48,7 @@ pub(crate) use execution::{
     ProofExecutionContinuation, ProofExecutionState, RejectedResourceRewriteFact,
     ResourceRewriteCheckError, ReturnCompositeRewrite, UnestablishedInterfaceGoal,
     checked_branch_fact_is_available, exceptional_region, old_reference_state,
-    take_unestablished_interface_goal,
+    switch_dispatch_statement, take_unestablished_interface_goal,
 };
 pub(crate) use execution::{CheckedReturnSeed, OutcomeForkArm};
 #[allow(unused_imports)]

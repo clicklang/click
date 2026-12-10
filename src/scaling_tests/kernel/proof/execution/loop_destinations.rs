@@ -35,6 +35,7 @@ fn loop_control_work_tracks_only_exited_scopes() {
                         loop_control: None,
                         remaining: Some(fixture.after_function.clone()),
                         next_statement_index: 99,
+                        switch_exit: None,
                         exceptional: None,
                     });
             }
