@@ -289,23 +289,9 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             [right.as_ref(), &literal]
         };
         if let Some(paths) =
-            prepare_scalar_conditional_paths(state, left, arms, assumptions, budget)?
+            prepare_scalar_conditional_paths(state, left, arms, true, assumptions, budget)?
         {
             budget.consume_expression_step()?;
-            let paths = paths
-                .into_iter()
-                .flat_map(|path| match path.outcome {
-                    ExpressionOutcome::Value(value) => retained_truthiness_as_program_int32_paths(
-                        value,
-                        path.facts,
-                        path.obligations,
-                        assumptions,
-                    ),
-                    _ => vec![path.into_native()],
-                })
-                .map(ExecutionValuePath::from)
-                .collect::<Vec<_>>();
-            budget.check_path_width(paths.len())?;
             return Ok(paths);
         }
     }
@@ -1457,6 +1443,14 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
             }) if scalar(*program_type)
                 && (!storage_declared || !state.memory().requires_explicit_scalar_ownership(slot))
         ),
+        E::Cast {
+            expression,
+            target_type,
+            ..
+        } => scalar(*target_type) && scalar_arithmetic_operand(state, expression),
+        E::Not(operand) | E::BitwiseNot(operand) | E::Negate(operand) => {
+            scalar_arithmetic_operand(state, operand)
+        }
         E::Add(left, right)
         | E::Subtract(left, right)
         | E::Multiply(left, right)
@@ -1485,14 +1479,14 @@ fn scalar_conditional_test(state: &ExecutionState, condition: &ProgramExpression
     }
 }
 
-/// Prepare both arm domains as pure expressions over the same entry values.
-/// Neither an untaken arm's facts nor its result enters the execution path.
-/// The written test supplies the guards, even when the live facts select one
-/// arm without producing a new path fact.
+/// Prepare one symbolic value and both guarded domains for operands that
+/// only read scalar bindings. The value keeps the written conditional, so
+/// a surrounding operation can state its domain over the same term.
 fn prepare_scalar_conditional_paths(
     state: &ExecutionState,
     condition: &ProgramExpression,
     arms: [&ProgramExpression; 2],
+    as_truth: bool,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
@@ -1503,60 +1497,81 @@ fn prepare_scalar_conditional_paths(
     }
 
     let entry = assumptions.without_facts();
-    let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
+    let mut prepare = |arm| -> ExecutionResult<Option<(ExecutionValue, Vec<ProofObligation>)>> {
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
         };
-        Ok(matches!(path.outcome, ExpressionOutcome::Value(_)).then_some(path))
+        let ExpressionOutcome::Value(value) = path.outcome else {
+            return Ok(None);
+        };
+        let value = if as_truth {
+            let Some(truth) = retained_program_nonzero_test(&value) else {
+                return Ok(None);
+            };
+            int32(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::Int32,
+                truth,
+            ))
+            .into()
+        } else {
+            value
+        };
+        Ok(Some((value, path.obligations)))
     };
-    let (Some(then_path), Some(else_path)) = (prepare(arms[0])?, prepare(arms[1])?) else {
+    let (Some((then_value, then_obligations)), Some((else_value, else_obligations))) =
+        (prepare(arms[0])?, prepare(arms[1])?)
+    else {
         return Ok(None);
     };
-    let arms = [then_path, else_path];
     let conditions = {
         let _boolean = super::ConditionValueScope::enter();
-        evaluate_retained_condition_paths(state, condition, assumptions, budget)?
+        evaluate_retained_condition_paths(state, condition, &entry, budget)?
     };
     let mut paths = Vec::new();
-    for path in conditions {
-        let ExpressionOutcome::Value(value) = path.outcome else {
+    for mut path in conditions {
+        let ExpressionOutcome::Value(condition) = path.outcome else {
             paths.push(path);
             continue;
         };
-        let Some(test) = retained_program_nonzero_test(&value) else {
+        let Some(test) = retained_program_nonzero_test(&condition) else {
             return Ok(None);
         };
-        let guarded_obligations = arms
-            .iter()
-            .zip([true, false])
-            .flat_map(|(path, truth)| {
-                let guard = test.producer_view().truth_claim(truth);
-                path.obligations.iter().cloned().map(move |obligation| {
+        let holds = test.producer_view().truth_claim(true);
+        let Some(value) = ExecutionValue::conditional(&holds, &then_value, &else_value, true)?
+        else {
+            return Ok(None);
+        };
+        for (obligations, truth) in [(&then_obligations, true), (&else_obligations, false)] {
+            let guard = test.producer_view().truth_claim(truth);
+            path.obligations
+                .extend(obligations.iter().cloned().map(|obligation| {
                     obligation.map_proposition(|goal| {
                         Proposition::Implies(Box::new(guard.clone()), Box::new(goal))
                     })
-                })
-            })
-            .collect::<Vec<_>>();
-        for truthiness in
-            retained_program_truthiness_paths(value, path.facts, path.obligations, assumptions)
-        {
-            let selected = &arms[usize::from(!truthiness.is_true)];
-            if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                &truthiness.facts,
-                &truthiness.obligations,
-                &selected.facts,
-                &guarded_obligations,
-                assumptions,
-            ) {
-                paths.push(ExecutionValuePath {
-                    outcome: selected.outcome.clone(),
-                    facts,
-                    obligations,
-                });
+                }));
+        }
+        // An indexed decision can give the retained conditional a concrete
+        // reading. The domain still refers to the same conditional term.
+        if let Some(truth) = decide_stored_with_facts(assumptions, &path.facts, &test) {
+            let selected = if truth { &then_value } else { &else_value };
+            if let (Some((format, result)), Some((selected_format, selected))) =
+                (value.machine(), selected.machine())
+                && format == selected_format
+            {
+                let equal = StoredConditionTerm::machine_compare_views(
+                    format,
+                    CompareRelation::Equal,
+                    [result, selected],
+                );
+                path.facts
+                    .push(ExecutionPureFact::certified(Proposition::condition_is(
+                        equal, true,
+                    )));
             }
         }
+        path.outcome = ExpressionOutcome::Value(value);
+        paths.push(path);
     }
     budget.check_path_width(paths.len())?;
     Ok(Some(paths))
@@ -1575,6 +1590,7 @@ fn conditional_paths(
             state,
             condition,
             [then_branch, else_branch],
+            false,
             assumptions,
             budget,
         )?

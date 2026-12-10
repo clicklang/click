@@ -84,7 +84,7 @@ impl SpecValue {
         )
     }
 
-    pub(super) fn conditional(
+    pub(in crate::kernel) fn conditional(
         proposition: &Proposition,
         then_value: &Self,
         else_value: &Self,
