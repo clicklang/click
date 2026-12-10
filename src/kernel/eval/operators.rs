@@ -113,8 +113,9 @@ pub(super) fn retained_signed_addition_requirement(
     [left, right]: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
 ) -> Option<ProofObligation> {
-    if !assumptions.retains_required_obligations()
+    if !assumptions.retains_written_statement_domains()
         || assumptions.retains_argument_obligations()
+        || SpecificationAccessScope::is_active()
         || IN_CONDITIONAL_OPERAND.get()
     {
         return None;
@@ -134,7 +135,7 @@ fn signed_addition_obligation_keeps_the_original_operands_when_a_fact_proves_it(
     let _session = crate::kernel::VerificationSession::enter();
     let x = OldMachineTerm::var(Variable(994733));
     let one = OldMachineTerm::constant(1);
-    let unknown = PureFactContext::new().retaining_required_obligations();
+    let unknown = PureFactContext::new().retaining_written_statement_domains();
     let known = unknown.clone().assume_condition(
         StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(7)),
         true,
