@@ -7763,6 +7763,15 @@ impl PureFactContext {
             .contains(ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS)
     }
 
+    /// Internal arithmetic can check its own representation without adding
+    /// a separate source obligation to the statement's proof.
+    pub(in crate::kernel) fn without_written_statement_domains(mut self) -> Self {
+        if self.retains_written_statement_domains() {
+            self.toggle_reasoning_policy(ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS);
+        }
+        self
+    }
+
     /// Argument capture retains its domains for explicit theorem evidence.
     /// This is separate from statement obligation presentation: Integer path
     /// guards must not become extra wrappers on unrelated statement goals.

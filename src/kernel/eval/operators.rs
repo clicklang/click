@@ -2477,6 +2477,15 @@ fn apply_pointer_difference(
                     obligations,
                 )];
             };
+            // The widened coordinates implement pointer subtraction. They
+            // are not two C integer operands supplied by this statement.
+            let internal;
+            let assumptions = if assumptions.retains_written_statement_domains() {
+                internal = assumptions.clone().without_written_statement_domains();
+                &internal
+            } else {
+                assumptions
+            };
             WideArithmetic::Subtract.apply(
                 ProgramValue::Int64(left),
                 ProgramValue::Int64(right),
