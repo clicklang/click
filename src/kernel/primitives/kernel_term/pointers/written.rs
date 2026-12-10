@@ -511,7 +511,7 @@ impl Pointer {
         program_type: ProgramType,
     ) -> Self {
         assert_thin_pointer_type(program_type);
-        Self(SharedPointer(Arc::new(KernelPointer {
+        Self(SharedPointer::numbered(Arc::new(KernelPointer {
             address: address.into_shared(),
             provenance: provenance.into_shared(),
             array: array.0,
@@ -1007,7 +1007,7 @@ impl SharedPointer {
                 }
             }
         }
-        Ok(Pointer(SharedPointer(Arc::new(KernelPointer {
+        Ok(Pointer(SharedPointer::numbered(Arc::new(KernelPointer {
             address: pointer,
             provenance,
             array,

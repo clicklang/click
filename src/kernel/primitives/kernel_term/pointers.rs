@@ -176,7 +176,10 @@ impl KernelPointer {
 /// Exact producer handle. Logical equality is a separate checker operation;
 /// it must not discard qualifiers or proof evidence from this payload.
 #[derive(Clone)]
-pub struct SharedPointer(Arc<KernelPointer>);
+/// The second field is the pointer's creation number
+/// ([`crate::kernel::creation_sequence`]): equality compares the allocation,
+/// and hashing writes the creation number, which does not change between runs.
+pub struct SharedPointer(Arc<KernelPointer>, u64);
 impl std::fmt::Debug for SharedPointer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("SharedPointer")
@@ -192,13 +195,16 @@ impl PartialEq for SharedPointer {
 impl Eq for SharedPointer {}
 impl Hash for SharedPointer {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
+        self.1.hash(state);
     }
 }
 impl SharedPointer {
     pub(crate) fn new(value: KernelPointer) -> Self {
         crate::instrumentation::record_deterministic_work(1);
-        Self(Arc::new(value))
+        Self::numbered(Arc::new(value))
+    }
+    pub(super) fn numbered(value: Arc<KernelPointer>) -> Self {
+        Self(value, crate::kernel::creation_sequence::next())
     }
     pub(crate) fn node(&self) -> &KernelPointer {
         &self.0
