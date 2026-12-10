@@ -691,3 +691,32 @@ fn pointer_value_fingerprints_follow_creation_order_not_addresses() {
         "a pointer value's fingerprint depends on creation order, never on an address"
     );
 }
+
+#[test]
+fn load_based_read_hashes_follow_load_ids_not_addresses() {
+    use std::hash::{Hash, Hasher};
+    let build = || {
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let load = Load::at(point.clone(), &Address::symbolic(Variable(995_810)));
+        let read = KernelMemoryRead::at(point, &load.address());
+        // The read's hash less its point's key: a legacy point's key holds
+        // its arena's token, which counts sessions, not addresses.
+        let (_, address) = read.parts();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        address.hash(&mut hasher);
+        address.atom().hash_block_payload(&mut hasher);
+        (load, hasher.finish())
+    };
+    let first = {
+        let _session = crate::kernel::VerificationSession::enter();
+        build()
+    };
+    // The first load stays alive, so the second is a new allocation.
+    let _session = crate::kernel::VerificationSession::enter();
+    let second = build();
+    assert_ne!(first.0.payload_id(), second.0.payload_id());
+    assert_eq!(
+        first.1, second.1,
+        "a load-based read's address hashes its load's id, never an address"
+    );
+}

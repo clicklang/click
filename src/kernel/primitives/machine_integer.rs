@@ -80,6 +80,11 @@ impl WrittenMachineRead {
         self.cell.load().payload_id()
     }
 
+    /// The load's session id: what a hash may write for [`Self::load_payload_id`].
+    pub(super) fn load_id(&self) -> u64 {
+        self.cell.load().id()
+    }
+
     pub(crate) fn identity(&self) -> (super::Load, super::LoadKind) {
         let (load, kind) = self.borrowed_identity();
         (load.clone(), kind)
