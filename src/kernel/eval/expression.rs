@@ -3678,16 +3678,19 @@ pub(super) fn prepare_indexed_read_requirements(
     target: &ProgramExpression,
 ) -> Option<Vec<ProofObligation>> {
     let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
+    let (base, wide) = match plan.storage {
+        IndexedStorage::LocalArray(slot) => (slot, false),
+        IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
+    };
+    let address =
+        base.offset_by_typed_elements(plan.index, plan.element_type.byte_width(), wide, wide);
     let mut requirements = Vec::new();
-    if let IndexedStorage::LocalArray(slot) = plan.storage {
-        let address = slot.offset_by_elements(plan.index, plan.element_type.byte_width());
-        requirements.extend(super::memory_loads::written_initialization_requirement(
-            state.memory(),
-            state.path_link(),
-            &address,
-            plan.element_type,
-        ));
-    }
+    requirements.extend(super::memory_loads::written_initialization_requirement(
+        state.memory(),
+        state.path_link(),
+        &address,
+        plan.element_type,
+    ));
     requirements.extend(plan.bounds.map(indexed_read_requirement));
     Some(requirements)
 }

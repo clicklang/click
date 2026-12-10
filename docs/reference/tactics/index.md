@@ -1148,10 +1148,13 @@ access bounds. A wide held range uses its original `uint64` index and bounds.
 A compound update keeps one access condition and the domain of its arithmetic.
 Within either arm of a conditional, the written guard covers the indexed read's
 bounds and any initialization condition. The same conditions are available
-when that arm is skipped. Written proofs also retain assertion truth, the
-common allocation required for pointer subtraction and ordering, and the
-in-bounds or one-past range for a signed displacement from the base of a
-directly held array, including `&data[i]`. A checked reference keeps the
+when that arm is skipped. Recorded allocations and uninitialized input
+ranges keep an initialization condition if the written address still needs
+evidence. Written proofs also retain assertion truth, the common allocation
+required for pointer subtraction and ordering, and the in-bounds or one-past
+range for a displacement from the base of a directly held array. This
+includes `uint64` displacements into wide ranges and `&data[i]` for separately
+allocated local arrays. A checked reference keeps the
 obligation that its entire referent is live when the memory layout alone
 does not establish it.
 Other operation checks can still decide safety before emitting an obligation.
