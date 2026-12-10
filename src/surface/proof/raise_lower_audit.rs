@@ -2248,6 +2248,42 @@ int32 lookup() {
         assert_eq!(outcomes, ["same"; 6], "{records:#?}");
     }
 
+    #[test]
+    fn type_evidence_for_a_null_pointer_round_trips_at_its_carrier_type() {
+        let records = round_trip_records(
+            "nullable.md",
+            r#"
+```c filename=nullable.c
+struct node { int32 value; };
+int32 example(void) { return 0; }
+```
+```click
+verifying "nullable.c";
+
+spec enum NodeRef { Empty, At(struct node*), }
+resource nullable(p: struct node*) {
+    field model: NodeRef;
+    match model {
+        NodeRef::Empty => { fact p == 0; },
+        NodeRef::At(q) => { fact p == q; },
+    }
+}
+int32 example() { ensures result == 0; } by {
+    let cell = fold(nullable(0), { model: NodeRef::Empty });
+    unfold(cell);
+    step();
+}
+```
+"#,
+        );
+        let receipt = records.iter().find(|fields| {
+            fields[2] == "predicate" && fields[4] == "unfold" && fields[6] == "is_a<struct node>(0)"
+        });
+        let receipt = receipt.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(receipt[0], "same", "{receipt:#?}");
+        assert!(receipt[7].contains("0 as (int32 *)"), "{receipt:#?}");
+    }
+
     /// A null pointer in a constructor's pointer field raises as the literal
     /// `0` source writes there, which lowers to the field type's null. It
     /// raised as an `int32` zero value, which also prints `0` but does not

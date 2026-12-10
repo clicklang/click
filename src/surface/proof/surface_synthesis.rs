@@ -4036,15 +4036,26 @@ fn synthesize_surface_atomic_proposition(
                 .or_declined(|| format!("predicate {name}: is_a argument is not a pointer"))?;
             let class = crate::kernel::object_type_predicate_class(name)
                 .or_declined(|| format!("predicate {name}: names no class is_a<T> can write"))?;
-            return Some(SyntaxProposition::IsA {
-                class,
-                pointer: synthesize_surface_pointer_expression(
+            let pointer = if pointer.is_null()
+                && matches!(
+                    pointer.program_type(),
+                    ProgramType::Int32Pointer | ProgramType::Int32PointerPointer
+                ) {
+                // The address of null loses the native carrier retained
+                // by the type-evidence predicate's argument.
+                synthesize_observation_operand(
+                    SyntaxTerm::IntegerLiteral("0".into()),
+                    pointer.program_type(),
+                )?
+            } else {
+                synthesize_surface_pointer_expression(
                     pointer,
                     parameter_binding,
                     state,
                     bound_variables,
-                )?,
-            });
+                )?
+            };
+            return Some(SyntaxProposition::IsA { class, pointer });
         }
         let historical = match kernel_arguments.first() {
             Some(Term::ExecutionState(snapshot))
