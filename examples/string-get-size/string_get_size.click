@@ -79,7 +79,7 @@ theorem kilo_divide(x: uint64, d: uint32) {
 
 theorem padded_length_at_least_width(value: uint64, width: uint64) {
     ensures width <= stdio::padded_length(value, width) by {
-        reveal(stdio::padded_length(value, width));
+        reveal(stdio::padded_length(value, width)); rewrite(stdio::padded_length(value, width), if stdio::decimal_length(value) < width { width } else { stdio::decimal_length(value) });
         if stdio::decimal_length(value) < width {
             deduce(stdio::decimal_length(value) < width);
         } else {
@@ -745,19 +745,19 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
             if j == 0 ensuring {
                 fact tmp_len(j) <= 3u64;
             } then {
-                have tmp_len(j) == 0u64 by { rewrite(j, 0); reveal(tmp_len(0)); deduce(); }
+                have tmp_len(j) == 0u64 by { rewrite(j, 0); reveal(tmp_len(0)); close(); }
                 have tmp_len(j) <= 3u64;
             } else {
                 if j == 1 ensuring {
                     fact tmp_len(j) <= 3u64;
                 } then {
-                    have tmp_len(j) == 2u64 by { rewrite(j, 1); reveal(tmp_len(1)); deduce(); }
+                    have tmp_len(j) == 2u64 by { rewrite(j, 1); reveal(tmp_len(1)); close(); }
                     have tmp_len(j) <= 3u64;
                 } else {
                     have 1 <= j by { deduce(0 <= j, j != 0); }
                     have 2 <= j by { deduce(1 <= j, j != 1); }
                     have j == 2 by { deduce(2 <= j, j <= 2); }
-                    have tmp_len(j) == 3u64 by { rewrite(j, 2); reveal(tmp_len(2)); deduce(); }
+                    have tmp_len(j) == 3u64 by { rewrite(j, 2); reveal(tmp_len(2)); close(); }
                     have tmp_len(j) <= 3u64;
                 }
             }
@@ -844,7 +844,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             rewrite(&tmp[2u64], &tmp[j + 1]);
                             close();
                         }
-                        have tmp_len(j) == 2u64 by { rewrite(j, 1); reveal(tmp_len(1)); deduce(); }
+                        have tmp_len(j) == 2u64 by { rewrite(j, 1); reveal(tmp_len(1)); close(); }
                         have tmp[tmp_len(j)] == 0u8 by { rewrite(tmp_len(j), 2u64); close(); }
                         have to_integer(tmp_len(j)) + 1 <= 18446744073709551615;
                         have forall (k: uint64) { 0u64 <= k and k < 2u64 implies tmp[k] != 0u8 } by { enumerate(); }
@@ -925,7 +925,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                             rewrite(&tmp[3u64], &tmp[j + 1]);
                             close();
                         }
-                        have tmp_len(j) == 3u64 by { rewrite(j, 2); reveal(tmp_len(2)); deduce(); }
+                        have tmp_len(j) == 3u64 by { rewrite(j, 2); reveal(tmp_len(2)); close(); }
                         have tmp[tmp_len(j)] == 0u8 by { rewrite(tmp_len(j), 3u64); close(); }
                         have to_integer(tmp_len(j)) + 1 <= 18446744073709551615;
                         have forall (k: uint64) { 0u64 <= k and k < 3u64 implies tmp[k] != 0u8 } by { enumerate(); }
@@ -952,7 +952,7 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                 }
                 false => {
                     have j == 0;
-                    have tmp_len(j) == 0u64 by { rewrite(j, 0); reveal(tmp_len(0)); deduce(); }
+                    have tmp_len(j) == 0u64 by { rewrite(j, 0); reveal(tmp_len(0)); close(); }
                     have tmp[tmp_len(j)] == 0u8 by { rewrite(tmp_len(j), 0u64); close(); }
                     have to_integer(tmp_len(j)) + 1 <= 18446744073709551615;
                     have forall (k: uint64) { 0u64 <= k and k < tmp_len(j) implies tmp[k] != 0u8 } by {

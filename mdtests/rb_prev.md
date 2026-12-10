@@ -1248,6 +1248,8 @@ theorem rb_parent_is_node(identity: struct rb_node*, parent: struct rb_node*, co
         } else {
             have rb_parent_is(RbTree::Node(identity, parent, color, left, right), p) == 0 by {
                 reveal(rb_parent_is(RbTree::Node(identity, parent, color, left, right), p));
+                rewrite(rb_parent_is(RbTree::Node(identity, parent, color, left, right), p),
+                        if parent == p { 1 } else { 0 });
                 close();
             }
             have rb_parent_is(RbTree::Node(identity, parent, color, left, right), p) != 0 by {
@@ -1276,6 +1278,8 @@ theorem rb_parent_is_same(tree: RbTree, a: struct rb_node*, b: struct rb_node*) 
                     close();
                 }
                 reveal(rb_parent_is(RbTree::Node(identity, parent, color, left, right), b));
+                rewrite(rb_parent_is(RbTree::Node(identity, parent, color, left, right), b),
+                        if parent == b { 1 } else { 0 });
                 close();
             }
         }
@@ -1402,6 +1406,9 @@ theorem rb_ctx_linked_left_parent(tree: RbTree, identity: struct rb_node*,
                 }
                 reveal(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
                                     identity));
+                rewrite(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
+                                     identity),
+                        if parent == identity { 1 } else { 0 });
                 close();
             }
         }
@@ -1439,6 +1446,9 @@ theorem rb_ctx_linked_right_parent(tree: RbTree, identity: struct rb_node*,
                 }
                 reveal(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
                                     identity));
+                rewrite(rb_parent_is(RbTree::Node(node, parent, node_color, left, right),
+                                     identity),
+                        if parent == identity { 1 } else { 0 });
                 close();
             }
         }
@@ -1703,6 +1713,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                     old(c.model)), entry_right) == plug(old(c.model), old(t.model)) by {
                 reveal(plug(Context::Left(entry_identity, entry_parent, entry_color,
                             entry_left, old(c.model)), entry_right));
+                rewrite(plug(Context::Left(entry_identity, entry_parent, entry_color, entry_left, old(c.model)), entry_right), plug(old(c.model), RbTree::Node(entry_identity, entry_parent, entry_color, entry_right, entry_left)));
                 rewrite(RbTree::Node(entry_identity, entry_parent, entry_color, entry_right,
                         entry_left), t.model);
                 close();
@@ -1875,6 +1886,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                 reveal(plug(Context::Right(identity, par, color,
                                                             right_model, ctx.model),
                                                         left_model));
+                                                rewrite(plug(Context::Right(identity, par, color, right_model, ctx.model), left_model), plug(ctx.model, RbTree::Node(identity, par, color, right_model, left_model)));
                                                 rewrite(RbTree::Node(identity, par, color,
                                                         right_model, left_model), t.model);
                                                 close();
@@ -1998,6 +2010,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                                                 right_model, left_model));
                                         reveal(rb_identity_is(RbTree::Node(identity, par, color,
                                                     right_model, left_model), node));
+                                        rewrite(rb_identity_is(RbTree::Node(identity, par, color, right_model, left_model), node), if node == identity { 1 } else { 0 });
                                         rewrite(node, identity);
                                         close();
                                     }
@@ -2051,6 +2064,7 @@ struct rb_node* rb_prev(struct rb_node* node) {
                             entry_right, entry_left), node) == 1 by {
                         reveal(rb_identity_is(RbTree::Node(entry_identity, entry_parent,
                                     entry_color, entry_right, entry_left), node));
+                        rewrite(rb_identity_is(RbTree::Node(entry_identity, entry_parent, entry_color, entry_right, entry_left), node), if node == entry_identity { 1 } else { 0 });
                         rewrite(node, entry_identity);
                         close();
                     }
