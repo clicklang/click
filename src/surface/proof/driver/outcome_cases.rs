@@ -1,7 +1,7 @@
 //! Drives ordinary proposition obligations before deferred outcome splits.
 use super::*;
 use crate::surface::proof::driver::{OutcomeSplitFailure, ProofDriver};
-use crate::surface::proof::proof_object::OutcomeMatchInput;
+use crate::surface::proof::proof_object::{OutcomeBindings, OutcomeMatchInput};
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn split_outcome_paths(
@@ -104,7 +104,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     continue;
                 }
             };
-            let outcome_bindings = |bindings: Option<&OutcomeBindings>| {
+            let outcome_bindings = |bindings: Option<&PersistentBinderMap<SyntaxTerm>>| {
                 let bindings = bindings.unwrap_or(&driver_proof.state.locals().values);
                 match &exception {
                     Some(exception) if !bindings.contains_key("exception") => {
@@ -139,8 +139,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             let match_cases = |source: &ProofMatch,
                                query: &PureFactStore,
                                authority: &PureFactStore,
-                               bindings: Option<&OutcomeBindings>| {
-                let scoped = driver_proof.with_surface_local_scope(&outcome_bindings(bindings));
+                               bindings: OutcomeBindings<'_>| {
+                let mut scoped =
+                    driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
+                if let Some(integers) = bindings.integers {
+                    scoped = scoped.with_integer_local_scope(integers.clone());
+                }
                 let cases = scoped.outcome_match_cases(
                     source,
                     OutcomeMatchInput::Candidate {
@@ -162,32 +166,34 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &mut path_facts,
                 path_evidence,
                 &|condition, facts, bindings| {
-                    let scoped = driver_proof.with_surface_local_scope(&outcome_bindings(bindings));
+                    let mut scoped =
+                        driver_proof.with_surface_local_scope(&outcome_bindings(bindings.values));
+                    if let Some(integers) = bindings.integers {
+                        scoped = scoped.with_integer_local_scope(integers.clone());
+                    }
                     let condition =
                         scoped.substitute_fixed_state_locals_in_proposition(condition)?;
                     let condition = &condition;
+                    let lower = |assumptions: &PureFactContext| {
+                        lower_fixed_state_proposition_with_integer_values(
+                            condition,
+                            assumptions,
+                            context.parameter_binding(),
+                            frame,
+                            &scoped.state.locals().integer_values,
+                            context.spec_definitions,
+                        )
+                    };
                     let lowered = if retained.is_some() {
                         let retained_query = facts.iter().fold(query.clone(), |query, fact| {
                             query.with_kernel_checked_fact(fact.clone())
                         });
-                        lower_fixed_state_proposition(
-                            condition,
-                            &retained_query,
-                            context.parameter_binding(),
-                            frame,
-                            context.spec_definitions,
-                        )
+                        lower(retained_query.assumptions())
                     } else {
-                        lower_fixed_state_proposition(
-                            condition,
-                            facts,
-                            context.parameter_binding(),
-                            frame,
-                            context.spec_definitions,
-                        )
+                        lower(&assumptions_from_propositions(facts))
                     };
                     lowered.map_err(|message| {
-                        let message = left_scope_local(condition, context.parsed_function, bindings)
+                        let message = left_scope_local(condition, context.parsed_function, bindings.values)
                             .map_or(message, |local| {
                                 format!(
                                     "`{local}` is a local of `{function}`, and it left scope when `{function}` returned, at `function.exit`; after the return a condition names only the parameters and `result`, so read `{local}` at an earlier point with `at(...)`",
@@ -204,7 +210,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 &match_cases,
                 &|surface, written, facts, path_evidence, bindings| {
                     let result = (|| {
-                        let fixed = Proof::for_fixed_state(
+                        let mut fixed = Proof::for_fixed_state(
                             context.claim_label,
                             written.map_or(context.tactic_index, |source| source.tactic_index),
                             FixedStateFacts::Slice(&[]),
@@ -226,19 +232,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             context.function,
                             context.resource_environment,
                         )
-                        .with_surface_local_scope(
-                            &outcome_bindings(
-                                written
-                                    .and_then(|source| source.lexical_bindings.as_ref())
-                                    .or(bindings),
-                            ),
-                        )
+                        .with_surface_local_scope(&outcome_bindings(bindings.values))
                         // A returned outcome's locals have left scope: only
                         // the parameters remain.
                         .with_clause_scope(ClauseScope {
                             function: context.parsed_function,
                             bindings: context.parsed_function.parameter_scope(),
                         });
+                        if let Some(integers) = bindings.integers {
+                            fixed = fixed.with_integer_local_scope(integers.clone());
+                        }
                         let kernel =
                             fixed.lower_surface_proposition(surface, "`cases` obligation")?;
                         let (proved, common) = if let Some(source) = written {

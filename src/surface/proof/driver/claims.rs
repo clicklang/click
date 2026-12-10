@@ -575,14 +575,18 @@ fn next_checked_post_execution_tactic<'a>(
             let (arm, bindings) = if let Some(selected) =
                 root.checked_outcome_match_arm(deferred.source_index)
             {
-                if *routes_finish {
+                if *routes_finish || !selected.integers.is_empty() {
                     restore_scope = Some(
                         enclosing
                             .cloned()
                             .unwrap_or_else(|| root.surface_local_scope()),
                     );
                 }
-                selected
+                if !selected.integers.is_empty() {
+                    restore_integers = Some(root.integer_local_scope());
+                    *proof = Some(root.with_integer_local_scope(selected.integers));
+                }
+                (selected.written, selected.values)
             } else {
                 // An unpartitioned match checks the state reached by
                 // its preceding proof tactics.
