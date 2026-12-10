@@ -2018,6 +2018,72 @@ void keep(struct pair* p) {
     }
 
     #[test]
+    fn a_word_read_keeps_the_unsigned_widening_it_compares() {
+        let source = r#"
+verifying "wide.c";
+void keep(uint64 *p, uint32 v) {
+    views *p;
+    requires p[0] == (v as uint64);
+    ensures true;
+} by {
+    have p[0] == (v as uint64) by close();
+    step_until(function.exit);
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(
+                source,
+                &[("wide.c", "void keep(uint64 *p, uint32 v) {}")],
+            )
+            .unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "condition:Compare(int64 ==)" && fields[4] == "have")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
+    }
+
+    #[test]
+    fn a_rewritten_pointer_call_retains_its_theorem_argument() {
+        let c = "struct node { int32 key; };";
+        let source = r#"
+verifying "node.c";
+spec enum Part { Empty, Full(struct node*), }
+function root(tree: Part) -> struct node* {
+    match tree { Part::Empty => 0, Part::Full(p) => p }
+}
+function reparent(tree: Part, parent: struct node*) -> Part {
+    match tree { Part::Empty => Part::Empty, Part::Full(_) => Part::Full(parent) }
+}
+function identity(tree: Part) -> Part { tree }
+theorem preserve_empty(tree: Part) {
+    ensures reparent(identity(Part::Empty), root(tree)) == Part::Empty by {
+        reveal(identity(Part::Empty));
+        rewrite(identity(Part::Empty), Part::Empty);
+        reveal(reparent(Part::Empty, root(tree)));
+        rewrite(reparent(Part::Empty, root(tree)), Part::Empty);
+        close();
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("node.c", c)]).unwrap();
+        });
+        let goal = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| {
+                fields[1] == "goal" && fields[4] == "rewrite" && fields[6].contains("root(tree)")
+            })
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(goal[0], "same", "{goal:?}");
+        assert!(goal[7].contains("root(tree)"), "{goal:?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"

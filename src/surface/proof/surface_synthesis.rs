@@ -1904,6 +1904,15 @@ pub(in crate::surface) fn synthesize_surface_value(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
+    synthesize_surface_value_in_scope(value, parameter_binding, state, &BTreeMap::new())
+}
+
+fn synthesize_surface_value_in_scope(
+    value: &ProgramValue,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     if let ProgramValue::Pointer(pointer) = value
         && is_materialized_address(pointer.address())
     {
@@ -1933,7 +1942,7 @@ pub(in crate::surface) fn synthesize_surface_value(
             pointer.address(),
             parameter_binding,
             state,
-            &BTreeMap::new(),
+            bound_variables,
         )?;
         return Some(SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::cast(element, pointer.program_type()),
@@ -1965,7 +1974,7 @@ pub(in crate::surface) fn synthesize_surface_value(
     if let Some(MachineOperandView::Shared(root)) = operand
         && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
     {
-        return raise_kernel_term(root, parameter_binding, state, &BTreeMap::new());
+        return raise_kernel_term(root, parameter_binding, state, bound_variables);
     }
     if let Some(MachineOperandView::Old(word @ OldMachineTerm::AlgebraicMatch { .. })) = operand {
         let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
@@ -1975,18 +1984,18 @@ pub(in crate::surface) fn synthesize_surface_value(
         } else {
             import.boolean_word_match(word)
         };
-        return raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new());
+        return raise_kernel_term(&root, parameter_binding, state, bound_variables);
     }
     match value {
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
-            slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
+            slices::raise_slice(pointer, parameter_binding, state, bound_variables)
         }
         ProgramValue::Pointer(pointer) => {
-            raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
+            raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
         }
 
         ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
-            raise_written_word(operand?, parameter_binding, state, &BTreeMap::new())
+            raise_written_word(operand?, parameter_binding, state, bound_variables)
         }
         _ => None,
     }
@@ -4738,6 +4747,12 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         })
         .flatten();
+    let widen_to_unsigned = narrow_operand.is_some_and(|(widening, _)| {
+        matches!(
+            widening,
+            cast_term!(UInt64FromInt32, _) | cast_term!(UInt64From32, _)
+        )
+    });
     // A 64-bit equality the source wrote between `unsigned long` reads is
     // spelled unsigned throughout; see [`wide_equality_is_unsigned`].
     let wide_equality = format == MachineIntegerType::Int64
@@ -4795,6 +4810,21 @@ fn synthesize_surface_atomic_proposition(
             } else {
                 synthesize_int32_operand(narrow)
             };
+        }
+        // The neighboring word supplies the widening when the narrow
+        // operand is written without its cast. A neutral read must keep
+        // the unsigned type that selected the retained widening.
+        if widen_to_unsigned
+            && matches!(term, OldMachineTerm::MemoryLoad(_, _, kind)
+                if Some(*kind) == crate::kernel::LoadKind::of_type(ProgramType::UInt64))
+            && wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
+        {
+            return synthesize_unsigned_wide_operand(
+                term,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
         }
         // A `uint32` equality's constant whose word reads negative as an
         // `int32` is written as its `uint32` value: the word it compares is
@@ -5744,14 +5774,19 @@ fn synthesize_pointer_equality_proposition(
                 )
             })
         }
-        PointerEquality::Pointer(pair) => operands(pair, |pointer| {
-            synthesize_pointer_equality_operand(
-                &pointer.export().ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+        PointerEquality::Pointer(pair) => {
+            let [left, right] = pair;
+            let allow_saved_address = can_bind_saved_pointer_address(left, right);
+            operands(pair, |pointer| {
+                synthesize_pointer_equality_operand(
+                    &pointer.export().ok()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                    allow_saved_address,
+                )
+            })
+        }
     }?;
     Some(SyntaxProposition::Comparison {
         left,
@@ -5770,8 +5805,9 @@ fn raise_pointer_comparison(
     let pair = match term.node() {
         Node::PointerEqual(pair) => {
             let [left, right] = pair.arguments();
-            let shared_address =
-                left.node().address == right.node().address && !left.same_source_payload(right);
+            let same_address = left.node().address == right.node().address;
+            let shared_address = same_address && !left.same_source_payload(right);
+            let allow_saved_address = can_bind_saved_pointer_address(left, right);
             let operand = |value: &crate::kernel::SharedPointer| {
                 if let Some(name) = pointer_names::shared_name(value) {
                     return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -5784,6 +5820,7 @@ fn raise_pointer_comparison(
                         parameter_binding,
                         state,
                         bound_variables,
+                        allow_saved_address,
                     );
                 }
                 let address = value.node().address.export().ok()?;
@@ -5842,6 +5879,19 @@ fn raise_pointer_comparison(
         bound_variables,
     )?)
     .ok()
+}
+
+/// A single word-to-pointer conversion can bind the saved address of its
+/// load. Comparing two conversions can observe separate read origins, even
+/// when they decode the same numeric address.
+fn can_bind_saved_pointer_address(
+    left: &crate::kernel::SharedPointer,
+    right: &crate::kernel::SharedPointer,
+) -> bool {
+    let left = &left.node().address;
+    let right = &right.node().address;
+    left != right
+        && left.integer_address_operand().is_some() != right.integer_address_operand().is_some()
 }
 
 // Definedness names the written operation, even when a local holds its
@@ -6310,7 +6360,13 @@ fn raise_whole_pointer(
     match binder_addressed_pointer(pointer, bound_variables) {
         Some(BinderAddressed::Own(binder)) => Some(SyntaxTerm::ProgramExpression(binder)),
         Some(BinderAddressed::Foreign | BinderAddressed::UnnamedOwn) => {
-            synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
+            synthesize_pointer_equality_operand(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+                false,
+            )
         }
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
@@ -7247,7 +7303,12 @@ fn raise_kernel_term_dispatch(
             if let Some(name) = pointer_names::shared_name(value) {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
             } else {
-                synthesize_surface_value(term.old_pointer_value()?, parameter_binding, state)?
+                synthesize_surface_value_in_scope(
+                    term.old_pointer_value()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             }
         }
         node if node.written_word_slots().is_some()
@@ -8619,10 +8680,10 @@ pub(super) fn synthesize_surface_resource_subject(
     // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
-        let recorded_fold = || {
+        let recorded_proof_resource = || {
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
-                let (selector, name) = points.as_ref()?.unminted_instance_point(instance)?;
+                let (selector, name) = points.as_ref()?.proof_resource_point(instance)?;
                 Some(ResourceSubject::At {
                     selector: selector.clone(),
                     resource: Box::new(ResourceSubject::Instance {
@@ -8655,9 +8716,7 @@ pub(super) fn synthesize_surface_resource_subject(
             None
         });
         let Some((name, by_entry_call)) = spelling else {
-            if instance.introduction().is_none()
-                && let Some(subject) = recorded_fold()
-            {
+            if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -8711,7 +8770,7 @@ pub(super) fn synthesize_surface_resource_subject(
             {
                 return Some(subject);
             }
-            if let Some(subject) = recorded_fold() {
+            if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -8729,6 +8788,9 @@ pub(super) fn synthesize_surface_resource_subject(
             && let Some(entry) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
             && let Some(subject) = spell_instance_at_footprint_entry(instance, entry)
         {
+            return Some(subject);
+        }
+        if let Some(subject) = recorded_proof_resource() {
             return Some(subject);
         }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -10521,7 +10583,14 @@ fn raise_integer_address(
             _ => None,
         };
         let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
-        synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None)?
+        synthesize_integer_pointer_cast(
+            word,
+            ProgramType::Pointer,
+            None,
+            mask_on_left,
+            None,
+            false,
+        )?
     } else {
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?
     };
@@ -11496,7 +11565,7 @@ fn synthesize_legacy_call_argument(
             } else if pointer.address() == &Address::null() {
                 SyntaxTerm::IntegerLiteral("0".into())
             } else {
-                synthesize_surface_value(value, parameter_binding, state)?
+                synthesize_surface_value_in_scope(value, parameter_binding, state, bound_variables)?
             }
         }
         crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
@@ -13167,6 +13236,7 @@ fn synthesize_pointer_equality_operand(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+    allow_saved_address: bool,
 ) -> Option<SyntaxTerm> {
     if value.is_wide() {
         return slices::raise_slice(value, parameter_binding, state, bound_variables);
@@ -13284,6 +13354,7 @@ fn synthesize_pointer_equality_operand(
                 pointee_struct.clone(),
                 mask_on_left,
                 read_at_cast,
+                allow_saved_address,
             )
         };
         let cast = if let Some(origin) = &split_origin
@@ -13403,14 +13474,16 @@ fn synthesize_pointer_equality_operand(
     Some(expression)
 }
 
-/// A historic read's point wraps the complete cast, which Surface parses
-/// as a C expression at that point. A literal mask can move with the read.
+/// Keep the word read in the C cast operand. A historical word read scopes
+/// the cast. A masked read through a historical address can bind that
+/// address and read the tag word at the cast's point.
 fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
     pointee_struct: Option<String>,
     mask_on_left: Option<bool>,
     read_at_cast: Option<SyntaxTerm>,
+    allow_saved_address: bool,
 ) -> Option<SyntaxTerm> {
     let (read, mask) = match (word, mask_on_left) {
         (SyntaxTerm::BitwiseAnd(left, right), Some(true)) => (*right, Some((left, true))),
@@ -13420,7 +13493,26 @@ fn synthesize_integer_pointer_cast(
     if read_at_cast.is_some() && mask_on_left.is_some() && mask.is_none() {
         return None;
     }
-    let cast = |read| {
+    let cast = |mut read| {
+        let name = "saved_pointer";
+        let mut place = &mut read;
+        let mut saved_pointer = None;
+        // Comparisons of two pointers at the same address can distinguish
+        // their complete C representations. They require the cast's
+        // original read and keep the existing spelling path.
+        while allow_saved_address
+            && mask.is_some()
+            && let SyntaxTerm::MemoryLoad { pointer, .. } = place
+        {
+            if matches!(pointer.as_ref(), SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
+                saved_pointer = Some(std::mem::replace(
+                    pointer.as_mut(),
+                    SyntaxTerm::Binding(name.into()),
+                ));
+                break;
+            }
+            place = pointer.as_mut();
+        }
         let word = match mask {
             Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),
             Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
@@ -13429,27 +13521,32 @@ fn synthesize_integer_pointer_cast(
         let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
         // The node the parser builds for the written cast, so the raised
         // cast lowers as the written one does.
-        let Some(pointee_struct) = pointee_struct.clone() else {
-            return Some(crate::surface::lowering::click_cast_term(
+        let cast = if let Some(pointee_struct) = pointee_struct {
+            crate::surface::lowering::contract_c_unary(
                 word,
-                target_type,
-                false,
-                false,
-            ));
+                ProgramExpression::Cast {
+                    expression: Box::new(operand),
+                    target_type,
+                    integer_mode: crate::kernel::IntegerCastMode::Standard,
+                    pointee_struct: Some(pointee_struct),
+                    pointee_struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                },
+            )
+        } else {
+            crate::surface::lowering::click_cast_term(word, target_type, false, false)
         };
-        Some(crate::surface::lowering::contract_c_unary(
-            word,
-            ProgramExpression::Cast {
-                expression: Box::new(operand),
-                target_type,
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct_size: None,
-                pointee_struct: Some(pointee_struct),
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
+        Some(match saved_pointer {
+            Some(value) => SyntaxTerm::Let {
+                name: name.into(),
+                click_type: Some(ClickType::Program(InterfaceType::Pointer)),
+                value: Box::new(value),
+                body: Box::new(cast),
             },
-        ))
+            None => cast,
+        })
     };
     if let Some(read_at_cast) = read_at_cast {
         return cast(read_at_cast);
@@ -14526,10 +14623,8 @@ fn spell_minted_model_field(
     // does: held or opened, else the value the path retired it with (a
     // binder keeps naming its value after the path stops holding it).
     // `field_at` confirms its field still holds this value; there a bare
-    // `o.f` reads it.
-    // A proof step can mint after the state recorded at its point, so no
-    // point names such a value while it stays held. A field assigned since
-    // is spelled where its mint is named, below.
+    // `o.f` reads it. A field that has changed can be named where an
+    // earlier recorded state holds it, or through its binder history.
     let recorded = origin.current_holder();
     let held = current
         .projected_resource_field(
@@ -14560,8 +14655,7 @@ fn spell_minted_model_field(
     // A value its binder named before a later binding replaced it is spelled
     // `shadowed(k, binder)`: one keyed lookup of its mint in the proof scope's
     // history, then `field_at` confirms the kept instance holds it. Used
-    // where no other spelling names the value: a proof step's mint, which no
-    // program point names, or a mint whose point or entry no longer reads it.
+    // for a proof step's mint or a mint whose point no longer reads it.
     let shadowed = || {
         let mint = origin.mint_id?;
         SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -14583,11 +14677,13 @@ fn spell_minted_model_field(
         })
     };
     if let Some(callee) = origin.minted_by.proof_step_callee() {
-        return shadowed().or_else(|| {
-            refuse(format!(
-                "model field: minted by a proof step (`{callee}`), and no binder or binder history names it here"
-            ))
-        });
+        return shadowed()
+            .or_else(|| spell_model_field_at_mint(origin, current, &field_at))
+            .or_else(|| {
+                refuse(format!(
+                    "model field: minted by a proof step (`{callee}`), with no recorded state or binder history naming it"
+                ))
+            });
     }
     spell_model_field_at_mint(origin, current, &field_at).or_else(shadowed)
 }
