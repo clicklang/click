@@ -3639,6 +3639,10 @@ pub(super) fn indexed_access_bounds(
 
 struct IndexedAccessPlan<'a> {
     bounds: [Proposition; 2],
+    operand_read: Option<IndexedOperandRead<'a>>,
+}
+
+struct IndexedOperandRead<'a> {
     base: &'a Pointer,
     range: &'a MemoryRange,
     index: OldMachineTerm,
@@ -3665,22 +3669,6 @@ fn indexed_access_plan<'a>(
     let ProgramExpression::Variable(name) = base else {
         return None;
     };
-    let Some(LocalBinding::Object {
-        value,
-        program_type,
-        volatile: false,
-        ..
-    }) = state.locals.binding(name)
-    else {
-        return None;
-    };
-    let element_type = program_type.pointee_type()?;
-    if (implicit && element_type != ProgramType::Int32)
-        || program_expression_lvalue_type(state, target)? != element_type
-    {
-        return None;
-    }
-    let base = value.pointer()?;
     let (format, index) = match index {
         ProgramExpression::Variable(name) => {
             let Some(LocalBinding::Object {
@@ -3720,6 +3708,42 @@ fn indexed_access_plan<'a>(
         MachineIntegerType::UInt64 if !implicit => true,
         _ => return None,
     };
+    if !implicit
+        && !wide
+        && let Some(LocalBinding::ArrayObject {
+            element_type,
+            length,
+            ..
+        }) = state.locals.binding(name)
+        && program_expression_lvalue_type(state, target)? == *element_type
+    {
+        let end = i32::try_from(*length).ok()? as u32;
+        let bounds = indexed_bound_propositions(
+            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
+            StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(end)),
+            implicit,
+        )?;
+        return Some(IndexedAccessPlan {
+            bounds,
+            operand_read: None,
+        });
+    }
+    let Some(LocalBinding::Object {
+        value,
+        program_type,
+        volatile: false,
+        ..
+    }) = state.locals.binding(name)
+    else {
+        return None;
+    };
+    let element_type = program_type.pointee_type()?;
+    if (implicit && element_type != ProgramType::Int32)
+        || program_expression_lvalue_type(state, target)? != element_type
+    {
+        return None;
+    }
+    let base = value.pointer()?;
     let address = base.address();
     if address.base != AddressBase::ExternalArgument
         || address != &address.object_base()
@@ -3767,6 +3791,24 @@ fn indexed_access_plan<'a>(
             StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
         )
     };
+    let bounds = indexed_bound_propositions(lower, upper, implicit)?;
+    Some(IndexedAccessPlan {
+        bounds,
+        operand_read: Some(IndexedOperandRead {
+            base,
+            range,
+            index,
+            wide,
+            element_type,
+        }),
+    })
+}
+
+fn indexed_bound_propositions(
+    lower: StoredConditionTerm,
+    upper: StoredConditionTerm,
+    implicit: bool,
+) -> Option<[Proposition; 2]> {
     if !implicit
         && [lower.producer_view(), upper.producer_view()]
             .into_iter()
@@ -3774,17 +3816,10 @@ fn indexed_access_plan<'a>(
     {
         return None;
     }
-    Some(IndexedAccessPlan {
-        bounds: [
-            Proposition::condition_is(lower, true),
-            Proposition::condition_is(upper, true),
-        ],
-        base,
-        range,
-        index,
-        wide,
-        element_type,
-    })
+    Some([
+        Proposition::condition_is(lower, true),
+        Proposition::condition_is(upper, true),
+    ])
 }
 
 /// Build a conditional operand's symbolic read under its recorded access
@@ -3801,8 +3836,11 @@ pub(super) fn prepare_indexed_scalar_read(
     let Some(plan) = indexed_access_plan(state, expression, IndexedAccess::Read) else {
         return Ok(None);
     };
+    let Some(read) = plan.operand_read else {
+        return Ok(None);
+    };
     let [lower, upper] = &plan.bounds;
-    let context = crate::kernel::admitted_memory_range_span_facts(plan.range)
+    let context = crate::kernel::admitted_memory_range_span_facts(read.range)
         .into_iter()
         .fold(
             assumptions
@@ -3811,15 +3849,15 @@ pub(super) fn prepare_indexed_scalar_read(
                 .assume_proposition(upper.clone()),
             PureFactContext::assume_proposition,
         );
-    let address = plan.base.address().offset_by_typed_elements(
-        plan.index,
-        plan.element_type.byte_width(),
-        plan.wide,
-        plan.wide,
+    let address = read.base.address().offset_by_typed_elements(
+        read.index,
+        read.element_type.byte_width(),
+        read.wide,
+        read.wide,
     );
-    let lvalue = LValue::memory_with_volatile(address, plan.element_type, false)
-        .with_bounds_of(plan.base)
-        .with_access_class(CAccessClass::of_kernel_type(plan.element_type));
+    let lvalue = LValue::memory_with_volatile(address, read.element_type, false)
+        .with_bounds_of(read.base)
+        .with_access_class(CAccessClass::of_kernel_type(read.element_type));
     budget.consume_expression_step()?;
     let paths = read_retained_lvalue_paths(
         state,
