@@ -6578,6 +6578,7 @@ impl AnnotationLowerer<'_> {
         } else {
             SpecElaborationContext::with_current_point(environment.current_point.clone())
         };
+        predicate_environment.hides_declarations = true;
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             let name = parameter.name().to_string();
             match argument {
@@ -6589,9 +6590,12 @@ impl AnnotationLowerer<'_> {
                 // as the call applies it: its pointer cast to theirs.
                 crate::surface::SurfaceArgument::ArrayRef { array, view } => {
                     let mut array_ref = self.lower_surface_array_ref(array, environment)?;
-                    if let Some(pointer_type) = view.and_then(|view| view.pointer_to()) {
-                        array_ref.pointer =
-                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                    if let Some(view) = view {
+                        if let Some(pointer_type) = view.pointer_to() {
+                            array_ref.pointer =
+                                SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                        }
+                        array_ref.element_type = *view;
                     }
                     // A bare read of the parameter is the array's pointer.
                     predicate_environment
@@ -10199,6 +10203,7 @@ fn point_environment(
         contract_result: environment.contract_result.clone(),
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,
+        hides_declarations: environment.hides_declarations,
     }))
 }
 

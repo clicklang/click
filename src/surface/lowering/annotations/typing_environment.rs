@@ -237,6 +237,9 @@ impl TypeScope for SpecElaborationContext {
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
     }
+    fn hides_declarations(&self) -> bool {
+        self.hides_declarations
+    }
     /// A local of the state this context reads, as the declarations' scope
     /// answers it: an object local's declared type, or the type of the
     /// value a held-value local keeps in memory.

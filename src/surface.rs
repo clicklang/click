@@ -7447,6 +7447,10 @@ struct SpecElaborationContext {
     contract_exception_type: Option<ProgramType>,
     /// Preserve native address checks inside the `defined(...)` special form.
     checking_definedness: bool,
+    /// The context is closed to the C declarations of the function being
+    /// lowered, as an inlined predicate's body is: its names are the
+    /// parameters it binds.
+    hides_declarations: bool,
 }
 
 impl Default for SpecElaborationContext {
@@ -7469,6 +7473,7 @@ impl Default for SpecElaborationContext {
             contract_result: None,
             contract_exception_type: None,
             checking_definedness: false,
+            hides_declarations: false,
         }
     }
 }
@@ -7495,6 +7500,7 @@ impl SpecElaborationContext {
             call_result_point: self.call_result_point.clone(),
             at_exceptional_exit: self.at_exceptional_exit,
             checking_definedness: self.checking_definedness,
+            hides_declarations: self.hides_declarations,
             ..Self::default()
         }
     }
@@ -7546,6 +7552,7 @@ impl SpecElaborationContext {
                 contract_result: None,
                 contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
+                hides_declarations: self.hides_declarations,
             });
         }
         let entry = entry.ok_or_else(|| "`old(..)` has no entry state here".to_string())?;
@@ -7588,6 +7595,7 @@ impl SpecElaborationContext {
             contract_result: self.contract_result.clone(),
             contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
+            hides_declarations: self.hides_declarations,
         })
     }
 }
