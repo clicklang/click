@@ -2002,6 +2002,22 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_fixed_span_round_trips_through_a_symbolically_shifted_saved_pointer() {
+        let records = round_trip_records(
+            "owned_range_fact_across_a_preserved_pointer_call.md",
+            include_str!("../../../mdtests/owned_range_fact_across_a_preserved_pointer_call.md"),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "unfold"
+                && fields[6].contains("old(box->p) + k")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].contains("+ k))[0..1]"), "{range:#?}");
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",

@@ -2830,21 +2830,60 @@ fn synthesize_loaded_base_viewable_segment(
         });
         return None;
     }
+    let raise_pointer = |at: &ExecutionState| {
+        synthesize_spelled_point_read(
+            &read.point,
+            &read.defining_address,
+            ProgramType::Pointer,
+            parameter_binding,
+            at,
+            bound_variables,
+        )
+        .map(|(pointer, _)| pointer)
+        .or_declined(|| "loadability: its loaded base's pointer read has no spelling".to_string())
+    };
+    let range = |base, start, end| SyntaxProposition::ResourceViewable {
+        resource: ResourceSubject::SavedMemory {
+            base,
+            start,
+            end: Some(end),
+        },
+    };
+    let zero = || SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
     let (displacement, start, end, element_pointer_type) = match read.displacement.view() {
         OffsetView::Constant(displacement) => {
             let displacement = u32::try_from(displacement).ok()?;
             let (element_count, element_pointer_type) =
                 loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
-            (
-                displacement,
-                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                element_count,
-                element_pointer_type,
-            )
+            (displacement, zero(), element_count, element_pointer_type)
         }
         OffsetView::Int32Scaled { index, byte_width } => {
             let start = index.operand_view();
             let scale = u32::try_from(byte_width).ok()?;
+            let element_pointer_type = match scale {
+                1 => ProgramType::UInt8Pointer,
+                2 => ProgramType::UInt16Pointer,
+                4 => ProgramType::Int32Pointer,
+                8 => ProgramType::UInt64Pointer,
+                _ => return None,
+            };
+            if let Some(byte_count) = bytes.word32_constant().filter(|count| *count != 0) {
+                if !byte_count.is_multiple_of(scale) {
+                    return None;
+                }
+                // Form the displaced base at the pointer read's point. Both
+                // operands must have spellings there, including the index.
+                let pointer = synthesize_at_read_origin(&read.point, state, |at| {
+                    let pointer =
+                        synthesize_observation_operand(raise_pointer(at)?, element_pointer_type)?;
+                    let index = raise_written_word(start, parameter_binding, at, bound_variables)?;
+                    Some(SyntaxTerm::Add(Box::new(pointer), Box::new(index)))
+                })?;
+                let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(
+                    byte_count / scale,
+                )));
+                return Some(range(pointer, zero(), count));
+            }
             let end = if bytes.word32_constant() == Some(0) {
                 // An empty range ends at its start, which the address retains.
                 start
@@ -2858,13 +2897,6 @@ fn synthesize_loaded_base_viewable_segment(
                 }
                 end
             };
-            let element_pointer_type = match scale {
-                1 => ProgramType::UInt8Pointer,
-                2 => ProgramType::UInt16Pointer,
-                4 => ProgramType::Int32Pointer,
-                8 => ProgramType::UInt64Pointer,
-                _ => return None,
-            };
             let raise =
                 |operand| raise_written_word(operand, parameter_binding, state, bound_variables);
             (0, raise(start)?, raise(end)?, element_pointer_type)
@@ -2876,19 +2908,7 @@ fn synthesize_loaded_base_viewable_segment(
             return None;
         }
     };
-    let Some((pointer, _)) = synthesize_spelled_point_read(
-        &read.point,
-        &read.defining_address,
-        ProgramType::Pointer,
-        parameter_binding,
-        state,
-        bound_variables,
-    ) else {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "loadability: its loaded base's pointer read has no spelling".to_string()
-        });
-        return None;
-    };
+    let pointer = raise_pointer(state)?;
     let pointer = if displacement == 0 {
         pointer
     } else {
@@ -2896,13 +2916,11 @@ fn synthesize_loaded_base_viewable_segment(
     };
     // The saved-memory spelling keeps the pointer read's selector inside
     // the range base. An outer selector names the loadability state.
-    Some(SyntaxProposition::ResourceViewable {
-        resource: ResourceSubject::SavedMemory {
-            base: synthesize_observation_operand(pointer, element_pointer_type)?,
-            start,
-            end: Some(end),
-        },
-    })
+    Some(range(
+        synthesize_observation_operand(pointer, element_pointer_type)?,
+        start,
+        end,
+    ))
 }
 
 /// `loadable(bytes[0..n])` for one exact external byte-pointer parameter.
