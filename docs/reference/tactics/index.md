@@ -1135,9 +1135,11 @@ primitive generates. Emitted verification conditions and call preconditions
 remain obligations even when known: their ordinary `close()` proof is usually
 `close()`. See the architecture rule for
 [fact-stable obligation generation](../../internals/architecture.md#fact-stable-obligation-generation).
-An explicit step retains the range check for straight-line signed `int32`
-and `int64` addition even when the bound is known. Other arithmetic checks
-can still decide safety before emitting an obligation.
+An explicit step retains the range check for signed `int32` and `int64`
+addition, subtraction, and multiplication even when the bound is known.
+Ternary and short-circuit expressions over initialized, nonvolatile scalar
+bindings retain these checks guarded by the source condition. Other arithmetic
+checks can still decide safety before emitting an obligation.
 Adding a fact can discharge such a check inline and change which written
 `by` or `requires` proofs the step accepts.
 

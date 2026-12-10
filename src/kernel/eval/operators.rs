@@ -106,24 +106,26 @@ pub(super) fn split_on_undefined_behavior<V>(
     }
 }
 
-/// Prepare straight-line signed addition's domain from the evaluated
+/// Prepare the straight-line signed arithmetic domain from the evaluated
 /// operands, before the inline check simplifies them under known facts.
-pub(super) fn retained_signed_addition_requirement(
+pub(super) fn retained_signed_arithmetic_requirement(
     format: MachineIntegerType,
+    op: MachineBinaryOp,
     [left, right]: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
 ) -> Option<ProofObligation> {
-    if !assumptions.retains_written_statement_domains()
-        || assumptions.retains_argument_obligations()
-        || SpecificationAccessScope::is_active()
-        || IN_CONDITIONAL_OPERAND.get()
-    {
+    if !retains_written_arithmetic_domains(assumptions) {
         return None;
     }
-    let goal =
-        Proposition::signed_arithmetic_domain_views(format, MachineBinaryOp::Add, left, right);
+    let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
+    let context = match op {
+        MachineBinaryOp::Add => "signed addition requires a representable result",
+        MachineBinaryOp::Subtract => "signed subtraction requires a representable result",
+        MachineBinaryOp::Multiply => "signed multiplication requires a representable result",
+        _ => unreachable!("signed arithmetic domain requires a ring operator"),
+    };
     let mut obligation = ProofObligation::verification_condition(goal)
-        .with_context("signed addition requires a representable result")
+        .with_context(context)
         .with_statement_entry_required(true);
     obligation.signed_arithmetic_bound = true;
     Some(obligation)
@@ -131,42 +133,51 @@ pub(super) fn retained_signed_addition_requirement(
 
 #[cfg(test)]
 #[test]
-fn signed_addition_obligation_keeps_the_original_operands_when_a_fact_proves_it() {
+fn signed_arithmetic_obligations_keep_the_original_operands_when_a_fact_proves_them() {
     let _session = crate::kernel::VerificationSession::enter();
     let x = OldMachineTerm::var(Variable(994733));
-    let one = OldMachineTerm::constant(1);
+    let two = OldMachineTerm::constant(2);
     let unknown = PureFactContext::new().retaining_written_statement_domains();
     let known = unknown.clone().assume_condition(
         StoredConditionTerm::int32_equal(x.clone(), OldMachineTerm::constant(7)),
         true,
     );
-    let prepare = |facts: &PureFactContext| {
-        let [path]: [ExpressionPath; 1] = apply_program_int32_add(
-            x.clone(),
-            one.clone(),
-            ExecutionFacts::new(),
-            Vec::new(),
-            facts,
-        )
-        .try_into()
-        .expect("one conditional addition path");
-        assert_eq!(path.obligations.len(), 1);
-        assert!(!path.obligations[0].is_assumable());
-        path
-    };
-    let before = prepare(&unknown);
-    let after = prepare(&known);
-    assert_eq!(before.outcome, after.outcome);
-    assert_eq!(before.obligations, after.obligations);
-    assert_eq!(
-        before.obligations[0].proposition(),
-        &Proposition::signed_arithmetic_domain(
-            MachineIntegerType::Int32,
-            MachineBinaryOp::Add,
-            &x,
-            &one,
-        ),
-    );
+    type Apply = fn(
+        OldMachineTerm,
+        OldMachineTerm,
+        ExecutionFacts,
+        Vec<ProofObligation>,
+        &PureFactContext,
+    ) -> Vec<ExpressionPath>;
+    let operators: [(MachineBinaryOp, Apply); 3] = [
+        (MachineBinaryOp::Add, apply_program_int32_add),
+        (MachineBinaryOp::Subtract, apply_program_int32_subtract),
+        (MachineBinaryOp::Multiply, apply_program_int32_multiply),
+    ];
+    for (op, apply) in operators {
+        let prepare = |facts: &PureFactContext| {
+            let [path]: [ExpressionPath; 1] = apply(
+                x.clone(),
+                two.clone(),
+                ExecutionFacts::new(),
+                Vec::new(),
+                facts,
+            )
+            .try_into()
+            .expect("one conditional arithmetic path");
+            assert_eq!(path.obligations.len(), 1);
+            assert!(!path.obligations[0].is_assumable());
+            path
+        };
+        let before = prepare(&unknown);
+        let after = prepare(&known);
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.obligations, after.obligations);
+        assert_eq!(
+            before.obligations[0].proposition(),
+            &Proposition::signed_arithmetic_domain(MachineIntegerType::Int32, op, &x, &two),
+        );
+    }
 }
 
 /// Keep the undecided overflow check on the value path of a conditional
@@ -2465,6 +2476,15 @@ fn apply_pointer_difference(
                     facts,
                     obligations,
                 )];
+            };
+            // The widened coordinates implement pointer subtraction. They
+            // are not two C integer operands supplied by this statement.
+            let internal;
+            let assumptions = if assumptions.retains_written_statement_domains() {
+                internal = assumptions.clone().without_written_statement_domains();
+                &internal
+            } else {
+                assumptions
             };
             WideArithmetic::Subtract.apply(
                 ProgramValue::Int64(left),
@@ -4765,8 +4785,9 @@ pub(in crate::kernel) fn apply_program_int32_add(
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    if let Some(requirement) = retained_signed_addition_requirement(
+    if let Some(requirement) = retained_signed_arithmetic_requirement(
         MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
         [
             MachineOperandView::Old(&left),
             MachineOperandView::Old(&right),
@@ -4843,9 +4864,25 @@ pub(in crate::kernel) fn apply_program_int32_subtract(
     left: OldMachineTerm,
     right: OldMachineTerm,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
+    if let Some(requirement) = retained_signed_arithmetic_requirement(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Subtract,
+        [
+            MachineOperandView::Old(&left),
+            MachineOperandView::Old(&right),
+        ],
+        assumptions,
+    ) {
+        obligations.push(requirement);
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::subtract(left, right))),
+            facts,
+            obligations,
+        }];
+    }
     let overflow = StoredConditionTerm::signed_subtract_overflows(left.clone(), right.clone());
     split_on_undefined_behavior(
         overflow,
@@ -4867,9 +4904,25 @@ pub(in crate::kernel) fn apply_program_int32_multiply(
     left: OldMachineTerm,
     right: OldMachineTerm,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
+    if let Some(requirement) = retained_signed_arithmetic_requirement(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Multiply,
+        [
+            MachineOperandView::Old(&left),
+            MachineOperandView::Old(&right),
+        ],
+        assumptions,
+    ) {
+        obligations.push(requirement);
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(int32(OldMachineTerm::multiply(left, right))),
+            facts,
+            obligations,
+        }];
+    }
     let overflow = StoredConditionTerm::signed_multiply_overflows(
         normalize_exact_memory_loads_in_bitvector(&left, assumptions),
         normalize_exact_memory_loads_in_bitvector(&right, assumptions),
@@ -4983,9 +5036,11 @@ fn apply_retained_int64_binary(
     };
     let result = ProgramValue::Int64(result);
     let operands = [&left, &right].map(|value| value.machine().expect("promoted signed word").1);
-    if op == MachineBinaryOp::Add
-        && let Some(requirement) =
-            retained_signed_addition_requirement(format, operands, assumptions)
+    if matches!(
+        op,
+        MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply
+    ) && let Some(requirement) =
+        retained_signed_arithmetic_requirement(format, op, operands, assumptions)
     {
         obligations.push(requirement);
         return vec![ExpressionPath {
