@@ -1,0 +1,6 @@
+ 467907 path=generic-same
+ 223113 path=generic-WIDTH
+  25009 path=plainword-same
+  22360 path=cond-same
+    283 path=p32evidence-same
+     35 path=cond-WIDTH

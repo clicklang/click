@@ -29,3 +29,26 @@ The code calls this by design ("A mixed tree uses the compatibility walk"). `can
 read-over-write load canonicalization plus scalar-read selection, not affine normalization, so a typed
 affine form cannot replace it byte-identically. Removing it = mixed-tree retained read canonicalization.
 The (a)/(b) split probe is parked (coordinator, 2026-12-10).
+
+## Twin-in by retype path and width (master ab2e5c8927, 6719 mdtests)
+
+`twin-in-width-split.txt`. Unlike the earlier census (`twin-origin.txt`, 55,103 hits), this run also marks
+the generic shallow retype (`KernelTerm::intern(Program(format), node.clone())` in
+`with_machine_observation_type`), which the earlier census did not count. TWINKEY-IN total 738,707:
+- generic, same bit width: 467,907; generic, width-changing: 223,113
+- plain-word 32-bit (cached): 25,009; If/Match arms, same width: 22,360; width-changing: 35
+- plain_word32_evidence: 283
+Same-width total 515,559 (69.8%), width-changing 223,148 (30.2%).
+
+## Width-changing retypes (observation only; not investigated)
+
+`with_machine_observation_type` is not width-preserving: 146,170 width-changing calls on the corpus.
+Top shapes (term type -> format, node kind): Int32->UInt64 Variable 79k, Int32->Int64 Variable 23k,
+Int64->Int32 MachineBinary 21k, Int64/UInt64->Int32 literal/load/cast/If several k each; also
+UInt8<->Int32, UInt32->Int64. Top callers: kernel_term/machine.rs:36 `from_written_machine_leaf`
+(~101k), equality_graph.rs:211 `MachineAtom::from_numeric_operand` (28.9k), integer.rs:1632,
+machine.rs:1313, equality_rewrite/shared.rs:977, folds.rs:232, fact_keys/fold_keys.rs:286/287.
+The probe compared the root's term type with the target format, not a binary node's operator format,
+so "Int64->Int32 MachineBinary" may be a 32-bit operator whose term was typed Int64 being read back at
+its own format, or a genuine narrowing. Whether consumers read a width change as truncation or
+extension (`shared_value_reading`, `value_reading`) is unverified.
