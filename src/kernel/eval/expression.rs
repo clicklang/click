@@ -1647,6 +1647,18 @@ pub(super) fn evaluate_native_expression_paths(
             assumptions,
             budget,
         )?,
+        ProgramExpression::AddressOf(target)
+            if retains_written_statement_domains(assumptions)
+                && let ProgramExpression::Index(base, index) = target.as_ref() =>
+        {
+            retained_expression::evaluate_index_address_value_paths(
+                state,
+                target,
+                [base, index],
+                assumptions,
+                budget,
+            )?
+        }
         ProgramExpression::AddressOf(target) => {
             address_of_lvalue_paths(state, target, assumptions, budget)?
         }

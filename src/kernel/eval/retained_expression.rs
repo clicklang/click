@@ -649,6 +649,27 @@ pub(super) fn evaluate_access_address_paths(
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
+pub(super) fn evaluate_index_address_value_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operands: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath>> {
+    Ok(evaluate_binary_paths(
+        state,
+        expression,
+        Binary::Machine(Op::Add),
+        operands,
+        PointerResultUse::Value,
+        assumptions,
+        budget,
+    )?
+    .into_iter()
+    .map(ExecutionValuePath::into_native)
+    .collect())
+}
+
 fn evaluate_binary_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
