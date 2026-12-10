@@ -2756,6 +2756,7 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
         OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments,
+            declared: crate::kernel::DeclaredResultType::int32(),
         },
     );
     let application = observation.captured_machine_application().unwrap().clone();
@@ -2840,6 +2841,7 @@ fn mixed_calls_raise_boxed_word_arguments_without_export() {
     let word = OldMachineTerm::ClickFunctionApplication {
         name: "observed_mixed".into(),
         arguments,
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let observation = SharedMachineIntegerTerm::intern(format, word.clone());
     let application = observation.captured_machine_application().unwrap().clone();
@@ -5147,8 +5149,8 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     use crate::kernel::{KernelTerm, KernelTermImport, KernelType, StoredConditionTerm};
     let x = KernelTermImport::default().machine(MachineIntegerType::Int32, &x);
     let flag = flag.kernel_operand();
-    let positive = KernelTerm::checked_call(KernelType::Bool, "positive".into(), vec![x.clone()]);
-    let chosen = KernelTerm::checked_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
+    let positive = KernelTerm::fixture_call(KernelType::Bool, "positive".into(), vec![x.clone()]);
+    let chosen = KernelTerm::fixture_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
     let yes = KernelTerm::boolean_literal(true);
     let no = KernelTerm::boolean_literal(false);
     let negated = KernelTerm::boolean_if_raw([positive.clone(), no.clone(), yes.clone()]);
@@ -5199,13 +5201,13 @@ fn wide_boolean_argument_raises_its_nested_call_without_exporting_the_condition(
         VerificationSession,
     };
     let _session = VerificationSession::enter();
-    let inner = KernelTerm::checked_call(KernelType::Bool, "ready".into(), vec![]);
+    let inner = KernelTerm::fixture_call(KernelType::Bool, "ready".into(), vec![]);
     let word =
         PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt32,
             value: StoredConditionTerm::from_root(inner.clone()).unwrap(),
         }));
-    let outer = KernelTerm::checked_call(
+    let outer = KernelTerm::fixture_call(
         KernelType::Bool,
         "accepts".into(),
         vec![KernelTermImport::default().argument(&word)],
@@ -5614,7 +5616,9 @@ fn unified_certificate_terms_raise_and_lower_by_identity() {
         .collect::<BTreeMap<_, _>>();
     let bindings = PersistentBinderMap::default().with_inserted(
         "a",
-        crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(variable)),
+        crate::kernel::SpecIntegerExpression::Term(
+            crate::kernel::IntegerTerm::Variable(variable).into(),
+        ),
     );
     let one = KernelTerm::integer_literal(1.into());
     for op in [Op::Add, Op::Subtract, Op::Multiply, Op::Negate] {
@@ -8123,6 +8127,7 @@ fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() 
                     ),
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let application = observation.captured_machine_application().unwrap().clone();
@@ -8183,6 +8188,7 @@ fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
                         .unwrap(),
                 ),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         }],
     };
     let mut import = KernelTermImport::default();
@@ -8777,8 +8783,10 @@ fn common_float_calls_round_trip_existing_function_syntax() {
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
                         format.value(variable),
                     )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ))],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root = crate::kernel::KernelTermImport::default().float(format, &source);
         let surface =
@@ -8846,9 +8854,11 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
                         crate::kernel::float32(variable),
                     )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             )),
         ],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let root = crate::kernel::KernelTermImport::default()
         .float(crate::kernel::KernelFloatType::Float64, &source);
@@ -12749,7 +12759,7 @@ fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer
     use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
-    let operand = KernelTerm::checked_call(
+    let operand = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt32),
         "selected_arg".into(),
         vec![],
@@ -12768,7 +12778,7 @@ fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer
     .unwrap();
     assert_eq!(
         crate::surface::printing::source_click_proposition(&surface),
-        "accepts((selected_arg() as uint32))"
+        "accepts(selected_arg())"
     );
     let malformed = predicate(vec![Term::ArrayReadPoint(state.program_point()), argument]);
     assert!(
@@ -13262,7 +13272,7 @@ fn an_integer_comparison_in_a_boolean_call_argument_round_trips() {
     let facts = std::collections::HashMap::new();
     let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_conditions(&facts);
     let argument = ProgramValue::from_written_bool(rewrite.bits(&word));
-    let application = crate::kernel::SharedPureApplication::intern(
+    let application = crate::kernel::SharedPureApplication::intern_fixture(
         "accepts".into(),
         vec![crate::kernel::PureFunctionArgument::Value(argument)],
     );
@@ -13388,7 +13398,7 @@ fn guarded_algebraic_matches_on_written_constructors_round_trip() {
 #[test]
 fn a_slice_application_and_its_count_raise_from_the_application() {
     let _session = crate::kernel::VerificationSession::enter();
-    let application = crate::kernel::SharedPureApplication::intern(
+    let application = crate::kernel::SharedPureApplication::intern_fixture(
         "bytes_of".into(),
         vec![crate::kernel::PureFunctionArgument::Value(
             crate::kernel::test_terms::int32_literal_value(3),
@@ -13492,7 +13502,7 @@ fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments
         )),
     ];
     let [first, second] = descriptors
-        .map(|argument| SharedPureApplication::intern("bytes_of".into(), vec![argument]));
+        .map(|argument| SharedPureApplication::intern_fixture("bytes_of".into(), vec![argument]));
     assert_eq!(first, second);
     let ProgramValue::Pointer(data) =
         ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer)
@@ -14580,4 +14590,32 @@ fn a_literal_root_raises_at_its_written_carrier() {
         .expect("the written literal is spelled");
         assert_eq!(raised, written, "{word:?} at {observed:?}");
     }
+}
+
+/// A machine call is spelled from its callee's declared result type: the
+/// call as written where the root reads it at that type, a cast where the
+/// root reads its word at the other signedness, and no spelling where the
+/// node retains no declaration.
+#[test]
+fn machine_call_raises_bare_at_its_declared_type_and_cast_at_the_other_signedness() {
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let names = BTreeMap::new();
+    let raise = |term: &KernelTerm| {
+        raise_kernel_term(term, ParameterBinding::default(), &state, &names)
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    };
+    let int32 = KernelType::Program(ProgramType::Int32);
+    let declared = KernelTerm::declared_call(int32.clone(), "pick".into(), vec![], int32.clone());
+    assert_eq!(raise(&declared).as_deref(), Some("pick()"));
+    let reinterpreted = KernelTerm::declared_call(
+        KernelType::Program(ProgramType::UInt32),
+        "pick".into(),
+        vec![],
+        int32,
+    );
+    assert_eq!(raise(&reinterpreted).as_deref(), Some("(pick() as uint32)"));
+    let undeclared = KernelTerm::signed_atom_key_call("pick".into(), vec![]);
+    assert_eq!(raise(&undeclared), None);
 }

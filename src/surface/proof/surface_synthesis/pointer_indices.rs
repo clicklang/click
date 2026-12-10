@@ -193,6 +193,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "opaque-click".into(),
                     arguments: vec![],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 false,
             ),

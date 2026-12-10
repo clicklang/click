@@ -48,12 +48,13 @@ impl ResourceCellLayout {
             return memory;
         }
         // Only signed constant spans have the bounded cell-materialization rule.
-        let Some((start, end)) = range.int32_bounds() else {
+        if range.has_wide_bounds() {
             return memory;
-        };
+        }
+        let (start, end) = range.retained_bounds();
         let (Some((crate::kernel::MachineIntegerType::Int32, start)), Some(end)) = (
-            start.written_literal_bits(),
-            crate::kernel::MachineOperandView::from(end).written_word32(),
+            start.operand_view().written_literal_bits(),
+            end.operand_view().written_word32(),
         ) else {
             return memory;
         };

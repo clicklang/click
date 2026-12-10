@@ -1849,6 +1849,40 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn discarded_memcpy_result_keeps_the_destination_byte_view() {
+        let records = raised_round_trips(
+            "memcpy_character_view.md",
+            r#"
+```c filename=copy.c
+void *memcpy(void *destination, const void *source, unsigned long count);
+
+void copy(char *dst, const char *src) {
+    memcpy(dst, src, 1);
+}
+```
+```click
+verifying "copy.c";
+
+void copy(char *dst, const char *src) {
+    views src[0u64..1u64];
+    owns uninitialized(dst[0u64..1u64]);
+    requires separate(memory(dst[0u64..1u64]), memory(src[0u64..1u64]));
+    ensures true;
+} by { step(); }
+```
+"#,
+        );
+        let equalities: Vec<_> = records
+            .iter()
+            .filter(|(_, raised)| raised.contains(".result ==") && raised.contains("dst"))
+            .collect();
+        assert_eq!(equalities.len(), 1, "{records:#?}");
+        let (outcome, raised) = equalities[0];
+        assert_eq!(outcome, "same", "{raised}");
+        assert!(raised.ends_with("== (dst as (uint8 *))"), "{raised}");
+    }
+
+    #[test]
     fn implicit_return_model_match_names_the_folded_field() {
         for (name, text, expected) in [
             (

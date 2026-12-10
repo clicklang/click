@@ -43,7 +43,7 @@ fn symbolic_integer_conversion_results_scale_with_the_selected_operand() {
             source = IntegerTerm::Add(source.into(), IntegerTerm::constant_i64(1).into());
         }
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(source)),
+            value: Box::new(SpecIntegerExpression::Term(source.into())),
             destination: MachineIntegerType::Int32,
         };
         let exports = KernelTermExport::machine_export_count();

@@ -99,6 +99,7 @@ fn float_classification_lowering_preserves_native_selections_and_symbolic_calls(
                     17,
                 )),
             ))],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let condition = lower(source.clone(), true);
         assert_eq!(condition, lower(source.clone(), false));

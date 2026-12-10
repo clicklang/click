@@ -749,6 +749,10 @@ struct NodeKeyData {
     /// live session would hand that session the first arena's observation
     /// identity instead of its own.
     arena: Option<u32>,
+    /// A call's callee-declared result type. It is part of the key: the
+    /// interner is process-wide, so a leaf on this node must hold only what
+    /// the key determines, never a first producer's declaration.
+    declared: crate::kernel::DeclaredResultType,
 }
 #[derive(Clone)]
 struct NodeKey(Arc<NodeKeyData>);
@@ -756,6 +760,7 @@ impl PartialEq for NodeKey {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
             || (self.0.arena == other.0.arena
+                && self.0.declared.get() == other.0.declared.get()
                 && self.0.ty == other.0.ty
                 // Logical type identity omits the schemas used for constructor checks
                 // and declared field classes. A stored root must reproduce both.
@@ -834,6 +839,27 @@ impl Hash for NodeKey {
         self.0.fingerprint.hash(state);
     }
 }
+/// In debug builds, a machine-word call node is interned with its callee's
+/// declared result type: a producer that has the call but not the
+/// declaration lost it, and its node would key apart from the declared one.
+#[cfg(debug_assertions)]
+#[track_caller]
+fn assert_declared_machine_call(
+    ty: &KernelType,
+    node: &KernelTermNode,
+    declared: &crate::kernel::DeclaredResultType,
+) {
+    if let KernelTermNode::Call { name, .. } = node
+        && let KernelType::Program(program) = ty
+        && MachineIntegerType::from_program_type(*program).is_some()
+    {
+        assert!(
+            declared.get().is_some(),
+            "the machine call `{name}` was interned without its declared result type"
+        );
+    }
+}
+
 impl NodeKey {
     /// The childless key a dropped term holds once its own key is released.
     fn released() -> Self {
@@ -843,25 +869,40 @@ impl NodeKey {
             .clone()
     }
     fn new(ty: KernelType, node: KernelTermNode) -> Self {
+        #[cfg(debug_assertions)]
+        assert_declared_machine_call(&ty, &node, &crate::kernel::DeclaredResultType::none());
+        Self::new_declared(ty, node, crate::kernel::DeclaredResultType::none())
+    }
+    /// The content fingerprint the key `(ty, node, declared)` would have: a
+    /// fixed-key hash of the type and the node over its children's own
+    /// fingerprints.
+    fn content_fingerprint(
+        ty: &KernelType,
+        node: &KernelTermNode,
+        declared: &crate::kernel::DeclaredResultType,
+    ) -> u64 {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         ty.hash(&mut hash);
-        let arena =
-            matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
+        // Only a declared call hashes its declaration, so every other node
+        // keeps its fingerprint.
+        if let Some(declared) = declared.get() {
+            declared.hash(&mut hash);
+        }
         // The arena token is an allocation counter: equality compares it, the
         // fingerprint does not.
-        arena.is_some().hash(&mut hash);
+        matches!(node, KernelTermNode::IntegerAddress { .. }).hash(&mut hash);
         if let KernelTermNode::MemoryLoad { point, .. }
-        | KernelTermNode::PointerRead { point, .. } = &node
+        | KernelTermNode::PointerRead { point, .. } = node
         {
             point.read_key().hash(&mut hash);
         }
-        if let KernelTermNode::ArrayReference { point, .. } = &node {
+        if let KernelTermNode::ArrayReference { point, .. } = node {
             point
                 .as_ref()
                 .map(ProgramPoint::written_read_key)
                 .hash(&mut hash);
         }
-        if let KernelTermNode::Match(matched) = &node {
+        if let KernelTermNode::Match(matched) = node {
             for arm in &matched.arms {
                 let names = arm.binding_names.spellings();
                 names.len().hash(&mut hash);
@@ -874,7 +915,7 @@ impl NodeKey {
             point,
             written_point: true,
             ..
-        } = &node
+        } = node
         {
             point.written_read_key().hash(&mut hash);
         }
@@ -882,7 +923,7 @@ impl NodeKey {
             observation,
             exact: true,
             ..
-        } = &node
+        } = node
             && let Some(application) = observation.captured_machine_application()
         {
             // Equality compares the producer's allocation; the fingerprint
@@ -890,6 +931,18 @@ impl NodeKey {
             application.payload_creation().hash(&mut hash);
         }
         node.hash(&mut hash);
+        hash.finish()
+    }
+    /// A call key, with the declared result type it is interned under; the
+    /// debug check that a machine call has one is the caller's.
+    fn new_declared(
+        ty: KernelType,
+        node: KernelTermNode,
+        declared: crate::kernel::DeclaredResultType,
+    ) -> Self {
+        let fingerprint = Self::content_fingerprint(&ty, &node, &declared);
+        let arena =
+            matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
         // A fresh legacy identity belongs to its producer. Read observations
         // still have native consumers. Keep conversion payloads containing them
         // outside shared observations until their scoped consumers migrate.
@@ -1247,10 +1300,11 @@ impl NodeKey {
         Self(Arc::new(NodeKeyData {
             machine_constant,
             arena,
+            declared,
             mathematical_integer,
             integer_observation_arithmetic,
             literal_integer_arithmetic,
-            fingerprint: hash.finish(),
+            fingerprint,
             shared_machine_operand,
             known_machine_output,
             plain_word_depth: match &node {
@@ -1352,6 +1406,76 @@ impl Eq for KernelTerm {}
 impl Hash for KernelTerm {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.key.0.fingerprint.hash(state);
+    }
+}
+
+/// A machine-integer root's identity up to its signedness: the node at a
+/// fixed format of the root's width. Two roots of one width whose same-width
+/// readings ([`KernelTerm::with_machine_observation_type`]) intern to one
+/// term have one erased root, so an observation keyed by it needs no typed
+/// twin. Conditionals and matches retype their arms and keep the twin.
+#[derive(Clone)]
+pub(crate) struct ErasedRoot(Arc<ErasedRootData>);
+
+struct ErasedRootData {
+    id: u64,
+    key: NodeKey,
+}
+
+impl ErasedRoot {
+    /// The erased root's creation number, unique among live erased roots.
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
+    }
+}
+
+#[derive(Default)]
+struct ErasedRootInterner {
+    roots: crate::id_hash::U64Map<Vec<std::sync::Weak<ErasedRootData>>>,
+    cleanup: VecDeque<(u64, usize)>,
+    next_id: u64,
+}
+
+impl ErasedRootInterner {
+    fn intern(&mut self, key: NodeKey) -> ErasedRoot {
+        // Bounded upkeep of dead weak entries, as the term interner does.
+        for _ in 0..self.cleanup.len().min(8) {
+            let (fingerprint, pointer) = self.cleanup.pop_front().unwrap();
+            let Some(bucket) = self.roots.get_mut(&fingerprint) else {
+                continue;
+            };
+            let Some(index) = bucket
+                .iter()
+                .position(|entry| entry.as_ptr() as usize == pointer)
+            else {
+                continue;
+            };
+            if bucket[index].strong_count() > 0 {
+                self.cleanup.push_back((fingerprint, pointer));
+                continue;
+            }
+            bucket.swap_remove(index);
+            if bucket.is_empty() {
+                self.roots.remove(&fingerprint);
+            }
+        }
+        let fingerprint = key.0.fingerprint;
+        let bucket = self.roots.entry(fingerprint).or_default();
+        if let Some(existing) = bucket
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .find(|existing| existing.key == key)
+        {
+            return ErasedRoot(existing);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let value = Arc::new(ErasedRootData { id, key });
+        let weak = Arc::downgrade(&value);
+        self.cleanup
+            .push_back((fingerprint, weak.as_ptr() as usize));
+        bucket.push(weak);
+        ErasedRoot(value)
     }
 }
 
@@ -1598,7 +1722,11 @@ impl KernelTerm {
             .map(|arg| export.argument(arg))
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
-        let application = SharedPureApplication::intern(name.clone(), arguments);
+        let application = SharedPureApplication::intern_carried(
+            name.clone(),
+            arguments,
+            self.declared_result().clone(),
+        );
         self.0.machine_leaf.retain_application(&application);
         Some(application)
     }
@@ -1928,6 +2056,62 @@ impl KernelTerm {
         Self::from_node_key(NodeKey::new(ty, node))
     }
 
+    /// Intern a call node under its callee's declared result type.
+    fn intern_call_node(
+        ty: KernelType,
+        name: String,
+        arguments: Vec<Self>,
+        declared: crate::kernel::DeclaredResultType,
+    ) -> Self {
+        let node = KernelTermNode::Call { name, arguments };
+        #[cfg(debug_assertions)]
+        assert_declared_machine_call(&ty, &node, &declared);
+        Self::from_node_key(NodeKey::new_declared(ty, node, declared))
+    }
+
+    /// [`Self::intern_call_node`], charged as an ordinary node intern.
+    fn charged_call_node(
+        ty: KernelType,
+        name: String,
+        arguments: Vec<Self>,
+        declared: crate::kernel::DeclaredResultType,
+    ) -> Self {
+        crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
+        Self::intern_call_node(ty, name, arguments, declared)
+    }
+
+    /// A test fixture's call, whose callee declares a machine result at the
+    /// call's own type.
+    #[cfg(test)]
+    pub(crate) fn fixture_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
+        let declared = match &ty {
+            KernelType::Program(program)
+                if MachineIntegerType::from_program_type(*program).is_some() =>
+            {
+                crate::kernel::DeclaredResultType::declared(ty.clone())
+            }
+            _ => crate::kernel::DeclaredResultType::none(),
+        };
+        Self::charged_call_node(ty, name, arguments, declared)
+    }
+
+    /// The signed-arithmetic atom key of a call read at `int32`: a key in
+    /// that context's format, not a call of the callee's declaration, so it
+    /// is interned with none (the one exempt machine call constructor).
+    pub(crate) fn signed_atom_key_call(name: String, arguments: Vec<Self>) -> Self {
+        crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
+        Self::from_node_key(NodeKey::new_declared(
+            KernelType::Program(MachineIntegerType::Int32.program_type()),
+            KernelTermNode::Call { name, arguments },
+            crate::kernel::DeclaredResultType::none(),
+        ))
+    }
+
+    /// The result type this call's callee declares; none for other nodes.
+    pub(crate) fn declared_result(&self) -> &crate::kernel::DeclaredResultType {
+        &self.0.key.0.declared
+    }
+
     fn from_node_key(key: NodeKey) -> Self {
         static INTERNER: OnceLock<Mutex<Interner>> = OnceLock::new();
         INTERNER
@@ -1936,6 +2120,59 @@ impl KernelTerm {
             .expect("kernel term interner poisoned")
             .intern(key)
     }
+    /// The fingerprint this term's reading at `format` has, built or not:
+    /// [`Self::with_machine_observation_type`] of a root that is not a
+    /// conditional or match interns this term's node at `format`.
+    pub(crate) fn fingerprint_at(&self, format: MachineIntegerType) -> u64 {
+        if self.ty() == &KernelType::Program(format.program_type()) {
+            return self.fingerprint();
+        }
+        NodeKey::content_fingerprint(
+            &KernelType::Program(format.program_type()),
+            self.node(),
+            self.declared_result(),
+        )
+    }
+
+    /// This root's [`ErasedRoot`]: its node at the signed format of its width,
+    /// looked up in the erased-root interner by one shallow key. Nothing is
+    /// stored on the term; a holder of the result keeps its id alive. `None`
+    /// for a non-machine-integer root, a conditional or match (whose readings
+    /// retype their arms), and an address observation (whose key carries the
+    /// arena its reading is interned in).
+    pub(crate) fn erased_root(&self) -> Option<ErasedRoot> {
+        let KernelType::Program(program) = self.ty() else {
+            return None;
+        };
+        let format = MachineIntegerType::from_program_type(*program)?;
+        if matches!(
+            self.node(),
+            KernelTermNode::MachineIf { .. }
+                | KernelTermNode::Match(_)
+                | KernelTermNode::IntegerAddress { .. }
+        ) {
+            return None;
+        }
+        let canonical = KernelType::Program(format.signed_of_width().program_type());
+        let key = if self.ty() == &canonical {
+            self.0.key.clone()
+        } else {
+            NodeKey::new_declared(
+                canonical,
+                self.node().clone(),
+                self.declared_result().clone(),
+            )
+        };
+        static ROOTS: OnceLock<Mutex<ErasedRootInterner>> = OnceLock::new();
+        Some(
+            ROOTS
+                .get_or_init(Default::default)
+                .lock()
+                .expect("erased root interner poisoned")
+                .intern(key),
+        )
+    }
+
     pub fn ty(&self) -> &KernelType {
         &self.0.key.0.ty
     }
@@ -2042,9 +2279,74 @@ impl KernelTerm {
             },
         ))
     }
-    /// Called after the existing declaration checker resolves the signature.
+    /// This node read at another machine format. A call keeps its callee's
+    /// declared result type: reading the word differently does not change
+    /// what the callee declares.
+    pub(in crate::kernel::primitives) fn reread_at(&self, format: MachineIntegerType) -> Self {
+        let ty = KernelType::Program(format.program_type());
+        if let KernelTermNode::Call { name, arguments } = self.node() {
+            return Self::charged_call_node(
+                ty,
+                name.clone(),
+                arguments.clone(),
+                self.declared_result().clone(),
+            );
+        }
+        Self::intern(ty, self.node().clone())
+    }
+    /// This call with rewritten arguments. The callee, and so its declared
+    /// result type, is unchanged.
+    pub(crate) fn with_call_arguments(&self, arguments: Vec<Self>) -> Option<Self> {
+        let KernelTermNode::Call { name, .. } = self.node() else {
+            return None;
+        };
+        Some(Self::charged_call_node(
+            self.ty().clone(),
+            name.clone(),
+            arguments,
+            self.declared_result().clone(),
+        ))
+    }
+    /// A call whose callee declares no machine result: a Boolean or other
+    /// non-machine call, or a named synthetic key. Called after the existing
+    /// declaration checker resolves the signature.
     pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
-        Self::intern(ty, KernelTermNode::Call { name, arguments })
+        Self::charged_call_node(
+            ty,
+            name,
+            arguments,
+            crate::kernel::DeclaredResultType::none(),
+        )
+    }
+
+    /// A call made where its callee's declaration is in hand: `declared` is
+    /// that declaration's result type, part of the node's key.
+    pub(crate) fn declared_call(
+        ty: KernelType,
+        name: String,
+        arguments: Vec<Self>,
+        declared: KernelType,
+    ) -> Self {
+        Self::charged_call_node(
+            ty,
+            name,
+            arguments,
+            crate::kernel::DeclaredResultType::declared(declared),
+        )
+    }
+
+    /// A call of `application`'s callee, keyed by its declared result type.
+    pub(in crate::kernel::primitives) fn application_call(
+        ty: KernelType,
+        application: &SharedPureApplication,
+        arguments: Vec<Self>,
+    ) -> Self {
+        Self::charged_call_node(
+            ty,
+            application.name().into(),
+            arguments,
+            application.declared().clone(),
+        )
     }
     pub(crate) fn machine_word_call(
         format: MachineIntegerType,
@@ -2298,11 +2600,19 @@ impl KernelTerm {
             return self.clone();
         }
         if matches!(self.node(), KernelTermNode::Call { .. })
-            && let OldMachineTerm::ClickFunctionApplication { name, arguments } = rewritten
+            && let OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } = rewritten
         {
             return KernelTermImport::default().machine_call(
                 format,
-                &SharedPureApplication::intern(name.clone(), arguments.clone()),
+                &SharedPureApplication::intern_carried(
+                    name.clone(),
+                    arguments.clone(),
+                    declared.clone(),
+                ),
             );
         }
         Self::retained_native_machine_operand(format, rewritten)
@@ -2673,10 +2983,12 @@ impl KernelTermImport {
                         })
                     })
                     .collect();
-                let root = KernelTerm::intern_native_integer(KernelTermNode::Call {
-                    name: application.name().into(),
+                let root = KernelTerm::intern_call_node(
+                    KernelType::Integer,
+                    application.name().into(),
                     arguments,
-                });
+                    application.declared().clone(),
+                );
                 root.0
                     .machine_leaf
                     .0
@@ -3063,6 +3375,7 @@ mod tests {
             let old_call = OldMachineTerm::ClickFunctionApplication {
                 name: "read_argument".into(),
                 arguments: vec![direct],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let key = ScalarStorageKey::mixed_call(&application);
             assert_eq!(key, ScalarStorageKey::native(&old_call));
@@ -3072,6 +3385,7 @@ mod tests {
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::Int64(
                     crate::kernel::RetainedInt64::from_test_word(legacy),
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             assert!(!key.matches_native(&wrong_carrier));
             keys.push(key);

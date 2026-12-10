@@ -16,6 +16,14 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
 use crate::kernel::{MachineCastSpelling, cast_op};
 
+/// The Integer an expression interns: a native term, or a shared root read
+/// without its native reading where the root allows.
+#[derive(Clone, Copy)]
+enum IntegerInput<'a> {
+    Native(&'a crate::kernel::IntegerTerm),
+    Root(&'a crate::kernel::KernelTerm),
+}
+
 enum CallInput<'a> {
     Captured(&'a SharedPureApplication),
     TypedMachine(&'a str, &'a [A]),
@@ -231,16 +239,28 @@ impl TermClasses {
     }
 
     pub(super) fn intern_integer(&mut self, term: &crate::kernel::IntegerTerm) -> u64 {
-        self.intern_expression(None, None, Some(term), None, None)
+        self.intern_expression(None, None, Some(IntegerInput::Native(term)), None, None)
+    }
+
+    /// Intern an Integer from its shared root, without building the native
+    /// reading of a mathematical root or of its mathematical children.
+    pub(super) fn intern_shared_integer(&mut self, term: &SharedIntegerTerm) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            Some(IntegerInput::Root(term.root())),
+            None,
+            None,
+        )
     }
 
     pub(in crate::kernel::equality_graph) fn add_integer_equality(
         &mut self,
-        left: &crate::kernel::IntegerTerm,
-        right: &crate::kernel::IntegerTerm,
+        left: &SharedIntegerTerm,
+        right: &SharedIntegerTerm,
     ) -> bool {
-        let a = self.intern_integer(left);
-        let b = self.intern_integer(right);
+        let a = self.intern_shared_integer(left);
+        let b = self.intern_shared_integer(right);
         self.register_pending_loads();
         self.close(vec![(a, b)])
     }
@@ -562,6 +582,17 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
+    pub(in crate::kernel::equality_graph) fn are_shared_integer_equal(
+        &mut self,
+        left: &SharedIntegerTerm,
+        right: &SharedIntegerTerm,
+    ) -> bool {
+        let a = self.intern_shared_integer(left);
+        let b = self.intern_shared_integer(right);
+        self.register_pending_loads();
+        self.root(a) == self.root(b)
+    }
+
     pub(super) fn intern_pointer_call(&mut self, application: &SharedPureApplication) -> u64 {
         self.intern_expression(
             None,
@@ -648,7 +679,7 @@ impl TermClasses {
         &mut self,
         machine: Option<(&T, W)>,
         algebraic: Option<&crate::kernel::AlgebraicTerm>,
-        integer: Option<&crate::kernel::IntegerTerm>,
+        integer: Option<IntegerInput<'_>>,
         value: Option<&ProgramValue>,
         application: Option<(CallInput<'_>, CallHead)>,
     ) -> u64 {
@@ -661,6 +692,10 @@ impl TermClasses {
             Application(CallInput<'a>, CallHead),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
+            /// An Integer read from its root. Mathematical literals,
+            /// variables and operations are interned from the root; other
+            /// roots take their native reading as `Integer` does.
+            IntegerRoot(&'a crate::kernel::KernelTerm),
             RememberInteger(crate::kernel::SharedIntegerTerm),
             Field(&'a crate::kernel::AlgebraicValue),
             Machine(&'a T, W),
@@ -687,12 +722,32 @@ impl TermClasses {
                 inverse: bool,
             },
         }
+        // Mathematical literals, variables and operations are hash-consed, so
+        // interning their native reading returns the same root: read them
+        // from the root. Every other root takes its native reading. Choosing
+        // here keeps one work item, and one work unit, per Integer node.
+        fn integer_work(root: &crate::kernel::KernelTerm) -> Work<'_> {
+            use crate::kernel::KernelTermNode as K;
+            if root.is_mathematical_integer()
+                && matches!(
+                    root.node(),
+                    K::IntegerLiteral(_) | K::Variable(_) | K::IntegerOperation { .. }
+                )
+            {
+                Work::IntegerRoot(root)
+            } else {
+                Work::Integer(root.integer_native_compat().expect("Integer root"))
+            }
+        }
         let mut pending = if let Some(value) = value {
             vec![Work::Value(value)]
         } else if let Some((term, width)) = machine {
             vec![Work::Machine(term, width)]
         } else if let Some(term) = integer {
-            vec![Work::Integer(term)]
+            vec![match term {
+                IntegerInput::Native(term) => Work::Integer(term),
+                IntegerInput::Root(root) => integer_work(root),
+            }]
         } else if let Some((call, head)) = application {
             vec![Work::Application(call, head)]
         } else {
@@ -761,34 +816,58 @@ impl TermClasses {
                 }
                 Work::RememberInteger(term) => {
                     // Register literal identities as equalities, retaining the
-                    // original operation node and its source spelling.
-                    use crate::kernel::IntegerTerm as I;
+                    // original operation node and its source spelling. The
+                    // operation and its literal operands are read from the
+                    // root; no Integer compatibility output is built.
+                    use crate::kernel::KernelIntegerOperator as Op;
                     let value = *values.last().expect("Integer value");
-                    let zero = |t: &crate::kernel::SharedIntegerTerm| matches!(t.as_ref(), I::Constant(n) if n == &0.into());
-                    let one = |t: &crate::kernel::SharedIntegerTerm| matches!(t.as_ref(), I::Constant(n) if n == &1.into());
-                    let equivalent = match term.as_ref() {
-                        I::Add(a, b) if zero(b) => Some(a),
-                        I::Add(a, b) if zero(a) => Some(b),
-                        I::Subtract(a, b) if zero(b) => Some(a),
-                        I::Multiply(a, b) if zero(a) || one(b) => Some(a),
-                        I::Multiply(a, b) if zero(b) || one(a) => Some(b),
+                    let operation = match term.root().node() {
+                        crate::kernel::KernelTermNode::IntegerOperation {
+                            operator,
+                            arguments,
+                        } => Some((*operator, arguments.as_slice())),
                         _ => None,
                     };
-                    if let Some(other) = equivalent.and_then(|child| integer_values.get(child)) {
+                    fn literal(root: &crate::kernel::KernelTerm) -> Option<&num_bigint::BigInt> {
+                        match root.node() {
+                            crate::kernel::KernelTermNode::IntegerLiteral(number) => Some(number),
+                            _ => None,
+                        }
+                    }
+                    let zero = |root: &crate::kernel::KernelTerm| {
+                        literal(root).is_some_and(|n| n == &0.into())
+                    };
+                    let one = |root: &crate::kernel::KernelTerm| {
+                        literal(root).is_some_and(|n| n == &1.into())
+                    };
+                    let child = |root: &crate::kernel::KernelTerm| {
+                        crate::kernel::SharedIntegerTerm::from_root(root.clone())
+                    };
+                    let equivalent = match operation {
+                        Some((Op::Add, [a, b])) if zero(b) => Some(a),
+                        Some((Op::Add, [a, b])) if zero(a) => Some(b),
+                        Some((Op::Subtract, [a, b])) if zero(b) => Some(a),
+                        Some((Op::Multiply, [a, b])) if zero(a) || one(b) => Some(a),
+                        Some((Op::Multiply, [a, b])) if zero(b) || one(a) => Some(b),
+                        _ => None,
+                    };
+                    if let Some(other) =
+                        equivalent.and_then(|root| integer_values.get(&child(root)))
+                    {
                         self.close(vec![(value, *other)]);
                     }
                     // The same identities for an operand whose class holds the
                     // literal now or learns it later.
-                    let operation = match term.as_ref() {
-                        I::Add(a, b) => Some((IntegerOperation::Add, a, b)),
-                        I::Subtract(a, b) => Some((IntegerOperation::Subtract, a, b)),
-                        I::Multiply(a, b) => Some((IntegerOperation::Multiply, a, b)),
+                    let identity = match operation {
+                        Some((Op::Add, [a, b])) => Some((IntegerOperation::Add, a, b)),
+                        Some((Op::Subtract, [a, b])) => Some((IntegerOperation::Subtract, a, b)),
+                        Some((Op::Multiply, [a, b])) => Some((IntegerOperation::Multiply, a, b)),
                         _ => None,
                     };
-                    if let Some((operation, a, b)) = operation
+                    if let Some((operation, a, b)) = identity
                         && let (Some(a), Some(b)) = (
-                            integer_values.get(a).copied(),
-                            integer_values.get(b).copied(),
+                            integer_values.get(&child(a)).copied(),
+                            integer_values.get(&child(b)).copied(),
                         )
                         && let Some(union) = self.register_integer_identity(value, operation, a, b)
                     {
@@ -798,18 +877,59 @@ impl TermClasses {
                     // theorem substitution retains Negate(Constant). Connect
                     // these spellings without rewriting either stored term or
                     // evaluating symbolic arithmetic beneath a negation.
-                    if let I::Negate(child) = term.as_ref()
-                        && let I::Constant(number) = child.as_ref()
+                    if let Some((Op::Negate, [operand])) = operation
+                        && let Some(number) = literal(operand)
                     {
                         crate::instrumentation::record_deterministic_work(
                             number.bits() as usize + 1,
                         );
-                        let literal =
-                            self.intern_node(Node::IntegerAtom(I::Constant(-number).into()));
+                        let literal = self.intern_node(Node::IntegerAtom(
+                            crate::kernel::IntegerTerm::Constant(-number).into(),
+                        ));
                         self.close(vec![(value, literal)]);
                     }
                     integer_values.insert(term, value);
                     continue;
+                }
+                Work::IntegerRoot(root) => {
+                    use crate::kernel::KernelIntegerOperator as Op;
+                    use crate::kernel::KernelTermNode as K;
+                    let shared = SharedIntegerTerm::from_root(root.clone());
+                    if let Some(value) = integer_values.get(&shared) {
+                        values.push(*value);
+                        continue;
+                    }
+                    pending.push(Work::RememberInteger(shared.clone()));
+                    match root.node() {
+                        K::IntegerOperation {
+                            operator,
+                            arguments,
+                        } => {
+                            let operation = match operator {
+                                Op::Negate => IntegerOperation::Negate,
+                                Op::Add => IntegerOperation::Add,
+                                Op::Subtract => IntegerOperation::Subtract,
+                                Op::Multiply => IntegerOperation::Multiply,
+                                Op::TruncatingQuotient => IntegerOperation::Quotient,
+                                Op::TruncatingRemainder => IntegerOperation::Remainder,
+                            };
+                            let head = self.intern_node(Node::IntegerOperation(operation));
+                            pending.push(Work::Call(head, arguments.len()));
+                            pending.extend(arguments.iter().rev().map(integer_work));
+                            continue;
+                        }
+                        K::IntegerLiteral(value) => {
+                            let literal = self.intern_node(Node::IntegerAtom(shared));
+                            if value == &0.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::Zero);
+                            } else if value == &1.into() {
+                                self.record_integer_unit_literal(literal, IntegerUnit::One);
+                            }
+                            values.push(literal);
+                            continue;
+                        }
+                        _ => Node::IntegerAtom(shared),
+                    }
                 }
                 Work::Integer(term) => {
                     use crate::kernel::IntegerTerm as I;
@@ -830,8 +950,8 @@ impl TermClasses {
                     if let Some((op, a, b)) = binary {
                         let head = self.intern_node(Node::IntegerOperation(op));
                         pending.push(Work::Call(head, 2));
-                        pending.push(Work::Integer(b));
-                        pending.push(Work::Integer(a));
+                        pending.push(integer_work(b.root()));
+                        pending.push(integer_work(a.root()));
                         continue;
                     }
                     match term {
@@ -863,7 +983,7 @@ impl TermClasses {
                             let head =
                                 self.intern_node(Node::IntegerOperation(IntegerOperation::Negate));
                             pending.push(Work::Call(head, 1));
-                            pending.push(Work::Integer(value));
+                            pending.push(integer_work(value.root()));
                             continue;
                         }
                         I::PureFunctionApplication(application) => {
@@ -897,7 +1017,7 @@ impl TermClasses {
                                 body.clone(),
                             ));
                             pending.push(Work::Call(head, 3));
-                            pending.push(Work::Integer(initial));
+                            pending.push(integer_work(initial.root()));
                             match index {
                                 crate::kernel::IntegerRangeFoldIndex::Int32 { start, end } => {
                                     pending.push(Work::RetainedMachine(
@@ -920,8 +1040,8 @@ impl TermClasses {
                                     ));
                                 }
                                 crate::kernel::IntegerRangeFoldIndex::Integer { start, end } => {
-                                    pending.push(Work::Integer(end));
-                                    pending.push(Work::Integer(start));
+                                    pending.push(integer_work(end.root()));
+                                    pending.push(integer_work(start.root()));
                                 }
                             }
                             continue;
@@ -1333,7 +1453,7 @@ impl TermClasses {
                         }
                         let head = self.intern_node(Node::IntegerToMachine(*destination));
                         pending.push(Work::Call(head, 1));
-                        pending.push(Work::Integer(value));
+                        pending.push(integer_work(value.root()));
                         continue;
                     }
                     // Rule C1: the cast `b as F`, a head applied to `b`'s
@@ -1351,7 +1471,10 @@ impl TermClasses {
                         values.push(self.pure_application_count(application));
                         continue;
                     }
-                    if let T::ClickFunctionApplication { name, arguments } = term {
+                    if let T::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = term
+                    {
                         let symbol = SharedPureApplication::intern(format!("click:{name}"), vec![]);
                         let head = self.intern_node(Node::Function(symbol, width, arguments.len()));
                         pending.push(Work::Call(head, arguments.len()));
@@ -1451,7 +1574,7 @@ impl TermClasses {
                         }
                         A::Integer(term) => {
                             pending.push(Work::Wrap(ArgumentTag::Integer));
-                            pending.push(Work::Integer(term));
+                            pending.push(integer_work(term.root()));
                         }
                         A::ArrayRef {
                             point,
@@ -2344,7 +2467,7 @@ impl TermClasses {
         operator: IntegerComparisonOperator,
         operands: [&SharedIntegerTerm; 2],
     ) -> u64 {
-        let [left, right] = operands.map(|term| self.intern_integer(term));
+        let [left, right] = operands.map(|term| self.intern_shared_integer(term));
         self.intern_node(Node::Condition(
             Self::integer_comparison_kind(operator),
             left,

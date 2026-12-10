@@ -294,8 +294,8 @@ impl TrailingLiterals {
 }
 
 pub(crate) use kernel_term::{
-    BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
-    KernelMatch, KernelTermExport, KernelTermImport,
+    BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
+    KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
 };
 pub(in crate::kernel) use kernel_term::{
     PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
@@ -326,6 +326,7 @@ mod wide_order_guards;
 pub use integer::{
     AlgebraicIntegerMatchArm, IntegerComparisonOperator, IntegerRangeFoldIndex, IntegerTerm,
     SharedIntegerApplication, SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedPureApplication,
+    SpecIntegerTerm,
 };
 pub(crate) use integer::{
     MachineCallWords, MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
@@ -1312,6 +1313,58 @@ impl Ord for AddressObjectClass {
     }
 }
 
+/// The result type a pure function application's callee declares, taken from
+/// its declaration where the application is made, never from the format a
+/// context reads the result at. A payload, not an identity: one function
+/// declares one result type, so it never distinguishes two applications.
+/// Transitional on `OldMachineTerm::ClickFunctionApplication`; it goes when
+/// calls are interned as shared applications where they are made.
+#[derive(Clone, Debug, Default)]
+pub struct DeclaredResultType(Option<crate::kernel::KernelType>);
+
+impl DeclaredResultType {
+    pub(crate) fn declared(ty: crate::kernel::KernelType) -> Self {
+        Self(Some(ty))
+    }
+
+    /// A synthetic key names no function, so it declares no result.
+    pub(crate) fn none() -> Self {
+        Self(None)
+    }
+
+    /// A test fixture's call of a function declared at `int32`.
+    #[cfg(test)]
+    pub(crate) fn int32() -> Self {
+        Self::declared(crate::kernel::KernelType::Program(
+            crate::kernel::ProgramType::Int32,
+        ))
+    }
+
+    pub(crate) fn get(&self) -> Option<&crate::kernel::KernelType> {
+        self.0.as_ref()
+    }
+}
+
+impl PartialEq for DeclaredResultType {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for DeclaredResultType {}
+impl PartialOrd for DeclaredResultType {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for DeclaredResultType {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
+}
+impl std::hash::Hash for DeclaredResultType {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 #[derive(Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
 #[repr(isize)]
 pub enum OldMachineTerm {
@@ -1357,6 +1410,10 @@ pub enum OldMachineTerm {
     ClickFunctionApplication {
         name: String,
         arguments: Vec<PureFunctionArgument>,
+        /// Transitional: the callee's declared result type, carried until
+        /// the call is interned as a [`SharedPureApplication`]. It is not
+        /// part of the term's identity.
+        declared: DeclaredResultType,
     },
     /// Exhaustive elimination of an algebraic value. Unknown scrutinees stay
     /// symbolic; a checked reduction selects an arm only after the scrutinee
@@ -1495,7 +1552,9 @@ impl std::fmt::Debug for OldMachineTerm {
                 .field("name", name)
                 .field("arguments", arguments)
                 .finish(),
-            Self::ClickFunctionApplication { name, arguments } => f
+            Self::ClickFunctionApplication {
+                name, arguments, ..
+            } => f
                 .debug_struct("ClickFunctionApplication")
                 .field("name", name)
                 .field("arguments", arguments)
@@ -4603,7 +4662,7 @@ pub enum SpecIntegerExpression {
     ResourceField(ResourceFieldProjection),
     /// A pure mathematical value. Shared children preserve specification
     /// abbreviations without copying their expanded expression trees.
-    Term(IntegerTerm),
+    Term(SpecIntegerTerm),
     /// An opaque pure function returning a mathematical Integer. Arguments
     /// are evaluated for facts and definedness, while the call remains a
     /// symbolic application until an explicit unfold step.

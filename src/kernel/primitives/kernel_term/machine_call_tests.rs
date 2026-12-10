@@ -21,7 +21,7 @@ fn widened_exact_mixed_call_roots() -> [KernelTerm; 2] {
                         )),
                         element_type: ProgramType::Int32,
                     },
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         call.cast_operand(MachineIntegerType::Int64)
@@ -88,7 +88,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
                         )),
                         element_type: ProgramType::Int32,
                     },
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             },
         )
     };
@@ -144,7 +144,7 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
         let OldMachineTerm::Cast { value, .. } = cast.value() else {
             panic!("written widening cast");
         };
-        let OldMachineTerm::ClickFunctionApplication { name, arguments } = value.as_ref() else {
+        let OldMachineTerm::ClickFunctionApplication { name, arguments, .. } = value.as_ref() else {
             panic!("written mixed call");
         };
         assert_eq!(name, "cast_observed_array_element");
@@ -163,13 +163,13 @@ fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
 fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let _session = crate::kernel::VerificationSession::enter();
     let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(995800));
-    let native = SharedPureApplication::intern(
+    let native = SharedPureApplication::intern_fixture(
         "f".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
             crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995800))),
         ))],
     );
-    let retained = SharedPureApplication::intern(
+    let retained = SharedPureApplication::intern_fixture(
         "f".into(),
         vec![PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt32, input.clone())
@@ -202,7 +202,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
             KernelTermExport::machine(&root).unwrap(),
             OldMachineTerm::ClickFunctionApplication {
                 name: "f".into(),
-                arguments: native.arguments().to_vec()
+                arguments: native.arguments().to_vec(), declared: crate::kernel::DeclaredResultType::int32(),
             }
         );
         assert!(root.is_shared_machine_operand());
@@ -213,7 +213,7 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
             assert_ne!(a, b);
         }
     }
-    let other = SharedPureApplication::intern("g".into(), native.arguments().to_vec());
+    let other = SharedPureApplication::intern_fixture("g".into(), native.arguments().to_vec());
     assert_ne!(
         roots[4],
         KernelTermImport::default().machine_call(MachineIntegerType::Int32, &other)
@@ -247,7 +247,7 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
             ),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
-        let application = SharedPureApplication::intern("use_match".into(), arguments.clone());
+        let application = SharedPureApplication::intern_fixture("use_match".into(), arguments.clone());
         let producer = application
             .written_machine_argument(0)
             .unwrap()
@@ -274,7 +274,7 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
                 KernelTermExport::machine(&call).unwrap(),
                 OldMachineTerm::ClickFunctionApplication {
                     name: "use_match".into(),
-                    arguments: arguments.clone(),
+                    arguments: arguments.clone(), declared: crate::kernel::DeclaredResultType::int32(),
                 }
             );
         }
@@ -303,7 +303,7 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
             PureFunctionArgument::Value(crate::kernel::int32(word)),
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
         ];
-        let application = SharedPureApplication::intern("mixed_caller".into(), arguments.clone());
+        let application = SharedPureApplication::intern_fixture("mixed_caller".into(), arguments.clone());
         let producer = application
             .written_machine_argument(0)
             .unwrap()
@@ -356,7 +356,7 @@ fn mixed_call_construction_borrows_boxed_word_call_producers() {
                 KernelTermExport::machine(&call).unwrap(),
                 OldMachineTerm::ClickFunctionApplication {
                     name: application.name().into(),
-                    arguments: arguments.clone(),
+                    arguments: arguments.clone(), declared: crate::kernel::DeclaredResultType::int32(),
                 }
             );
         }
@@ -370,7 +370,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
         Address::symbolic(Variable(995801)),
         ProgramType::VoidPointer,
     );
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "pointer_arg".into(),
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(
             pointer.clone(),
@@ -385,7 +385,7 @@ fn machine_call_roots_preserve_opaque_producer_payloads() {
     let class = crate::kernel::effective_type::CAccessClass::Scalar(
         crate::kernel::effective_type::CScalarClass::Long,
     );
-    let second = SharedPureApplication::intern(
+    let second = SharedPureApplication::intern_fixture(
         application.name().into(),
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(
             pointer
@@ -438,7 +438,7 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
         SymbolicMemory::new().store(pointer.clone(), ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(7u32.into()))),
     );
     let calls = [before, after].map(|memory| {
-        SharedPureApplication::intern(
+        SharedPureApplication::intern_fixture(
             "read_arg".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::read_named(
@@ -453,8 +453,8 @@ fn machine_call_argument_order_and_read_states_remain_distinct() {
         .map(|call| KernelTermImport::default().machine_call(MachineIntegerType::Int32, &call));
     assert_ne!(roots[0], roots[1]);
     let args = [1u32, 2].map(|x| PureFunctionArgument::Value(ProgramValue::Int32(crate::kernel::RetainedInt32::from_written_word(x.into()))));
-    let a = SharedPureApplication::intern("ordered".into(), args.to_vec());
-    let b = SharedPureApplication::intern("ordered".into(), args.into_iter().rev().collect());
+    let a = SharedPureApplication::intern_fixture("ordered".into(), args.to_vec());
+    let b = SharedPureApplication::intern_fixture("ordered".into(), args.into_iter().rev().collect());
     assert_ne!(
         KernelTermImport::default().machine_call(MachineIntegerType::Int32, &a),
         KernelTermImport::default().machine_call(MachineIntegerType::Int32, &b)
@@ -480,7 +480,7 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
         MachineIntegerType::Int128,
         MachineIntegerType::UInt128,
     ] {
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "numeric_call".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
                 crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(995820))),
@@ -489,7 +489,7 @@ fn common_call_numeric_identity_matches_native_without_changing_payloads() {
         let root = KernelTermImport::default().machine_call(format, &application);
         let native = OldMachineTerm::ClickFunctionApplication {
             name: application.name().into(),
-            arguments: application.arguments().to_vec(),
+            arguments: application.arguments().to_vec(), declared: crate::kernel::DeclaredResultType::int32(),
         };
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
@@ -513,7 +513,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
             OldMachineTerm::var(Variable(995942)),
             OldMachineTerm::constant(1)
         );
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "native_then_shared".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(argument))],
         );
@@ -522,7 +522,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
             imported.machine_conversion_leaf().unwrap();
         }
         let child = imported.children()[0].clone();
-        let retained = SharedPureApplication::intern(
+        let retained = SharedPureApplication::intern_fixture(
             application.name().into(),
             vec![PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(format, child.clone()).unwrap(),
@@ -547,7 +547,7 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
 #[test]
 fn call_argument_fingerprints_do_not_depend_on_producer_addresses() {
     let build = || {
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "fingerprinted_argument".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt32(
                 crate::kernel::RetainedUInt32::from_written_word(OldMachineTerm::var(Variable(
@@ -643,7 +643,7 @@ fn exact_imports_and_native_descriptors_hash_creation_order_not_addresses() {
 #[test]
 fn held_count_fingerprints_follow_creation_order_not_addresses() {
     let build = || {
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "fingerprinted_count".into(),
             vec![PureFunctionArgument::Integer(
                 IntegerTerm::constant_i64(3).into(),

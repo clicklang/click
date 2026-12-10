@@ -423,25 +423,6 @@ impl ObservationComparisons {
                 return;
             };
             key(&view)
-        } else if format.format().bits() == 32 {
-            // Transitional: a typed 32-bit key costs int32 and uint32
-            // differently (a uint32 root is retyped to the Int32 key format,
-            // interning its signed twin, while an int32 root is not), and the
-            // written operands cost both alike. Keep them until the key reads a
-            // root at the other signedness without a retyped term.
-            let Some((format, relation, operands)) = condition.written_comparison_operands() else {
-                return;
-            };
-            key(
-                &crate::kernel::machine_integer::comparison::machine_comparison_view(
-                    format,
-                    relation,
-                    operands.map(
-                        crate::kernel::machine_integer::comparison::ComparisonOperand::Written,
-                    ),
-                    truth,
-                ),
-            )
         } else {
             let (relation, operands) =
                 crate::kernel::machine_integer::comparison::directed_machine_comparison(

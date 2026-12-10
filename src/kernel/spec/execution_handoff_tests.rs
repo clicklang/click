@@ -139,9 +139,9 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
         MachineIntegerType::UInt128,
     ] {
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(
-                Variable(999996),
-            ))),
+            value: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Variable(Variable(999996)).into(),
+            )),
             destination,
         };
         let evaluate = |disabled| {
@@ -199,7 +199,7 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
 #[test]
 fn bool_to_machine_evaluation_reuses_the_stored_guard_in_both_modes() {
     let _session = crate::kernel::VerificationSession::enter();
-    let guard = KernelTerm::checked_call(KernelType::Bool, "bool_cast_input".into(), vec![]);
+    let guard = KernelTerm::fixture_call(KernelType::Bool, "bool_cast_input".into(), vec![]);
     let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
     let boolean = SpecExpression::value(ProgramValue::of_stored_bool(condition));
     let expression = SpecExpression::Cast(Box::new(boolean), ProgramType::UInt64);
@@ -523,7 +523,7 @@ fn specification_subobject_keeps_the_read_while_changing_its_bounds() {
         SpecValue::Native(ProgramValue::Pointer(_))
     ));
     assert_eq!(actual.value.into_native(), old.value.into_native());
-    let wrong = KernelTerm::checked_call(
+    let wrong = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::Int32),
         "integer_not_pointer".into(),
         vec![],
@@ -564,7 +564,7 @@ fn pointer_lowering_keeps_producers_and_complete_metadata() {
     let roots = [
         KernelTerm::shared_pointer_value(payload.clone()),
         KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(source.program_type()),
                 "pointer_source".into(),
                 vec![],
@@ -831,8 +831,9 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
         let Some(format) = MachineIntegerType::from_program_type(value.program_type()) else {
             return value;
         };
-        let Some(OldMachineTerm::ClickFunctionApplication { name, arguments }) =
-            program_value_bitvector_term(&value)
+        let Some(OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        }) = program_value_bitvector_term(&value)
         else {
             return value;
         };
@@ -849,7 +850,11 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             })
             .collect();
         format
-            .value_from_term(OldMachineTerm::ClickFunctionApplication { name, arguments })
+            .value_from_term(OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared: crate::kernel::DeclaredResultType::int32(),
+            })
             .expect("test value admits its written operand")
     }
     let _session = crate::kernel::VerificationSession::enter();
@@ -880,9 +885,9 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             algebraic_type,
             node: SpecAlgebraicExpressionNode::Variable(Variable(999963)),
         }),
-        SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(IntegerTerm::Variable(
-            Variable(999964),
-        ))),
+        SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(
+            IntegerTerm::Variable(Variable(999964)).into(),
+        )),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ))),
@@ -1000,7 +1005,7 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
 fn intrinsic_call_equations_keep_reflexivity_and_leave_unknown_truth_open() {
     let _session = crate::kernel::VerificationSession::enter();
     let call =
-        |name: &str| KernelTerm::checked_call(crate::kernel::KernelType::Bool, name.into(), vec![]);
+        |name: &str| KernelTerm::fixture_call(crate::kernel::KernelType::Bool, name.into(), vec![]);
     let p = call("intrinsic_p");
     let q = call("intrinsic_q");
     for (right, reflexive) in [(p.clone(), true), (q.clone(), false)] {

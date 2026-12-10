@@ -219,6 +219,18 @@ fn defer_return_interface_join<'a>(
     Ok(proof)
 }
 
+// Observing an exact memory range adds a fact without changing the
+// resource state. Observing a composite can also add held views.
+fn observes_memory_subject(mut subject: &ResourceSubject) -> bool {
+    while let ResourceSubject::At { resource, .. } = subject {
+        subject = resource;
+    }
+    matches!(
+        subject,
+        ResourceSubject::Memory(_) | ResourceSubject::SavedMemory { .. }
+    )
+}
+
 fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[IndexedTactic]> {
     let steps = linear_execution_tactics(body)?;
     steps
@@ -231,7 +243,12 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
                     | ProofTactic::ApplyTheorem(_)
                     | ProofTactic::Instantiate { .. }
                     | ProofTactic::Reveal(_)
-            ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
+                    | ProofTactic::PointLet { .. }
+                    | ProofTactic::ObserveResource(
+                        ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
+                    )
+            ) || matches!(&step.tactic, ProofTactic::ObserveSubject(subject) if observes_memory_subject(subject))
+                || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
         })
         .then_some(steps)
 }
@@ -7635,6 +7652,61 @@ fn advance_checked_open_scope<'a>(
         && scope.body().execution().is_some_and(|execution| {
             execution.core.frontier.region == crate::kernel::proof::ExecutionRegionKind::Function
         });
+    if let InternalProofNode::CallOutcomes {
+        index,
+        ensuring,
+        payload_bindings,
+        returned_branch,
+        threw_branch,
+        continuation,
+        ..
+    } = body
+    {
+        let scope = scope.with_execution_tactic_index(*index)?;
+        let scope = driven!(scope.try_execution_outcome_join(|owner| {
+            let Some((split, record)) =
+                owner.split_focused_call_outcomes(payload_bindings.clone())?
+            else {
+                return Err(owner.step_error(
+                    "`outcomes` requires a maybe-throwing call at the execution frontier",
+                ));
+            };
+            let [returned, threw] = driven!(advance_call_outcome_arms(
+                &owner,
+                split,
+                &record,
+                [returned_branch, threw_branch],
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                0,
+            ));
+            let joined = if same_live_execution_point(&returned, &threw) {
+                threw.join_focused_call_outcomes_interface(
+                    &record,
+                    ensuring.clone().unwrap_or_default(),
+                )?
+            } else if returned.is_at_function_exit() && threw.is_at_function_exit() {
+                if !ends_after_split(continuation) {
+                    return Err(owner.no_split_continuation("outcomes"));
+                }
+                threw.join_focused_call_outcomes_terminal(&record)?
+                    .finish_execution_split("outcomes")?
+            } else {
+                return Err(owner.step_error(
+                    "the arms of `outcomes` inside `with` must reach a shared program point or both finish the function",
+                ));
+            };
+            Ok(Ok(joined.restore_execution_tactic_attribution(&owner)?))
+        }));
+        return advance_checked_open_scope(
+            scope,
+            continuation,
+            expansion_capture,
+            proof_site,
+            owning_source_index,
+        );
+    }
     if let InternalProofNode::Match {
         index,
         source_index,

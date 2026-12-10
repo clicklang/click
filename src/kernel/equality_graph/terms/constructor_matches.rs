@@ -169,7 +169,7 @@ impl TermClasses {
                 MatchCarrier::Integer => KernelTermExport::default()
                     .integer(&arm)
                     .ok()
-                    .map(|value| self.intern_integer(value.as_ref())),
+                    .map(|value| self.intern_shared_integer(&value)),
                 MatchCarrier::Algebraic => KernelTermExport::default()
                     .algebraic(&arm)
                     .ok()

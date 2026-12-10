@@ -15636,7 +15636,7 @@ fn proof_binding_names_keep_typed_scopes_when_a_generic_alias_leaves() {
     ));
     locals.set_integer_values(locals.integer_values.with_inserted(
         "number",
-        crate::kernel::SpecIntegerExpression::Term(IntegerTerm::Variable(variable)),
+        crate::kernel::SpecIntegerExpression::Term(IntegerTerm::Variable(variable).into()),
     ));
     locals.set_values(PersistentBinderMap::default());
     assert_eq!(

@@ -67,6 +67,8 @@ impl WrittenWordCall {
 pub(crate) struct WrittenMixedCall {
     name: String,
     slots: Box<[ApplicationSlot]>,
+    /// The callee's declared result type, kept from the written call.
+    declared: crate::kernel::DeclaredResultType,
     native: OnceLock<OldMachineTerm>,
 }
 
@@ -95,12 +97,13 @@ impl WrittenMixedCall {
     /// arguments are the slots' written arguments, as the native word holds them.
     fn application(&self) -> SharedPureApplication {
         crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
-        SharedPureApplication::intern(
+        SharedPureApplication::intern_carried(
             self.name.clone(),
             self.slots
                 .iter()
                 .map(|slot| slot.written().clone())
                 .collect(),
+            self.declared.clone(),
         )
     }
 
@@ -119,6 +122,7 @@ impl WrittenMixedCall {
                     .iter()
                     .map(|slot| slot.written().clone())
                     .collect(),
+                declared: self.declared.clone(),
             }
         })
     }
@@ -232,7 +236,11 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 Self::untyped_call(name, arguments.into_iter().map(Self::from))
             }
-            OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            OldMachineTerm::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } => {
                 let slots: Box<[ApplicationSlot]> =
                     arguments.into_iter().map(ApplicationSlot::new).collect();
                 // Import each algebraic argument's key root now, so the
@@ -246,6 +254,7 @@ impl From<OldMachineTerm> for WrittenWordSlot {
                 Self::MixedCall(WrittenMixedCall {
                     name,
                     slots,
+                    declared,
                     native: OnceLock::new(),
                 })
             }
@@ -681,6 +690,7 @@ mod tests {
                             ),
                         )),
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
             (
@@ -688,6 +698,7 @@ mod tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "flag".into(),
                     arguments: vec![],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
         ];
@@ -882,6 +893,7 @@ mod tests {
                                 element_type: ProgramType::Int32,
                             },
                         ],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     }],
                 };
                 let expected = ScalarStorageKey::native(&word);

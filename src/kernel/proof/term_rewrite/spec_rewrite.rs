@@ -1378,7 +1378,9 @@ impl<'a> TermRewrite<'a> {
             SpecIntegerExpression::ResourceField(projection) => {
                 SpecIntegerExpression::ResourceField(projection.clone())
             }
-            SpecIntegerExpression::Term(term) => SpecIntegerExpression::Term(self.integer(term)),
+            SpecIntegerExpression::Term(term) => {
+                SpecIntegerExpression::Term(self.integer(term).into())
+            }
             SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
                 SpecIntegerExpression::PureFunctionApplication {
                     name: name.clone(),
@@ -2132,7 +2134,7 @@ mod tests {
         let source = Variable(41);
         let proposition = SpecProposition::Comparison {
             left: SpecExpression::IntegerToMachine {
-                value: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                value: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                 destination: MachineIntegerType::Int32,
             },
             operator: ComparisonOperator::Equal,
@@ -2154,7 +2156,7 @@ mod tests {
         };
         assert_eq!(
             *value,
-            SpecIntegerExpression::Term(IntegerTerm::constant_i64(7))
+            SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into())
         );
     }
 
@@ -2166,9 +2168,9 @@ mod tests {
             name: "q".into(),
             variable: free,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::GreaterEqual,
-                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
             }),
         };
         let rewritten =
@@ -2180,7 +2182,10 @@ mod tests {
         let SpecProposition::IntegerComparison { left, .. } = *body else {
             panic!("the Integer quantifier body changed carrier")
         };
-        assert_eq!(left, SpecIntegerExpression::Term(IntegerTerm::var(free)));
+        assert_eq!(
+            left,
+            SpecIntegerExpression::Term(IntegerTerm::var(free).into())
+        );
     }
 
     #[test]
@@ -2192,9 +2197,9 @@ mod tests {
             name: "q".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::var(free_source)),
+                right: SpecIntegerExpression::Term(IntegerTerm::var(free_source).into()),
             }),
         };
 
@@ -2213,10 +2218,13 @@ mod tests {
         let SpecProposition::IntegerComparison { left, right, .. } = *body else {
             panic!("the checked rewrite dropped the Integer comparison")
         };
-        assert_eq!(left, SpecIntegerExpression::Term(IntegerTerm::var(binder)));
+        assert_eq!(
+            left,
+            SpecIntegerExpression::Term(IntegerTerm::var(binder).into())
+        );
         assert_eq!(
             right,
-            SpecIntegerExpression::Term(IntegerTerm::var(free_source))
+            SpecIntegerExpression::Term(IntegerTerm::var(free_source).into())
         );
     }
 
@@ -2332,18 +2340,18 @@ mod tests {
             name: "first".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
             }),
         };
         let second = SpecProposition::ForAllInteger {
             name: "second".into(),
             variable: binder,
             body: Box::new(SpecProposition::IntegerComparison {
-                left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                 operator: IntegerComparisonOperator::Equal,
-                right: SpecIntegerExpression::Term(IntegerTerm::var(later_free_source)),
+                right: SpecIntegerExpression::Term(IntegerTerm::var(later_free_source).into()),
             }),
         };
         let program_replacements = BTreeMap::new();
@@ -2369,7 +2377,7 @@ mod tests {
         };
         assert_eq!(
             right,
-            SpecIntegerExpression::Term(IntegerTerm::var(later_free_source))
+            SpecIntegerExpression::Term(IntegerTerm::var(later_free_source).into())
         );
     }
 
@@ -2393,18 +2401,18 @@ mod tests {
                         crate::kernel::test_terms::int32_literal_value(1),
                     )),
                 },
-                initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                 accumulator: Variable(46),
                 item: fold_item,
                 body: Box::new(SpecIntegerExpression::Add(
-                    Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source))),
+                    Box::new(SpecIntegerExpression::Term(IntegerTerm::var(source).into())),
                     Box::new(SpecIntegerExpression::FromMachine(Box::new(
                         SpecExpression::value(ProgramValue::int32_variable(fold_item)),
                     ))),
                 )),
             },
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
         };
         let rewritten =
             rewrite_with_integer_replacement(source, replacement, &proposition).unwrap();
@@ -2423,20 +2431,26 @@ mod tests {
         assert_ne!(item, fold_item, "the Int32 item captured a machine payload");
         assert_eq!(
             *initial,
-            SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(free_machine),
-            ),))
+            SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(free_machine),
+                ),)
+                .into()
+            )
         );
         let SpecIntegerExpression::Add(left, right) = *body else {
             panic!("the checked rewrite dropped the fold body")
         };
         assert_eq!(
             *left,
-            SpecIntegerExpression::Term(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                MachineIntegerType::Int32,
-                OldMachineTerm::var(free_machine),
-            ),))
+            SpecIntegerExpression::Term(
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    OldMachineTerm::var(free_machine),
+                ),)
+                .into()
+            )
         );
         let SpecIntegerExpression::FromMachine(value) = *right else {
             panic!("the Int32 item lost its machine carrier")
@@ -2473,9 +2487,9 @@ mod tests {
                 );
                 let source = Variable(48);
                 let proposition = SpecProposition::IntegerComparison {
-                    left: SpecIntegerExpression::Term(IntegerTerm::var(source)),
+                    left: SpecIntegerExpression::Term(IntegerTerm::var(source).into()),
                     operator: IntegerComparisonOperator::Equal,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(7).into()),
                 };
                 let result = rewrite_with_integer_replacement(
                     source,

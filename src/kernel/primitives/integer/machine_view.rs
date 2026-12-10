@@ -589,7 +589,8 @@ impl SharedMachineIntegerTerm {
                     .expect("typed observation producer"),
             ),
 
-            MachineIntegerOperand::Shared { term, .. }
+            MachineIntegerOperand::Shared { .. } => {
+                let term = self.shared_operand().expect("shared observation root");
                 if matches!(
                     term.node(),
                     KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
@@ -598,14 +599,15 @@ impl SharedMachineIntegerTerm {
                         term.node(),
                         KernelTermNode::MachineObservationInput { observation, .. }
                             if observation.written_call_parts().is_some()
-                    ) =>
-            {
-                MachineOperandView::Shared(term)
+                    )
+                {
+                    MachineOperandView::Shared(term)
+                } else {
+                    term.machine_conversion_leaf()
+                        .map(MachineOperandView::Old)
+                        .unwrap_or(MachineOperandView::Shared(term))
+                }
             }
-            MachineIntegerOperand::Shared { term, .. } => term
-                .machine_conversion_leaf()
-                .map(MachineOperandView::Old)
-                .unwrap_or(MachineOperandView::Shared(term)),
             MachineIntegerOperand::Application { producer, .. } => producer.native_call().into(),
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => value.written().into(),

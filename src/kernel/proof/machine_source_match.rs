@@ -251,7 +251,10 @@ impl<'a> MachineSourceMatcher<'a> {
                         self.nodes.insert(term.id(), key);
                         continue;
                     }
-                    if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
+                    if let OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = value
+                    {
                         Shape::Application(SharedPureApplication::identity_for(name, arguments))
                     } else {
                         Shape::Native(value.clone())
@@ -508,6 +511,7 @@ mod tests {
                 arguments: vec![PureFunctionArgument::Integer(
                     IntegerTerm::constant_i64(amount).into(),
                 )],
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let observation = SharedMachineIntegerTerm::intern(format, input);
             let application = observation.captured_machine_application().unwrap().clone();
@@ -535,9 +539,10 @@ mod tests {
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(var),
             ))],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let call = |argument_type, variable| {
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
                 name.into(),
                 vec![KernelTerm::variable(
@@ -567,7 +572,7 @@ mod tests {
     fn machine_call_source_reads_retained_boolean_and_float_arguments() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let guard = SharedPureApplication::intern(
+        let guard = SharedPureApplication::intern_fixture(
             "nested_guard".into(),
             vec![PureFunctionArgument::Value(ProgramValue::UInt16(
                 crate::kernel::RetainedUInt16::from_written_word(OldMachineTerm::var(Variable(
@@ -587,7 +592,7 @@ mod tests {
         };
         let retained_float =
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
-        let source_application = SharedPureApplication::intern(
+        let source_application = SharedPureApplication::intern_fixture(
             "written_float_argument".into(),
             vec![PureFunctionArgument::Value(crate::kernel::float32(
                 float.clone(),
@@ -608,7 +613,7 @@ mod tests {
         );
         let number: SharedIntegerTerm = IntegerTerm::constant_i64(11).into();
         let typed = [retained_float.clone(), selected].map(|argument| {
-            KernelTerm::checked_call(
+            KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
                 "with_guard".into(),
                 vec![stored.clone(), argument, number.root().clone()],
@@ -626,6 +631,7 @@ mod tests {
                 PureFunctionArgument::Value(crate::kernel::float32(float.clone())),
                 PureFunctionArgument::Integer(number.clone()),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         for (carrier, matches) in [
             (MachineIntegerType::UInt8, true),
@@ -670,11 +676,12 @@ mod tests {
                 )),
                 PureFunctionArgument::Integer(integer(9)),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
         for (value, expected) in [(9, true), (8, false)] {
             let integer = KernelTermImport::default().integer(&integer(value));
-            let root = KernelTerm::checked_call(
+            let root = KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
                 name.into(),
                 vec![
@@ -731,6 +738,7 @@ mod tests {
                     element_type: ProgramType::Int32,
                 },
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
         let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&expected));
@@ -749,7 +757,7 @@ mod tests {
                 pointer.clone(),
                 ProgramType::Int32,
             );
-            let call = KernelTerm::checked_call(
+            let call = KernelTerm::fixture_call(
                 KernelType::Program(format.program_type()),
                 name.into(),
                 vec![payload.clone(), pointer.clone(), array.clone()],
@@ -773,7 +781,7 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let values = [pointer.clone(), pointer].map(|pointer| {
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "bool_source".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
             );

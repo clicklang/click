@@ -178,10 +178,21 @@ impl TermRewrite<'_> {
                 let original = crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?;
                 let preserve = self.preserves_machine_conditional(&original);
                 let condition = self.rewrite_conditional_guard(&original, preserve);
-                let guard = if condition
+                let unchanged = condition
                     .producer_view()
-                    .syntax_equal(original.operand_view())
-                {
+                    .syntax_equal(original.operand_view());
+                // A changed guard selects its arm as lowering does for the
+                // written conditional, as `bits` does for the old tree.
+                let truth = if preserve {
+                    None
+                } else {
+                    condition.operand_view().constant().or_else(|| {
+                        (!unchanged)
+                            .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                            .flatten()
+                    })
+                };
+                let guard = if unchanged {
                     arguments[0].clone()
                 } else {
                     KernelTermImport::default().stored_condition(&condition)
@@ -211,10 +222,7 @@ impl TermRewrite<'_> {
                 } else {
                     guard
                 };
-                guards.insert(
-                    term.id(),
-                    (condition.operand_view().constant(), guard, preserve),
-                );
+                guards.insert(term.id(), (truth, guard, preserve));
             }
             let children: Vec<_> = match term.node() {
                 KernelTermNode::MachineIf { arguments } => match guards.get(&term.id()) {
@@ -372,7 +380,7 @@ impl TermRewrite<'_> {
                     let arguments = arguments.iter().map(get).collect::<Option<_>>()?;
                     KernelTerm::machine_word_call(format, name.clone(), arguments)
                 }
-                KernelTermNode::Call { name, arguments } => {
+                KernelTermNode::Call { arguments, .. } => {
                     let mut rewritten = Vec::with_capacity(arguments.len());
                     for argument in arguments {
                         let child = if let Some(value) = get(argument) {
@@ -391,7 +399,7 @@ impl TermRewrite<'_> {
                         };
                         rewritten.push(child);
                     }
-                    KernelTerm::checked_call(term.ty().clone(), name.clone(), rewritten)
+                    term.with_call_arguments(rewritten)?
                 }
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => term.clone(),
                 KernelTermNode::ApplicationCount(count) => {
@@ -486,8 +494,10 @@ impl TermRewrite<'_> {
                         && let Some(folded) =
                             selected_literal_binary(*operation_format, *operator, &left, &right)
                     {
-                        // The comparison may read an unsigned operation as a signed word.
-                        folded.checking_machine_cast(*operation_format, format)
+                        // The comparison may read an unsigned operation as a
+                        // signed word. The folded word keeps the operation's
+                        // spelling, as a written literal does, read at `format`.
+                        folded.with_machine_observation_type(format)
                     } else if let Some(folded) = KernelTerm::literal_machine_binary(
                         *operation_format,
                         *operator,
@@ -2294,7 +2304,7 @@ mod tests {
         let format = MachineIntegerType::UInt64;
         let from: SharedIntegerTerm = IntegerTerm::Variable(Variable(87654401)).into();
         let to: SharedIntegerTerm =
-            IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "opaque_argument".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::from_test_word(OldMachineTerm::read_named(
@@ -2340,7 +2350,7 @@ mod call_tests {
     use super::*;
 
     fn call(format: MachineIntegerType, argument: KernelTerm) -> KernelTerm {
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "rewrite_call".into(),
             vec![PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(MachineIntegerType::Int32, argument).unwrap(),
@@ -2401,7 +2411,7 @@ mod call_tests {
             KernelTerm::numeric_float_convert(ProgramType::Int32, ProgramType::Float32, float)
                 .unwrap();
         let sibling = KernelTerm::integer_literal(3.into());
-        let call = KernelTerm::checked_call(
+        let call = KernelTerm::fixture_call(
             ty,
             "mixed_conversion".into(),
             vec![sibling.clone(), conversion],
@@ -2452,6 +2462,7 @@ mod call_tests {
                     ),
                     PureFunctionArgument::Integer(integer.clone()),
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let application = observation.captured_machine_application().unwrap().clone();
@@ -2498,6 +2509,7 @@ mod call_tests {
                     PureFunctionArgument::Value(crate::kernel::int32(word)),
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let application = observation.captured_machine_application().unwrap().clone();
@@ -2596,7 +2608,7 @@ mod call_tests {
             item: Variable(995892),
             body: Box::new(OldMachineTerm::add(to.clone(), from.clone())),
         };
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "binder_call".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(fold))],
         );

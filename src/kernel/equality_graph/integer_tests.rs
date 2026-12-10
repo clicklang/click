@@ -8,6 +8,7 @@ fn cached(model: &AlgebraicTerm) -> I {
         OldMachineTerm::ClickFunctionApplication {
             name: "cached".into(),
             arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+            declared: crate::kernel::DeclaredResultType::int32(),
         },
     )
     .unwrap()
@@ -571,6 +572,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
         }],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let difference = |shared| {
         OldMachineTerm::written_binary(
@@ -624,6 +626,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         arguments: vec![PureFunctionArgument::Value(
             crate::kernel::test_terms::uint64_variable_value(982811),
         )],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let subtract = |left, right| {
         OldMachineTerm::written_binary(
@@ -651,6 +654,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "decimal_digit".into(),
                 arguments: vec![PureFunctionArgument::SharedMachine(index)],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         )
     };
@@ -806,4 +810,25 @@ fn integer_unit_identities_follow_operand_classes_without_an_early_query() {
         .assume_proposition(integer_le(x(), I::Subtract(sh(c.clone()), sh(y()))))
         .assume_proposition(word_is(2));
     assert!(!context.contains_known(&integer_le(x(), c.clone())));
+}
+
+#[test]
+fn shared_integer_queries_read_mathematical_roots_without_native_output() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let shared = |term: I| -> SharedIntegerTerm { term.into() };
+    let [x, y, w] = [929101, 929102, 929103].map(|id| shared(I::var(Variable(id))));
+    let [one, two] = [1, 2].map(|value| shared(I::constant_i64(value)));
+    let s = shared(I::Add(x.clone(), one.clone()));
+    let t = shared(I::Add(y.clone(), one));
+    let u = shared(I::Multiply(shared(I::Add(x.clone(), two)), y.clone()));
+    let mut graph = EqualityGraph::default();
+    graph.add_integer_comparison(Op::Equal, [&x, &y], true);
+    graph.add_integer_comparison(Op::LessThan, [&s, &w], true);
+    assert!(graph.knows_integer_comparison(Op::Equal, [&s, &t], true));
+    assert!(!graph.knows_integer_comparison(Op::Equal, [&u, &t], true));
+    assert!(graph.knows_integer_comparison(Op::LessThan, [&t, &w], true));
+    assert!(!graph.knows_integer_comparison(Op::LessThan, [&u, &w], true));
+    for term in [&s, &t, &u] {
+        assert!(!term.root().has_cached_native_argument());
+    }
 }

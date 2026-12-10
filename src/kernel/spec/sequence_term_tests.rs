@@ -121,6 +121,7 @@ fn sequence_native_identity_order_hash_and_debug_are_unchanged() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "sequence_input".into(),
                 arguments: vec![argument],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         ))
     };
@@ -460,7 +461,7 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
             program_value_comparison_proposition(&native_read, ComparisonOperator::Equal, &literal)
                 .unwrap();
         let call =
-            KernelTerm::checked_call(KernelType::Program(ty), "wide_member".into(), Vec::new());
+            KernelTerm::fixture_call(KernelType::Program(ty), "wide_member".into(), Vec::new());
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(
             sequence_membership_disjunction(

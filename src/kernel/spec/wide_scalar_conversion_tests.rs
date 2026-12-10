@@ -53,7 +53,7 @@ fn wide_multiply_integer_capture_requires_both_native_product_bounds() {
             let specified_paths = evaluate_spec_expression_paths_with_loop_entry_in(
                 &ExecutionState::new(),
                 &SpecExpression::IntegerToMachine {
-                    value: Box::new(SpecIntegerExpression::Term(product.clone())),
+                    value: Box::new(SpecIntegerExpression::Term(product.clone().into())),
                     destination: MachineIntegerType::Int128,
                 },
                 None,
@@ -94,7 +94,7 @@ fn wide_scalar_integer_conversion_checks_bounds_and_keeps_symbolic_obligations()
             evaluate_spec_expression_paths_with_loop_entry_in(
                 &ExecutionState::new(),
                 &SpecExpression::IntegerToMachine {
-                    value: Box::new(SpecIntegerExpression::Term(integer)),
+                    value: Box::new(SpecIntegerExpression::Term(integer.into())),
                     destination,
                 },
                 None,

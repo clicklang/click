@@ -1053,9 +1053,9 @@ fn a_program_binding_is_typed_beside_a_click_integer_of_its_spelling() {
     let mut context = SpecElaborationContext::default();
     context.integer_values.insert(
         "iterations",
-        crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(Variable(
-            1_904_001,
-        ))),
+        crate::kernel::SpecIntegerExpression::Term(
+            crate::kernel::IntegerTerm::var(Variable(1_904_001)).into(),
+        ),
     );
     let left = SyntaxTerm::ProgramBinding("iterations".into());
     let right = literal("3");

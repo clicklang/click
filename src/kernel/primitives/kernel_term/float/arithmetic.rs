@@ -452,8 +452,9 @@ impl KernelTermImport {
                         && operation.format() == format
                     {
                         values.push(operation.root());
-                    } else if let OldMachineTerm::ClickFunctionApplication { name, arguments } =
-                        term
+                    } else if let OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = term
                     {
                         pending.push(Task::Call(format, name, arguments));
                         pending.extend(arguments.iter().rev().map(Task::Argument));
@@ -591,9 +592,14 @@ impl KernelTermExport {
                 }
                 Task::Call(call) => {
                     let arguments = arguments.split_off(arguments.len() - call.arguments.len());
+                    // A float call's format is its callee's declared result:
+                    // a float result is never read at another format.
                     values.push(OldMachineTerm::ClickFunctionApplication {
                         name: call.name.clone(),
                         arguments,
+                        declared: crate::kernel::DeclaredResultType::declared(KernelType::Program(
+                            call.format.program_type(),
+                        )),
                     });
                 }
                 Task::Convert(format, source) => {

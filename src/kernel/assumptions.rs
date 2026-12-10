@@ -13269,6 +13269,7 @@ mod dynamic_current_load_tests {
             OldMachineTerm::ClickFunctionApplication {
                 name: "opaque".into(),
                 arguments: Vec::new(),
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         );

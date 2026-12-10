@@ -745,7 +745,7 @@ mod tests {
         let format = KernelType::Program(ProgramType::Int32);
         let source = KernelTerm::variable(format.clone(), Variable(985_661));
         let call =
-            KernelTerm::checked_call(format, "normalization_call".into(), vec![source.clone()]);
+            KernelTerm::fixture_call(format, "normalization_call".into(), vec![source.clone()]);
         let term = Term::ProgramValue(ExecutionValue::Shared(call.clone()).into());
         let exports = KernelTermExport::machine_export_count();
         let Term::ProgramValue(normalized) = normalize_term(&term) else {
@@ -1134,6 +1134,7 @@ mod tests {
                     PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
                     PureFunctionArgument::Value(ProgramValue::bool_constant(true)),
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let cast = mixed.cast_operand(MachineIntegerType::Int64);
@@ -1586,6 +1587,7 @@ mod tests {
                 else_term: Box::new(OldMachineTerm::ClickFunctionApplication {
                     name: name.into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 }),
             }
         };
@@ -1876,7 +1878,7 @@ mod tests {
     fn a_call_and_its_numeric_cast_stay_undecided_without_export() {
         use crate::kernel::{KernelTerm, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
-        let root = KernelTerm::checked_call(KernelType::Bool, "undecided".into(), vec![]);
+        let root = KernelTerm::fixture_call(KernelType::Bool, "undecided".into(), vec![]);
         let field = StoredConditionTerm::from_root(root.clone()).unwrap();
         assert_eq!(normalize_condition_without_assumptions(&field), None);
         let choice = KernelTerm::boolean_if_raw([

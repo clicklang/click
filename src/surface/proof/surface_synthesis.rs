@@ -6580,15 +6580,26 @@ fn raise_kernel_term_dispatch(
         )?,
         Node::Call { name, arguments } => {
             let call = raise_call(name, arguments, parameter_binding, state, bound_variables)?;
-            // The root may read a call's word at the other signedness. Its
-            // declaration alone cannot recover that selected interpretation.
+            // The call node keeps its callee's declared result type. A root
+            // that reads the call at that type is the call as written; one
+            // that reads its word at the other signedness is a cast of it.
             // Native 128-bit calls refuse even identity casts, so their
             // unchanged declaration remains the supported spelling.
             if let KernelType::Program(ty) = term.ty()
                 && MachineIntegerType::from_program_type(*ty)
                     .is_some_and(|format| format.format().bits() <= 64)
             {
-                synthesize_observation_operand(call, *ty)?
+                let Some(declared) = term.declared_result().get() else {
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!("machine call `{name}`: no declared result type is retained")
+                    });
+                    return None;
+                };
+                if declared == term.ty() {
+                    call
+                } else {
+                    synthesize_observation_operand(call, *ty)?
+                }
             } else {
                 call
             }
@@ -10812,6 +10823,7 @@ fn synthesize_surface_bitvector_unaudited(
         OldMachineTerm::ClickFunctionApplication {
             name,
             arguments: values,
+            ..
         } => synthesize_surface_call(name, values, parameter_binding, state, bound_variables),
         OldMachineTerm::IntegerToMachine { value, destination } => {
             let operand = crate::kernel::KernelTermImport::default().integer(value);
@@ -11922,16 +11934,7 @@ fn synthesis_element_index(
     if let Some(index) = pointer.shared_element_index_from_base_with_width(base, element_width) {
         return Some(pointer_indices::SourceIndex::Shared(index));
     }
-    if pointer.base != base.base {
-        return None;
-    }
-    let displacement = match pointer.offset.view() {
-        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => &pointer.offset,
-        OffsetView::Add(left, right) if left == &base.offset => right,
-        OffsetView::Add(left, right) if right == &base.offset => left,
-        _ => return None,
-    };
-    match displacement.view() {
+    match direct_element_displacement(pointer, base)?.view() {
         OffsetView::Int64Scaled {
             index,
             byte_width,
@@ -11939,6 +11942,21 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        _ => None,
+    }
+}
+
+fn direct_element_displacement<'a>(
+    pointer: &'a Address,
+    base: &Address,
+) -> Option<&'a AddressOffset> {
+    if pointer.base != base.base {
+        return None;
+    }
+    match pointer.offset.view() {
+        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => Some(&pointer.offset),
+        OffsetView::Add(left, right) if left == &base.offset => Some(right),
+        OffsetView::Add(left, right) if right == &base.offset => Some(left),
         _ => None,
     }
 }
@@ -12292,9 +12310,9 @@ fn local_element_name(
     } else {
         surface
     };
-    Some(match size {
-        None => (surface, Ok(element_width)),
-        Some(crate::kernel::LayoutSize::Bytes(size)) => (surface, Ok(size)),
+    let element_width = match size {
+        None => element_width,
+        Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
         // spelled only at its own address.
         Some(crate::kernel::LayoutSize::Of(_)) => {
@@ -12303,9 +12321,24 @@ fn local_element_name(
                 .operand_view()
                 .word32_constant()
                 == Some(0);
-            (surface.clone(), Err(at_base.then_some(surface)))
+            return Some((surface.clone(), Err(at_base.then_some(surface))));
         }
-    })
+    };
+    // A retained byte index steps the representation of the object. Cast
+    // the named base before raising the addition so it uses that stride.
+    if element_width != 1
+        && matches!(
+            direct_element_displacement(pointer, base.address()).map(|offset| offset.view()),
+            Some(
+                OffsetView::Int32Scaled { byte_width: 1, .. }
+                    | OffsetView::Int64Scaled { byte_width: 1, .. }
+            )
+        )
+    {
+        let surface = crate::kernel::program_expression::cast(surface, ProgramType::UInt8Pointer);
+        return Some((surface, Ok(1)));
+    }
+    Some((surface, Ok(element_width)))
 }
 
 fn synthesize_surface_pointer(
@@ -12964,6 +12997,20 @@ fn synthesize_pointer_equality_address(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // An address can name a parameter whose declaration uses another byte
+    // view. Write the comparison's retained view explicitly on that name.
+    if program_type.is_character_pointer()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, _)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+    {
+        let declared = parameter.interface_type().to_kernel_type();
+        if declared.is_character_pointer() && declared != program_type {
+            return synthesize_observation_operand(expression, program_type);
+        }
+    }
     let mut inner = &expression;
     while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
         inner = expression;
