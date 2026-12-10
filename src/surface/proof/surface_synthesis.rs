@@ -1066,14 +1066,17 @@ fn synthesize_state_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
         if !has_surface_iterator_binding(name) {
             return None;
         }
-        if let Some(result) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
-            slot.borrow().as_ref()?.call_capture_expression(
-                name,
-                state.locals().get(name)?,
-                Some(selector),
-            )
-        }) {
-            return Some(result);
+        if name
+            .local_id()
+            .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        {
+            return SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                slot.borrow().as_ref()?.call_capture_expression(
+                    name,
+                    state.locals().get(name)?,
+                    Some(selector),
+                )
+            });
         }
         Some(SyntaxTerm::At {
             selector: selector.clone(),
@@ -1095,12 +1098,14 @@ fn synthesize_recorded_local(term: &OldMachineTerm) -> Option<SyntaxTerm> {
         if !has_surface_iterator_binding(name) {
             return None;
         }
-        if let Some(result) = state
-            .locals()
-            .get(name)
-            .and_then(|value| points.call_capture_expression(name, value, Some(selector)))
+        if name
+            .local_id()
+            .is_some_and(crate::kernel::LocalBindingId::is_temporary)
         {
-            return Some(result);
+            return state
+                .locals()
+                .get(name)
+                .and_then(|value| points.call_capture_expression(name, value, Some(selector)));
         }
         Some(SyntaxTerm::At {
             selector: selector.clone(),
@@ -7590,15 +7595,75 @@ fn wide_operand_sign(
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
         }
-        term if matches!(
-            crate::kernel::KernelTermImport::default()
-                .machine(MachineIntegerType::Int64, term)
-                .node(),
-            crate::kernel::KernelTermNode::Call { .. }
-        ) =>
-        {
-            WideOperandSign::Either
+        term => {
+            let root =
+                crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
+            match root.node() {
+                crate::kernel::KernelTermNode::Call { .. }
+                | crate::kernel::KernelTermNode::MachineIf { .. } => {
+                    wide_kernel_term_sign(&root, parameter_binding, state)
+                }
+                _ => WideOperandSign::Signed,
+            }
         }
+    }
+}
+
+/// The signedness of a 64-bit `KernelTerm` whose arms or callee declare its
+/// type, used when a 64-bit equality files both operands at `int64`.
+fn wide_kernel_term_sign(
+    term: &crate::kernel::KernelTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> WideOperandSign {
+    use crate::kernel::{KernelTermNode as Node, KernelType};
+    match term.node() {
+        Node::Call { .. } => {
+            if term.declared_result().get() == Some(&KernelType::Program(ProgramType::UInt64)) {
+                WideOperandSign::Unsigned
+            } else {
+                WideOperandSign::Either
+            }
+        }
+        Node::MachineBinary {
+            format: MachineIntegerType::UInt64,
+            ..
+        } => WideOperandSign::Unsigned,
+        Node::MachineLiteral(literal) => match literal.written_bits().0 {
+            MachineIntegerType::UInt64 => WideOperandSign::Unsigned,
+            MachineIntegerType::Int64 => WideOperandSign::Signed,
+            _ => WideOperandSign::Either,
+        },
+        Node::MemoryLoad { kind, .. }
+            if kind.scalar_read_type() == Some(ProgramType::Int64)
+                && let Some((point, address, _)) = term.written_read_descriptor()
+                && point.read_version_id().is_some() =>
+        {
+            match declared_cell_type(&address, parameter_binding, state) {
+                Some(ProgramType::UInt64) => WideOperandSign::Unsigned,
+                None => WideOperandSign::Either,
+                Some(_) => WideOperandSign::Signed,
+            }
+        }
+        Node::Variable(variable) if variable_spells_uint64(*variable, parameter_binding, state) => {
+            WideOperandSign::Unsigned
+        }
+        Node::MachineIf { arguments } => {
+            let mut saw_unsigned = false;
+            for arm in &arguments[1..] {
+                match wide_kernel_term_sign(arm, parameter_binding, state) {
+                    WideOperandSign::Signed => return WideOperandSign::Signed,
+                    WideOperandSign::Unsigned => saw_unsigned = true,
+                    WideOperandSign::Either => {}
+                }
+            }
+            if saw_unsigned {
+                WideOperandSign::Unsigned
+            } else {
+                WideOperandSign::Either
+            }
+        }
+        _ if term.ty() == &KernelType::Program(ProgramType::UInt64) => WideOperandSign::Unsigned,
         _ => WideOperandSign::Signed,
     }
 }
@@ -7742,10 +7807,20 @@ fn synthesize_unsigned_wide_operand(
         term => {
             let root =
                 crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
-            let crate::kernel::KernelTermNode::Call { name, arguments } = root.node() else {
-                return None;
-            };
-            raise_call(name, arguments, parameter_binding, state, bound_variables)
+            match root.node() {
+                crate::kernel::KernelTermNode::Call { name, arguments } => {
+                    raise_call(name, arguments, parameter_binding, state, bound_variables)
+                }
+                crate::kernel::KernelTermNode::MachineIf { arguments } => raise_conditional(
+                    &root,
+                    arguments,
+                    true,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ),
+                _ => None,
+            }
         }
     }
 }
@@ -7834,20 +7909,28 @@ fn synthesize_unsigned_comparison(
         None => state
             .locals()
             .names_holding_integer(term)
-            .find(|name| {
-                !name.is_named("result")
-                    && *name != &crate::kernel::CONTRACT_RESULT
-                    && state.locals().get(*name).is_some_and(|value| {
+            .find_map(|name| {
+                if name.is_named("result")
+                    || name == &crate::kernel::CONTRACT_RESULT
+                    || !state.locals().get(name).is_some_and(|value| {
                         value.program_type() == crate::kernel::ProgramType::UInt32
                             && value
                                 .native_payload()
                                 .is_none_or(|native| matches!(native, ProgramValue::UInt32(_)))
                     })
-            })
-            .map(|name| {
-                synthesize_call_capture(state, name).unwrap_or_else(|| {
-                    program_operand(ProgramExpression::Variable(surface_local_name(name)))
-                })
+                {
+                    return None;
+                }
+                if name
+                    .local_id()
+                    .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+                {
+                    synthesize_call_capture(state, name)
+                } else {
+                    Some(program_operand(ProgramExpression::Variable(
+                        surface_local_name(name),
+                    )))
+                }
             })
             .or_else(|| {
                 let expression =
@@ -12430,7 +12513,11 @@ fn local_element_name(
     name: &crate::kernel::BindingName,
     base: &crate::kernel::Pointer,
 ) -> Option<(ProgramExpression, Result<u32, Option<ProgramExpression>>)> {
-    if !has_surface_iterator_binding(name) {
+    if name
+        .local_id()
+        .is_some_and(crate::kernel::LocalBindingId::is_temporary)
+        || !has_surface_iterator_binding(name)
+    {
         return None;
     }
     // A slice local names pointers into its data through its data
