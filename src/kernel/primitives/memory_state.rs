@@ -4958,6 +4958,36 @@ impl SymbolicMemory {
         })
     }
 
+    /// Check the written storage identity for a possibly uninitialized read.
+    /// The address itself chooses the allocation record.
+    pub(in crate::kernel) fn written_storage_may_be_uninitialized(
+        &self,
+        pointer: &Address,
+        width: u32,
+    ) -> bool {
+        if pointer.base.is_local_block() && self.has_block(&pointer.base) {
+            return true;
+        }
+        let base = pointer.object_base();
+        self.heap.uninitialized_allocations.contains(&base)
+            || self
+                .heap
+                .uninitialized_objects
+                .get(&base)
+                .is_some_and(|size| *size != 0)
+            || self
+                .heap
+                .zeroed_prefix_allocations
+                .get(&base)
+                .is_some_and(|prefix| {
+                    pointer
+                        .offset_from_base(&base)
+                        .and_then(|offset| offset.as_const())
+                        .and_then(|offset| offset.checked_add(i64::from(width)))
+                        .is_none_or(|end| end > i64::from(*prefix))
+                })
+    }
+
     /// Drops the zeroed reading of any allocation a write set can reach.
     ///
     /// "Reads as zero where unwritten" is a claim about an allocation's

@@ -400,8 +400,7 @@ pub(super) fn written_initialization_requirement(
     pointer: &Address,
     value_type: ProgramType,
 ) -> Option<ProofObligation> {
-    (pointer.base.is_local_block()
-        && memory.has_block(&pointer.base)
+    (memory.written_storage_may_be_uninitialized(pointer, value_type.byte_width())
         && !memory.has_initialized_bytes_at(pointer, value_type.byte_width()))
     .then(|| {
         ProofObligation::verification_condition(Proposition::MemoryReadDefined {
