@@ -17,8 +17,16 @@ enum Binary {
     SliceFromRawParts,
 }
 
+#[derive(Clone, Copy)]
+enum OperandReading {
+    Selected,
+    Written,
+    Numeric,
+}
+
 thread_local! {
-    static WRITTEN_ARITHMETIC_OPERAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ARITHMETIC_OPERAND_READING: std::cell::Cell<OperandReading> =
+        const { std::cell::Cell::new(OperandReading::Selected) };
 }
 
 fn evaluate_arithmetic_operand(
@@ -28,21 +36,23 @@ fn evaluate_arithmetic_operand(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    if !retains_written_arithmetic_domains(assumptions)
-        || !matches!(
-            operation,
-            Binary::Machine(_) | Binary::CShift(_) | Binary::RustShift(_)
-        )
-    {
+    if !retains_written_arithmetic_domains(assumptions) {
         return evaluate_expression_value_paths(state, expression, assumptions, budget);
     }
-    struct Restore(bool);
+    let reading = match operation {
+        // Division and remainder already consume the numeric projection of
+        // a complete pointer-sized word.
+        Binary::Machine(Op::Divide | Op::Remainder) => OperandReading::Numeric,
+        Binary::Machine(_) | Binary::CShift(_) | Binary::RustShift(_) => OperandReading::Written,
+        _ => return evaluate_expression_value_paths(state, expression, assumptions, budget),
+    };
+    struct Restore(OperandReading);
     impl Drop for Restore {
         fn drop(&mut self) {
-            WRITTEN_ARITHMETIC_OPERAND.set(self.0);
+            ARITHMETIC_OPERAND_READING.set(self.0);
         }
     }
-    let _restore = Restore(WRITTEN_ARITHMETIC_OPERAND.replace(true));
+    let _restore = Restore(ARITHMETIC_OPERAND_READING.replace(reading));
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
@@ -1580,14 +1590,19 @@ fn prepare_scalar_conditional_paths(
                     })
                 }));
         }
-        if WRITTEN_ARITHMETIC_OPERAND.get() {
+        let reading = ARITHMETIC_OPERAND_READING.get();
+        if !matches!(reading, OperandReading::Selected) {
             let [then_value, else_value] = arms.each_ref().map(|arm| {
                 let ExpressionOutcome::Value(value) = &arm.outcome else {
                     unreachable!("prepared arithmetic arm is a value")
                 };
-                value
+                if matches!(reading, OperandReading::Numeric) && value.is_pointer_integer() {
+                    value.clone().into_native().numeric_value().clone().into()
+                } else {
+                    value.clone()
+                }
             });
-            let Some(value) = ExecutionValue::conditional(&holds, then_value, else_value, true)?
+            let Some(value) = ExecutionValue::conditional(&holds, &then_value, &else_value, true)?
             else {
                 return Ok(None);
             };
