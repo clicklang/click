@@ -1961,6 +1961,22 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
+        let records = round_trip_records(
+            "arena_prefix_free_reads_region_arena.md",
+            include_str!("../../../mdtests/arena_prefix_free_reads_region_arena.md"),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "unfold"
+                && fields[6].contains("region->arena->data + s")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].contains("[s..e]"), "{range:#?}");
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",

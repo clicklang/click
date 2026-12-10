@@ -2831,17 +2831,45 @@ fn synthesize_loaded_base_viewable_segment(
         });
         return None;
     }
-    let Some(displacement) = (match read.displacement.view() {
-        OffsetView::Constant(bytes) => u32::try_from(bytes).ok(),
-        _ => None,
-    }) else {
-        crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "loadability: its loaded base has no constant byte displacement spelling".to_string()
-        });
-        return None;
+    let (displacement, start, end, element_pointer_type) = match read.displacement.view() {
+        OffsetView::Constant(displacement) => {
+            let displacement = u32::try_from(displacement).ok()?;
+            let (element_count, element_pointer_type) =
+                loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
+            (
+                displacement,
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                SyntaxTerm::ProgramExpression(element_count),
+                element_pointer_type,
+            )
+        }
+        OffsetView::Int32Scaled { index, byte_width } => {
+            // The stored address and byte count both encode the range start.
+            // Use the original endpoints only when the two encodings agree.
+            let (start, end, scale) = loadable_range_ends(bytes)?;
+            if i64::from(scale) != byte_width
+                || !crate::kernel::machine_operand_syntax_cmp(index.operand_view(), start).is_eq()
+            {
+                return None;
+            }
+            let element_pointer_type = match scale {
+                1 => ProgramType::UInt8Pointer,
+                2 => ProgramType::UInt16Pointer,
+                4 => ProgramType::Int32Pointer,
+                8 => ProgramType::UInt64Pointer,
+                _ => return None,
+            };
+            let raise =
+                |operand| raise_written_word(operand, parameter_binding, state, bound_variables);
+            (0, raise(start)?, raise(end)?, element_pointer_type)
+        }
+        _ => {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                "loadability: its loaded base has no byte displacement spelling".to_string()
+            });
+            return None;
+        }
     };
-    let (element_count, element_pointer_type) =
-        loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
     let Some((pointer, _)) = synthesize_spelled_point_read(
         &read.point,
         &read.defining_address,
@@ -2865,8 +2893,8 @@ fn synthesize_loaded_base_viewable_segment(
     Some(SyntaxProposition::ResourceViewable {
         resource: ResourceSubject::SavedMemory {
             base: synthesize_observation_operand(pointer, element_pointer_type)?,
-            start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-            end: Some(SyntaxTerm::ProgramExpression(element_count)),
+            start,
+            end: Some(end),
         },
     })
 }
@@ -2941,6 +2969,28 @@ fn synthesize_exact_external_zero_based_byte_range(
             },
         },
     }))
+}
+
+/// Recover the element endpoints and width encoded by a loadability byte count.
+fn loadable_range_ends(
+    bytes: MachineOperandView<'_>,
+) -> Option<(MachineOperandView<'_>, MachineOperandView<'_>, u32)> {
+    // scaled by the element width when that is not one byte.
+    let (span, scale) = match bytes.binary() {
+        Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) => {
+            match (left.word32_constant(), right.word32_constant()) {
+                (_, Some(scale)) => (left, scale),
+                (Some(scale), _) => (right, scale),
+                _ => return None,
+            }
+        }
+        _ => (bytes, 1),
+    };
+    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) = span.binary()
+    else {
+        return None;
+    };
+    Some((start, end, scale))
 }
 
 /// `loadable(p[a..b])`: a range of one named pointer, the form a contract
@@ -3033,22 +3083,7 @@ fn synthesize_named_range_loadable_segment(
             },
         });
     }
-    // The byte count as the segment lowering builds it: the element span,
-    // scaled by the element width when that is not one byte.
-    let (span, scale) = match bytes.binary() {
-        Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) => {
-            match (left.word32_constant(), right.word32_constant()) {
-                (_, Some(scale)) => (left, scale),
-                (Some(scale), _) => (right, scale),
-                _ => return None,
-            }
-        }
-        _ => (bytes, 1),
-    };
-    let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) = span.binary()
-    else {
-        return None;
-    };
+    let (start, end, scale) = loadable_range_ends(bytes)?;
     // The named pointer this range starts from, and the element index the
     // requirement's base pointer sits at within it.
     let named = named_range_bases(parameter_binding, named_pointer_state, state)
