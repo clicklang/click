@@ -228,7 +228,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         } else {
             "this step"
         };
-        let (probe, recorded) = driver_proof.prepare_step(&step);
+        let (probe, recorded) = driver_proof.prepare_written_step(&step);
         // A successful preparation is conditional on every recorded requirement.
         // Keep it private while those requirements are proved at `self`, never
         // in the candidate's post-state. A refusal is not a resumable result.

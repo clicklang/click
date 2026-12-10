@@ -3794,7 +3794,9 @@ impl KernelTermExport {
         &mut self,
         term: &KernelTerm,
     ) -> Result<PureFunctionArgument, &'static str> {
-        let _conversion = crate::omt_census::enter("argument");
+        // A float root's export only wraps the root (`Self::float`).
+        let _conversion =
+            crate::omt_census::enter_if(FloatOperandView::from_shared(term).is_none(), "argument");
         if term.ty() == &KernelType::Program(ProgramType::UInt64) {
             // An already boxed complete pointer word keeps its pointer record
             // at this return boundary. Plain UInt64 admission still refuses it.

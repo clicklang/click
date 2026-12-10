@@ -254,6 +254,20 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// Prepare a written obligation list, including the domains a bare step
+    /// may already have discharged during execution.
+    pub(in crate::surface::proof) fn prepare_written_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        crate::surface::proof::execution_planning::probe_written_step_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
     /// Reports an exhausted callback script at its actual frontier. Error
     /// reporting must not execute later operations or solve their obligations.
     pub(in crate::surface::proof) fn unfinished_callback_script_error(&self) -> Option<ClickError> {

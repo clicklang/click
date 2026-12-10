@@ -4488,6 +4488,14 @@ impl SymbolicMemory {
         block: &AddressBase,
         declared_class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
+        let declaration = self.blocks.get(block).expect("aggregate result block");
+        if declaration.read_only
+            && declared_class
+                .as_ref()
+                .is_none_or(|class| declaration.declared_class.as_ref() == Some(class))
+        {
+            return self;
+        }
         self.freeze_declared_object(block, declared_class)
     }
 

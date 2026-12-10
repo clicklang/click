@@ -84,7 +84,7 @@ impl<'a> Elaborator<'a> {
 #[cfg(debug_assertions)]
 pub(super) fn check_stored_elaboration(
     lowerer: &AnnotationLowerer<'_>,
-    stored: &SurfaceProposition<'_>,
+    stored: &SurfaceProposition,
     proposition: &SyntaxProposition,
     context: &SpecElaborationContext,
 ) {
@@ -1732,7 +1732,7 @@ impl Elaborator<'_> {
         &self,
         proposition: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
-    ) -> SurfaceProposition<'s> {
+    ) -> SurfaceProposition {
         self.elaborate_proposition(proposition, typing)
     }
 
@@ -1743,17 +1743,21 @@ impl Elaborator<'_> {
         &self,
         syntax: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'s>> {
+    ) -> Option<SurfaceProposition> {
         use crate::surface::typed_surface::Quantifier;
-        let quantified = |quantifier, name: &SurfaceBinder, click_type: &ClickType, body| {
+        let quantified = |quantifier,
+                          name: &SurfaceBinder,
+                          display_name: crate::kernel::BindingName,
+                          click_type: &ClickType,
+                          body| {
             SurfaceProposition::Quantified {
                 quantifier,
                 name: name.clone(),
+                display_name,
                 click_type: click_type.clone(),
                 body: Box::new(
                     self.elaborate_clause(body, &typing.with_declared(name, click_type.clone())),
                 ),
-                syntax: std::borrow::Cow::Borrowed(syntax),
             }
         };
         let range = |quantifier, start, end, item: &SurfaceBinder, body| {
@@ -1772,7 +1776,6 @@ impl Elaborator<'_> {
                     body,
                     &typing.with_declared(item, range_item_click_type(item_type)),
                 )),
-                syntax: std::borrow::Cow::Borrowed(syntax),
             }
         };
         Some(match syntax {
@@ -1781,13 +1784,23 @@ impl Elaborator<'_> {
                 name,
                 body,
                 ..
-            } => quantified(Quantifier::All, name, click_type, body),
+            } => quantified(Quantifier::All, name, name.kernel_name(), click_type, body),
+            // An `exists` binder hygiene renamed keeps its written spelling.
             SyntaxProposition::Exists {
                 click_type,
                 name,
+                written_name,
                 body,
-                ..
-            } => quantified(Quantifier::Some, name, click_type, body),
+            } => quantified(
+                Quantifier::Some,
+                name,
+                written_name
+                    .as_ref()
+                    .map(crate::kernel::BindingName::from)
+                    .unwrap_or_else(|| name.kernel_name()),
+                click_type,
+                body,
+            ),
             SyntaxProposition::RangeAll {
                 start,
                 end,
@@ -1812,7 +1825,7 @@ impl Elaborator<'_> {
         &self,
         proposition: &'s SyntaxProposition,
         context: &SpecElaborationContext,
-    ) -> (SurfaceProposition<'s>, Option<String>) {
+    ) -> (SurfaceProposition, Option<String>) {
         let scope = super::declared_scope::DeclaredScope::of_context(
             &self.declarations,
             context,
@@ -1828,8 +1841,8 @@ impl Elaborator<'_> {
 /// elaboration recorded, if any. Lowering lowers this Surface instead of
 /// elaborating the clause itself (`design/typed-surface.md`).
 #[derive(Clone)]
-pub(in crate::surface) struct ElaboratedProofClause<'s> {
-    pub(super) surface: SurfaceProposition<'s>,
+pub(in crate::surface) struct ElaboratedProofClause {
+    pub(super) surface: SurfaceProposition,
     pub(super) failure: Option<String>,
 }
 
@@ -1850,7 +1863,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     retained_states: Option<&RecordedStates>,
     current_state: Option<&ExecutionState>,
     definitions: SpecDefinitions<'_>,
-) -> ElaboratedProofClause<'s> {
+) -> ElaboratedProofClause {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     // A proof clause reads a statement's locals from the state its proof
@@ -1896,7 +1909,7 @@ impl AnnotationLowerer<'_> {
     /// where in-place elaboration would have left it, as lowering starts.
     pub(super) fn lower_elaborated_proof_clause(
         &mut self,
-        clause: &ElaboratedProofClause<'_>,
+        clause: &ElaboratedProofClause,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         if let Some(failure) = &clause.failure {
@@ -1912,35 +1925,4 @@ pub(super) fn range_item_click_type(item_type: ProgramType) -> ClickType {
     ClickType::Program(crate::surface::generics::interface_type_from_program_type(
         item_type,
     ))
-}
-
-/// Debug builds: a binder's body elaborates, with the binder declared at
-/// `declared`, to the Surface lowering's body context gives it, so a clause
-/// can be elaborated with its binders declared before lowering binds them
-/// (`design/typed-surface.md`). `outer` is the context the binder form is
-/// lowered in.
-#[cfg(debug_assertions)]
-pub(super) fn check_binder_body_elaboration(
-    lowerer: &AnnotationLowerer<'_>,
-    outer: &SpecElaborationContext,
-    name: &SurfaceBinder,
-    declared: &ClickType,
-    body: &SyntaxProposition,
-    body_environment: &SpecElaborationContext,
-) {
-    crate::instrumentation::uncharged_debug_check(|| {
-        let elaborator = lowerer.elaborator();
-        // The declared binder may type what its lowered context could not;
-        // where both type a node, they agree.
-        let declared_body = elaborator.elaborate_proposition(
-            body,
-            &TypingEnvironment::of(outer).with_declared(name, declared.clone()),
-        );
-        let context_body =
-            elaborator.elaborate_proposition(body, &TypingEnvironment::of(body_environment));
-        assert!(
-            declared_body.refines(&context_body),
-            "binder `{name:?}` declared `{declared:?}`: its body elaborates differently from its lowered context\n declared: {declared_body:?}\n  context: {context_body:?}"
-        );
-    });
 }
