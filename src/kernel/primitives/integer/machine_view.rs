@@ -847,6 +847,33 @@ impl<'a> MachineOperandView<'a> {
         (format, self)
     }
 
+    /// Whether this operand is a Click function call, decided from the
+    /// root's own node kind and retained call provenance in one match; it
+    /// never builds or tries another form of the operand.
+    pub(in crate::kernel) fn is_click_function_call(self) -> bool {
+        match self {
+            Self::Old(word) => matches!(word, OldMachineTerm::ClickFunctionApplication { .. }),
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::Call { .. } => matches!(
+                    root.ty(),
+                    KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some()
+                ),
+                // A retained mixed call or captured application exports as a
+                // Click function call; a word-only written call exports as a
+                // pure function application and is not one.
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if observation.captured_machine_application().is_some() =>
+                {
+                    true
+                }
+                node => matches!(
+                    node.written_word_slot(),
+                    Some(crate::kernel::WrittenWordSlot::MixedCall(_))
+                ),
+            },
+        }
+    }
+
     pub(crate) fn word_call(self) -> Option<(&'a str, MachineCallWords<'a>)> {
         match self {
             Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {

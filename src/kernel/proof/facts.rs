@@ -12,10 +12,11 @@ use super::{
     memory_erased_proposition_key, quantified_equivalence_index_key,
 };
 use crate::kernel::CompareRelation;
+use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::assumptions::observation_comparisons::PropositionKey;
 use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
-use crate::kernel::primitives::{PointerMetadata, WrittenWordSlot};
+use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -380,12 +381,7 @@ enum AlgebraicCallOperandKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum CallPayloadKey {
-    Machine(
-        MachineIntegerType,
-        u8,
-        bool,
-        [crate::kernel::equality_graph::MachineAtom; 2],
-    ),
+    Machine(MachineIntegerType, u8, bool, [ScalarOperandKey; 2]),
     AlgebraicCondition(bool, [AlgebraicCallOperandKey; 2]),
     AlgebraicEquation([AlgebraicCallOperandKey; 2]),
 }
@@ -405,53 +401,27 @@ fn call_payload_identity_key(fact: &Proposition) -> Option<CallPayloadKey> {
             _ => return None,
         })
     }
-    let machine_call =
-        |term: &OldMachineTerm| matches!(term, OldMachineTerm::ClickFunctionApplication { .. });
     let algebraic_call = |term: &AlgebraicTerm| {
         matches!(term.node, AlgebraicTermNode::PureFunctionApplication { .. })
     };
     Some(match fact {
         Proposition::ConditionIs(condition, truth) => {
             let view = condition.producer_view();
-            if let Some((BitvectorComparisonOp::Compare(..), operands)) =
+            if let Some((BitvectorComparisonOp::Compare(format, relation), roots)) =
                 condition.root()?.machine_predicate_roots()
             {
-                // Only a call or a compatibility carrier can produce the
-                // mixed-sort call the index accepts. A written slot can
-                // expose its shape without materializing the word.
-                if !operands.iter().any(|root| {
-                    if let Some(slot) = root.node().written_word_slot() {
-                        return matches!(
-                            slot,
-                            WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Produced(_)
-                        );
-                    }
-                    matches!(
-                        root.node(),
-                        KernelTermNode::Call { .. }
-                            | KernelTermNode::MachineObservationInput { .. }
-                            | KernelTermNode::WrittenMachine(_)
-                            | KernelTermNode::ImportedScalar(_)
-                            | KernelTermNode::ObservedArgument(_)
-                            | KernelTermNode::CallArgument(_)
-                    )
-                }) {
-                    return None;
-                }
-                let (format, relation, operands) = condition.written_comparison_operands()?;
-                if !operands.iter().any(|operand| machine_call(operand)) {
+                let operands = roots.map(MachineOperandView::Shared);
+                if !operands
+                    .iter()
+                    .any(|operand| operand.is_click_function_call())
+                {
                     return None;
                 }
                 CallPayloadKey::Machine(
                     format,
                     relation as u8,
                     *truth,
-                    operands.map(|operand| {
-                        crate::kernel::equality_graph::MachineAtom::from_operand(
-                            format,
-                            MachineOperandView::Old(operand),
-                        )
-                    }),
+                    operands.map(|operand| ScalarOperandKey::for_format(format, operand)),
                 )
             } else {
                 let [left, right] = view.written_algebraic_equality()?;
