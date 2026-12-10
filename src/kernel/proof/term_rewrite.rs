@@ -7824,9 +7824,18 @@ impl<'a> TermRewrite<'a> {
             .iter()
             .any(|root| matches!(root.node(), KernelTermNode::Match(_)))
         {
-            return self
-                .can_replay_retained_read_operands(roots)
-                .then_some([(left, false), (right, false)]);
+            // Without a Match the native path's only mode is the 32-bit
+            // literal word, which the shared walker applies itself, so a pair
+            // of variable and literal leaves needs no native operand.
+            let word_leaf = |root: &KernelTerm| {
+                matches!(
+                    root.node(),
+                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                )
+            };
+            return (roots.iter().all(|root| word_leaf(root))
+                || self.can_replay_retained_read_operands(roots))
+            .then_some([(left, false), (right, false)]);
         }
         let preserve = if format.format().bits() == 32 && self.preserves_algebraic_matches() {
             if format != MachineIntegerType::Int32 {
