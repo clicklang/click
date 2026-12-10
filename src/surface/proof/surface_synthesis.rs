@@ -7050,6 +7050,21 @@ fn raise_kernel_term_dispatch(
             };
             raise_float_read(read, *value_type, parameter_binding, state, bound_variables)?
         }
+        // A literal is spelled at the carrier it was written at, which it
+        // retains: `0` written at `int32` and observed at `uint32` beside a
+        // `uint32` operand is `0`, as written, not `0u32`.
+        Node::MachineLiteral(literal)
+            if let (
+                written @ (MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::Int64
+                | MachineIntegerType::UInt64),
+                _,
+            ) = literal.written_bits()
+                && let Some(value) = literal.value_at(written) =>
+        {
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(value))
+        }
         Node::FloatLiteral { .. } | Node::MachineLiteral(_) => SyntaxTerm::ProgramExpression(
             ProgramExpression::value(crate::kernel::ExecutionValue::Shared(term.clone())),
         ),

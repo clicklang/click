@@ -14532,3 +14532,52 @@ fn local_scalar_address_in_byte_view_keeps_cast() {
         "&obj"
     );
 }
+
+/// A literal observed at a format of the other signedness is spelled at the
+/// carrier it was written at, as its written word was: `0` written at
+/// `int32` stays `0` beside a `uint32` operand, not `0u32`.
+#[test]
+fn a_literal_root_raises_at_its_written_carrier() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let cases = [
+        (OldMachineTerm::constant(0), MachineIntegerType::UInt32),
+        (
+            OldMachineTerm::constant(u32::MAX - 2),
+            MachineIntegerType::UInt32,
+        ),
+        (
+            OldMachineTerm::uint32_constant(7),
+            MachineIntegerType::Int32,
+        ),
+        (
+            OldMachineTerm::int64_constant(-5),
+            MachineIntegerType::UInt64,
+        ),
+        (
+            OldMachineTerm::uint64_constant(9),
+            MachineIntegerType::Int64,
+        ),
+    ];
+    for (word, observed) in cases {
+        let root = crate::kernel::KernelTermImport::default().machine(observed, &word);
+        assert!(
+            matches!(
+                root.node(),
+                crate::kernel::KernelTermNode::MachineLiteral(_)
+            ),
+            "{word:?}"
+        );
+        let raised =
+            raise_kernel_term(&root, ParameterBinding::default(), &state, &BTreeMap::new())
+                .expect("a literal is spelled");
+        let written = synthesize_surface_bitvector(
+            &word,
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+        .expect("the written literal is spelled");
+        assert_eq!(raised, written, "{word:?} at {observed:?}");
+    }
+}
