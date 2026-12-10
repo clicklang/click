@@ -2859,7 +2859,11 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let (next, used_continuation) = driven!(advance_prepared_execution_match(
-                    proof.prepare_execution_match(*source_index)?,
+                    proof.prepare_execution_match(
+                        proof_match.ensuring.is_some()
+                            || arms.iter().any(|arm| direct_finish_site(arm).is_some()),
+                        *source_index,
+                    )?,
                     proof_match,
                     arms,
                     Some(continuation),
@@ -5505,7 +5509,10 @@ fn advance_execution_match<'a>(
     owning_source_index: usize,
     depth: usize,
 ) -> Driven<(Proof<'a>, bool)> {
-    let proof = proof.prepare_execution_match(source_index)?;
+    let proof = proof.prepare_execution_match(
+        source.ensuring.is_some() || function_continuation.is_some(),
+        source_index,
+    )?;
     advance_prepared_execution_match(
         proof,
         source,
@@ -7624,21 +7631,25 @@ fn advance_checked_open_scope<'a>(
         .then_some(continuation.as_ref());
         let mut consumed = false;
         let scope = scope.with_execution_tactic_index(*index)?;
-        let scope = driven!(scope.try_execution_match(*source_index, |proof| {
-            let (proof, took_continuation) = driven!(advance_prepared_execution_match(
-                proof,
-                proof_match,
-                arms,
-                function_continuation,
-                false,
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                0,
-            ));
-            consumed = took_continuation;
-            Ok(Ok(proof))
-        }));
+        let scope = driven!(scope.try_execution_match(
+            proof_match.ensuring.is_some(),
+            *source_index,
+            |proof| {
+                let (proof, took_continuation) = driven!(advance_prepared_execution_match(
+                    proof,
+                    proof_match,
+                    arms,
+                    function_continuation,
+                    false,
+                    expansion_capture.as_deref_mut(),
+                    proof_site,
+                    owning_source_index,
+                    0,
+                ));
+                consumed = took_continuation;
+                Ok(Ok(proof))
+            }
+        ));
         if consumed {
             return Ok(Ok(scope));
         }

@@ -1286,7 +1286,7 @@ pub(in crate::surface::proof) fn walk_loop_body<'a>(
                 return Err(error);
             };
             let split = Arc::new(split);
-            let prepared = proof.prepare_execution_match(0)?;
+            let prepared = proof.prepare_execution_match(false, 0)?;
             let plan = prepared.plan_execution_match(&split)?;
             splits += 1;
             for index in plan.live_cases() {

@@ -22,7 +22,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 );
             }
         };
-        let prepared = search_input.prepare_execution_match(tactic_index)?;
+        let prepared = search_input.prepare_execution_match(false, tactic_index)?;
         let marker = prepared.checkpoint();
         let plan = prepared.plan_execution_match(split)?;
         let live = plan.live_cases();
