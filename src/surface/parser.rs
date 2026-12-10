@@ -19241,26 +19241,9 @@ impl Parser {
     fn parse_program_point_selector(&mut self) -> Result<ProgramPointSelector, ClickError> {
         if let (Some(Token::Ident(name)), Some(Token::Comma)) = (self.peek(), self.peek_next()) {
             let name = name.clone();
-            if let Some(point) = self.names.point_aliases.get(&name) {
-                let point = point.clone();
+            if let Some(point) = self.resolve_point_alias(&name)? {
                 self.position += 1;
                 return Ok(ProgramPointSelector::ProgramPoint(point));
-            }
-            if self.names.ended_point_aliases.contains(&name) && !self.mark_names.contains(&name) {
-                let in_scope = self
-                    .names
-                    .point_aliases
-                    .keys()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>();
-                let listed = if in_scope.is_empty() {
-                    "no point names are in scope here".to_string()
-                } else {
-                    format!("point names in scope: {}", in_scope.join(", "))
-                };
-                return Err(self.error(format!(
-                    "unknown point name `{name}`: its `let {name} = ...;` block has ended; {listed}"
-                )));
             }
             self.position += 1;
             return Ok(ProgramPointSelector::Mark(name));
@@ -19268,6 +19251,29 @@ impl Parser {
         Ok(ProgramPointSelector::ProgramPoint(
             self.parse_program_point_ref()?,
         ))
+    }
+
+    fn resolve_point_alias(&self, name: &str) -> Result<Option<ProgramPointRef>, ClickError> {
+        if let Some(point) = self.names.point_aliases.get(name) {
+            return Ok(Some(point.clone()));
+        }
+        if self.names.ended_point_aliases.contains(name) && !self.mark_names.contains(name) {
+            let in_scope = self
+                .names
+                .point_aliases
+                .keys()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>();
+            let listed = if in_scope.is_empty() {
+                "no point names are in scope here".to_string()
+            } else {
+                format!("point names in scope: {}", in_scope.join(", "))
+            };
+            return Err(self.error(format!(
+                "unknown point name `{name}`: its `let {name} = ...;` block has ended; {listed}"
+            )));
+        }
+        Ok(None)
     }
 
     fn parse_program_point_ref(&mut self) -> Result<ProgramPointRef, ClickError> {
@@ -19284,18 +19290,27 @@ impl Parser {
             self.position += 3;
             return Ok(ExecutionPoint::BackEdge(None));
         }
-        let region = self.parse_code_region_ref()?;
-        if let CodeRegionRef::Loop(index) = &region
-            && self.peek() == Some(&Token::Dot)
-            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "back_edge")
-        {
-            self.position += 2;
-            return Ok(ExecutionPoint::BackEdge(Some(*index)));
-        }
-        if self.peek() == Some(&Token::RParen) {
-            return Err(self.error("`step_until` requires an explicit program point, such as `loop(0).entry` or `function.exit`"));
-        }
-        let point = self.parse_program_point_after_region(region)?;
+        let alias = match (self.peek(), self.peek_next()) {
+            (Some(Token::Ident(name)), Some(Token::RParen)) => self.resolve_point_alias(name)?,
+            _ => None,
+        };
+        let point = if let Some(point) = alias {
+            self.position += 1;
+            point
+        } else {
+            let region = self.parse_code_region_ref()?;
+            if let CodeRegionRef::Loop(index) = &region
+                && self.peek() == Some(&Token::Dot)
+                && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "back_edge")
+            {
+                self.position += 2;
+                return Ok(ExecutionPoint::BackEdge(Some(*index)));
+            }
+            if self.peek() == Some(&Token::RParen) {
+                return Err(self.error("`step_until` requires an explicit program point, such as `loop(0).entry` or `function.exit`"));
+            }
+            self.parse_program_point_after_region(region)?
+        };
         if point.kind != ProgramPointKind::Entry
             && !(point.region == CodeRegionRef::Function && point.kind == ProgramPointKind::Exit)
         {

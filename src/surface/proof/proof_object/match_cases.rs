@@ -215,25 +215,22 @@ struct OutcomeMatchArm {
     written: usize,
     bindings: PersistentBinderMap<SyntaxTerm>,
     integer_bindings: PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    binds_integer: bool,
 }
 
 impl OutcomeMatchCases {
     pub(in crate::surface::proof) fn arm(
         &self,
         case: usize,
-    ) -> Result<(usize, PersistentBinderMap<SyntaxTerm>), ClickError> {
+    ) -> Result<OutcomeMatchSelection, ClickError> {
         let arm = self
             .arms
             .get(case)
             .ok_or_else(|| ClickError::new("a `match` constructor case has no written arm"))?;
-        if arm.binds_integer {
-            return Err(ClickError::new(
-                "a `match` after execution cannot yet bind an integer constructor field",
-            )
-            .with_failed_tactic("match"));
-        }
-        Ok((arm.written, arm.bindings.clone()))
+        Ok(OutcomeMatchSelection {
+            written: arm.written,
+            values: arm.bindings.clone(),
+            integers: arm.integer_bindings.clone(),
+        })
     }
 }
 
@@ -554,7 +551,7 @@ impl<'a> Proof<'a> {
             query.assumptions(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameters),
             Default::default(),
-            &PersistentBinderMap::default(),
+            &self.state.locals().integer_values,
             FixedStateFrame::new(pre_state, state, None, retained_states),
             definitions,
         )
@@ -630,7 +627,6 @@ impl<'a> Proof<'a> {
             })?;
         let (bindings, integer_bindings) =
             self.match_arm_bindings(source, &partition, &case_indices, &value)?;
-        let base = self.state.locals().integer_values.len();
         let mut arms: Vec<_> = case_indices
             .into_iter()
             .zip(bindings)
@@ -640,7 +636,6 @@ impl<'a> Proof<'a> {
                 case,
                 written,
                 bindings,
-                binds_integer: integers.len() != base,
                 integer_bindings: integers,
             })
             .collect();

@@ -758,6 +758,19 @@ mod tests {
     }
 
     #[test]
+    fn implicit_program_termination_claim_expands_and_rechecks() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/point_aliases_in_have_and_step_until.md");
+        let arguments = parse_arguments(
+            ["--claim", "program.termination", path.to_str().unwrap()].map(str::to_string),
+        )
+        .unwrap();
+        let expanded = run(&arguments).expect("implicit termination expands and replays");
+        assert!(expanded.contains("termination by {"));
+        assert!(expanded.contains("check_termination_component(\"same\", normal)"));
+    }
+
+    #[test]
     #[ignore = "nightly: 1.2s in the parallel gate"]
     fn symbolic_borrowed_range_expansion_rechecks_without_serializing_graph_ids() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
