@@ -91,6 +91,19 @@ impl WrittenMixedCall {
             .unwrap_or_else(|| import.argument(slot.written()))
     }
 
+    /// The selected application whose call root this slot opens to. Its
+    /// arguments are the slots' written arguments, as the native word holds them.
+    fn application(&self) -> SharedPureApplication {
+        crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
+        SharedPureApplication::intern(
+            self.name.clone(),
+            self.slots
+                .iter()
+                .map(|slot| slot.written().clone())
+                .collect(),
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn has_native_output(&self) -> bool {
         self.native.get().is_some()
@@ -460,9 +473,11 @@ impl WrittenWordSlot {
                     )
                     .expect("written binary operator")
             }
-            // Pending: the call root shares `KernelTermImport::machine_call`,
-            // which needs this slot's selected application.
-            Self::MixedCall(_) => transitional_written_import(result, self.written()),
+            // The call root shares `KernelTermImport::machine_call` with the
+            // native call's import.
+            Self::MixedCall(call) => {
+                KernelTermImport::for_exact_field_inputs().machine_call(result, &call.application())
+            }
             // Deletion blocker: a narrow address keeps its written word.
             Self::Address(..) => transitional_written_import(result, self.written()),
             // Deletion blockers: a compound stores its written word natively,
@@ -650,6 +665,31 @@ mod tests {
                     Box::new(OldMachineTerm::var(Variable(997_607))),
                 ),
             ),
+            (
+                "mixed call",
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "pick".into(),
+                    arguments: vec![
+                        PureFunctionArgument::Value(crate::kernel::int32(OldMachineTerm::var(
+                            Variable(997_608),
+                        ))),
+                        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                            Ty::UInt32,
+                            OldMachineTerm::add(
+                                OldMachineTerm::var(Variable(997_609)),
+                                OldMachineTerm::constant(2),
+                            ),
+                        )),
+                    ],
+                },
+            ),
+            (
+                "nullary mixed call",
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "flag".into(),
+                    arguments: vec![],
+                },
+            ),
         ];
         for (name, word) in words {
             for format in [Ty::Int32, Ty::UInt8, Ty::Int64, Ty::UInt64, Ty::Int128] {
@@ -670,6 +710,34 @@ mod tests {
                         matches!(opened.node(), KernelTermNode::ImportedScalar(_)),
                         "{name} as {format:?}"
                     );
+                } else if let (
+                    KernelTermNode::Call {
+                        name: opened_name,
+                        arguments: opened_arguments,
+                    },
+                    KernelTermNode::Call {
+                        name: expected_name,
+                        arguments: expected_arguments,
+                    },
+                ) = (opened.node(), expected.node())
+                {
+                    // A typed call argument is a fresh payload on every import,
+                    // over the same application slot.
+                    assert_eq!(opened_name, expected_name, "{name} as {format:?}");
+                    assert_eq!(opened_arguments.len(), expected_arguments.len());
+                    for (opened, expected) in opened_arguments.iter().zip(expected_arguments) {
+                        match (opened.node(), expected.node()) {
+                            (
+                                KernelTermNode::CallArgument(opened),
+                                KernelTermNode::CallArgument(expected),
+                            ) => assert_eq!(
+                                format!("{opened:?}"),
+                                format!("{expected:?}"),
+                                "{name} as {format:?}"
+                            ),
+                            _ => assert_eq!(opened, expected, "{name} as {format:?}"),
+                        }
+                    }
                 } else {
                     assert_eq!(opened, expected, "{name} as {format:?}");
                 }
