@@ -6315,6 +6315,21 @@ fn raise_whole_pointer(
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| {
+                let bounds = pointer.shared().node().array.bounds()?;
+                if pointer.program_type() != ProgramType::VoidPointer
+                    || bounds.start != pointer.shared().node().address
+                {
+                    return None;
+                }
+                synthesize_member_subobject_address(
+                    pointer.address(),
+                    bounds.written_width().word32_constant()?,
+                    pointer.program_type(),
+                    parameter_binding,
+                    state,
+                )
+            })
+            .or_else(|| {
                 let expression = synthesize_surface_pointer_expression(
                     pointer.address(),
                     parameter_binding,
@@ -13462,8 +13477,9 @@ fn synthesize_member_subobject_address(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let pointee = program_type.pointee_type()?;
-    if pointee.byte_width() != width {
+    let pointee = program_type.pointee_type();
+    let void_view = program_type == ProgramType::VoidPointer;
+    if !void_view && pointee.is_none_or(|ty| ty.byte_width() != width) {
         return None;
     }
     for owner in range_struct_owners(parameter_binding, state) {
@@ -13477,7 +13493,10 @@ fn synthesize_member_subobject_address(
             .layout
             .typed_leaf_fields()
             .filter(|(_, field_offset, ty)| {
-                *field_offset == offset && ty.to_kernel_type() == pointee
+                let field = ty.to_kernel_type();
+                *field_offset == offset
+                    && field.byte_width() == width
+                    && (void_view || Some(field) == pointee)
             });
         let (Some((field_path, _, interface_type)), None) = (matches.next(), matches.next()) else {
             continue;
@@ -13496,7 +13515,7 @@ fn synthesize_member_subobject_address(
         };
         let read = ProgramExpression::TypedLoad {
             pointer: Box::new(field_pointer),
-            value_type: pointee,
+            value_type: interface_type.to_kernel_type(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
@@ -13510,9 +13529,22 @@ fn synthesize_member_subobject_address(
             lowered: read.clone(),
             offset_bytes: offset.into(),
         };
-        return Some(SyntaxTerm::CUnary {
+        let member = SyntaxTerm::CUnary {
             operand: Box::new(field_term),
             op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(read)))?.0,
+        };
+        return Some(if void_view {
+            // Implicit object-pointer conversion preserves the member's
+            // bounds and can be printed as a void-typed binding.
+            SyntaxTerm::CUnary {
+                operand: Box::new(member),
+                op: CUnaryOp::Cast(CastShape::new(
+                    ProgramType::VoidPointer,
+                    crate::kernel::IntegerCastMode::PointerCoercion,
+                )),
+            }
+        } else {
+            member
         });
     }
     None

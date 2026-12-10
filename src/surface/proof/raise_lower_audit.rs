@@ -1990,6 +1990,34 @@ int32 user() {
     }
 
     #[test]
+    fn a_void_helper_argument_keeps_its_selected_member() {
+        let c = "struct pair { int first; int second; }; void keep(struct pair *p) {}";
+        let source = r#"
+verifying "member.c";
+spec enum Link { At(void*), }
+function link(p: void*) -> Link { Link::At(p) }
+void keep(struct pair* p) {
+    owns p->first;
+    ensures link(&p->first) == Link::At(&p->first);
+} by {
+    step_until(function.exit);
+    reveal(link(&p->first));
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("member.c", c)]).unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "equal:algebraic" && fields[4] == "reveal")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
+        assert!(equality[7].contains("p->first"), "{equality:?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
