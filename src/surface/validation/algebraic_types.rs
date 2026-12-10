@@ -195,6 +195,16 @@ impl AlgebraicVariables {
     }
 }
 
+/// Whether `expression` is an integer literal, possibly negated, which
+/// takes the type its context gives it.
+fn is_integer_literal(expression: &SyntaxTerm) -> bool {
+    match expression {
+        SyntaxTerm::IntegerLiteral(_) => true,
+        SyntaxTerm::Negate(inner) => matches!(inner.as_ref(), SyntaxTerm::IntegerLiteral(_)),
+        _ => false,
+    }
+}
+
 fn is_deep_literal_add(expression: &SyntaxTerm) -> bool {
     let mut operands = 0;
     let mut current = expression;
@@ -2376,6 +2386,18 @@ fn validate_algebraic_expression_node(
                         },
                         None,
                     ) => {
+                        // A C field takes a C value, not a mathematical
+                        // Integer.
+                        if !is_integer_literal(argument)
+                            && variables.argument_type(argument, click_functions, context)?
+                                == Some(ClickType::Integer)
+                        {
+                            return Err(ClickError::new(format!(
+                                "constructor `{}::{variant}` argument {index} expects {}, got Integer in {context}",
+                                definition.name(),
+                                describe_click_type(field_type),
+                            )));
+                        }
                         // An object pointer field takes a pointer to its own
                         // struct: the C types alone do not tell `struct node*`
                         // from another struct's pointer of the same layout.
@@ -2896,6 +2918,31 @@ fn validate_algebraic_expression_node(
                         .and_then(|function| function.parameters.get(index))
                         .is_some_and(|parameter| parameter.click_type() == &ClickType::Integer)
                     {
+                        // An Integer parameter takes a mathematical Integer:
+                        // neither an algebraic value nor a C value, which
+                        // `to_integer(...)` converts.
+                        if let Some(actual) = validate_algebraic_expression(
+                            argument,
+                            variables,
+                            click_functions,
+                            predicates,
+                            definitions,
+                            context,
+                        )? {
+                            return Err(ClickError::new(format!(
+                                "function `{name}` argument {index} expects Integer, got algebraic {} in {context}",
+                                describe_click_type(&ClickType::Algebraic(actual))
+                            )));
+                        }
+                        if !is_integer_literal(argument)
+                            && let Some(ClickType::Program(actual)) =
+                                variables.argument_type(argument, click_functions, context)?
+                        {
+                            return Err(ClickError::new(format!(
+                                "function `{name}` argument {index} expects Integer, got {} in {context}; convert it with `to_integer(...)`",
+                                describe_interface_type(actual)
+                            )));
+                        }
                         return Ok(Some(ClickType::Integer));
                     }
                     // An argument is at its parameter's type: arithmetic

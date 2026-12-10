@@ -18,5 +18,5 @@ int32 two() {
 ```
 
 ```expect
-fail: an arbitrary Integer literal requires Integer context
+fail: arbitrary Integer literal `99999999999999999999` needs Integer context
 ```
