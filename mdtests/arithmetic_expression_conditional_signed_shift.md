@@ -25,10 +25,13 @@ int32 shift32(int32 n, uint32 d) {
     if d < 31u32 {
         if n >= 0 {
             if to_integer(n as int32) <= to_integer((2147483647 >> d) as int32) {
-                step() by {
-                    have (d & 31u32) == d by close();
-                    have to_integer(2147483647u32 >> (d & 31u32)) == to_integer(2147483647 >> d) by close();
-                    close();
+                step() {
+                    requires (d < 31u32 and n >= 0) implies not d >= 32u32 by close();
+                    requires ((d < 31u32 and n >= 0) and to_integer(n as int32) <= to_integer((2147483647 >> d) as int32)) implies (not d >= 32u32 and not n < 0 and to_integer(n as int32) <= to_integer(2147483647u32 >> (d & 31u32))) by {
+                        have (d & 31u32) == d by close();
+                        have to_integer(2147483647u32 >> (d & 31u32)) == to_integer(2147483647 >> d) by close();
+                        close();
+                    }
                 }
             } else {
                 step();
@@ -43,13 +46,14 @@ int32 shift32(int32 n, uint32 d) {
 int64 shift64(int64 n, uint64 d) {
     ensures true;
 } by {
-    step() by {
-        if d < 63u64 {
-            have (d & 63u64) == d by close();
-            have to_integer(9223372036854775807u64 >> (d & 63u64)) == to_integer(9223372036854775807i64 >> d) by close();
-            close();
-        } else {
-            close();
+    step() {
+        requires (d < 63u64 and n >= 0i64) implies not d >= 64u64 by close();
+        requires ((d < 63u64 and n >= 0i64) and n <= 9223372036854775807i64 >> d) implies (not d >= 64u64 and not n < 0i64 and to_integer(n) <= to_integer(9223372036854775807u64 >> (d & 63u64))) by {
+            intro() {
+                have (d & 63u64) == d by close();
+                have to_integer(9223372036854775807u64 >> (d & 63u64)) == to_integer(9223372036854775807i64 >> d) by close();
+                close();
+            }
         }
     }
 }

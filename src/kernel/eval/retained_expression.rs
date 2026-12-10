@@ -1583,6 +1583,55 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
     }
 }
 
+/// A C short-circuit condition has the same proposition as its logical
+/// conjunction or disjunction once its own evaluation domains are proved.
+fn conditional_guard_proposition(condition: BooleanOperandView<'_>, holds: bool) -> Proposition {
+    if let Some([left, right]) = condition.equality() {
+        if let Some(truth) = right.constant() {
+            return conditional_guard_proposition(left, holds == truth);
+        }
+        if let Some(truth) = left.constant() {
+            return conditional_guard_proposition(right, holds == truth);
+        }
+    }
+    if let Some([guard, yes, no]) = condition.conditional() {
+        if yes.constant() == Some(false) && no.constant() == Some(true) {
+            return conditional_guard_proposition(guard, !holds);
+        }
+        let parts = if no.constant() == Some(false) {
+            Some((yes, true))
+        } else if yes.constant() == Some(true) {
+            Some((no, false))
+        } else {
+            None
+        };
+        if let Some((arm, is_and)) = parts {
+            let guard = Box::new(conditional_guard_proposition(guard, holds));
+            let arm = Box::new(conditional_guard_proposition(arm, holds));
+            return if is_and == holds {
+                Proposition::And(guard, arm)
+            } else {
+                Proposition::Or(guard, arm)
+            };
+        }
+    }
+    condition.truth_claim(holds)
+}
+
+enum PreparedConditionalArm {
+    Scalar(ExecutionValuePath),
+    IndexedRead(ProofObligation),
+}
+
+impl PreparedConditionalArm {
+    fn obligations(&self) -> &[ProofObligation] {
+        match self {
+            Self::Scalar(path) => &path.obligations,
+            Self::IndexedRead(requirement) => std::slice::from_ref(requirement),
+        }
+    }
+}
+
 /// Prepare guarded domains where both arms can be read as scalar terms.
 /// The surrounding arithmetic sees the written conditional. A statement's
 /// final value follows the selected execution path.
@@ -1602,13 +1651,23 @@ fn prepare_scalar_conditional_paths(
         return Ok(None);
     }
 
-    let needs_condition_value = super::ConditionValueScope::is_active();
+    let reading = preparation.reading;
+    let retain_value = as_truth
+        || super::ConditionValueScope::is_active()
+        || !matches!(reading, OperandReading::Selected);
     let _validated = ScalarPreparationScope::enter(ScalarPreparation {
         operands_validated: true,
         ..preparation
     });
     let entry = assumptions.without_facts();
-    let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
+    let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
+        if !retain_value
+            && let Some(bounds) = indexed_access_bounds(state, arm, IndexedAccess::Read)
+        {
+            return Ok(Some(PreparedConditionalArm::IndexedRead(
+                indexed_read_requirement(bounds),
+            )));
+        }
         let _boolean = super::ConditionValueScope::enter();
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
@@ -1630,15 +1689,15 @@ fn prepare_scalar_conditional_paths(
         } else {
             value
         };
-        Ok(Some(ExecutionValuePath {
+        Ok(Some(PreparedConditionalArm::Scalar(ExecutionValuePath {
             outcome: ExpressionOutcome::Value(value),
             ..path
-        }))
+        })))
     };
     let (Some(then_path), Some(else_path)) = (prepare(arms[0])?, prepare(arms[1])?) else {
         return Ok(None);
     };
-    let arms = [then_path, else_path];
+    let prepared = [then_path, else_path];
     let conditions = {
         let _boolean = super::ConditionValueScope::enter();
         evaluate_retained_condition_paths(state, condition, &entry, budget)?
@@ -1655,18 +1714,20 @@ fn prepare_scalar_conditional_paths(
         let Proposition::ConditionIs(test, truth) = &holds else {
             unreachable!("prepared scalar guard is a condition")
         };
-        for (arm, expected) in arms.iter().zip([*truth, !*truth]) {
-            let guard = Proposition::condition_is(test.clone(), expected);
+        for (arm, expected) in prepared.iter().zip([*truth, !*truth]) {
+            let guard = conditional_guard_proposition(test.producer_view(), expected);
             path.obligations
-                .extend(arm.obligations.iter().cloned().map(|obligation| {
+                .extend(arm.obligations().iter().cloned().map(|obligation| {
                     obligation.map_proposition(|goal| {
                         Proposition::Implies(Box::new(guard.clone()), Box::new(goal))
                     })
                 }));
         }
-        let reading = preparation.reading;
-        if needs_condition_value || !matches!(reading, OperandReading::Selected) {
-            let [then_value, else_value] = arms.each_ref().map(|arm| {
+        if retain_value {
+            let [then_value, else_value] = prepared.each_ref().map(|arm| {
+                let PreparedConditionalArm::Scalar(arm) = arm else {
+                    unreachable!("a scalar conditional value uses prepared value arms")
+                };
                 let ExpressionOutcome::Value(value) = &arm.outcome else {
                     unreachable!("prepared arithmetic arm is a value")
                 };
@@ -1719,19 +1780,46 @@ fn prepare_scalar_conditional_paths(
                 path.obligations,
                 assumptions,
             ) {
-                let arm = &arms[usize::from(!truthiness.is_true)];
-                if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                    &truthiness.facts,
-                    &truthiness.obligations,
-                    &arm.facts,
-                    &[],
-                    assumptions,
-                ) {
-                    paths.push(ExecutionValuePath {
-                        outcome: arm.outcome.clone(),
-                        facts,
-                        obligations,
-                    });
+                let index = usize::from(!truthiness.is_true);
+                let mut deferred;
+                let (selected, use_selected_obligations) = match &prepared[index] {
+                    PreparedConditionalArm::Scalar(arm) => (std::slice::from_ref(arm), false),
+                    PreparedConditionalArm::IndexedRead(requirement) => {
+                        let context = assumptions_with_path_context(
+                            assumptions,
+                            &truthiness.facts,
+                            &truthiness.obligations,
+                        );
+                        deferred =
+                            evaluate_expression_value_paths(state, arms[index], &context, budget)?;
+                        // The read's bounds are already in the guarded list.
+                        for arm in &mut deferred {
+                            arm.obligations.retain(|obligation| {
+                                obligation.proposition() != requirement.proposition()
+                            });
+                        }
+                        (deferred.as_slice(), true)
+                    }
+                };
+                for arm in selected {
+                    let selected_obligations = if use_selected_obligations {
+                        arm.obligations.as_slice()
+                    } else {
+                        &[]
+                    };
+                    if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
+                        &truthiness.facts,
+                        &truthiness.obligations,
+                        &arm.facts,
+                        selected_obligations,
+                        assumptions,
+                    ) {
+                        paths.push(ExecutionValuePath {
+                            outcome: arm.outcome.clone(),
+                            facts,
+                            obligations,
+                        });
+                    }
                 }
             }
         }

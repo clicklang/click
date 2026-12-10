@@ -3564,23 +3564,10 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         .then(|| indexed_access_bounds(state, expression, IndexedAccess::Read))
         .flatten();
     let conditional_context = bounds.as_ref().map(|[lower, upper]| {
-        let mut context = assumptions
+        assumptions
             .clone()
             .assume_proposition(lower.clone())
-            .assume_proposition(upper.clone());
-        // The strictly in-bounds read also permits forming its address.
-        if let Proposition::ConditionIs(condition, true) = upper
-            && let Some((MachineIntegerType::Int32, CompareRelation::LessThan, operands)) =
-                condition.producer_view().comparison()
-        {
-            let formation = crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                MachineIntegerType::Int32,
-                CompareRelation::LessEqual,
-                operands,
-            );
-            context = context.assume_condition(formation, true);
-        }
-        context
+            .assume_proposition(upper.clone())
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
     let mut paths = Vec::new();
@@ -3595,19 +3582,20 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             budget,
         )?);
     }
-    if let Some([lower, upper]) = bounds {
-        let requirement = ProofObligation::verification_condition(Proposition::And(
-            Box::new(lower),
-            Box::new(upper),
-        ))
-        .with_context("indexed read requires an in-bounds index")
-        .with_statement_entry_required(true);
+    if let Some(bounds) = bounds {
+        let requirement = indexed_read_requirement(bounds);
         for path in &mut paths {
             path.obligations.push(requirement.clone());
         }
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+pub(super) fn indexed_read_requirement([lower, upper]: [Proposition; 2]) -> ProofObligation {
+    ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+        .with_context("indexed read requires an in-bounds index")
+        .with_statement_entry_required(true)
 }
 
 #[derive(Clone, Copy)]
