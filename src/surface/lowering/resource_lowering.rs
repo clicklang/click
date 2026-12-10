@@ -4036,6 +4036,20 @@ fn requirement_proposition_and_facts_with_assumptions(
         )
         .map_err(|error| {
             let clause = crate::surface::diagnostics::describe_click_proposition(proposition);
+            // A cast the profile cannot represent is the contract's own
+            // mistake: report it as a contract error with the same reason.
+            if error.limit.is_none()
+                && let Some(runtime) = error
+                    .dropped_runtime_error
+                    .as_ref()
+                    .filter(|runtime| runtime.is_contract_expression_refusal())
+            {
+                return ClickError::new(format!(
+                    "could not lower requirement `{clause}`: {}",
+                    runtime.kernel_summary()
+                ))
+                .with_proof_refusal(crate::surface::ProofRefusal::Contract);
+            }
             let refusal = match error.limit {
                 Some(limit) => crate::kernel::ContractEntryRefusal::from_limit(
                     &format!("could not lower requirement `{clause}`"),
