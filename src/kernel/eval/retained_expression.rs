@@ -893,13 +893,13 @@ fn evaluate_binary_paths(
                     }
                 {
                     let operands = [a, b].map(|value| value.machine().expect("signed word").1);
-                    if op == Op::Add
-                        && let Some(requirement) =
-                            super::operators::retained_signed_addition_requirement(
-                                format,
-                                operands,
-                                assumptions,
-                            )
+                    if let Some(requirement) =
+                        super::operators::retained_signed_arithmetic_requirement(
+                            format,
+                            op,
+                            operands,
+                            assumptions,
+                        )
                     {
                         let mut obligations = obligations;
                         obligations.push(requirement);
