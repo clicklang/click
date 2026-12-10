@@ -10460,23 +10460,42 @@ fn raise_integer_address(
         pointee_constant: false,
         explicit_qualification: false,
     };
-    Some(
-        match synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        )? {
-            SyntaxTerm::ProgramExpression(pointer) => SyntaxTerm::ProgramExpression(cast(pointer)),
-            operand => SyntaxTerm::CUnary {
-                operand: Box::new(operand),
-                op: CUnaryOp::Cast(CastShape::new(
-                    ProgramType::UInt64,
-                    crate::kernel::IntegerCastMode::Standard,
-                )),
-            },
+    let expression = if let Some(operand) = pointer.shared().integer_address_operand() {
+        let (MachineIntegerType::UInt64, word) = operand.old_form().written_integer_operand()?
+        else {
+            return None;
+        };
+        // Keep a literal mask and its pointer cast at the recorded word read.
+        let mask_on_left = match word.binary() {
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if left.written_literal_bits().is_some()
+                    && right.written_read_point().is_some() =>
+            {
+                Some(true)
+            }
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if right.written_literal_bits().is_some()
+                    && left.written_read_point().is_some() =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
+        synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None)?
+    } else {
+        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?
+    };
+    Some(match expression {
+        SyntaxTerm::ProgramExpression(pointer) => SyntaxTerm::ProgramExpression(cast(pointer)),
+        operand => SyntaxTerm::CUnary {
+            operand: Box::new(operand),
+            op: CUnaryOp::Cast(CastShape::new(
+                ProgramType::UInt64,
+                crate::kernel::IntegerCastMode::Standard,
+            )),
         },
-    )
+    })
 }
 
 fn synthesize_surface_bitvector(

@@ -1940,6 +1940,53 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_numeric_pointer_address_raises_from_the_masked_word() {
+        let c = include_str!("../../../examples/marked-linked-list/list_next.c");
+        let source = r#"
+import click::integer;
+verifying "list_next.c";
+resource marked_list(node: struct node*) {
+    if node != 0 {
+        owns allocation(node, sizeof(struct node));
+        owns *node;
+        fact aligned(node, 8);
+        let next: struct node* where aligned(next, 8)
+            and node->word == address(next) + (node->word & 1)
+            and ((node->word & ~1) as (struct node *)) == next;
+        owns marked_list(next);
+    }
+}
+struct node* list_next(struct node* node) {
+    requires node != 0;
+    views marked_list(node);
+    ensures address(result) == (node->word & ~1);
+    ensures aligned(result, 8);
+} by {
+    observe(marked_list(node));
+    step_until(function.exit);
+    have address(result) == (node->word & ~1) by {
+        deduce(aligned(result, 8), node->word == address(result) + (node->word & 1));
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("list_next.c", c)]).unwrap();
+        });
+        let addresses = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[6].contains("$integer-address("))
+            .collect::<Vec<_>>();
+        assert!(!addresses.is_empty(), "{lines:#?}");
+        assert!(
+            addresses
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("as Pointer")),
+            "{addresses:#?}"
+        );
+    }
+
+    #[test]
     fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
         let c = r#"
 struct node { int value; struct node *next; };
