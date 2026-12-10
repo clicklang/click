@@ -1107,7 +1107,7 @@ fn collect_written_word_carriers(slot: &WrittenWordSlot, variables: &mut Carrier
                         if let Some(root) = producer.root() {
                             collect_numeric_program_carriers(root, variables);
                         } else {
-                            collect_program_value_carriers(producer.old_form(), variables);
+                            collect_rootless_scalar_carriers(producer, variables);
                         }
                     }
                 }
@@ -1494,14 +1494,43 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
                 collect_machine_operand_carriers(operand, variables);
             }
         }
-        ProgramValue::Pointer(pointer) => {
-            for component in pointer.pointers() {
-                collect_pointer_carriers(component, variables);
-            }
-            for count in pointer.metadata_operands() {
-                collect_machine_operand_carriers(count, variables);
+        ProgramValue::Pointer(pointer) => collect_pointer_value_components(pointer, variables),
+    }
+}
+
+/// Read a rootless scalar slot from what its producer stores. A native
+/// value is read in place. A written pointer-sized integer is read as
+/// `ProgramValue::PointerInteger` is: its numeric value, then its pointer.
+/// Other stored producers keep their compatibility reading.
+fn collect_rootless_scalar_carriers(
+    producer: &crate::kernel::execution_value::RetainedProgramValue,
+    variables: &mut CarrierVariables,
+) {
+    if let Some(value) = producer.stored_native_value() {
+        collect_program_value_carriers(value, variables);
+    } else if let Some((numeric, pointer)) = producer.written_pointer_integer_parts()
+        && let Some(numeric) = numeric.stored_native_value()
+    {
+        if variables.visit() {
+            collect_program_value_carriers(numeric, variables);
+            if variables.visit() {
+                collect_pointer_value_components(pointer, variables);
             }
         }
+    } else {
+        collect_program_value_carriers(producer.old_form(), variables);
+    }
+}
+
+fn collect_pointer_value_components(
+    pointer: &crate::kernel::Pointer,
+    variables: &mut CarrierVariables,
+) {
+    for component in pointer.pointers() {
+        collect_pointer_carriers(component, variables);
+    }
+    for count in pointer.metadata_operands() {
+        collect_machine_operand_carriers(count, variables);
     }
 }
 
@@ -10285,6 +10314,42 @@ mod tests {
         assert!(carriers.program_values.contains(&other));
         assert!(!call.has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn rootless_pointer_integer_scalar_is_read_from_its_stored_parts() {
+        use crate::kernel::execution_value::RetainedProgramValue;
+        use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
+        let _session = VerificationSession::enter();
+        let numeric = Variable(10_993_711);
+        let block = Variable(10_993_712);
+        let value = ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(crate::kernel::test_terms::uint64_variable_value(numeric.0)),
+            pointer: Box::new(Pointer::new(
+                Address::symbolic(block),
+                ProgramType::Int32Pointer,
+            )),
+            kind: PointerIntegerKind::Tagged,
+        });
+        let producer = RetainedProgramValue::from(value.clone());
+        assert!(producer.root().is_none());
+        assert!(producer.written_pointer_integer_parts().is_some());
+        for pointer_terms in [None, Some(Vec::new())] {
+            let mut stored = CarrierVariables::for_rewrite(false);
+            stored.pointer_terms = pointer_terms.clone();
+            collect_rootless_scalar_carriers(&producer, &mut stored);
+            let mut native = CarrierVariables::for_rewrite(false);
+            native.pointer_terms = pointer_terms;
+            collect_program_value_carriers(&value, &mut native);
+            assert!(stored.program_values.contains(&numeric));
+            assert!(stored.program_values.contains(&block));
+            assert_eq!(stored.program_values, native.program_values);
+            assert_eq!(stored.integer, native.integer);
+            assert_eq!(stored.pointer_terms, native.pointer_terms);
+            assert_eq!(stored.read_terms, native.read_terms);
+            assert_eq!(stored.nodes, native.nodes);
+        }
+        assert!(!producer.has_pointer_integer_output());
     }
 
     #[test]
