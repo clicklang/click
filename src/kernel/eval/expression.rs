@@ -3627,6 +3627,7 @@ struct IndexedAccessPlan<'a> {
     base: &'a Pointer,
     range: &'a MemoryRange,
     index: OldMachineTerm,
+    wide: bool,
     element_type: ProgramType,
 }
 
@@ -3665,23 +3666,43 @@ fn indexed_access_plan<'a>(
         return None;
     }
     let base = value.pointer()?;
-    let index = match index {
+    let (format, index) = match index {
         ProgramExpression::Variable(name) => {
             let Some(LocalBinding::Object {
                 value,
-                program_type: ProgramType::Int32,
+                program_type,
                 volatile: false,
                 ..
             }) = state.locals.binding(name)
             else {
                 return None;
             };
-            let (MachineIntegerType::Int32, index) = value.written_machine()? else {
+            let native = value.native();
+            let (format, index) = native.numeric_value().written_integer_operand()?;
+            if MachineIntegerType::from_program_type(*program_type)? != format {
                 return None;
-            };
-            index
+            }
+            (
+                format,
+                index.try_written_predicate_operand().ok()?.into_owned(),
+            )
         }
-        ProgramExpression::Value(value) if !implicit => value.int32_word()?,
+        ProgramExpression::Value(value) if !implicit => {
+            let format = MachineIntegerType::from_program_type(value.program_type())?;
+            (
+                format,
+                value
+                    .machine_word(format)?
+                    .try_written_predicate_operand()
+                    .ok()?
+                    .into_owned(),
+            )
+        }
+        _ => return None,
+    };
+    let wide = match format {
+        MachineIntegerType::Int32 => false,
+        MachineIntegerType::UInt64 if !implicit => true,
         _ => return None,
     };
     let address = base.address();
@@ -3689,7 +3710,7 @@ fn indexed_access_plan<'a>(
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || implicit && index.word32_constant().is_some()
+        || implicit && index.as_const().is_some()
     {
         return None;
     }
@@ -3709,12 +3730,28 @@ fn indexed_access_plan<'a>(
             range
         }
     };
-    if range.has_wide_bounds() || range.element_width() != element_type.byte_width() {
+    if range.has_wide_bounds() != wide || range.element_width() != element_type.byte_width() {
         return None;
     }
-    let index = index.try_written_predicate_operand().ok()?.into_owned();
-    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
-    let upper = StoredConditionTerm::signed_less_than(index.clone(), range.end().clone());
+    let (lower, upper) = if wide {
+        let (start, end) = range.wide_bounds()?;
+        let compare = |relation, left, right| {
+            StoredConditionTerm::unsigned_word64_order_views(
+                relation,
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            )
+        };
+        (
+            compare(CompareRelation::LessEqual, start, &index),
+            compare(CompareRelation::LessThan, &index, end),
+        )
+    } else {
+        (
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+        )
+    };
     if !implicit
         && [lower.producer_view(), upper.producer_view()]
             .into_iter()
@@ -3730,6 +3767,7 @@ fn indexed_access_plan<'a>(
         base,
         range,
         index,
+        wide,
         element_type,
     })
 }
@@ -3758,10 +3796,12 @@ pub(super) fn prepare_indexed_scalar_read(
                 .assume_proposition(upper.clone()),
             PureFactContext::assume_proposition,
         );
-    let address = plan
-        .base
-        .address()
-        .offset_by_elements(plan.index, plan.element_type.byte_width());
+    let address = plan.base.address().offset_by_typed_elements(
+        plan.index,
+        plan.element_type.byte_width(),
+        plan.wide,
+        plan.wide,
+    );
     let lvalue = LValue::memory_with_volatile(address, plan.element_type, false)
         .with_bounds_of(plan.base)
         .with_access_class(CAccessClass::of_kernel_type(plan.element_type));
