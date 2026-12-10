@@ -2008,6 +2008,8 @@ void inspect(struct node* p) {
 } by {
     observe(chain(p));
     have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
+    let child = obtain(exists (link: struct node*) { contains(chain(p), chain(link)) });
+    have contains(chain(p), chain(child)) by close();
 }
 "#;
         let lines = capture(|| {

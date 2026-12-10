@@ -16,7 +16,8 @@ use crate::kernel::{
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
     KernelTerm, KernelTermNode, MachineIntegerType, ProgramType, ProgramValue,
-    PureFunctionArgument, SharedIntegerTerm, SharedMemory, Sort, Term,
+    PureFunctionArgument, Resource, ResourceFieldValue, SharedIntegerTerm, SharedMemory, Sort,
+    Term,
 };
 #[cfg(test)]
 use crate::kernel::{CompareRelation, FloatCondition, Pointer};
@@ -812,12 +813,20 @@ enum AlphaPropositionKey {
         bytes: AlphaBitvectorKey,
         wide: bool,
     },
+    ResourceContains(AlphaDeclaredResourceKey, AlphaDeclaredResourceKey),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
     Not(Box<Self>),
     Implies(Box<Self>, Box<Self>),
     ForAll(Sort, Box<Self>),
     Exists(Sort, Box<Self>),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+struct AlphaDeclaredResourceKey {
+    name: String,
+    token: bool,
+    arguments: Vec<AlphaPureFunctionArgumentKey>,
 }
 
 /// A predicate argument's bounded selector key. A `ExecutionState` uses its memory
@@ -2820,6 +2829,47 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
     })
 }
 
+fn alpha_declared_resource_key<const ALLOW_LOADS: bool>(
+    resource: &Resource,
+    bindings: &mut AlphaBindings,
+    next_binder: &mut usize,
+) -> Option<AlphaDeclaredResourceKey> {
+    let (name, arguments, token) = match resource {
+        Resource::Composite { name, arguments } => (name, arguments, false),
+        Resource::Token { name, arguments } => (name, arguments, true),
+        _ => return None,
+    };
+    let arguments = arguments
+        .iter()
+        .map(|argument| {
+            Some(match argument {
+                ResourceFieldValue::Program(value) => {
+                    AlphaPureFunctionArgumentKey::Value(alpha_program_value_key_with_bindings::<
+                        ALLOW_LOADS,
+                    >(
+                        value, bindings, next_binder
+                    )?)
+                }
+                ResourceFieldValue::Integer(value) => AlphaPureFunctionArgumentKey::Integer(
+                    alpha_integer_key_with_bindings(value, bindings, next_binder)?,
+                ),
+                ResourceFieldValue::Algebraic(value) => {
+                    AlphaPureFunctionArgumentKey::Algebraic(alpha_algebraic_key_with_bindings::<
+                        ALLOW_LOADS,
+                    >(
+                        value, bindings, next_binder
+                    )?)
+                }
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(AlphaDeclaredResourceKey {
+        name: name.clone(),
+        token,
+        arguments,
+    })
+}
+
 fn alpha_application_count_key<const ALLOW_LOADS: bool>(
     application: &crate::kernel::SharedPureApplication,
     bindings: &mut AlphaBindings,
@@ -4401,6 +4451,10 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
             bindings.state_aware = prior_state_aware;
             key?
         }
+        Proposition::ResourceContains { parent, child } => AlphaPropositionKey::ResourceContains(
+            alpha_declared_resource_key::<ALLOW_LOADS>(parent, bindings, next_binder)?,
+            alpha_declared_resource_key::<ALLOW_LOADS>(child, bindings, next_binder)?,
+        ),
         Proposition::And(left, right) => {
             let (left, right) = binary(left, right, bindings, next_binder)?;
             AlphaPropositionKey::And(left, right)
