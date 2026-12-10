@@ -1687,6 +1687,27 @@ pub(super) fn evaluate_native_expression_paths(
                             ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::InvalidMemory);
                         continue;
                     }
+                    let loadable = || {
+                        Proposition::memory_loadable(
+                            state.memory(),
+                            state.memory_point(),
+                            pointer.address().clone(),
+                            OldMachineTerm::constant(width).into(),
+                            false,
+                        )
+                    };
+                    let context =
+                        "reference binding requires live storage for the complete referent";
+                    if retains_written_statement_domains(assumptions) {
+                        if !state.memory().access_in_bounds(pointer.address(), width) {
+                            path.obligations.push(
+                                ProofObligation::verification_condition(loadable())
+                                    .with_context(context)
+                                    .with_statement_entry_required(true),
+                            );
+                        }
+                        continue;
+                    }
                     // A wide range states no loadable fact, which counts
                     // bytes in 32 bits. A held range that permits reading
                     // the whole referent is the same evidence of live
@@ -1706,14 +1727,8 @@ pub(super) fn evaluate_native_expression_paths(
                     let _ = add_proof_obligation_with_context(
                         &mut path.obligations,
                         assumptions,
-                        Proposition::memory_loadable(
-                            state.memory(),
-                            state.memory_point(),
-                            pointer.address().clone(),
-                            OldMachineTerm::constant(width).into(),
-                            false,
-                        ),
-                        Some("reference binding requires live storage for the complete referent"),
+                        loadable(),
+                        Some(context),
                     );
                 }
             }

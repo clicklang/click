@@ -479,6 +479,49 @@ fn checked_object_address_accepts_uninitialized_storage_without_reading_it() {
 }
 
 #[test]
+fn written_reference_retains_its_storage_obligation_under_an_exact_fact() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let address = Address::symbolic(Variable(990_010));
+    let expression = crate::kernel::program_expression::checked_object_address(
+        crate::kernel::program_expression::typed_load(
+            ProgramExpression::value(ProgramValue::typed_pointer(
+                address.clone(),
+                ProgramType::Int32Pointer,
+            )),
+            ProgramType::Int32,
+        ),
+    );
+    let requirement = Proposition::memory_loadable(
+        state.memory(),
+        state.memory_point(),
+        address,
+        OldMachineTerm::constant(4).into(),
+        false,
+    );
+    let before = PureFactContext::new().retaining_written_statement_domains();
+    let after = before.clone().assume_proposition(requirement.clone());
+    for facts in [&before, &after] {
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            facts,
+            &mut ExecutionBudget::for_program_expression(&expression),
+        )
+        .unwrap();
+        let [path] = paths.as_slice() else {
+            panic!("a checked reference has one prepared path");
+        };
+        assert!(matches!(path.outcome, ExpressionOutcome::Value(_)));
+        let [obligation] = path.obligations.as_slice() else {
+            panic!("a checked reference requires live storage");
+        };
+        assert_eq!(obligation.proposition(), &requirement);
+        assert!(obligation.requires_statement_entry());
+    }
+}
+
+#[test]
 fn checked_object_address_rejects_one_past_while_c_address_cancellation_preserves_it() {
     let state = normal(
         ExecutionState::new(),
