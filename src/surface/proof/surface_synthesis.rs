@@ -4757,6 +4757,21 @@ fn synthesize_surface_atomic_proposition(
                 |(_, sign)| *sign,
             )
         }));
+    // The comparison's own operand roots, where the condition retains them:
+    // each keeps what its export drops (a literal's written carrier, a
+    // read's place), so an operand is raised from its root, not from an
+    // import of its export.
+    let retained_roots = condition
+        .producer_view()
+        .comparison()
+        .filter(|(retained, order, _)| *retained == format && *order == relation)
+        .and_then(|(_, _, operands)| match operands {
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] => Some([left.clone(), right.clone()]),
+            _ => None,
+        });
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
         if signed_word
@@ -4867,7 +4882,17 @@ fn synthesize_surface_atomic_proposition(
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
+            let root = match &retained_roots {
+                Some([left_root, right_root]) => {
+                    if std::ptr::eq(term, left) {
+                        left_root.clone()
+                    } else {
+                        right_root.clone()
+                    }
+                }
+                None => crate::kernel::KernelTermImport::default().machine(format, term),
+            };
+            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
         };
         let mut expression = expression;
         if signed_word {
@@ -6958,6 +6983,23 @@ fn raise_kernel_term_dispatch(
                     .iter()
                     .copied()
                     .all(|operand| unsigned_cast(operand) || operand.variable().is_some());
+            // A `uint32` equality spells its literal operands as `uint32`
+            // literals, as the condition raiser does: a high word, or one
+            // beside another literal, is `4294967295u32`, not a cast of
+            // its `int32` spelling.
+            let unsigned_word_equality =
+                *relation == CompareRelation::Equal && *format == MachineIntegerType::UInt32;
+            let words = arguments
+                .each_ref()
+                .map(|term| V::Shared(term).written_word32());
+            let literals = [0, 1].map(|index| {
+                let bits = words[index].filter(|_| unsigned_word_equality)?;
+                (bits >= 1 << 31 || words[1 - index].is_some()).then(|| {
+                    SyntaxTerm::ProgramExpression(
+                        crate::kernel::program_expression::uint32_literal(bits),
+                    )
+                })
+            });
             let operand = |term| {
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
                 if unsigned_literal || (unsigned_word && unsigned_cast(V::Shared(term))) {
@@ -7007,8 +7049,12 @@ fn raise_kernel_term_dispatch(
                 })
                 .ok();
             }
+            let [left_literal, right_literal] = literals;
             noted_bool_value(SyntaxProposition::Comparison {
-                left: operand(&arguments[0])?,
+                left: match left_literal {
+                    Some(literal) => literal,
+                    None => operand(&arguments[0])?,
+                },
                 operator: match relation {
                     CompareRelation::Equal => ComparisonOperator::Equal,
                     CompareRelation::LessThan => ComparisonOperator::LessThan,
@@ -7016,7 +7062,10 @@ fn raise_kernel_term_dispatch(
                     CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
                     CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
                 },
-                right: operand(&arguments[1])?,
+                right: match right_literal {
+                    Some(literal) => literal,
+                    None => operand(&arguments[1])?,
+                },
             })
             .ok()?
         }

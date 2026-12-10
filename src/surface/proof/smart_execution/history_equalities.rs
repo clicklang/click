@@ -779,9 +779,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Use the named store to preserve the exact field observation across
     /// its two endpoints. A struct's field resource can include padding,
     /// so use the byte extent of the load selected by the checked goal.
+    /// `target` spells the goal at the region's ends and selects the region;
+    /// `goal` is the goal as written, which closes by the preserved equality.
     pub(in crate::surface::proof) fn try_anchored_field_preservation(
         search_input: &Proof<'a>,
         target: &SyntaxProposition,
+        goal: &SyntaxProposition,
         address: &crate::kernel::Address,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
@@ -859,7 +862,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let preserve = ProofCertificate::from_steps(vec![ProofStep::Preserve(separation)])
             .expect("ordinary field preservation");
         attempt::candidate_outcome(proof.driver().apply_ordinary_transport_steps(
-            target,
+            goal,
             vec![
                 ProofStep::Have {
                     proposition: equality,
