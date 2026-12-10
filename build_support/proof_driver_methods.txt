@@ -56,6 +56,8 @@ complete_finishing_proposition_arm
 run_proposition_interface_arm
 run_joining_proposition_cases
 run_return_interface
+run_return_interface_arm
+check_interface_arm
 run_conjunct_proofs
 run_case_arms
 run_pure_match_group

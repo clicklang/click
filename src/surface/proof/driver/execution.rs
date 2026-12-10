@@ -154,7 +154,9 @@ fn ends_maintenance_after_split(mut continuation: &InternalProofNode) -> bool {
 /// A fact interface on an unchanged return state is a single proposition
 /// proof by cases. The continuation stays on the incoming outcome and the
 /// checked arm fact deltas supply additional common facts.
-fn return_interface_facts(assertions: &[ProofAssertion]) -> SyntaxProposition {
+pub(in crate::surface::proof) fn return_interface_facts(
+    assertions: &[ProofAssertion],
+) -> SyntaxProposition {
     assertions
         .iter()
         .filter_map(|assertion| match assertion {
@@ -484,13 +486,17 @@ fn group_return_case_arms(
     {
         return None;
     }
+    let single_finishing_arm = finishing.len() == 1;
     let join_group = |arms: Vec<(usize, (&SyntaxProposition, &InternalProofNode))>,
-                      interface: Option<&[ProofAssertion]>| {
+                      finishes: bool| {
         let mut arms = arms.into_iter();
         let checked_arm = |position, body: &InternalProofNode| {
+            if finishes {
+                return body.clone();
+            }
             close_return_group_arm_interface(
                 body,
-                interface,
+                ensuring,
                 index,
                 SYNTHETIC_SOURCE_INDEX_BASE + occurrence + position,
             )
@@ -505,7 +511,7 @@ fn group_return_case_arms(
                     index,
                     source_index: synthetic_base + position,
                     disjunction: disjunction.clone(),
-                    ensuring: interface.map(<[_]>::to_vec),
+                    ensuring: ensuring.map(<[_]>::to_vec),
                     then_branch: Box::new(left),
                     else_branch: Box::new(checked_arm(position, body)),
                     continuation: Box::new(InternalProofNode::Done),
@@ -514,10 +520,14 @@ fn group_return_case_arms(
             },
         )
     };
-    let (finishes, private) = join_group(finishing, None);
-    let (continues, shared) = join_group(continuing, ensuring);
-    Some((
-        SyntaxProposition::Or(Box::new(finishes), Box::new(continues)),
+    let (finishes, private) = join_group(finishing, true);
+    let (continues, shared) = join_group(continuing, false);
+    // A single arm already has the marker that leaves the shared suffix.
+    // A group needs an outer route, but its inner arms retain the written
+    // interface for tactics that precede their own finish.
+    let private = if single_finishing_arm {
+        private
+    } else {
         InternalProofNode::Linear {
             tactics: vec![IndexedTactic {
                 index,
@@ -525,7 +535,11 @@ fn group_return_case_arms(
                 tactic: ProofTactic::Finish,
             }],
             continuation: Box::new(private),
-        },
+        }
+    };
+    Some((
+        SyntaxProposition::Or(Box::new(finishes), Box::new(continues)),
+        private,
         shared,
     ))
 }
@@ -752,10 +766,6 @@ fn group_return_match_arms(
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let condition = super::super::proof_object::match_arm_group_condition(source, &finishing);
-    let source_match = Arc::new(ProofMatch {
-        ensuring: None,
-        ..(**source).clone()
-    });
     let finish = || IndexedTactic {
         index,
         source_index: SYNTHETIC_SOURCE_INDEX_BASE + occurrence,
@@ -786,11 +796,7 @@ fn group_return_match_arms(
     let group = |is_finishing_group| InternalProofNode::Match {
         index,
         source_index: occurrence,
-        proof_match: if is_finishing_group {
-            Arc::clone(&source_match)
-        } else {
-            Arc::clone(source)
-        },
+        proof_match: Arc::clone(source),
         arms: arms
             .iter()
             .enumerate()

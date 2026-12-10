@@ -397,6 +397,62 @@ fn checked_balanced_return_match<'a>(
         .transpose()
 }
 
+/// Keep proposition steps in the selected arm's own goal scope. A resource
+/// operation still belongs to the outcome cursor and is left there.
+fn return_arm_source_step(step: &DeferredPostExecutionTactic) -> Option<ProofTactic> {
+    match &step.tactic {
+        PostExecutionTactic::Leaf(tactic)
+            if SourceContext::PureGoal.leaf_step(tactic).is_some()
+                || matches!(
+                    tactic,
+                    ProofTactic::Close | ProofTactic::Finish | ProofTactic::IntroBlock { .. }
+                ) =>
+        {
+            Some(tactic.clone())
+        }
+        PostExecutionTactic::Apply(application) => {
+            Some(ProofTactic::ApplyTheorem(application.clone()))
+        }
+        PostExecutionTactic::Have(have) => Some(ProofTactic::Have(have.clone())),
+        PostExecutionTactic::Both(tactic) => Some(tactic.clone()),
+        PostExecutionTactic::Deduce(deduce) => Some(ProofTactic::Deduce(deduce.clone())),
+        PostExecutionTactic::Solve => Some(ProofTactic::Solve),
+        _ => None,
+    }
+}
+
+fn check_selected_return_arm_interface<'a>(
+    proof: &mut Option<Proof<'a>>,
+    assertions: Option<&[ProofAssertion]>,
+    arm: &[DeferredPostExecutionTactic],
+    surface_tactics: &mut Vec<ProofTactic>,
+) -> Result<usize, ClickError> {
+    let Some(assertions) = assertions else {
+        return Ok(0);
+    };
+    let source: Vec<_> = arm.iter().map_while(return_arm_source_step).collect();
+    if source.is_empty() || matches!(source.first(), Some(ProofTactic::Finish)) {
+        return Ok(0);
+    }
+    if source.len() != arm.len() {
+        return Ok(0);
+    }
+    let root = required_outcome(proof)?;
+    let sites = arm
+        .iter()
+        .take(source.len())
+        .map(|step| root.site().at_source_tactic(step.source_index))
+        .collect::<Vec<_>>();
+    let (root, checked, consumed) = root.driver().run_return_interface_arm(
+        super::checked_drivers::return_interface_facts(assertions),
+        &source,
+        &sites,
+    )?;
+    *proof = Some(root);
+    surface_tactics.extend(checked);
+    Ok(consumed)
+}
+
 /// Visit one leaf at a time so each control node sees the checked facts left
 /// by all preceding leaves. `call_depth` follows nested `outcomes` arms only;
 /// sibling controls in the continuation keep their enclosing depth.
@@ -569,7 +625,14 @@ fn next_checked_post_execution_tactic<'a>(
             let tactics = arms.get(arm).ok_or_else(|| {
                 ClickError::new("a post-execution `match` path names an arm it does not have")
             })?;
-            pending.extend(tactics.iter().rev().map(|tactic| {
+            locals.enter(proof, deferred.source_index, Some(&bindings));
+            let consumed = check_selected_return_arm_interface(
+                proof,
+                source.ensuring.as_deref(),
+                tactics,
+                surface_tactics,
+            )?;
+            pending.extend(tactics[consumed..].iter().rev().map(|tactic| {
                 PendingPostExecutionTactic::Tactic(tactic, call_depth, Some(bindings.clone()))
             }));
             continue;
@@ -702,8 +765,19 @@ fn next_checked_post_execution_tactic<'a>(
                 scope.clone(),
             ));
         }
+        let assertions = match &choices.last().expect("selected arm").selector {
+            SurfacePathSelector::IfEnsuring(_, assertions)
+            | SurfacePathSelector::Disjunction(_, Some(assertions)) => Some(assertions.as_ref()),
+            _ => None,
+        };
+        let consumed = if assertions.is_some() {
+            locals.enter(proof, deferred.source_index, scope.as_ref());
+            check_selected_return_arm_interface(proof, assertions, arm, surface_tactics)?
+        } else {
+            0
+        };
         pending.extend(
-            arm.iter().rev().map(|tactic| {
+            arm[consumed..].iter().rev().map(|tactic| {
                 PendingPostExecutionTactic::Tactic(tactic, child_depth, scope.clone())
             }),
         );

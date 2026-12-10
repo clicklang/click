@@ -452,6 +452,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         Ok(done)
     }
 
+    /// Check a returned arm on the written fact interface. The ordinary
+    /// proposition runner stops at the actual finish, leaving the outcome's
+    /// contract goal and the remaining source tactics to the outcome driver.
+    pub(in crate::surface::proof) fn run_return_interface_arm(
+        &self,
+        proposition: SyntaxProposition,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+    ) -> Result<(Proof<'a>, Vec<ProofTactic>, usize), ClickError> {
+        let (proof, certificate, finish) =
+            self.check_interface_arm(proposition, tactics, sites, !implicit_solve_disabled())?;
+        Ok((
+            proof,
+            certificate.to_proof_tactics(),
+            finish.unwrap_or(tactics.len()),
+        ))
+    }
+
     fn run_proposition_arm(
         &self,
         body: &[ProofTactic],
@@ -534,7 +552,29 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         implicit_tail: bool,
         interface: &PropositionArmInterface<'_>,
     ) -> Result<Proof<'a>, ClickError> {
-        let scope = self.open_have(interface.goal.clone())?;
+        let (proof, _, finish) =
+            self.check_interface_arm(interface.goal.clone(), tactics, sites, implicit_tail)?;
+        let Some(index) = finish else {
+            return Ok(proof);
+        };
+        proof.driver().complete_finishing_proposition_arm(
+            &tactics[index + 1..],
+            &sites[index + 1..],
+            implicit_tail,
+            &sites[index],
+        )
+    }
+
+    fn check_interface_arm(
+        &self,
+        proposition: SyntaxProposition,
+        tactics: &[ProofTactic],
+        sites: &[ProofStepSite],
+        implicit_tail: bool,
+    ) -> Result<(Proof<'a>, ProofCertificate, Option<usize>), ClickError> {
+        let scope = self.open_have(proposition)?;
+        let entry = scope.body();
+        let marker = entry.checkpoint();
         let mut body = tactics.to_vec();
         body.push(ProofTactic::Close);
         let mut locations = sites.to_vec();
@@ -544,10 +584,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 .cloned()
                 .unwrap_or_else(|| self.proof.site().clone()),
         );
-        let mut end = scope.body().clone();
+        let mut end = entry.clone();
         let mut pending = None;
         let mut finish_at = PropositionArmFinish::default();
-        let completed = scope.body().driver().run_linear_script(
+        let completed = entry.driver().run_linear_script(
             &body,
             &locations,
             &mut None,
@@ -558,29 +598,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             Some(&mut end),
             Some(&mut finish_at),
         )?;
+        let all_cases = finish_at.all_cases.as_ref().unwrap_or(entry);
         if let Some(index) = finish_at.position {
             let prefix = completed.as_ref().or(pending.as_ref()).ok_or_else(|| {
                 self.proof
                     .step_error("could not check this arm up to `finish()`")
             })?;
-            let all_cases = finish_at.all_cases.as_ref().unwrap_or(scope.body());
+            let checked = prefix.certificate_since(&marker)?;
             let resumed =
                 scope.finish_proposition_interface_arm(all_cases, prefix, completed.is_some())?;
-            return resumed.driver().complete_finishing_proposition_arm(
-                &tactics[index + 1..],
-                &sites[index + 1..],
-                implicit_tail,
-                &sites[index],
-            );
+            return Ok((resumed, checked, Some(index)));
         }
         let completed = completed.ok_or_else(|| {
             self.proof
                 .step_error("joining arm did not establish its interface")
         })?;
+        let checked = completed.certificate_since(&marker)?;
         let mut common = ReturnJoinFacts::default();
-        let all_cases = finish_at.all_cases.as_ref().unwrap_or(scope.body());
-        common.include(scope.body(), all_cases)?;
-        scope.join_proposition_interface_arm(completed, common.into_common().collect())
+        common.include(entry, all_cases)?;
+        let resumed =
+            scope.join_proposition_interface_arm(completed, common.into_common().collect())?;
+        Ok((resumed, checked, None))
     }
 
     fn run_joining_proposition_cases(
