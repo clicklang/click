@@ -2745,6 +2745,8 @@ fn observed_containment(
     let mut child_variables = std::collections::BTreeSet::new();
     crate::kernel::reasoning::collect_resource_bitvector_variables(parent, &mut parent_variables);
     crate::kernel::reasoning::collect_resource_bitvector_variables(child, &mut child_variables);
+    // The selected body's checked child supplies the witness for this
+    // existential. The view still uses the selected child itself.
     for witness in anonymous_witnesses.iter().rev() {
         if child_variables.contains(&witness.variable)
             && !parent_variables.contains(&witness.variable)

@@ -15437,16 +15437,20 @@ fn bind_composite_witness_values(
             word.as_ref()
                 .map(super::eval::canonical_term)
                 .hash(&mut hasher);
-            let variable = Variable(4_000_000_000 + hasher.finish() % 4_000_000_000);
-            if let Some(anonymous) = anonymous.as_deref_mut() {
-                anonymous.push(AnonymousResourceWitness {
-                    name: witness.name().to_owned(),
-                    variable,
-                    program_type: witness.program_type(),
-                });
-            }
+            let variable =
+                Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());
             Address::symbolic(variable)
         });
+        if let Some(anonymous) = anonymous.as_deref_mut()
+            && let AddressBase::Symbolic(variable) = &pointer.base
+            && variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+        {
+            anonymous.push(AnonymousResourceWitness {
+                name: witness.name().to_owned(),
+                variable: *variable,
+                program_type: witness.program_type(),
+            });
+        }
         let value = ProgramValue::typed_pointer(pointer, witness.program_type());
         state.locals.bind_logical_typed(
             witness.name().to_string(),
