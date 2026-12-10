@@ -30,6 +30,8 @@ theorem rev_onto_length_transport(xs: List<int32>, a: List<int32>, b: List<int32
                     == list::length(List<int32>::Cons(head, b)) by {
                     reveal(list::length(List<int32>::Cons(head, a)));
                     reveal(list::length(List<int32>::Cons(head, b)));
+                    rewrite(list::length(List<int32>::Cons(head, a)), Nat::Succ(list::length(a)));
+                    rewrite(list::length(List<int32>::Cons(head, b)), Nat::Succ(list::length(b)));
                     rewrite(list::length(a), list::length(b));
                     close();
                 }

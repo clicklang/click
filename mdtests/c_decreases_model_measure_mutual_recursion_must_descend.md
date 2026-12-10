@@ -58,6 +58,7 @@ theorem links_len_is_nonnegative(m: Links) {
             Links::Cons(rest) => {
                 apply(ih(rest));
                 reveal(links_len(Links::Cons(rest)));
+                rewrite(links_len(Links::Cons(rest)), links_len(rest) + 1);
                 deduce(0 <= links_len(rest));
             }
         }

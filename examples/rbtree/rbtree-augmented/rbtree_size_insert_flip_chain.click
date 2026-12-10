@@ -208,7 +208,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                         SizedTree::Empty => {
                                             reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)));
                                             reveal(sized_flip_uncle_red(SizedTree::Empty));
-                                            have sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); close(); }
+                                            have sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); rewrite(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Empty, up)), if sized_flip_uncle_red(SizedTree::Empty) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Empty), 0); close(); }
                                             have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                 rewrite(at(iteration,state.chain), SizedFlipChain::LL(p, g, pv, gv, other, uncle, up));
                                                 rewrite(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -220,7 +220,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                 Color::Black => {
                                                     reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)));
                                                     reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, uc, uv, ul, ur)));
-                                                    have sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); close(); }
+                                                    have sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); rewrite(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)), if Color::Black == Color::Red { 1 } else { 0 }); close(); }
                                                     have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::LL(p, g, pv, gv, other, uncle, up));
                                                         rewrite(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -233,7 +233,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)) == sized_flip_allowed(up) by {
                                                         rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Red);
                                                         reveal(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)));
-                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur))); close();
+                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)));
+                                                        rewrite(sized_flip_allowed(SizedFlipChain::LL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 });
+                                                        rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)), if Color::Red == Color::Red { 1 } else { 0 }); close();
                                                     }
                                                     have sized_flip_allowed(up) == 1 by close();
                                                     let { metadata: u_size, left: u_left, right: u_right } = unfold(uncle_tree);
@@ -241,7 +243,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                         if ug == g { close(); } else {
                                                             have sized_parent_is(uncle,g) == 0 by {
                                                                 rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur));
-                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g));
+                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g)); rewrite(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur), g), if ug == g { 1 } else { 0 });
                                                                 deduce(not (ug == g));
                                                             }
                                                             have not (sized_parent_is(uncle,g) == 1) by {
@@ -324,7 +326,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     have sized_parent_is(at(iteration,state.model), p) == 1 by {
                                                         rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p));
+                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p)); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), p), if above == p { 1 } else { 0 });
                                                         deduce(above == p);
                                                     }
                                                     reveal(sized_value(at(iteration,state.model)));
@@ -353,7 +355,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_depth(state.chain) < sized_flip_depth(at(iteration,state.chain)) by {
                                                         rewrite(state.chain, up);
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::LL(p, g, pv, gv, other, uncle, up));
-                                                        reveal(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); deduce();
+                                                        reveal(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::LL(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce();
                                                     }
                                                     reveal(sized_flip_node(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, at(iteration,state.model), other), SizedTree::Node(u, g, Color::Black, uv, ul, ur))));
                                                     reveal(sized_flip_color(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, at(iteration,state.model), other), SizedTree::Node(u, g, Color::Black, uv, ul, ur))));
@@ -381,7 +383,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                         SizedTree::Empty => {
                                             reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)));
                                             reveal(sized_flip_uncle_red(SizedTree::Empty));
-                                            have sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); close(); }
+                                            have sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); rewrite(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Empty, up)), if sized_flip_uncle_red(SizedTree::Empty) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Empty), 0); close(); }
                                             have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                 rewrite(at(iteration,state.chain), SizedFlipChain::LR(p, g, pv, gv, other, uncle, up));
                                                 rewrite(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -393,7 +395,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                 Color::Black => {
                                                     reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)));
                                                     reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, uc, uv, ul, ur)));
-                                                    have sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); close(); }
+                                                    have sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); rewrite(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)), if Color::Black == Color::Red { 1 } else { 0 }); close(); }
                                                     have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::LR(p, g, pv, gv, other, uncle, up));
                                                         rewrite(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -406,7 +408,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)) == sized_flip_allowed(up) by {
                                                         rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Red);
                                                         reveal(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)));
-                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur))); close();
+                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)));
+                                                        rewrite(sized_flip_allowed(SizedFlipChain::LR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 });
+                                                        rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)), if Color::Red == Color::Red { 1 } else { 0 }); close();
                                                     }
                                                     have sized_flip_allowed(up) == 1 by close();
                                                     let { metadata: u_size, left: u_left, right: u_right } = unfold(uncle_tree);
@@ -414,7 +418,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                         if ug == g { close(); } else {
                                                             have sized_parent_is(uncle,g) == 0 by {
                                                                 rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur));
-                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g));
+                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g)); rewrite(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur), g), if ug == g { 1 } else { 0 });
                                                                 deduce(not (ug == g));
                                                             }
                                                             have not (sized_parent_is(uncle,g) == 1) by {
@@ -497,7 +501,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     have sized_parent_is(at(iteration,state.model), p) == 1 by {
                                                         rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p));
+                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p)); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), p), if above == p { 1 } else { 0 });
                                                         rewrite(above, p);
                                                         close();
                                                     }
@@ -527,7 +531,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_depth(state.chain) < sized_flip_depth(at(iteration,state.chain)) by {
                                                         rewrite(state.chain, up);
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::LR(p, g, pv, gv, other, uncle, up));
-                                                        reveal(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); deduce();
+                                                        reveal(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::LR(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce();
                                                     }
                                                     reveal(sized_flip_node(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, other, at(iteration,state.model)), SizedTree::Node(u, g, Color::Black, uv, ul, ur))));
                                                     reveal(sized_flip_color(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(p, g, Color::Black, pv, other, at(iteration,state.model)), SizedTree::Node(u, g, Color::Black, uv, ul, ur))));
@@ -555,7 +559,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                         SizedTree::Empty => {
                                             reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)));
                                             reveal(sized_flip_uncle_red(SizedTree::Empty));
-                                            have sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); close(); }
+                                            have sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); rewrite(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Empty, up)), if sized_flip_uncle_red(SizedTree::Empty) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Empty), 0); close(); }
                                             have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                 rewrite(at(iteration,state.chain), SizedFlipChain::RL(p, g, pv, gv, other, uncle, up));
                                                 rewrite(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -567,7 +571,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                 Color::Black => {
                                                     reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)));
                                                     reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, uc, uv, ul, ur)));
-                                                    have sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); close(); }
+                                                    have sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); rewrite(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)), if Color::Black == Color::Red { 1 } else { 0 }); close(); }
                                                     have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::RL(p, g, pv, gv, other, uncle, up));
                                                         rewrite(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -580,7 +584,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)) == sized_flip_allowed(up) by {
                                                         rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Red);
                                                         reveal(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)));
-                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur))); close();
+                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)));
+                                                        rewrite(sized_flip_allowed(SizedFlipChain::RL(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 });
+                                                        rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)), if Color::Red == Color::Red { 1 } else { 0 }); close();
                                                     }
                                                     have sized_flip_allowed(up) == 1 by close();
                                                     let { metadata: u_size, left: u_left, right: u_right } = unfold(uncle_tree);
@@ -588,7 +594,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                         if ug == g { close(); } else {
                                                             have sized_parent_is(uncle,g) == 0 by {
                                                                 rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur));
-                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g));
+                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g)); rewrite(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur), g), if ug == g { 1 } else { 0 });
                                                                 have (if ug == g { 1 } else { 0 }) == 0 by close();
                                                                 rewrite(if ug == g { 1 } else { 0 }, 0);
                                                                 close();
@@ -676,7 +682,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     have sized_parent_is(at(iteration,state.model), p) == 1 by {
                                                         rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p));
+                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p)); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), p), if above == p { 1 } else { 0 });
                                                         rewrite(above, p);
                                                         close();
                                                     }
@@ -706,7 +712,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_depth(state.chain) < sized_flip_depth(at(iteration,state.chain)) by {
                                                         rewrite(state.chain, up);
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::RL(p, g, pv, gv, other, uncle, up));
-                                                        reveal(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); deduce();
+                                                        reveal(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::RL(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce();
                                                     }
                                                     reveal(sized_flip_node(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(u, g, Color::Black, uv, ul, ur), SizedTree::Node(p, g, Color::Black, pv, at(iteration,state.model), other))));
                                                     reveal(sized_flip_color(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(u, g, Color::Black, uv, ul, ur), SizedTree::Node(p, g, Color::Black, pv, at(iteration,state.model), other))));
@@ -734,7 +740,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                         SizedTree::Empty => {
                                             reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)));
                                             reveal(sized_flip_uncle_red(SizedTree::Empty));
-                                            have sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); close(); }
+                                            have sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Empty); reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Empty, up))); reveal(sized_flip_uncle_red(SizedTree::Empty)); rewrite(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Empty, up)), if sized_flip_uncle_red(SizedTree::Empty) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Empty), 0); close(); }
                                             have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                 rewrite(at(iteration,state.chain), SizedFlipChain::RR(p, g, pv, gv, other, uncle, up));
                                                 rewrite(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -746,7 +752,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                 Color::Black => {
                                                     reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)));
                                                     reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, uc, uv, ul, ur)));
-                                                    have sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); close(); }
+                                                    have sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)) == 0 by { rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Black); reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up))); reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur))); rewrite(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Black, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 }); rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Black, uv, ul, ur)), if Color::Black == Color::Red { 1 } else { 0 }); close(); }
                                                     have not (sized_flip_allowed(at(iteration,state.chain)) == 1) by {
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::RR(p, g, pv, gv, other, uncle, up));
                                                         rewrite(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)), 0); close();
@@ -759,7 +765,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)) == sized_flip_allowed(up) by {
                                                         rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur)); rewrite(uc, Color::Red);
                                                         reveal(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)));
-                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur))); close();
+                                                        reveal(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)));
+                                                        rewrite(sized_flip_allowed(SizedFlipChain::RR(p, g, pv, gv, other, SizedTree::Node(u, ug, Color::Red, uv, ul, ur), up)), if sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)) == 1 { sized_flip_allowed(up) } else { 0 });
+                                                        rewrite(sized_flip_uncle_red(SizedTree::Node(u, ug, Color::Red, uv, ul, ur)), if Color::Red == Color::Red { 1 } else { 0 }); close();
                                                     }
                                                     have sized_flip_allowed(up) == 1 by close();
                                                     let { metadata: u_size, left: u_left, right: u_right } = unfold(uncle_tree);
@@ -767,7 +775,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                         if ug == g { close(); } else {
                                                             have sized_parent_is(uncle,g) == 0 by {
                                                                 rewrite(uncle, SizedTree::Node(u, ug, uc, uv, ul, ur));
-                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g));
+                                                                reveal(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur),g)); rewrite(sized_parent_is(SizedTree::Node(u, ug, uc, uv, ul, ur), g), if ug == g { 1 } else { 0 });
                                                                 have (if ug == g { 1 } else { 0 }) == 0 by close();
                                                                 rewrite(if ug == g { 1 } else { 0 }, 0);
                                                                 close();
@@ -857,7 +865,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     });
                                                     have sized_parent_is(at(iteration,state.model), p) == 1 by {
                                                         rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p));
+                                                        reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi),p)); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), p), if above == p { 1 } else { 0 });
                                                         rewrite(above, p);
                                                         close();
                                                     }
@@ -887,7 +895,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     have sized_flip_depth(state.chain) < sized_flip_depth(at(iteration,state.chain)) by {
                                                         rewrite(state.chain, up);
                                                         rewrite(at(iteration,state.chain), SizedFlipChain::RR(p, g, pv, gv, other, uncle, up));
-                                                        reveal(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); deduce();
+                                                        reveal(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up))); rewrite(sized_flip_depth(SizedFlipChain::RR(p, g, pv, gv, other, uncle, up)), sized_flip_depth(up) + 1); deduce();
                                                     }
                                                     reveal(sized_flip_node(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(u, g, Color::Black, uv, ul, ur), SizedTree::Node(p, g, Color::Black, pv, other, at(iteration,state.model)))));
                                                     reveal(sized_flip_color(SizedTree::Node(g, sized_flip_parent(up), Color::Red, gv, SizedTree::Node(u, g, Color::Black, uv, ul, ur), SizedTree::Node(p, g, Color::Black, pv, other, at(iteration,state.model)))));
@@ -1006,7 +1014,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                             have sized_parent_is(focus.model, sized_context_parent(path.model, 0)) == 1 by {
                                                 rewrite(focus.model, at(iteration,state.model));
                                                 rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0)));
+                                                reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0))); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0)), if above == sized_context_parent(path.model, 0) { 1 } else { 0 });
                                                 rewrite(above, sized_context_parent(at(iteration,state.context), 0));
                                                 rewrite(at(iteration,state.context), ctx);
                                                 rewrite(ctx, SizedContext::Left(a, gp, color, cached, sibling, up));
@@ -1065,7 +1073,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                             have sized_parent_is(focus.model, sized_context_parent(path.model, 0)) == 1 by {
                                                 rewrite(focus.model, at(iteration,state.model));
                                                 rewrite(at(iteration,state.model), SizedTree::Node(current, above, red, count, lo, hi));
-                                                reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0)));
+                                                reveal(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0))); rewrite(sized_parent_is(SizedTree::Node(current, above, red, count, lo, hi), sized_context_parent(path.model, 0)), if above == sized_context_parent(path.model, 0) { 1 } else { 0 });
                                                 rewrite(above, sized_context_parent(at(iteration,state.context), 0));
                                                 rewrite(at(iteration,state.context), ctx);
                                                 rewrite(ctx, SizedContext::Right(a, gp, color, cached, sibling, up));
@@ -1114,7 +1122,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have stopped_parent == sized_context_parent(path.model, 0) by close();
                     have sized_parent_is(focus.model, sized_context_parent(path.model, 0)) == 1 by {
                         rewrite(focus.model, SizedTree::Node(stopped_node, stopped_parent, stopped_shade, stopped_value, stopped_left, stopped_right));
-                        reveal(sized_parent_is(SizedTree::Node(stopped_node, stopped_parent, stopped_shade, stopped_value, stopped_left, stopped_right), sized_context_parent(path.model, 0)));
+                        reveal(sized_parent_is(SizedTree::Node(stopped_node, stopped_parent, stopped_shade, stopped_value, stopped_left, stopped_right), sized_context_parent(path.model, 0))); rewrite(sized_parent_is(SizedTree::Node(stopped_node, stopped_parent, stopped_shade, stopped_value, stopped_left, stopped_right), sized_context_parent(path.model, 0)), if stopped_parent == sized_context_parent(path.model, 0) { 1 } else { 0 });
                         rewrite(sized_context_parent(path.model, 0), stopped_parent);
                         close();
                     }

@@ -14,12 +14,13 @@ theorem icount_needs_a_range_guard(p: int32[], lo: int32, hi: int32) {
     requires to_integer(lo) <= to_integer(hi - 1);
     requires hi >= 0 and viewable(p[lo..hi]);
     ensures 0 <= icount(p, lo, hi) by {
-        reveal(icount(p, lo, hi));
+        apply(integer_range_fold_append(icount(p, lo, hi - 1)));
+        rewrite(icount(p, lo, hi), icount(p, lo, hi - 1) + to_integer(p[hi - 1]));
         close();
     }
 }
 ```
 
 ```expect
-fail: could not establish `0 <= ((icount(p, lo, (hi - 1)) + to_integer(p[((hi - 1) as int32)])) : Integer)`
+fail: could not establish `0 <= (icount(p, lo, (hi - 1)) + to_integer(p[(hi - 1)]))`
 ```
