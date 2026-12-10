@@ -979,6 +979,29 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 ));
             }
             KernelTermNode::Match(matched)
+                if term.is_shared_machine_operand() && variables.pointer_terms.is_some() =>
+            {
+                // Pointer occurrences keep the order and Integer deduplication
+                // of the stored match: one set spans the scrutinee and every
+                // arm's declarations, and each body is walked after its arm's.
+                let mut seen = BTreeSet::new();
+                collect_algebraic_operand_carriers_seen(
+                    &matched.arguments[..1],
+                    variables,
+                    &mut seen,
+                );
+                for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+                    if variables.exhausted() {
+                        return;
+                    }
+                    collect_algebraic_operand_carriers_seen(&arm.bindings, variables, &mut seen);
+                    if variables.exhausted() {
+                        return;
+                    }
+                    collect_numeric_carriers(std::slice::from_ref(body), variables);
+                }
+            }
+            KernelTermNode::Match(matched)
                 if FloatOperandView::from_shared(term).is_some()
                     && variables.pointer_terms.is_none() =>
             {
@@ -1535,9 +1558,16 @@ fn collect_pointer_value_components(
 }
 
 fn collect_algebraic_operand_carriers(operands: &[KernelTerm], variables: &mut CarrierVariables) {
+    collect_algebraic_operand_carriers_seen(operands, variables, &mut BTreeSet::new());
+}
+
+fn collect_algebraic_operand_carriers_seen(
+    operands: &[KernelTerm],
+    variables: &mut CarrierVariables,
+    seen_integers: &mut BTreeSet<u64>,
+) {
     let mut pending = vec![operands.iter()];
     let mut visited = std::collections::HashSet::new();
-    let mut seen_integers = BTreeSet::new();
     while let Some(fields) = pending.last_mut() {
         let Some(term) = fields.next() else {
             pending.pop();
@@ -1585,9 +1615,9 @@ fn collect_algebraic_operand_carriers(operands: &[KernelTerm], variables: &mut C
                 // A constructor stores an Integer value at the field root. Only
                 // its shared children participate in native Integer deduplication.
                 if let PureFunctionArgument::Integer(integer) = argument {
-                    collect_integer_carriers(integer, variables, &mut seen_integers);
+                    collect_integer_carriers(integer, variables, seen_integers);
                 } else {
-                    collect_argument_carriers(argument, variables, &mut seen_integers);
+                    collect_argument_carriers(argument, variables, seen_integers);
                 }
             }
         }
@@ -10359,6 +10389,65 @@ mod tests {
             assert_eq!(stored.nodes, native.nodes);
         }
         assert!(!producer.has_pointer_integer_output());
+    }
+
+    #[test]
+    fn scalar_match_pointer_occurrences_follow_the_stored_match_without_export() {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
+        let [a, b, c, d] =
+            [1_007_310, 1_007_311, 1_007_312, 1_007_313].map(|id| Address::symbolic(Variable(id)));
+        let pointer = |address: &Address| {
+            AlgebraicValue::Program(ProgramValue::Pointer(Pointer::new(
+                address.clone(),
+                ProgramType::Int32Pointer,
+            )))
+        };
+        // The same Integer read occurs in the scrutinee and in a declaration;
+        // the stored walk records its pointer once.
+        let counted =
+            AlgebraicValue::Integer(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::read_named(point.clone(), c.clone(), LoadKind::Int32),
+            )));
+        let mut scrutinee = KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32Pointer),
+            AlgebraicValueType::Integer,
+        ]);
+        scrutinee.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![pointer(&a), counted.clone()],
+        };
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![pointer(&b), counted],
+                binding_names: Default::default(),
+                body: OldMachineTerm::read_named(point, d.clone(), LoadKind::Int32),
+            }],
+        };
+        let root = KernelTermImport::default()
+            .machine_arithmetic(format, &word)
+            .unwrap();
+        assert!(matches!(root.node(), KernelTermNode::Match(_)));
+        let mut expected = CarrierVariables::for_rewrite(false);
+        expected.pointer_terms = Some(Vec::new());
+        collect_bitvector_carriers(&KernelTermExport::machine(&root).unwrap(), &mut expected);
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let mut carriers = CarrierVariables::for_rewrite(false);
+        carriers.pointer_terms = Some(Vec::new());
+        collect_numeric_carriers(std::slice::from_ref(&root), &mut carriers);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+        assert_eq!(carriers.pointer_terms, expected.pointer_terms);
+        assert_eq!(
+            carriers.pointer_terms.unwrap(),
+            [a.clone(), a.clone(), a, c, b.clone(), b.clone(), b, d]
+        );
     }
 
     #[test]
