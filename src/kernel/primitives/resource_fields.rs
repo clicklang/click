@@ -542,6 +542,7 @@ mod tests {
                     OldMachineTerm::ClickFunctionApplication {
                         name: "field_input".into(),
                         arguments: vec![arg],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                 ),
             ))

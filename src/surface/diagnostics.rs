@@ -9584,13 +9584,13 @@ fn describe_machine_operand(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            crate::surface::proof_diagnostics::render::source_click_call(
-                name,
-                arguments,
-                parameter_binding,
-            )
-        }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => crate::surface::proof_diagnostics::render::source_click_call(
+            name,
+            arguments,
+            parameter_binding,
+        ),
         OldMachineTerm::PureApplicationCount(application) => {
             crate::surface::proof_diagnostics::render::source_application_count(
                 application,
@@ -10323,6 +10323,7 @@ mod float_diagnostic_tests {
                     OldMachineTerm::constant(4),
                 )),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         assert_eq!(describe_bitvector(&call), "scale(3, 4)");
     }
@@ -10529,7 +10530,7 @@ mod assembly_fact_tests {
     fn refused_assembly_names_the_captured_machine_binding() {
         use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
-        let root = KernelTerm::checked_call(
+        let root = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt32),
             "assembly_count".into(),
             vec![],

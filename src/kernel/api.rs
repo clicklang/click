@@ -7707,7 +7707,11 @@ pub fn integer_range_fold_predecessor_application(
         _ => return None,
     };
     Some(IntegerTerm::PureFunctionApplication(
-        SharedPureApplication::intern(applied.name().to_string(), arguments),
+        SharedPureApplication::intern_declared(
+            applied.name().to_string(),
+            arguments,
+            applied.declared().clone(),
+        ),
     ))
 }
 
@@ -9286,7 +9290,7 @@ mod retained_lowering_result_tests {
     #[test]
     fn owned_quantity_claim_keeps_its_captured_count() {
         let _session = crate::kernel::VerificationSession::enter();
-        let count = KernelTerm::checked_call(
+        let count = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "captured_quantity".into(),
             vec![],

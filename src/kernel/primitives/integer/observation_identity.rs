@@ -499,6 +499,7 @@ mod recursive_call_tests {
         let call = |argument| OldMachineTerm::ClickFunctionApplication {
             name: "math_guard_length".into(),
             arguments: vec![argument],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
             crate::kernel::RetainedUInt64::from_test_word(argument),
@@ -582,6 +583,7 @@ mod recursive_call_tests {
         let call = |name: &str, arguments| OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments,
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let inner = call("opaque_nested_argument", vec![]);
         let inner_root = KernelTerm::retained_native_machine_operand(format, &inner);
@@ -610,6 +612,7 @@ mod recursive_call_tests {
         let call = |arguments| OldMachineTerm::ClickFunctionApplication {
             name: "exact_call_carriers".into(),
             arguments,
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let native_argument = PureFunctionArgument::Value(crate::kernel::int32(argument));
         let shared_argument = PureFunctionArgument::SharedMachine(retained);

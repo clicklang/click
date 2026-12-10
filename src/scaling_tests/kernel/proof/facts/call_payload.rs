@@ -67,7 +67,7 @@ fn call_payload_selection_skips_fold_syntax() {
 
     let call = OldMachineTerm::ClickFunctionApplication {
         name: "written_call".into(),
-        arguments: vec![PureFunctionArgument::Value(ProgramValue::Void)],
+        arguments: vec![PureFunctionArgument::Value(ProgramValue::Void)], declared: crate::kernel::DeclaredResultType::int32(),
     };
     let call_root = KernelTerm::written_machine_operand(format, &call);
     let comparison = compare(format, call_root.clone());

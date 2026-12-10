@@ -672,7 +672,7 @@ fn pointer_rewrite_enters_scalar_calls_and_preserves_scope_and_states() {
                         element_type: ProgramType::Int32,
                     };
                     count
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             },
             OldMachineTerm::constant(1),
         )

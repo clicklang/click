@@ -132,11 +132,11 @@ fn common_call_sources_preserve_identity_polarity_and_branch_authority() {
         MachineIntegerType::UInt64,
     ] {
         let _session = crate::kernel::VerificationSession::enter();
-        let application = SharedPureApplication::intern("fact_call".into(), vec![]);
+        let application = SharedPureApplication::intern_declared("fact_call".into(), vec![], crate::kernel::DeclaredResultType::int32());
         let root = KernelTermImport::default().machine_call(format, &application);
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "fact_call".into(),
-            arguments: vec![],
+            arguments: vec![], declared: crate::kernel::DeclaredResultType::int32(),
         };
         let bound =
             crate::kernel::machine_integer::range::constant_word(format, &7.into()).unwrap();
@@ -181,11 +181,11 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let application = SharedPureApplication::intern("indexed_call".into(), vec![]);
+        let application = SharedPureApplication::intern_fixture("indexed_call".into(), vec![]);
         let root = KernelTermImport::default().machine_call(format, &application);
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "indexed_call".into(),
-            arguments: vec![],
+            arguments: vec![], declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut context = PureFactContext::new();
         for n in 1..=size {

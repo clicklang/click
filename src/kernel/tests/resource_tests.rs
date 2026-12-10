@@ -6738,7 +6738,7 @@ fn wide_range_respelling_keeps_its_endpoint_in_the_product_and_no_wrap_claim() {
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::UInt64;
-    let count = KernelTerm::checked_call(
+    let count = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt64),
         "respelling_count".into(),
         vec![],

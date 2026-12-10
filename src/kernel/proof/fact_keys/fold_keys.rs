@@ -553,10 +553,11 @@ mod tests {
             let acc_value = KernelTerm::variable(KernelType::Integer, acc);
             let free_value = KernelTerm::variable(KernelType::Integer, free);
             let index = KernelTerm::variable(KernelType::Integer, item);
-            let call = KernelTerm::checked_call(
+            let call = KernelTerm::declared_call(
                 KernelType::Integer,
                 "selected".to_owned(),
                 vec![acc_value.clone(), index.clone()],
+                KernelType::Integer,
             );
             let guard = KernelTerm::integer_comparison(
                 IntegerComparisonOperator::LessEqual,

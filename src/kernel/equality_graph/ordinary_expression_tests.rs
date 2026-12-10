@@ -248,12 +248,14 @@ fn all_integer_argument_types_follow_model_aliases_without_losing_tags() {
         ty.value_from_term(OldMachineTerm::ClickFunctionApplication {
             name: "inner".into(),
             arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+            declared: crate::kernel::DeclaredResultType::int32(),
         })
         .expect("written test value")
     };
     let call = |arg| OldMachineTerm::ClickFunctionApplication {
         name: "outer".into(),
         arguments: vec![PureFunctionArgument::Value(arg)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let mut graph = EqualityGraph::default();
     let types = [
@@ -360,6 +362,7 @@ fn nested_operators_register_the_pointer_arguments_they_use() {
         arguments: vec![PureFunctionArgument::Value(ProgramValue::Pointer(
             crate::kernel::Pointer::new(pointer, ProgramType::Int32Pointer),
         ))],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let expression = |pointer| {
         BitvectorUnaryOp::legacy_cast(MachineCastSpelling::UInt64From32).build_raw(
@@ -439,7 +442,7 @@ fn common_call_operands_register_complete_pointer_arguments() {
     let call = |pointer: Pointer| {
         KernelTermImport::default().machine_call(
             M::Int32,
-            &SharedPureApplication::intern(
+            &SharedPureApplication::intern_fixture(
                 "common_pointer_getter".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
             ),

@@ -2392,7 +2392,7 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
     let argument = OldMachineTerm::var(Variable(998_930));
     let call = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "compound_exact_call".into(),
-        arguments: vec![argument],
+        arguments: vec![argument], declared: crate::kernel::DeclaredResultType::int32(),
     };
     let native_call = call(PureFunctionArgument::Value(crate::kernel::int32(
         argument.clone(),
@@ -2456,7 +2456,7 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
                         )
                     ));
                     size
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         )
@@ -2499,7 +2499,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                         },
                     ));
                     size
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         );
@@ -2511,7 +2511,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                         crate::kernel::test_terms::int32_literal_value(7)
                     );
                     size
-                ],
+                ], declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         );

@@ -13,7 +13,7 @@ fn common_call_numeric_consumers_keep_growing_arguments_shared() {
             for _ in 0..size {
                 let observed =
                     SharedMachineIntegerTerm::from_shared(format, value.clone()).unwrap();
-                let application = SharedPureApplication::intern(
+                let application = SharedPureApplication::intern_fixture(
                     "nested_call".into(),
                     vec![PureFunctionArgument::SharedMachine(observed)],
                 );
@@ -48,7 +48,7 @@ fn common_call_borrowing_scales_with_arity_and_reuses_the_reading() {
     let mut work = Vec::new();
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "many_args".into(),
             (0..size)
                 .map(|n| PureFunctionArgument::Integer(IntegerTerm::constant_i64(n).into()))
@@ -104,7 +104,7 @@ fn casting_a_descriptor_only_call_keeps_its_first_read_independent_of_arity() {
             .collect::<Vec<_>>();
         arguments.push(PureFunctionArgument::SharedMachine(read));
         let name = "cast_observed_call".to_string();
-        let original = OldMachineTerm::ClickFunctionApplication { name, arguments };
+        let original = OldMachineTerm::ClickFunctionApplication { name, arguments, declared: crate::kernel::DeclaredResultType::int32(), };
         let value = SharedMachineIntegerTerm::intern(source, original.clone());
         let application = value.captured_machine_application().unwrap();
         let exports = KernelTermExport::machine_export_count();

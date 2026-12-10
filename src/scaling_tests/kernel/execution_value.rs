@@ -834,7 +834,7 @@ fn call_key_checks_compare_algebraic_arguments_without_reimport() {
         }
         let word = OldMachineTerm::ClickFunctionApplication {
             name: "probe".into(),
-            arguments: vec![PureFunctionArgument::algebraic(written)],
+            arguments: vec![PureFunctionArgument::algebraic(written)], declared: crate::kernel::DeclaredResultType::int32(),
         };
         let key = ScalarStorageKey::native(&word);
         let (matched, again) = crate::instrumentation::measure_deterministic_work(|| {

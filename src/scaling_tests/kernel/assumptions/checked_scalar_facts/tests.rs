@@ -133,7 +133,7 @@ fn promoted_call_endpoint_keys_preserve_typed_argument_identity() {
     let shared = SharedMachineIntegerTerm::intern(MachineIntegerType::UInt64, argument.clone());
     let call = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "promoted_digit".into(),
-        arguments: vec![argument],
+        arguments: vec![argument], declared: crate::kernel::DeclaredResultType::int32(),
     };
     let native = call(PureFunctionArgument::Value(ProgramValue::UInt64(
         crate::kernel::RetainedUInt64::from_test_word(argument),
@@ -190,7 +190,7 @@ fn arithmetic_call_endpoint_keys_preserve_argument_identity_and_opaque_refusal()
             ))
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
-        }],
+        }], declared: crate::kernel::DeclaredResultType::int32(),
     };
     let promote = |value| {
         OldMachineTerm::machine_integer_cast(
@@ -251,7 +251,7 @@ fn opaque_call_endpoint_observation_is_linear_cold_and_constant_warm() {
             name: "shared_endpoint_leaf".into(),
             arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::constant(7),
-            ))],
+            ))], declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut root =
             KernelTerm::retained_native_machine_operand(MachineIntegerType::Int32, &call);

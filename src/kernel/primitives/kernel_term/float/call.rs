@@ -88,9 +88,11 @@ mod tests {
                                         OldMachineTerm::uint64_constant(0x8000000000000000),
                                     )),
                                 ],
+                                declared: crate::kernel::DeclaredResultType::int32(),
                             },
                         )),
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 };
                 let root = KernelTermImport::default().float(format, &source);
                 assert!(matches!(root.node(), KernelTermNode::FloatCall(_)));

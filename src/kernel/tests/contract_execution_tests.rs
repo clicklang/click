@@ -4297,6 +4297,7 @@ fn path_exists_at_program_point(
                             node: AlgebraicTermNode::Variable(Variable(argument)),
                         }),
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 target.into(),
             ),

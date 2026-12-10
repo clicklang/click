@@ -14,7 +14,7 @@ fn shared_integer_application_substitution_scales_with_dag_size() {
                 .unwrap()
                 .into();
         for _ in 0..depth {
-            term = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+            term = IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                 "pair".into(),
                 vec![
                     PureFunctionArgument::Integer(term.clone()),
@@ -62,7 +62,7 @@ fn public_integer_substitution_keeps_array_ref_states_opaque() {
     let make = |memory: SymbolicMemory| {
         Proposition::Equal(
             Term::Integer(
-                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+                IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_fixture(
                     "observe_array".into(),
                     vec![
                         PureFunctionArgument::Integer(IntegerTerm::var(source).into()),

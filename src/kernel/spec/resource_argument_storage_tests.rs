@@ -46,6 +46,7 @@ fn resource_argument_arrays_keep_native_identity_order_hash_and_debug() {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "argument_input".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ),
         ))

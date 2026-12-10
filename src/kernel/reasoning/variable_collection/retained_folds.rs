@@ -1855,16 +1855,21 @@ mod float_call_tests {
                         arguments: vec![PureFunctionArgument::Value(crate::kernel::float64(
                             OldMachineTerm::var(Variable(1008207)),
                         ))],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                 )),
                 PureFunctionArgument::Value(ProgramValue::from_written_bool(OldMachineTerm::var(
                     Variable(1008208),
                 ))),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root = crate::kernel::KernelTermImport::default()
             .float(crate::kernel::KernelFloatType::Float64, &native);
-        let OldMachineTerm::ClickFunctionApplication { name, arguments } = &native else {
+        let OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } = &native
+        else {
             unreachable!()
         };
         let application = SharedPureApplication::intern(name.clone(), arguments.clone());

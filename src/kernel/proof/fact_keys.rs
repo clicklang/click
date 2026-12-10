@@ -3217,21 +3217,21 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
                     .collect::<Option<Vec<_>>>()?,
             }
         }
-        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            AlphaBitvectorKey::ClickFunctionApplication {
-                name: name.clone(),
-                arguments: arguments
-                    .iter()
-                    .map(|argument| {
-                        alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
-                            argument,
-                            bindings,
-                            next_binder,
-                        )
-                    })
-                    .collect::<Option<Vec<_>>>()?,
-            }
-        }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => AlphaBitvectorKey::ClickFunctionApplication {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| {
+                    alpha_pure_function_argument_key_with_bindings::<ALLOW_LOADS>(
+                        argument,
+                        bindings,
+                        next_binder,
+                    )
+                })
+                .collect::<Option<Vec<_>>>()?,
+        },
         OldMachineTerm::PureApplicationCount(application) => {
             alpha_application_count_key::<ALLOW_LOADS>(application, bindings, next_binder)?
         }
@@ -3845,6 +3845,7 @@ mod proposition_identity_tests {
                     arguments: vec![crate::kernel::PureFunctionArgument::Value(
                         crate::kernel::test_terms::int32_variable_value(bound),
                     )],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 OldMachineTerm::constant(1),
             )
@@ -3885,6 +3886,7 @@ mod proposition_identity_tests {
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             }),
                         ],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                     OldMachineTerm::constant(0),
                 ),
@@ -5125,6 +5127,7 @@ mod memory_state_alpha_tests {
         let native = OldMachineTerm::ClickFunctionApplication {
             name: name.into(),
             arguments: arguments.clone(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let retained = KernelTerm::owned_written_machine_operand(format, native.clone());
         let Some(WrittenWordSlot::MixedCall(call)) = retained.node().written_word_slot() else {

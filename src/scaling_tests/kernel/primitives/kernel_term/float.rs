@@ -342,7 +342,7 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
         for _ in 0..size {
             native = OldMachineTerm::ClickFunctionApplication {
                 name: "step".into(),
-                arguments: vec![PureFunctionArgument::Value(format.value(native))],
+                arguments: vec![PureFunctionArgument::Value(format.value(native))], declared: crate::kernel::DeclaredResultType::int32(),
             };
         }
         let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {

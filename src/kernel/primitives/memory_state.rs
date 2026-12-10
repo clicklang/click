@@ -821,7 +821,7 @@ mod call_havoc_local_retention_tests {
     fn havoc_guard_identity_preserves_call_hash_and_connective_order() {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let _session = crate::kernel::VerificationSession::enter();
-        let application = SharedPureApplication::intern("havoc_guard".into(), vec![]);
+        let application = SharedPureApplication::intern_fixture("havoc_guard".into(), vec![]);
         let mut hasher = DefaultHasher::new();
         application.hash(&mut hasher);
         let expected = format!(
@@ -13655,7 +13655,9 @@ mod local_variable_spelling_tests {
                 word,
             )),
         ]
-        .map(|argument| SharedPureApplication::intern("local_bytes".into(), vec![argument]));
+        .map(|argument| {
+            SharedPureApplication::intern_fixture("local_bytes".into(), vec![argument])
+        });
         assert_eq!(applications[0], applications[1]);
         let roots = applications.each_ref().map(KernelTerm::application_count);
         let written = applications.map(OldMachineTerm::PureApplicationCount);
@@ -13758,6 +13760,7 @@ mod local_variable_spelling_tests {
             arguments: vec![PureFunctionArgument::Integer(
                 IntegerTerm::constant_i64(1).into(),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let observe = |word: &OldMachineTerm| {
             KernelTerm::machine_observation_leaf(
@@ -13778,7 +13781,7 @@ mod local_variable_spelling_tests {
                 variable,
             )],
         );
-        let checked = KernelTerm::checked_call(
+        let checked = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "held_mixed".into(),
             vec![KernelTerm::integer_literal(1.into())],

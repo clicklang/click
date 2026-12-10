@@ -8709,6 +8709,7 @@ mod float_scope_summary_tests {
                             .unwrap(),
                         ),
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 997_316,
                 [vec![], vec![], vec![997_315, 997_316]],

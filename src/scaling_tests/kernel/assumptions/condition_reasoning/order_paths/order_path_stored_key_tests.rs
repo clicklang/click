@@ -73,7 +73,7 @@ fn order_path_edge_work_is_independent_of_endpoint_size() {
             name: "model_size".into(),
             arguments: vec![crate::kernel::PureFunctionArgument::algebraic(tree_model(
                 size,
-            ))],
+            ))], declared: crate::kernel::DeclaredResultType::int32(),
         };
         let start = var(764_000);
         let middle = var(764_001);

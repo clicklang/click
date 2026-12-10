@@ -1283,7 +1283,7 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
                                 crate::kernel::test_terms::int32_variable_value(8_100_000 + i),
                             )
                         })
-                        .collect(),
+                        .collect(), declared: crate::kernel::DeclaredResultType::int32(),
                 }),
             )],
         };

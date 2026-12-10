@@ -3219,9 +3219,9 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
         OldMachineTerm::RetainedVariable(variable) => {
             Some(bitvector_variable_atom_key(variable.variable()))
         }
-        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
-            Some(click_function_atom_key(name, arguments))
-        }
+        OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } => Some(click_function_atom_key(name, arguments)),
         OldMachineTerm::MemoryLoad(point, pointer, kind) => Some(bitvector_read_atom_key(
             point.point(),
             pointer.address(),
@@ -4481,6 +4481,7 @@ mod integer_equality_fact_index_tests {
                                 algebraic_type: path_type.clone(),
                                 node: AlgebraicTermNode::Variable(binder),
                             })],
+                            declared: crate::kernel::DeclaredResultType::int32(),
                         }
                         .into(),
                     ),

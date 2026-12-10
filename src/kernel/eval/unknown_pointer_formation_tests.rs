@@ -152,7 +152,7 @@ fn allocation_bounds_require_positive_ownership_and_grant_no_read_permission() {
 #[test]
 fn slice_entry_span_keeps_the_selected_count_producer() {
     let _session = crate::kernel::VerificationSession::enter();
-    let count = KernelTerm::checked_call(
+    let count = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt64),
         "contract_slice_count".into(),
         vec![],

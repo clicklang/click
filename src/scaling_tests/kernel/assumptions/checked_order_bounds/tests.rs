@@ -110,7 +110,7 @@ fn native_order_premises_select_retained_promoted_call_bounds() {
                 name: "indexed_digit".into(),
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt64(
                     crate::kernel::RetainedUInt64::literal(7),
-                ))],
+                ))], declared: crate::kernel::DeclaredResultType::int32(),
             };
             let endpoint =
                 OldMachineTerm::machine_integer_cast(MachineIntegerType::UInt8, format, call);

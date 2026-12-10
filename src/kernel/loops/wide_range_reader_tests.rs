@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn checked_loop_effect_range_keeps_its_wide_endpoint() {
     let _session = crate::kernel::VerificationSession::enter();
-    let end = KernelTerm::checked_call(
+    let end = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt64),
         "loop_limit".into(),
         vec![],

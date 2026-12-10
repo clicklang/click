@@ -1044,6 +1044,7 @@ fn pure_function_application_is_not_eagerly_evaluated() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "increment".to_string(),
                 arguments: vec![PureFunctionArgument::Value(int32(41))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
         ))
     );

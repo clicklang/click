@@ -3645,7 +3645,7 @@ mod read_authority_tests {
         use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
         let capture = |ty| {
-            let root = KernelTerm::checked_call(KernelType::Program(ty), "view_end".into(), vec![]);
+            let root = KernelTerm::fixture_call(KernelType::Program(ty), "view_end".into(), vec![]);
             let segment = segment(
                 ContractSegmentState::Current,
                 ProgramExpression::value(ProgramValue::pointer(Address::symbolic(Variable(
@@ -3683,7 +3683,7 @@ mod read_authority_tests {
         let state = ExecutionState::new();
         let capture = |ty| {
             let root =
-                KernelTerm::checked_call(KernelType::Program(ty), "segment_end".into(), vec![]);
+                KernelTerm::fixture_call(KernelType::Program(ty), "segment_end".into(), vec![]);
             let expression = ProgramExpression::value(ExecutionValue::Shared(root.clone()));
             let exports = KernelTermExport::machine_export_count();
             let bound = captured_segment_bound(

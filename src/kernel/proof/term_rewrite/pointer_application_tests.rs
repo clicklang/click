@@ -206,6 +206,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
                         argument(Address::symbolic(free)),
                     ],
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         }],
     };
@@ -228,6 +229,7 @@ fn pure_pointer_arguments_respect_match_binders_and_avoid_capture() {
                 argument(replacement.clone()),
             ],
         ))],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     assert_eq!(arms[0].body, expected);
     let unrelated = Address::symbolic(Variable(503));
@@ -253,6 +255,7 @@ fn pure_pointer_capture_cache_does_not_hide_a_free_occurrence_after_a_fold() {
     let observed = OldMachineTerm::ClickFunctionApplication {
         name: "observe".into(),
         arguments: vec![argument(application)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let fold = OldMachineTerm::RangeFold {
         start: Box::new(OldMachineTerm::constant(0)),

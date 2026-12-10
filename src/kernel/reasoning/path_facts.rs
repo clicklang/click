@@ -355,8 +355,8 @@ fn algebraic_terms_equal(left: &AlgebraicTerm, right: &AlgebraicTerm) -> bool {
                     arguments: ba,
                 },
             ) if an == bn => {
-                crate::kernel::SharedPureApplication::intern(an.clone(), aa.clone())
-                    == crate::kernel::SharedPureApplication::intern(bn.clone(), ba.clone())
+                crate::kernel::SharedPureApplication::identity_for(an, aa)
+                    == crate::kernel::SharedPureApplication::identity_for(bn, ba)
             }
             _ => false,
         }
