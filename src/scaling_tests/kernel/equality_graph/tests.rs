@@ -760,10 +760,11 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
         let leaf = KernelTerm::variable(program.clone(), Variable(1_210_000));
         let mut chain = leaf.clone();
         for _ in 0..size {
-            chain = KernelTerm::arithmetic_binary(unsigned, MachineBinaryOp::Add, [
-                chain.clone(),
-                chain,
-            ])
+            chain = KernelTerm::arithmetic_binary(
+                unsigned,
+                MachineBinaryOp::Add,
+                [chain.clone(), chain],
+            )
             .unwrap();
         }
         let guard = KernelTermImport::default().stored_condition(
@@ -774,11 +775,10 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
         );
         let mut conditional = leaf.clone();
         for _ in 0..size {
-            conditional = KernelTerm::machine_if_shared(unsigned, [
-                guard.clone(),
-                conditional.clone(),
-                conditional,
-            ]);
+            conditional = KernelTerm::machine_if_shared(
+                unsigned,
+                [guard.clone(), conditional.clone(), conditional],
+            );
         }
         let scrutinee = KernelTermImport::default().argument(&PureFunctionArgument::algebraic(
             crate::kernel::KernelMatch::test_scrutinee(vec![]),
@@ -790,18 +790,20 @@ fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
                 binding_names: Default::default(),
                 bindings: vec![],
             };
-            matched = crate::kernel::KernelMatch::new(program.clone(), scrutinee.clone(), vec![
-                (arm, matched),
-            ])
+            matched = crate::kernel::KernelMatch::new(
+                program.clone(),
+                scrutinee.clone(),
+                vec![(arm, matched)],
+            )
             .unwrap()
             .into_term();
         }
-        let over_conditional =
-            KernelTerm::arithmetic_binary(unsigned, MachineBinaryOp::Add, [
-                conditional.clone(),
-                leaf.clone(),
-            ])
-            .unwrap();
+        let over_conditional = KernelTerm::arithmetic_binary(
+            unsigned,
+            MachineBinaryOp::Add,
+            [conditional.clone(), leaf.clone()],
+        )
+        .unwrap();
         for (root, erased) in [
             (&chain, true),
             (&over_conditional, true),
