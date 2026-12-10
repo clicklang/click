@@ -3762,6 +3762,30 @@ pass
         );
     }
 
+    #[test]
+    fn a_narrowed_unsigned_sum_raises_with_its_signed_comparison() {
+        let records = round_trip_records(
+            "narrowing_retains_opaque_length_equalities.md",
+            include_str!("../../../mdtests/narrowing_retains_opaque_length_equalities.md"),
+        );
+        let sums = records
+            .iter()
+            .filter(|fields| {
+                fields[2] == "condition:Compare(int32 ==)"
+                    && fields[6].contains("1u32 + click::c::stdio::padded_length")
+            })
+            .collect::<Vec<_>>();
+        assert!(!sums.is_empty(), "{records:#?}");
+        assert!(
+            sums.iter().all(|fields| {
+                fields[0] == "same"
+                    && fields[7].contains("1u64 + click::c::stdio::padded_length")
+                    && fields[7].contains(") as int32) == 4")
+            }),
+            "{sums:#?}"
+        );
+    }
+
     /// A by-value struct parameter's field at entry raises as `old(p.a)`,
     /// the field of the input object the fact reads. Once the body has
     /// bound its own copy, the bare `p.a` names the copy, so `p.a` (spelled

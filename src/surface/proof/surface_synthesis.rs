@@ -4752,6 +4752,17 @@ fn synthesize_surface_atomic_proposition(
         }));
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
+        if signed_word
+            && relation == CompareRelation::Equal
+            && let Some(sum) = raise_signed_low_word_sum(
+                MachineOperandView::Old(term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        {
+            return Some(sum);
+        }
         if let Some((widening, (narrow, unsigned))) = narrow_operand
             && std::ptr::eq(widening, term)
         {
@@ -4992,6 +5003,40 @@ fn synthesize_surface_atomic_proposition(
     } else {
         Some(SyntaxProposition::Not(Box::new(comparison)))
     }
+}
+
+/// Narrow the unsigned sum as a whole. Writing its low-word input as
+/// `uint32` inside the addition makes the whole comparison unsigned.
+fn raise_signed_low_word_sum(
+    term: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = term.binary()? else {
+        return None;
+    };
+    let (constant, low_word, constant_on_left) =
+        match (left.word32_constant(), right.word32_constant()) {
+            (Some(constant), None) => (constant, right, true),
+            (None, Some(constant)) => (constant, left, false),
+            _ => return None,
+        };
+    let (MachineCastSpelling::UInt32From64, MachineIntegerType::UInt64, _, word) =
+        low_word.cast()?
+    else {
+        return None;
+    };
+    let constant = program_operand(ProgramExpression::value(ProgramValue::uint64_literal(
+        u64::from(constant),
+    )));
+    let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
+    let (left, right) = if constant_on_left {
+        (constant, word)
+    } else {
+        (word, constant)
+    };
+    synthesize_int32_operand(SyntaxTerm::Add(Box::new(left), Box::new(right)))
 }
 
 fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTerm) -> bool {
