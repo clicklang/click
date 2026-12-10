@@ -9,8 +9,10 @@ pub(in crate::surface) struct EvaluatedContractSegment {
 }
 
 impl EvaluatedContractSegment {
-    /// The materialized cell-run seed historically accepts a signed start and
-    /// either 32-bit literal spelling for its end.
+    /// The materialized cell-run seed reads literal element bounds. A signed
+    /// bound is read as signed: a negative one names elements before the
+    /// base, which the seed does not materialize, so the segment takes the
+    /// symbolic path. The end may be either 32-bit literal spelling.
     pub(in crate::surface) fn written_seed_bounds(&self) -> Option<(u32, u32)> {
         let (start, end) = self.range.retained_bounds();
         let (crate::kernel::MachineIntegerType::Int32, start) = start
@@ -20,10 +22,19 @@ impl EvaluatedContractSegment {
         else {
             return None;
         };
-        Some((
-            start as u32,
-            end.operand_view().written_input_view().written_word32()?,
-        ))
+        let start = u32::try_from(start as u32 as i32).ok()?;
+        let end = match end
+            .operand_view()
+            .written_input_view()
+            .written_literal_bits()?
+        {
+            (crate::kernel::MachineIntegerType::Int32, bits) => {
+                u32::try_from(bits as u32 as i32).ok()?
+            }
+            (crate::kernel::MachineIntegerType::UInt32, bits) => bits as u32,
+            _ => return None,
+        };
+        Some((start, end))
     }
 
     pub(in crate::surface) fn written_start_pointer(&self) -> Address {
