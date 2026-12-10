@@ -24,10 +24,10 @@ use crate::project::Project;
 use crate::source::SourcePosition;
 
 /// The first rejection of the complete pinned translation unit: the
-/// anonymous union member of `struct ftrace_branch_data`, the artifact's
-/// first declaration.
+/// anonymous struct inside the union member of `struct ftrace_branch_data`,
+/// the artifact's first declaration.
 const FIRST_REJECTION: &str =
-    "././include/linux/compiler_types.h:172: expected union name, got `{`";
+    "././include/linux/compiler_types.h:176: expected union field name, got `;`";
 
 /// The functions the dependency-closure projection of the pinned unit
 /// defines: every function in `lib/rbtree.c` and every inline helper they
