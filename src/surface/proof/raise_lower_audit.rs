@@ -1940,6 +1940,51 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
+        let c = r#"
+struct node { int value; struct node *next; };
+struct holder { struct node *head; };
+void advance(struct holder *list) { list->head = list->head->next; }
+"#;
+        let source = r#"verifying "next.c";
+resource leaf(p: struct node*) {
+    field value: int32;
+    owns allocation(p, sizeof(struct node));
+    owns *p;
+    fact p->value == value;
+}
+resource link(p: struct node*) {
+    field value: int32;
+    owns *p;
+    owns tail: leaf(p->next);
+    fact tail.value == value;
+}
+void advance(struct holder* list) {
+    owns list->head;
+    consumes previous: link(list->head);
+    produces next: leaf(list->head);
+    ensures next.value == old(previous.value);
+    ensures 1 == 1;
+} by {
+    let { tail: next } = unfold(previous);
+    step_until(function.exit);
+    unfold(next);
+    let next = fold(leaf(list->head), {value: old(previous.value)});
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("next.c", c)]).unwrap();
+        });
+        let range = lines.iter().find(|line| {
+            line.contains("\tMemoryLoadable\t") && line.contains("old(list->head->next)")
+        });
+        let range = range.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert!(range.starts_with("same\t"), "{range}");
+        assert!(range.contains("\tviewable(memory(old("), "{range}");
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: verifies a resource-bearing loop"]
     fn fields_reached_through_saved_pointers_round_trip_as_viewable() {
