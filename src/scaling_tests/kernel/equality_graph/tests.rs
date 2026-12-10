@@ -749,7 +749,7 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
 #[test]
 fn same_width_numeric_operands_key_their_erased_root_without_a_typed_reading() {
     use crate::kernel::{
-        KernelMatchArm, KernelTermImport, MachineBinaryOp, MachineOperandView, ProgramType,
+        KernelMatchArm, KernelTermImport, MachineBinaryOp, MachineOperandView,
         PureFunctionArgument, SharedMachineIntegerTerm,
     };
     let unsigned = MachineIntegerType::UInt32;
