@@ -225,9 +225,8 @@ pub(in crate::kernel) fn unsigned_index_in_range(
     impl Iterator<Item = StoredConditionTerm> + use<>,
 )> {
     crate::instrumentation::record_deterministic_work(1);
-    let (start, end) = range.int32_bounds()?;
-    let start = i64::from(start.as_const()? as i32);
-    let end = i64::from(end.as_const()? as i32);
+    let start = range.signed_constant_start()?;
+    let end = range.signed_constant_end()?;
     if start > 0 || end <= 0 {
         return None;
     }
