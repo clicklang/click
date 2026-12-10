@@ -81,6 +81,19 @@ fn add_float_to_integer_obligations(
         )
     };
 
+    let retain = retains_written_arithmetic_domains(assumptions);
+    let mut require = |goal| {
+        if retain {
+            let mut obligation = ProofObligation::verification_condition(goal)
+                .with_context("float-to-integer cast requires a representable result")
+                .with_statement_entry_required(true);
+            obligation.float_to_integer_bound = true;
+            obligations.push(obligation);
+            Some(())
+        } else {
+            add_proof_obligation(obligations, assumptions, goal)
+        }
+    };
     let minimum_magnitude = if signed { 1u128 << (bits - 1) } else { 0 };
     // Truncation admits values strictly above MIN - 1. If MIN - 1 is
     // unrepresentable, MIN is the next float above that threshold.
@@ -88,7 +101,7 @@ fn add_float_to_integer_obligations(
         // An exact premise at the stronger integral bound also proves this
         // side of the range. Look up just that bound, including +0 for unsigned.
         let integral_bound = bound(minimum_magnitude, signed, ComparisonOperator::GreaterEqual);
-        if assumptions.proves_exact(&integral_bound) {
+        if !retain && assumptions.proves_exact(&integral_bound) {
             None
         } else {
             Some(bound(
@@ -105,15 +118,11 @@ fn add_float_to_integer_obligations(
         ))
     };
     if let Some(lower) = lower {
-        add_proof_obligation(obligations, assumptions, lower)?;
+        require(lower)?;
     }
 
     let upper_magnitude = 1u128 << if signed { bits - 1 } else { bits };
-    add_proof_obligation(
-        obligations,
-        assumptions,
-        bound(upper_magnitude, false, ComparisonOperator::LessThan),
-    )
+    require(bound(upper_magnitude, false, ComparisonOperator::LessThan))
 }
 
 fn float_to_integer_conversion_value(
