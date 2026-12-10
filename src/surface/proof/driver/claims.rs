@@ -194,9 +194,9 @@ enum PendingPostExecutionTactic<'a> {
     EndMatchArm {
         choice: usize,
         outer_scope: PersistentBinderMap<SyntaxTerm>,
+        outer_integers: Option<PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
         source_index: usize,
         assertions: Option<&'a [ProofAssertion]>,
-        routes_finish: bool,
         finishes: bool,
     },
 }
@@ -325,6 +325,78 @@ impl DeferredOutcomeLocals {
     }
 }
 
+/// A local return join checks each resource arm through the ordinary
+/// outcome operations. The arm certificates replay the operations as written.
+fn checked_balanced_return_match<'a>(
+    root: &Proof<'a>,
+    source: &ProofMatch,
+    arms: &[DeferredArm],
+) -> Result<Option<(Proof<'a>, ProofCertificate)>, ClickError> {
+    if source.ensuring.is_some() {
+        return Ok(None);
+    }
+    let mut changes_resources = false;
+    for step in arms.iter().flat_map(|arm| arm.iter()) {
+        match &step.tactic {
+            PostExecutionTactic::Leaf(
+                ProofTactic::UnfoldResource(_) | ProofTactic::FoldResource(_),
+            ) => changes_resources = true,
+            PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved { step, .. })
+                if matches!(step.as_ref(), ProofTactic::FoldResource(_)) =>
+            {
+                changes_resources = true;
+            }
+            PostExecutionTactic::Have(_)
+            | PostExecutionTactic::Leaf(ProofTactic::Reveal(_) | ProofTactic::Instantiate { .. }) =>
+                {}
+            _ => return Ok(None),
+        }
+    }
+    if !changes_resources {
+        return Ok(None);
+    }
+    let mut common = super::smart_closures::ReturnJoinFacts::default();
+    let checked = root.try_join_balanced_return_match(source, |mut arm, written| {
+        for step in arms[written].iter() {
+            arm = arm.at_source_tactic(step.source_index);
+            arm = match &step.tactic {
+                PostExecutionTactic::Leaf(tactic) => arm.driver().apply_step_at(
+                    SourceContext::PostExecution
+                        .leaf_step(tactic)
+                        .expect("admitted outcome leaf"),
+                    step.source_index,
+                )?,
+                PostExecutionTactic::ResourceStepProved(ProofTactic::StepProved {
+                    step: resource_step,
+                    proof,
+                }) => super::checked_drivers::apply_source_step_proofs(
+                    &arm,
+                    resource_step,
+                    proof,
+                    step.tactic_index,
+                )?,
+                PostExecutionTactic::Have(have) => {
+                    let scope = arm.driver().open_source_have(have)?;
+                    super::checked_drivers::solve_nested_have(scope, have, &mut None)?
+                        .ok_or_else(|| {
+                            arm.step_error("return match arm could not prove its `have`")
+                        })?
+                        .join()?
+                }
+                _ => unreachable!("the local return join checked the arm form"),
+            };
+        }
+        common.include(root, &arm)?;
+        Ok(arm)
+    })?;
+    checked
+        .map(|certificate| {
+            let joined = root.publish_restored_return_match_facts(common.into_common())?;
+            Ok((joined, certificate))
+        })
+        .transpose()
+}
+
 /// Visit one leaf at a time so each control node sees the checked facts left
 /// by all preceding leaves. `call_depth` follows nested `outcomes` arms only;
 /// sibling controls in the continuation keep their enclosing depth.
@@ -358,26 +430,27 @@ fn next_checked_post_execution_tactic<'a>(
             PendingPostExecutionTactic::EndMatchArm {
                 choice,
                 outer_scope,
+                outer_integers,
                 source_index,
                 assertions,
-                routes_finish,
                 finishes,
             } => {
                 locals.enter(proof, usize::MAX, Some(&outer_scope));
+                if let Some(integers) = outer_integers {
+                    *proof = Some(required_outcome(proof)?.with_integer_local_scope(integers));
+                }
                 if let Some(assertions) = assertions {
                     let root = required_outcome(proof)?
                         .clone()
                         .at_source_tactic(source_index);
                     *proof = Some(root.check_sole_arm_interface(assertions)?);
                 }
-                if assertions.is_some() || routes_finish {
-                    choices[choice].scope_end = Some(SurfaceScopeEnd {
-                        step_offset: surface_tactics.len(),
-                        nested_choices: choices.len() - choice - 1,
-                        binds_locals: true,
-                        finishes,
-                    });
-                }
+                choices[choice].scope_end = Some(SurfaceScopeEnd {
+                    step_offset: surface_tactics.len(),
+                    nested_choices: choices.len() - choice - 1,
+                    binds_locals: true,
+                    finishes,
+                });
                 continue;
             }
         };
@@ -442,38 +515,47 @@ fn next_checked_post_execution_tactic<'a>(
             let enclosing = deferred.lexical_bindings.as_ref().or(arm_scope.as_ref());
             let root = required_outcome(proof)?;
             let mut restore_scope = None;
-            let (arm, bindings) =
-                if let Some(selected) = root.checked_outcome_match_arm(deferred.source_index) {
-                    if *routes_finish {
-                        restore_scope = Some(
-                            enclosing
-                                .cloned()
-                                .unwrap_or_else(|| root.surface_local_scope()),
-                        );
-                    }
-                    selected
-                } else {
-                    // An unpartitioned match checks the state reached by
-                    // its preceding proof tactics.
-                    locals.enter(proof, deferred.source_index, enclosing);
-                    let root = required_outcome(proof)?
-                        .clone()
-                        .at_source_tactic(deferred.source_index);
-                    restore_scope = Some(root.surface_local_scope());
-                    let (entered, arm, bindings) =
-                        root.enter_decided_outcome_match(source).map_err(|error| {
-                            error.with_context(format!("post-execution path {path_index}"))
-                        })?;
-                    *proof = Some(entered);
-                    (arm, bindings)
-                };
+            let mut restore_integers = None;
+            let (arm, bindings) = if let Some(selected) =
+                root.checked_outcome_match_arm(deferred.source_index)
+            {
+                if *routes_finish {
+                    restore_scope = Some(
+                        enclosing
+                            .cloned()
+                            .unwrap_or_else(|| root.surface_local_scope()),
+                    );
+                }
+                selected
+            } else {
+                // An unpartitioned match checks the state reached by
+                // its preceding proof tactics.
+                locals.enter(proof, deferred.source_index, enclosing);
+                let root = required_outcome(proof)?
+                    .clone()
+                    .at_source_tactic(deferred.source_index);
+                if let Some((joined, checked)) = checked_balanced_return_match(&root, source, arms)?
+                {
+                    surface_tactics.extend(checked.to_proof_tactics());
+                    *proof = Some(joined);
+                    continue;
+                }
+                restore_scope = Some(root.surface_local_scope());
+                restore_integers = Some(root.integer_local_scope());
+                let (entered, arm, bindings) =
+                    root.enter_decided_outcome_match(source).map_err(|error| {
+                        error.with_context(format!("post-execution path {path_index}"))
+                    })?;
+                *proof = Some(entered);
+                (arm, bindings)
+            };
             if let Some(outer_scope) = restore_scope {
                 pending.push(PendingPostExecutionTactic::EndMatchArm {
                     choice: choices.len(),
                     outer_scope,
+                    outer_integers: restore_integers,
                     source_index: deferred.source_index,
                     assertions: source.ensuring.as_deref(),
-                    routes_finish: *routes_finish,
                     finishes: false,
                 });
             }

@@ -228,6 +228,7 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
                     | ProofTactic::ApplyFact(_)
                     | ProofTactic::ApplyTheorem(_)
                     | ProofTactic::Instantiate { .. }
+                    | ProofTactic::Reveal(_)
             ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
         })
         .then_some(steps)
@@ -1658,7 +1659,8 @@ fn deferred_region_with_bindings(
                     node = continuation;
                     continue;
                 }
-                if proof_match.ensuring.is_none()
+                if !in_open_scope
+                    && proof_match.ensuring.is_none()
                     && !arms.iter().any(|arm| direct_finish_site(arm).is_some())
                     && !ends_after_split(continuation)
                 {

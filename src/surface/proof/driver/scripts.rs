@@ -34,10 +34,16 @@ impl ConjunctKey {
 
 /// Only the checked fact suffix of each live arm contributes to a return join.
 #[derive(Default)]
-struct ReturnJoinFacts(Option<BTreeMap<Proposition, Option<SyntaxProposition>>>);
+pub(in crate::surface::proof) struct ReturnJoinFacts(
+    Option<BTreeMap<Proposition, Option<SyntaxProposition>>>,
+);
 
 impl ReturnJoinFacts {
-    fn include(&mut self, entry: &Proof<'_>, end: &Proof<'_>) -> Result<(), ClickError> {
+    pub(in crate::surface::proof) fn include(
+        &mut self,
+        entry: &Proof<'_>,
+        end: &Proof<'_>,
+    ) -> Result<(), ClickError> {
         self.include_with_case(entry, end, None)
     }
 
@@ -95,7 +101,9 @@ impl ReturnJoinFacts {
         );
     }
 
-    fn into_common(self) -> impl Iterator<Item = (Proposition, SyntaxProposition)> {
+    pub(in crate::surface::proof) fn into_common(
+        self,
+    ) -> impl Iterator<Item = (Proposition, SyntaxProposition)> {
         self.0
             .unwrap_or_default()
             .into_iter()
