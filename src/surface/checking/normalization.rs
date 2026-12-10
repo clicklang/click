@@ -191,13 +191,9 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
             if let Some(root) = value.producer_root().as_ref().and_then(machine::normalize) {
                 return Term::ProgramValue(ExecutionValue::Shared(root).into());
             }
+            // A word whose producer root is already normal stays as it is; a
+            // wide operand normalizes through its retained root.
             match value.old_form() {
-                ProgramValue::Int32(word) => word.export_written_word().map_or_else(
-                    || Term::ProgramValue(value.into()),
-                    |word| {
-                        Term::ProgramValue(crate::kernel::int32(normalize_bitvector(&word)).into())
-                    },
-                ),
                 scalar @ (ProgramValue::Int64(_) | ProgramValue::UInt64(_)) => {
                     let (_, operand) = scalar
                         .written_integer_operand()
@@ -206,16 +202,11 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
                         crate::kernel::MachineOperandView::Shared(root) => {
                             machine::normalize(root).map(|root| ExecutionValue::Shared(root).into())
                         }
-                        crate::kernel::MachineOperandView::Old(word) => {
-                            ProgramValue::from_bitvector_term(
-                                scalar.program_type(),
-                                normalize_bitvector(word),
-                            )
-                            .map(Into::into)
-                        }
+                        crate::kernel::MachineOperandView::Old(_) => None,
                     }
                     .map_or_else(|| term.clone(), Term::ProgramValue)
                 }
+                ProgramValue::Int32(_) => Term::ProgramValue(value.into()),
                 _ => term.clone(),
             }
         }
