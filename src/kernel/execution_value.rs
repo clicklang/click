@@ -266,10 +266,20 @@ impl ExecutionValue {
                 .expect("stored program value"),
         }
     }
+    /// The pointer this value holds. A shared handle whose export is itself
+    /// is borrowed as its written pointer ([`SharedPointer::written_view`]).
     pub fn pointer(&self) -> Option<&Pointer> {
         let value = match self {
             Self::Native(value) => value,
-            Self::Shared(root) => root.old_pointer_value()?,
+            Self::Shared(root) => {
+                if let Some(pointer) = root.pointer_payload().and_then(SharedPointer::written_view)
+                {
+                    return Some(pointer);
+                }
+                // Transitional: a handle whose export rebuilds it is read
+                // through its compatibility export; it goes with the export.
+                root.old_pointer_value()?
+            }
         };
         match value {
             ProgramValue::Pointer(pointer) => Some(pointer),
