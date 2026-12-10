@@ -5818,6 +5818,7 @@ fn raise_algebraic_read(
 // scalar fields currently require a named variable.
 fn raise_constructor_field(
     term: &crate::kernel::KernelTerm,
+    field_type: Option<&crate::kernel::AlgebraicValueType>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -5846,7 +5847,28 @@ fn raise_constructor_field(
         if pointer.address() == &Address::null() {
             return Some(SyntaxTerm::IntegerLiteral("0".into()));
         }
-        return raise_constructor_pointer(pointer, parameter_binding, state, bound_variables);
+        let expression =
+            raise_constructor_pointer(pointer, parameter_binding, state, bound_variables)?;
+        if let Some(crate::kernel::AlgebraicValueType::ObjectPointer(
+            ProgramType::Int32Pointer,
+            crate::kernel::effective_type::CAccessClass::Struct(record),
+        )) = field_type
+            && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+            && let Some(parameter) = parameter_binding.parameters.iter().find(|parameter| {
+                parameter.interface_type().to_kernel_type() == ProgramType::VoidPointer
+                    && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+            })
+            && let Some(cast) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+                let owners = slot.borrow();
+                let layout = owners.as_ref()?.structs.get(record.tag())?;
+                Some(parameter_struct_cast(parameter, record.tag(), layout))
+            })
+        {
+            // The constructor requires this nominal pointer type. A bare
+            // name would lower as the parameter's original void pointer.
+            return Some(SyntaxTerm::ProgramExpression(cast));
+        }
+        return Some(expression);
     }
     if term.ty() == &KernelType::Integer {
         return raise_kernel_term(term, parameter_binding, state, bound_variables)
@@ -6504,17 +6526,32 @@ fn raise_kernel_term_dispatch(
         Node::Constructor(_) if let Some(field) = raise_folded_constructor_field(term, state) => {
             field
         }
-        Node::Constructor(constructor) => SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
-            variant: constructor.variant.clone(),
-            arguments: constructor
-                .fields
+        Node::Constructor(constructor) => {
+            let schema = constructor
+                .algebraic_type
+                .variants
                 .iter()
-                .map(|field| {
-                    raise_constructor_field(field, parameter_binding, state, bound_variables)
-                })
-                .collect::<Option<Vec<_>>>()?,
-        },
+                .find(|variant| variant.name == constructor.variant);
+            SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: surface_algebraic_type(&constructor.algebraic_type)?,
+                variant: constructor.variant.clone(),
+                arguments: constructor
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        let field_type = schema.and_then(|variant| variant.fields.get(index));
+                        raise_constructor_field(
+                            field,
+                            field_type,
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+            }
+        }
         Node::AlgebraicRead(_) => {
             raise_algebraic_read(term, parameter_binding, state, bound_variables)?
         }
@@ -7700,15 +7737,18 @@ fn synthesize_resource_local_address(
     address: &Address,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let name = state.locals().name_for_slot(address)?;
+    let locals = state.locals();
+    let name = locals.name_for_slot(address)?;
     let object = ProgramExpression::Variable(surface_local_name(name));
-    Some(SyntaxTerm::ProgramExpression(
-        if state.locals().array_object_element_type(name).is_some() {
-            object
-        } else {
-            ProgramExpression::AddressOf(Box::new(object))
-        },
-    ))
+    // A record's C binding can have a byte-array storage type. Only a
+    // source array can use its name as a pointer to its first element.
+    let array = locals.array_object_element_type(name).is_some()
+        && (name.array_shape().is_some() || locals.aggregate_layout(name).is_none());
+    Some(SyntaxTerm::ProgramExpression(if array {
+        object
+    } else {
+        ProgramExpression::AddressOf(Box::new(object))
+    }))
 }
 
 fn synthesize_resource_thin_pointer_argument(
@@ -8332,14 +8372,8 @@ pub(super) fn synthesize_surface_resource_subject(
             return None;
         };
         base
-    } else if let Some(name) = state.locals().name_for_slot(range.base()) {
-        let object = ProgramExpression::Variable(surface_local_name(name));
-        let address = if state.locals().array_object_element_type(name).is_some() {
-            object
-        } else {
-            ProgramExpression::AddressOf(Box::new(object))
-        };
-        SyntaxTerm::ProgramExpression(address)
+    } else if let Some(object) = synthesize_resource_local_address(range.base(), state) {
+        object
     } else {
         let Some(base) = synthesize_surface_pointer_expression(
             range.base(),
