@@ -9364,23 +9364,30 @@ impl<'a> TermRewrite<'a> {
         Some(exact(&point, &rewritten, kind, bytes))
     }
 
-    fn bits_with_match_reduction(
-        &mut self,
-        v: &OldMachineTerm,
-        reduce_match: bool,
-    ) -> OldMachineTerm {
+    /// The leaf steps of [`Self::bits`], shared with the shared walker's
+    /// Variable leaf: variable renaming and typed replacement, a slice
+    /// binder's count, a comparison read, the bitvector source and a
+    /// registered load. Each is one keyed lookup for the leaf. `None` leaves
+    /// the leaf to the caller; exhausted work yields a zero word, as
+    /// `bits()` does.
+    ///
+    /// Transitional, a deletion blocker for `bits()`: the result is a written
+    /// word because its producers still build words (renamed and sliced
+    /// variables, typed `Bitvector` and machine replacements, comparison read
+    /// slots, registered loads). It becomes a root when they build roots.
+    fn rewrite_leaf(&mut self, v: &OldMachineTerm) -> Option<OldMachineTerm> {
         self.reserve_bitvector_variables_once(v);
         if self.checked_work_exhausted() {
-            return OldMachineTerm::constant(0);
+            return Some((OldMachineTerm::constant(0)));
         }
         self.visit();
         if self.checked_work_exhausted() {
-            return OldMachineTerm::constant(0);
+            return Some((OldMachineTerm::constant(0)));
         }
         if let Some(variable) = v.written_variable()
             && let Some(mapped) = self.scope.program_values.get(variable)
         {
-            return OldMachineTerm::var(*mapped);
+            return Some((OldMachineTerm::var(*mapped)));
         }
         if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
@@ -9390,7 +9397,7 @@ impl<'a> TermRewrite<'a> {
                 .and_then(TypedProgramValueReplacement::written_word)
         {
             self.changed = true;
-            return replacement.clone();
+            return Some((replacement.clone()));
         }
         // A slice binder's count goes with its binder
         // (`design/rust-slice-values.md`, step 2b-iii-b): a renamed binder's
@@ -9400,7 +9407,7 @@ impl<'a> TermRewrite<'a> {
             && let Some(slice) = variable.counted_slice()
         {
             if let Some(mapped) = self.scope.program_values.get(&slice) {
-                return OldMachineTerm::var(mapped.element_count());
+                return Some((OldMachineTerm::var(mapped.element_count())));
             }
             if let Some(replacements) = &self.typed_variables
                 && let Some(TypedProgramValueReplacement::Pointer(replacement)) =
@@ -9408,12 +9415,12 @@ impl<'a> TermRewrite<'a> {
                 && let Some(count) = replacement.written_element_count()
             {
                 self.changed = true;
-                return count.clone();
+                return Some((count.clone()));
             }
         }
         if let Some(replacement) = self.comparison_read_replacement(MachineOperandView::Old(v)) {
             self.changed = true;
-            return replacement.written().clone();
+            return Some((replacement.written().clone()));
         }
         if let Some((from, to)) = self.bitvector
             && !self.source_disabled
@@ -9421,16 +9428,16 @@ impl<'a> TermRewrite<'a> {
         {
             self.changed = true;
             // Native output carriers still require a written machine term.
-            // Shared observation rewrites replace the retained node directly
-            // before entering this legacy-output construction.
-            return match to {
+            // The shared walker replaces a node matching a shared `to` before
+            // it reaches this leaf.
+            return Some(match to {
                 MachineOperandView::Old(term) => term.clone(),
                 MachineOperandView::Shared(root) => {
                     root.written_machine_atom().unwrap_or_else(|| {
                         KernelTermExport::machine(root).expect("shared machine replacement")
                     })
                 }
-            };
+            });
         }
         if self.resolve_registered_loads
             && let Some(variable) = v.written_variable()
@@ -9451,22 +9458,35 @@ impl<'a> TermRewrite<'a> {
                     && let Some(value) = materialized_registered_load_value(rewritten)
                 {
                     self.changed = true;
-                    return value;
+                    return Some((value));
                 }
-                return if self.comparison_arithmetic {
-                    crate::kernel::registered_load_read_for_variable(&rewritten)
-                        .map(WrittenMachineRead::into_word)
-                        .unwrap_or(OldMachineTerm::var(rewritten))
-                } else {
-                    OldMachineTerm::var(rewritten)
-                };
+                return Some(
+                    (if self.comparison_arithmetic {
+                        crate::kernel::registered_load_read_for_variable(&rewritten)
+                            .map(WrittenMachineRead::into_word)
+                            .unwrap_or(OldMachineTerm::var(rewritten))
+                    } else {
+                        OldMachineTerm::var(rewritten)
+                    }),
+                );
             }
             if self.checked_work_exhausted() {
-                return OldMachineTerm::constant(0);
+                return Some((OldMachineTerm::constant(0)));
             }
             if self.unsupported_integer_scope {
-                return OldMachineTerm::var(*variable);
+                return Some((OldMachineTerm::var(*variable)));
             }
+        }
+        None
+    }
+
+    fn bits_with_match_reduction(
+        &mut self,
+        v: &OldMachineTerm,
+        reduce_match: bool,
+    ) -> OldMachineTerm {
+        if let Some(word) = self.rewrite_leaf(v) {
+            return word;
         }
         let result = match v {
             OldMachineTerm::Cast {
