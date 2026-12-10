@@ -19381,12 +19381,12 @@ impl Parser {
                             || aggregate_result
                             || matches!(&expression, CExpression::UnionAddress { .. })
                         {
-                            self.resolve_field_access(&expression, &field_name)?
+                            self.resolve_field_access(&expression, &field_name, dot)?
                         } else {
                             self.resolve_array_struct_field_access(&expression, &field_name)?
                         }
                     } else {
-                        self.resolve_field_access(&expression, &field_name)?
+                        self.resolve_field_access(&expression, &field_name, dot)?
                     };
                     expression = if let Some(union_name) = union_base {
                         CExpression::UnionField {
@@ -20395,6 +20395,7 @@ impl Parser {
         &self,
         base: &CExpression,
         field_name: &str,
+        dot: bool,
     ) -> Result<
         (
             CExpression,
@@ -20410,6 +20411,13 @@ impl Parser {
     > {
         let (struct_name, union_name) = match base {
             CExpression::Assignment { .. } => (self.struct_pointer_name(base), None),
+            CExpression::Call { function_name, .. } if !dot => {
+                let struct_name = self
+                    .function_declaration_for_call(function_name)
+                    .filter(|function| function.return_type == InterfaceType::Int32Pointer)
+                    .and_then(|function| function.return_pointer_struct_name.clone());
+                (struct_name, None)
+            }
             CExpression::Call { .. }
             | CExpression::IndirectCall { .. }
             | CExpression::Ternary { .. }
