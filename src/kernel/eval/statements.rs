@@ -6349,15 +6349,31 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let retain = retains_written_arithmetic_domains(assumptions);
+    let conditions = {
+        let _boolean = retain.then(super::ConditionValueScope::enter);
+        evaluate_retained_condition_paths(state, condition, assumptions, budget)?
+    };
     let mut paths = Vec::new();
-    for condition_path in evaluate_retained_condition_paths(state, condition, assumptions, budget)?
-    {
+    for condition_path in conditions {
         let ExecutionValuePath {
             outcome,
             facts,
             obligations,
         } = condition_path;
         match outcome {
+            ExpressionOutcome::Value(value) if retain => {
+                let mut obligations = obligations;
+                obligations.push(
+                    assertion_truthiness_obligation(&value, label)
+                        .with_statement_entry_required(true),
+                );
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::Normal(Box::new(state.clone())),
+                    facts,
+                    obligations,
+                ));
+            }
             ExpressionOutcome::Value(value) => {
                 let assertion_obligation = assertion_truthiness_obligation(&value, label);
                 for truthiness_path in
