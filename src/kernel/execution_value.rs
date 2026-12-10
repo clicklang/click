@@ -3050,6 +3050,34 @@ impl RetainedProgramValue {
     }
 
     #[cfg(test)]
+    pub(crate) fn has_pointer_integer_output(&self) -> bool {
+        matches!(
+            &self.0.value,
+            StoredProgramPayload::PointerInteger { output, .. } if output.get().is_some()
+        )
+    }
+
+    /// The native value this producer stores, borrowed without building a
+    /// compatibility value.
+    pub(in crate::kernel) fn stored_native_value(&self) -> Option<&ProgramValue> {
+        match &self.0.value {
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The numeric producer and pointer of a written pointer-sized integer,
+    /// borrowed from its stored parts.
+    pub(in crate::kernel) fn written_pointer_integer_parts(
+        &self,
+    ) -> Option<(&RetainedProgramValue, &Pointer)> {
+        let StoredProgramPayload::PointerInteger { word, .. } = &self.0.value else {
+            return None;
+        };
+        Some((&word.numeric, &word.pointer))
+    }
+
+    #[cfg(test)]
     pub(crate) fn has_written_machine_output(&self) -> bool {
         self.0
             .legacy_word64_output
