@@ -19,7 +19,7 @@ fn named_contract_refinement_binds_the_selected_machine_argument() {
     .unwrap()
     .with_value_parameters(1)
     .unwrap();
-    let capture = KernelTerm::checked_call(
+    let capture = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt32),
         "captured_parameter".into(),
         vec![],
@@ -59,7 +59,7 @@ fn call_map_keeps_the_selected_value_parameter_producer() {
     .with_trailing_value_parameters(1)
     .unwrap();
     let select = |ty| {
-        let root = KernelTerm::checked_call(KernelType::Program(ty), "selected_n".into(), vec![]);
+        let root = KernelTerm::fixture_call(KernelType::Program(ty), "selected_n".into(), vec![]);
         let environment = ExecutionEnvironment::new().with_selected_call_values(
             "consume",
             vec![("n".into(), ExecutionValue::Shared(root.clone()).into())],

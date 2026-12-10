@@ -52,6 +52,7 @@ mod tests {
                     OldMachineTerm::ClickFunctionApplication {
                         name: "opaque".into(),
                         arguments: vec![],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     }
                 } else {
                     read

@@ -114,7 +114,7 @@ fn loadable_specification_keeps_the_selected_end_producer() {
     ));
     for carrier in [ProgramType::Int32, ProgramType::UInt64] {
         let end =
-            KernelTerm::checked_call(KernelType::Program(carrier), "selected_end".into(), vec![]);
+            KernelTerm::fixture_call(KernelType::Program(carrier), "selected_end".into(), vec![]);
         let end_expression = SpecExpression::value(ExecutionValue::Shared(end.clone()));
         let exports = KernelTermExport::machine_export_count();
         let mut execution = ExecutionBudget::default();

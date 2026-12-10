@@ -75,6 +75,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
             arguments: vec![PureFunctionArgument::Value(
                 crate::kernel::test_terms::uint64_variable_value(982821),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut root = KernelTerm::retained_native_machine_operand(M::UInt64, &leaf);
         for _ in 0..depth {
@@ -93,6 +94,7 @@ fn retained_call_argument_congruence_is_linear_cold_and_constant_warm() {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "argument_digit".into(),
                     arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             )
         };

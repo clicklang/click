@@ -193,6 +193,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
                             pointer.clone(),
                             ProgramType::Int32Pointer,
                         ))],
+                        declared: crate::kernel::DeclaredResultType::int32(),
                     },
                     &OldMachineTerm::constant(value),
                 ],

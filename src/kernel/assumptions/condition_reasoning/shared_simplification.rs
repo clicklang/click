@@ -334,7 +334,7 @@ mod tests {
             )),
         ];
         for (argument, captured) in arguments.into_iter().zip([true, false]) {
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "opaque_checked_scalar".into(),
                 vec![
                     argument,

@@ -1351,7 +1351,10 @@ impl TermClasses {
                         values.push(self.pure_application_count(application));
                         continue;
                     }
-                    if let T::ClickFunctionApplication { name, arguments } = term {
+                    if let T::ClickFunctionApplication {
+                        name, arguments, ..
+                    } = term
+                    {
                         let symbol = SharedPureApplication::intern(format!("click:{name}"), vec![]);
                         let head = self.intern_node(Node::Function(symbol, width, arguments.len()));
                         pending.push(Work::Call(head, arguments.len()));

@@ -98,12 +98,12 @@ fn exact_call_carrier_equality_and_hash_are_constant_in_carrier_depth_once_keyed
                 )
                 .unwrap()
             };
-            let mut carrier = exact(SharedPureApplication::intern(
+            let mut carrier = exact(SharedPureApplication::intern_fixture(
                 "carrier_pointer".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
             ));
             for _ in 0..size {
-                carrier = exact(SharedPureApplication::intern(
+                carrier = exact(SharedPureApplication::intern_fixture(
                     "step".into(),
                     vec![PureFunctionArgument::SharedMachine(carrier)],
                 ));

@@ -1190,7 +1190,8 @@ pub(super) fn theorem_application_bindings(
                         spec_definitions,
                         context.algebraic_values.clone(),
                     )?
-                    .0,
+                    .0
+                    .into(),
                 ),
             };
             integer_values = integer_values.with_inserted(parameter.name().to_string(), value);
@@ -1653,7 +1654,7 @@ mod observed_integer_argument_tests {
         use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType, Pointer};
 
         let _session = crate::kernel::VerificationSession::enter();
-        let word = KernelTerm::checked_call(
+        let word = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt64),
             "selected_word".into(),
             Vec::new(),
@@ -2145,7 +2146,7 @@ theorem nested_count(value: int32) {
             assert_eq!(
                 bound.get("z"),
                 Some(&crate::kernel::SpecIntegerExpression::Term(
-                    crate::kernel::IntegerTerm::constant_i64(expected)
+                    crate::kernel::IntegerTerm::constant_i64(expected).into()
                 ))
             );
         }

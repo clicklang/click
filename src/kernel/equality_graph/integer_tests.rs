@@ -8,6 +8,7 @@ fn cached(model: &AlgebraicTerm) -> I {
         OldMachineTerm::ClickFunctionApplication {
             name: "cached".into(),
             arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+            declared: crate::kernel::DeclaredResultType::int32(),
         },
     )
     .unwrap()
@@ -571,6 +572,7 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
         } else {
             PureFunctionArgument::Value(ProgramValue::uint64_literal(7))
         }],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let difference = |shared| {
         OldMachineTerm::written_binary(
@@ -624,6 +626,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         arguments: vec![PureFunctionArgument::Value(
             crate::kernel::test_terms::uint64_variable_value(982811),
         )],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let subtract = |left, right| {
         OldMachineTerm::written_binary(
@@ -651,6 +654,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "decimal_digit".into(),
                 arguments: vec![PureFunctionArgument::SharedMachine(index)],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         )
     };

@@ -154,6 +154,7 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
     let inner = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "size_payload".into(),
         arguments: vec![argument],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let before = SharedMachineIntegerTerm::intern(
         MachineIntegerType::UInt32,
@@ -181,6 +182,7 @@ fn allocation_size_rewrite_keeps_the_mappers_payload_over_either_word_argument_f
     let outer = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "size_wrapper".into(),
         arguments: vec![PureFunctionArgument::SharedMachine(argument)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let original = outer(before);
     let replacement = outer(after.clone());

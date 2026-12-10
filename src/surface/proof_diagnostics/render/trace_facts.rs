@@ -183,6 +183,7 @@ mod tests {
                             &OldMachineTerm::ClickFunctionApplication {
                                 name: "rb_root_black".into(),
                                 arguments: vec![PureFunctionArgument::algebraic(model.clone())],
+                                declared: crate::kernel::DeclaredResultType::int32(),
                             },
                             &OldMachineTerm::constant(1),
                         ]

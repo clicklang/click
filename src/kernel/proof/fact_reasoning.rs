@@ -1747,17 +1747,16 @@ fn polarity_equivalent_by(
                             OldMachineTerm::ClickFunctionApplication {
                                 name: an,
                                 arguments: aa,
+                                ..
                             },
                             OldMachineTerm::ClickFunctionApplication {
                                 name: bn,
                                 arguments: ba,
+                                ..
                             },
                         ) if an == bn => {
-                            crate::kernel::SharedPureApplication::intern(an.clone(), aa.clone())
-                                == crate::kernel::SharedPureApplication::intern(
-                                    bn.clone(),
-                                    ba.clone(),
-                                )
+                            crate::kernel::SharedPureApplication::identity_for(an, aa)
+                                == crate::kernel::SharedPureApplication::identity_for(bn, ba)
                         }
                         _ => false,
                     }
@@ -3328,6 +3327,7 @@ mod tests {
                                 algebraic_type: ty.clone(),
                                 node: AlgebraicTermNode::Variable(Variable(argument)),
                             })],
+                            declared: crate::kernel::DeclaredResultType::int32(),
                         },
                         crate::kernel::OldMachineTerm::read_named(
                             ProgramPoint::at(&memory),

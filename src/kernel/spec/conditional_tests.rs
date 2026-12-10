@@ -284,6 +284,7 @@ fn independent_opaque_call_guard_imports_have_the_same_observation() {
         OldMachineTerm::ClickFunctionApplication {
             name: "flag".into(),
             arguments: vec![],
+            declared: crate::kernel::DeclaredResultType::int32(),
         },
         OldMachineTerm::constant(1),
     );

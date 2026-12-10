@@ -38,7 +38,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         PureFunctionArgument::Value(ProgramValue::from_written_bool(
             OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,
-                StoredConditionTerm::from_root(KernelTerm::checked_call(
+                StoredConditionTerm::from_root(KernelTerm::fixture_call(
                     KernelType::Bool,
                     "mixed_bool".into(),
                     vec![],
@@ -52,6 +52,7 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
                 arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
                     OldMachineTerm::uint32_constant(0x7fc00123),
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         )),
     ];
@@ -73,7 +74,8 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
         let actual = KernelTermExport::default().argument(root).unwrap();
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
     }
-    let application = SharedPureApplication::intern("mixed_result".into(), arguments.clone());
+    let application =
+        SharedPureApplication::intern_fixture("mixed_result".into(), arguments.clone());
     let integer = import.integer(&IntegerTerm::PureFunctionApplication(application.clone()).into());
     let machine = import.machine_call(MachineIntegerType::Int32, &application);
     let boolean = import.boolean_call(&application);
@@ -103,7 +105,8 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             "{:?}",
             OldMachineTerm::ClickFunctionApplication {
                 name: "mixed_result".into(),
-                arguments: arguments.clone()
+                arguments: arguments.clone(),
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
         )
     );
@@ -122,7 +125,8 @@ fn mixed_call_arguments_import_structurally_and_keep_exact_native_forms() {
             "{:?}",
             crate::kernel::float64(OldMachineTerm::ClickFunctionApplication {
                 name: "mixed_result".into(),
-                arguments
+                arguments,
+                declared: crate::kernel::DeclaredResultType::int32(),
             })
         )
     );
@@ -153,7 +157,7 @@ fn noncanonical_boolean_carriers_keep_exact_native_payloads() {
 
 #[test]
 fn prepared_call_children_reuse_the_producer_only_in_the_current_session() {
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "session_pointer_argument".into(),
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(
             Pointer::new(
@@ -195,7 +199,7 @@ fn prepared_call_children_reuse_the_producer_only_in_the_current_session() {
 #[test]
 fn prepared_call_children_do_not_cross_threads_with_equal_session_generations() {
     let _session = crate::kernel::VerificationSession::enter();
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "thread_pointer_argument".into(),
         vec![PureFunctionArgument::Value(ProgramValue::Pointer(
             Pointer::new(
@@ -238,8 +242,8 @@ fn opaque_call_children_borrow_their_producers_exact_argument_slot() {
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
     ));
     let name = "opaque_boolean_argument".to_string();
-    let first = SharedPureApplication::intern(name.clone(), vec![argument.clone()]);
-    let second = SharedPureApplication::intern(name, vec![argument.clone()]);
+    let first = SharedPureApplication::intern_fixture(name.clone(), vec![argument.clone()]);
+    let second = SharedPureApplication::intern_fixture(name, vec![argument.clone()]);
     assert_eq!(first, second);
     assert_ne!(first.payload_id(), second.payload_id());
     let mut import = KernelTermImport::default();
@@ -323,7 +327,7 @@ fn opaque_call_observation_borrows_the_written_argument_slot() {
     ));
     let build = || {
         let producer =
-            SharedPureApplication::intern("opaque_bool_input".into(), vec![native.clone()]);
+            SharedPureApplication::intern_fixture("opaque_bool_input".into(), vec![native.clone()]);
         let call = KernelTermImport::default().machine_call(MachineIntegerType::Int32, &producer);
         let child = call.children()[0].clone();
         assert!(std::ptr::eq(
@@ -364,7 +368,7 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(4));
     let point = ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new()));
     let read = OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt32);
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "read_input".into(),
         vec![PureFunctionArgument::Value(ProgramValue::UInt32(
             crate::kernel::RetainedUInt32::from_written_word(read),
@@ -405,7 +409,7 @@ fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
                 },
             ],
         };
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "selected_argument".into(),
             vec![
                 PureFunctionArgument::Value(ProgramValue::UInt32(
@@ -488,7 +492,7 @@ fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() 
         ),
     )
     .unwrap();
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "mixed".into(),
         vec![
             PureFunctionArgument::Value(ProgramValue::UInt16(
@@ -544,7 +548,8 @@ fn exact_call_float_slots_use_their_selected_producers() {
     ));
     let integer = crate::kernel::int16(OldMachineTerm::literal_word(MachineIntegerType::Int16, 7));
     let arguments = [concrete, symbolic, integer].map(PureFunctionArgument::Value);
-    let application = SharedPureApplication::intern("selected_scalar".into(), arguments.to_vec());
+    let application =
+        SharedPureApplication::intern_fixture("selected_scalar".into(), arguments.to_vec());
     let exports = KernelTermExport::float_export_count();
     let call = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
     let children = call.children();
@@ -597,7 +602,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
         kind: PointerIntegerKind::unchanged_word(),
     }));
     let descriptor = PureFunctionArgument::Integer(IntegerTerm::constant_i64(19).into());
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "exact_word_slot".into(),
         vec![
             word.clone(),
@@ -637,7 +642,7 @@ fn exact_call_import_types_pointer_integer_slots_without_materializing_them() {
 #[test]
 fn literal_integer_comparison_reads_a_written_integer_argument() {
     let literal = SharedIntegerTerm::from_root(KernelTerm::integer_literal(7.into()));
-    let source = SharedPureApplication::intern(
+    let source = SharedPureApplication::intern_fixture(
         "integer_input".into(),
         vec![PureFunctionArgument::Integer(literal.clone())],
     );

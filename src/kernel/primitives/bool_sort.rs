@@ -31,9 +31,10 @@ impl SharedPureApplication {
         &self,
         map: impl FnMut(&PureFunctionArgument) -> PureFunctionArgument,
     ) -> Self {
-        Self::intern(
+        Self::intern_declared(
             self.name().to_owned(),
             self.arguments().iter().map(map).collect(),
+            self.declared().clone(),
         )
     }
 }

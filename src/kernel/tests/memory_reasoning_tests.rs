@@ -2539,6 +2539,7 @@ fn count_fold_split_requires_an_accumulator_independent_contribution() {
         arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(
             total.clone(),
         ))],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     verify(call.clone(), call, false);
 }

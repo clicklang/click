@@ -8208,7 +8208,9 @@ mod integer_expression_tests {
     fn deferred_integer_arithmetic_collects_machine_variables() {
         let variable = Variable(781);
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Constant(1.into()).into(),
+            )),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
                 SpecExpression::value(ProgramValue::int32_variable(variable)),
             ))),
@@ -8711,6 +8713,7 @@ mod float_scope_summary_tests {
                             .unwrap(),
                         ),
                     ],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
                 997_316,
                 [vec![], vec![], vec![997_315, 997_316]],

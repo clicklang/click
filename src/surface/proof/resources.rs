@@ -5961,6 +5961,7 @@ void child_release(struct child* obj) {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "opaque".into(),
                     arguments: Vec::new(),
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 }
                 .into(),
             ),

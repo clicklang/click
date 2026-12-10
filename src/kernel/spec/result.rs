@@ -996,7 +996,7 @@ mod pointer_observation_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(999586);
         let child = KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
-        let call = KernelTerm::checked_call(KernelType::Bool, "cast_payload".into(), vec![child]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "cast_payload".into(), vec![child]);
         let argument = SpecCallArgument::Shared(call.clone()).into_payload();
         let PureFunctionArgument::Value(ProgramValue::Bool(word)) = &argument else {
             panic!("expected a C Boolean argument");
@@ -1028,7 +1028,7 @@ mod pointer_observation_tests {
             &replacement,
         );
         let root = mapped.bool_cast_operand().unwrap().root().unwrap();
-        let expected = KernelTerm::checked_call(
+        let expected = KernelTerm::fixture_call(
             KernelType::Bool,
             "cast_payload".into(),
             vec![import.machine(MachineIntegerType::Int32, &replacement)],
@@ -1115,7 +1115,7 @@ mod condition_output_tests {
         let mut budget = ExecutionBudget::new();
         let mut evaluation = SpecEvaluation::logical(&mut budget);
         let assumptions = PureFactContext::new();
-        let root = KernelTerm::checked_call(
+        let root = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt32),
             "scalar_capture".into(),
             vec![],

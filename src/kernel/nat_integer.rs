@@ -56,9 +56,11 @@ fn converted_integer(term: &AlgebraicTerm) -> Option<&IntegerTerm> {
 }
 
 fn observe(term: AlgebraicTerm) -> IntegerTerm {
-    IntegerTerm::PureFunctionApplication(SharedPureApplication::intern(
+    // The built-in `to_integer` is `Integer` by rule.
+    IntegerTerm::PureFunctionApplication(SharedPureApplication::intern_declared(
         "to_integer".into(),
         vec![PureFunctionArgument::algebraic(term)],
+        crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
     ))
 }
 

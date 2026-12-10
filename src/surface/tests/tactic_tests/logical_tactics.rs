@@ -3258,7 +3258,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
     let _session = crate::kernel::VerificationSession::enter();
     let variable = Variable(10993621);
     let ty = KernelType::Program(ProgramType::UInt32);
-    let root = KernelTerm::checked_call(ty.clone(), "checked_witness".into(), vec![]);
+    let root = KernelTerm::fixture_call(ty.clone(), "checked_witness".into(), vec![]);
     let body = Proposition::Predicate {
         name: "seen".into(),
         arguments: vec![Term::ProgramValue(
@@ -3287,7 +3287,7 @@ fn machine_witness_substitution_keeps_the_checked_producer() {
     assert!(
         matches!(arguments.as_slice(), [Term::ProgramValue(value)] if value.root() == Some(&root))
     );
-    let wrong = KernelTerm::checked_call(
+    let wrong = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::Int32),
         "wrong_witness".into(),
         vec![],

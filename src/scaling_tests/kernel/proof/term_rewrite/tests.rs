@@ -2393,6 +2393,7 @@ fn compound_exact_replacement_ignores_only_call_argument_carrier() {
     let call = |argument| OldMachineTerm::ClickFunctionApplication {
         name: "compound_exact_call".into(),
         arguments: vec![argument],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let native_call = call(PureFunctionArgument::Value(crate::kernel::int32(
         argument.clone(),
@@ -2457,6 +2458,7 @@ fn narrowing_rewrite_visits_scale_with_selected_expression() {
                     ));
                     size
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         )
@@ -2500,6 +2502,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                     ));
                     size
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         );
@@ -2512,6 +2515,7 @@ fn conditional_reduction_work_scales_with_selected_expression() {
                     );
                     size
                 ],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
             .into(),
         );
@@ -2735,4 +2739,56 @@ fn load_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         measured.iter().all(|work| *work == measured[0]),
         "comparison work grows with unrelated replacements: {measured:?}"
     );
+}
+
+#[test]
+fn cast_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replacements() {
+    // A comparison of a cast variable with a literal is admitted to the
+    // shared walker by its root kinds alone: unrelated replacements never add
+    // work, and every size rewrites the cast to the same comparison.
+    let mut measured = Vec::new();
+    let mut outputs = Vec::new();
+    for unrelated in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let compare = |word: &OldMachineTerm| {
+            let cast = OldMachineTerm::Cast {
+                spelling: MachineCastSpelling::Generic,
+                value: Box::new(word.clone()),
+                from: MachineIntegerType::Int32,
+                to: MachineIntegerType::Int64,
+            };
+            StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int64,
+                CompareRelation::LessThan,
+                [&cast, &OldMachineTerm::int64_constant(7)],
+            )
+        };
+        let input = compare(&OldMachineTerm::var(Variable(976_000)));
+        let replacement = OldMachineTerm::var(Variable(976_001));
+        let mut program_values = BTreeMap::from([(
+            Variable(976_000),
+            TypedProgramValueReplacement::Bitvector(replacement.clone()),
+        )]);
+        for index in 0..unrelated {
+            program_values.insert(
+                Variable(977_000 + index as u64),
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+            );
+        }
+        let integer = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let mut rewrite = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+        let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.rewrite_written_field(&input)
+        });
+        assert!(rewrite.changed, "the related replacement applies");
+        assert_ne!(output, input);
+        outputs.push(output);
+        measured.push(work);
+    }
+    assert!(
+        measured.iter().all(|work| *work == measured[0]),
+        "comparison work grows with unrelated replacements: {measured:?}"
+    );
+    assert!(outputs.iter().all(|output| *output == outputs[0]));
 }

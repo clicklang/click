@@ -18,7 +18,9 @@ fn arm(
             .collect(),
         binding_types,
         binding_variables,
-        body: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+        body: Box::new(SpecIntegerExpression::Term(
+            IntegerTerm::constant_i64(0).into(),
+        )),
     }
 }
 
