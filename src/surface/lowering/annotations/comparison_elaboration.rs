@@ -709,13 +709,13 @@ impl AnnotationLowerer<'_> {
                 // Elaboration refused the clause: report its reason.
                 SurfaceProposition::Refused { message } => return Err(message.clone()),
                 SurfaceProposition::Truth(value) => lowered.push(SpecProposition::Truth(*value)),
-                // As the Syntax lowering binds a `let` claimed as a
+                // Binds a `let` claimed as a
                 // proposition: the name holds the lowered value in the body.
                 SurfaceProposition::Let { name, value, body } => {
                     let body_environment = self.let_body_environment(name, value, environment)?;
                     lowered.push(self.lower_surface_proposition(body, &body_environment)?);
                 }
-                // As the Syntax lowering checks definedness: the operand is
+                // Checks definedness: the operand is
                 // lowered in a context that checks its operations.
                 SurfaceProposition::Defined { operand } => {
                     let mut checked_environment = environment.clone();
@@ -724,7 +724,7 @@ impl AnnotationLowerer<'_> {
                         self.lower_surface_native(operand, &checked_environment)?,
                     ));
                 }
-                // As the Syntax lowering applies a contract predicate.
+                // Applies a contract predicate.
                 SurfaceProposition::ContractPredicate {
                     predicate,
                     function,
@@ -753,13 +753,13 @@ impl AnnotationLowerer<'_> {
                         arguments,
                     })
                 }
-                // As the Syntax lowering applies a user predicate whose
+                // Applies a user predicate whose
                 // parameters are C values.
                 SurfaceProposition::UserPredicate {
                     definition,
                     arguments,
                 } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
-                // As the Syntax lowering inlines a predicate with an
+                // Inlines a predicate with an
                 // algebraic parameter.
                 SurfaceProposition::InlinedPredicate {
                     definition,
@@ -771,7 +771,7 @@ impl AnnotationLowerer<'_> {
                     body,
                     environment,
                 )?),
-                // As the Syntax lowering reads a segment's loadability, in
+                // Reads a segment's loadability, in
                 // the state it names, at the width elaboration gave it.
                 SurfaceProposition::Loadable {
                     segment,
@@ -799,7 +799,7 @@ impl AnnotationLowerer<'_> {
                         )?,
                     })
                 }
-                // As the Syntax lowering reads a termination atom.
+                // Reads a termination atom.
                 SurfaceProposition::TerminationAtom { predicate } => {
                     lowered.push(SpecProposition::Predicate {
                         name: predicate.clone(),
@@ -808,7 +808,7 @@ impl AnnotationLowerer<'_> {
                         resource_snapshot: None,
                     })
                 }
-                // As the Syntax lowering reads the built-in predicates.
+                // Reads the built-in predicates.
                 SurfaceProposition::MutexHeld { mutex } => {
                     lowered.push(SpecProposition::MutexHeld(Box::new(
                         self.lower_surface_native(mutex, environment)?,
@@ -835,7 +835,7 @@ impl AnnotationLowerer<'_> {
                         ],
                     })
                 }
-                // As the Syntax lowering reads resource propositions.
+                // Reads resource propositions.
                 SurfaceProposition::Separate { left, right } => {
                     lowered.push(SpecProposition::ResourceSeparate {
                         left: self.lower_surface_resource(left, environment)?,
@@ -854,7 +854,7 @@ impl AnnotationLowerer<'_> {
                         resource: self.lower_surface_resource(resource, environment)?,
                     })
                 }
-                // As the Syntax lowering classifies a float.
+                // Classifies a float.
                 SurfaceProposition::FloatClassification {
                     operand,
                     classification,
@@ -862,7 +862,7 @@ impl AnnotationLowerer<'_> {
                     expression: self.lower_surface_native(operand, environment)?,
                     classification: *classification,
                 }),
-                // As the Syntax lowering states the type evidence about the
+                // States the type evidence about the
                 // pointer, as a typed call's domain records it.
                 SurfaceProposition::IsA { class, pointer } => {
                     lowered.push(SpecProposition::Predicate {
@@ -937,13 +937,12 @@ impl AnnotationLowerer<'_> {
         Ok(lowered.pop().expect("lowered proposition has one root"))
     }
 
-    /// Lower a native Surface term. A native operation is lowered as
-    /// `lower_contract_expression_to_spec` lowers its Syntax form: the
+    /// Lower a native Surface term. A native operation is lowered to the
     /// operator's Spec node over its operands' lowerings. Nothing before
     /// those arms applies to these operators: they are never pointer
     /// arithmetic, never refused as untyped pointer access, and never a
     /// region read.
-    /// Hands back the binder level, as the Syntax lowerings do.
+    /// Hands back the binder level.
     pub(super) fn lower_surface_native(
         &mut self,
         term: &SurfaceTerm,
@@ -974,7 +973,7 @@ impl AnnotationLowerer<'_> {
                 let pointer = self.lower_surface_native(base, environment)?;
                 self.program_point_field_read(pointer, read, *offset_bytes, environment)
             }
-            // As the Syntax lowering reads a resolved member offset or
+            // Reads a resolved member offset or
             // subobject of its lowered operand.
             SurfaceTerm::PointerOffsetBytes { pointer, bytes } => {
                 Ok(SpecExpression::PointerOffset {
@@ -987,7 +986,7 @@ impl AnnotationLowerer<'_> {
                 pointer: Box::new(self.lower_surface_native(pointer, environment)?),
                 width: *width,
             }),
-            // As the Syntax lowering reads `base[index]` of an array field:
+            // Reads `base[index]` of an array field:
             // the aggregate's entry value where `root` projects one, the
             // current memory otherwise.
             SurfaceTerm::FieldElement {
@@ -1011,7 +1010,7 @@ impl AnnotationLowerer<'_> {
                     *element,
                 ))
             }
-            // As the Syntax lowering reads a multidimensional access whose
+            // Reads a multidimensional access whose
             // indexes it lowers apart: the element at the row-major offset
             // from the base pointer.
             SurfaceTerm::MultiIndex {
@@ -1055,7 +1054,7 @@ impl AnnotationLowerer<'_> {
                 let read = self.lower_surface_native(operand, environment)?;
                 super::exact_memory_read(read, place)
             }
-            // As the Syntax lowering reaches a native conditional: its
+            // Reaches a native conditional: its
             // condition, then its branches.
             SurfaceTerm::NativeIf {
                 condition,
@@ -1066,10 +1065,10 @@ impl AnnotationLowerer<'_> {
                 then_branch: Box::new(self.lower_surface_native(then_branch, environment)?),
                 else_branch: Box::new(self.lower_surface_native(else_branch, environment)?),
             }),
-            // As the Syntax lowering reaches an inlined application: its
+            // Reaches an inlined application: its
             // specialized body.
             SurfaceTerm::Specialized { body } => self.lower_surface_native(body, environment),
-            // As the Syntax lowering reads a slice operation.
+            // Reads a slice operation.
             SurfaceTerm::SliceLength { slice } => Ok(SpecExpression::SliceLength(Box::new(
                 self.lower_surface_native(slice, environment)?,
             ))),
@@ -1090,7 +1089,7 @@ impl AnnotationLowerer<'_> {
                 requirement: Box::new(self.lower_surface_proposition(requirement, environment)?),
                 value: Box::new(self.lower_surface_native(value, environment)?),
             }),
-            // As the Syntax lowering builds a literal chain: the base, then
+            // Builds a literal chain: the base, then
             // each addend in source order, iteratively.
             SurfaceTerm::AddChain { base, addends } => {
                 let mut lowered = self.lower_surface_native(base, environment)?;
@@ -1100,7 +1099,7 @@ impl AnnotationLowerer<'_> {
                 }
                 Ok(lowered)
             }
-            // As the Syntax lowering reaches a native `match`: each arm is
+            // Reaches a native `match`: each arm is
             // lowered with its bindings bound to the variant's fields. A
             // constructor scrutinee keeps the match as written; checking
             // selects its arm.
@@ -1137,7 +1136,7 @@ impl AnnotationLowerer<'_> {
                     arms: lowered_arms,
                 })
             }
-            // As the Syntax lowering reads a typed read the front end built.
+            // Reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
                 value_type,
@@ -1148,7 +1147,7 @@ impl AnnotationLowerer<'_> {
                 value_type: *value_type,
                 exact: false,
             }),
-            // As the Syntax lowering reads through a typed load.
+            // Reads through a typed load.
             SurfaceTerm::Dereference {
                 pointer,
                 value_type,
@@ -1176,8 +1175,7 @@ impl AnnotationLowerer<'_> {
                     _ => return Ok(SpecExpression::uint64_literal(value)),
                 }))
             }
-            // A C variable is resolved at the program point exactly as the
-            // Syntax lowering resolved it.
+            // A C variable is resolved at the program point.
             SurfaceTerm::Name {
                 name,
                 ty: LeafType::Program(_),
@@ -1223,7 +1221,7 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
-            // As the Syntax lowering reaches a C-valued fold: its endpoints,
+            // Reaches a C-valued fold: its endpoints,
             // then its seed, then its body with both binders bound.
             SurfaceTerm::NativeRangeFold {
                 start,
@@ -1248,7 +1246,7 @@ impl AnnotationLowerer<'_> {
                     },
                 )
             }
-            // As the Syntax lowering applies a C-valued function: its
+            // Applies a C-valued function: its
             // arguments at their parameters' types.
             SurfaceTerm::NativeApply {
                 definition,
@@ -1265,7 +1263,7 @@ impl AnnotationLowerer<'_> {
                 )?;
                 Ok(self.native_function_application(definition, result_type, arguments))
             }
-            // As the Syntax lowering converts an Integer to a machine
+            // Converts an Integer to a machine
             // integer.
             SurfaceTerm::ToMachine {
                 operand,
@@ -1274,10 +1272,10 @@ impl AnnotationLowerer<'_> {
                 value: Box::new(self.lower_surface_integer(operand, environment)?),
                 destination: *destination,
             }),
-            // As the Syntax lowering reads a field: the read the front end
+            // Reads a field: the read the front end
             // resolved.
             SurfaceTerm::Field { read } => self.lower_program_expression_to_spec(read, environment),
-            // As the Syntax lowering binds a native `let`.
+            // Binds a native `let`.
             SurfaceTerm::NativeLet {
                 name,
                 click_type,
@@ -1318,7 +1316,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_native(body, &body_environment)
                 }
             },
-            // As the Syntax lowering casts a native operand.
+            // Casts a native operand.
             SurfaceTerm::Cast {
                 operand,
                 target_type,
@@ -1328,7 +1326,7 @@ impl AnnotationLowerer<'_> {
                 *target_type,
                 *integer_mode,
             )),
-            // As the Syntax lowering counts a population.
+            // Counts a population.
             SurfaceTerm::ResourceCount { name, arguments } => {
                 let arguments = arguments
                     .iter()
@@ -1341,7 +1339,7 @@ impl AnnotationLowerer<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.lower_resource_count(name, arguments, environment)
             }
-            // As the Syntax lowering reads a region's recorded result.
+            // Reads a region's recorded result.
             SurfaceTerm::RegionResult { region, .. } => {
                 let retained_states = self
                     .retained_states
@@ -1351,11 +1349,11 @@ impl AnnotationLowerer<'_> {
                         .region_result_value_at(region, environment.call_result_point.as_ref())?,
                 ))
             }
-            // As the Syntax lowering reads a region's by-value parameter.
+            // Reads a region's by-value parameter.
             SurfaceTerm::RegionParameter { region, name, .. } => {
                 self.lower_region_parameter_object(region, name, environment)
             }
-            // As the Syntax lowering reads a field through a region's record
+            // Reads a field through a region's record
             // result: the typed load through its recorded address, at the
             // producer's exit for an aggregate result.
             SurfaceTerm::RegionResultField {
@@ -1380,7 +1378,7 @@ impl AnnotationLowerer<'_> {
                     Some(selector) => self.lower_surface_native_at(&selector, &read, environment),
                 }
             }
-            // As the Syntax lowering reads a region's recorded allocation.
+            // Reads a region's recorded allocation.
             SurfaceTerm::RegionAllocation { region, .. } => {
                 let retained_states = self
                     .retained_states
@@ -1389,15 +1387,15 @@ impl AnnotationLowerer<'_> {
                     retained_states.region_allocation(region)?,
                 ))
             }
-            // As the Syntax lowering reads a C name the program binds.
+            // Reads a C name the program binds.
             SurfaceTerm::ProgramBinding { name, .. } => {
                 self.lower_program_binding_to_spec(name, environment)
             }
-            // As the Syntax lowering reads a resource's scalar field.
+            // Reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
             }
-            // As the Syntax lowering reads an address: the operand
+            // Reads an address: the operand
             // lowered, then the address with `result` already resolved.
             SurfaceTerm::AddressOf {
                 operand,
@@ -1408,11 +1406,11 @@ impl AnnotationLowerer<'_> {
                 address_environment.contract_result_in_scope = false;
                 self.lower_program_expression_to_spec(expression, &address_environment)
             }
-            // As the Syntax lowering reads a resolved C expression.
+            // Reads a resolved C expression.
             SurfaceTerm::Program { expression } => {
                 self.lower_program_expression_to_spec(expression, environment)
             }
-            // As the Syntax lowering reads `array[index]`: the element at
+            // Reads `array[index]`: the element at
             // `index` elements past the array's pointer, in the memory of
             // the state the name is read in.
             SurfaceTerm::Element {
@@ -1433,7 +1431,7 @@ impl AnnotationLowerer<'_> {
                     exact: false,
                 })
             }
-            // As the Syntax lowering builds a pointer step: `p - k` moves
+            // Builds a pointer step: `p - k` moves
             // by `0 - k` elements.
             SurfaceTerm::PointerStep {
                 pointer,
@@ -1480,7 +1478,7 @@ impl AnnotationLowerer<'_> {
                     Op::Add => SpecExpression::Add(left, right),
                 })
             }
-            // As the Syntax lowering reads `-n` of a literal `n` that an
+            // Reads `-n` of a literal `n` that an
             // `int32` holds once negated: that constant.
             SurfaceTerm::Negate {
                 kind: ArithmeticKind::Native,
@@ -1509,7 +1507,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    /// Lower an elaborated range fold as the Syntax lowering does: the
+    /// Lower an elaborated range fold: the
     /// initial value, then the accumulator and item variables, then the
     /// endpoints and the body, at the index elaboration chose.
     #[allow(clippy::too_many_arguments)]
@@ -1600,10 +1598,10 @@ impl AnnotationLowerer<'_> {
         })
     }
 
-    /// Lower an Integer Surface term. Integer arithmetic is lowered as
-    /// `lower_contract_integer_to_spec` lowers it: one unit of integer work,
+    /// Lower an Integer Surface term. Integer arithmetic costs one unit of
+    /// integer work,
     /// then the operands, combined over Integer terms when both are terms.
-    /// Hands back the binder level, as the Syntax lowerings do.
+    /// Hands back the binder level.
     pub(super) fn lower_surface_integer(
         &mut self,
         term: &SurfaceTerm,
@@ -1626,14 +1624,14 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Unbound { .. } => {
                 Err("expected a specification-side Integer expression".into())
             }
-            // As the Syntax lowering reaches a state reference: one unit of
+            // Reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
-            // As the Syntax lowering reaches `to_integer`: one unit of
+            // Reaches `to_integer`: one unit of
             // integer work, then the operand as an Integer or as the machine
             // integer it reads.
-            // As the Syntax lowering reaches a truncating division: one unit
+            // Reaches a truncating division: one unit
             // of integer work, then its Integer operands.
-            // As the Syntax lowering reaches an application: one unit of
+            // Reaches an application: one unit of
             // integer work, then its arguments at their parameters' types.
             SurfaceTerm::Apply {
                 definition,
@@ -1650,7 +1648,7 @@ impl AnnotationLowerer<'_> {
                     arguments,
                 ))
             }
-            // As the Syntax lowering reaches an Integer `let`: one unit of
+            // Reaches an Integer `let`: one unit of
             // integer work, then the body with the name bound to the value.
             SurfaceTerm::IntegerLet { name, value, body } => {
                 check_integer_lowering_work(1)?;
@@ -1685,7 +1683,7 @@ impl AnnotationLowerer<'_> {
                 }
                 self.lower_surface_integer(body, &body_environment)
             }
-            // As the Syntax lowering reaches an Integer `match`: one unit of
+            // Reaches an Integer `match`: one unit of
             // integer work, then the scrutinee, and each arm's body with its
             // bindings bound to the variant's fields.
             SurfaceTerm::IntegerMatch { scrutinee, arms } => {
@@ -1724,7 +1722,7 @@ impl AnnotationLowerer<'_> {
                     arms: lowered_arms,
                 })
             }
-            // As the Syntax lowering reaches an Integer conditional: one unit
+            // Reaches an Integer conditional: one unit
             // of integer work, then its condition and its branches.
             SurfaceTerm::IntegerIf {
                 condition,
@@ -1738,13 +1736,13 @@ impl AnnotationLowerer<'_> {
                     else_branch: Box::new(self.lower_surface_integer(else_branch, environment)?),
                 })
             }
-            // As the Syntax lowering reaches an Integer context: one unit
+            // Reaches an Integer context: one unit
             // of integer work, then its operand.
             SurfaceTerm::IntegerContext { operand } => {
                 check_integer_lowering_work(1)?;
                 self.lower_surface_integer(operand, environment)
             }
-            // As the Syntax lowering reaches an inlined application: one
+            // Reaches an inlined application: one
             // unit of integer work, then the specialized body.
             SurfaceTerm::Specialized { body } => {
                 check_integer_lowering_work(1)?;
@@ -1769,7 +1767,7 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_integer(operand, environment)
                 }
             }
-            // As the Syntax lowering converts a natural number: its
+            // Converts a natural number: its
             // algebraic value, when that is the conversion `Nat`.
             SurfaceTerm::NatToInteger { operand } => {
                 check_integer_lowering_work(1)?;
@@ -1794,7 +1792,7 @@ impl AnnotationLowerer<'_> {
                 let scope = self.integer_point_scope(selector, environment)?;
                 self.lower_surface_integer(operand, &scope)
             }
-            // As the Syntax lowering reaches a literal: one unit of integer
+            // Reaches a literal: one unit of integer
             // work, then the shared literal lowering.
             SurfaceTerm::IntegerLiteral {
                 text,
@@ -1806,9 +1804,9 @@ impl AnnotationLowerer<'_> {
                     &environment.integer_values,
                 )
             }
-            // As the Syntax lowering reads a written binder: one unit of
+            // Reads a written binder: one unit of
             // integer work, then the Integer binding or the same refusal.
-            // As the Syntax lowering folds over a range, at the index
+            // Folds over a range, at the index
             // elaboration chose.
             SurfaceTerm::RangeFold {
                 index,
@@ -1828,7 +1826,7 @@ impl AnnotationLowerer<'_> {
                 body,
                 environment,
             ),
-            // As the Syntax lowering reads an Integer resource field: one
+            // Reads an Integer resource field: one
             // unit of integer work, then the field.
             SurfaceTerm::ResourceField { access }
                 if access.click_type == Some(ClickType::Integer) =>
@@ -1836,7 +1834,7 @@ impl AnnotationLowerer<'_> {
                 check_integer_lowering_work(1)?;
                 self.integer_resource_field_to_spec(access, environment)
             }
-            // As the Syntax lowering reads a generated Integer binder.
+            // Reads a generated Integer binder.
             SurfaceTerm::GeneratedInteger { binder } => environment
                 .integer_values
                 .get(binder)
@@ -1924,7 +1922,7 @@ impl AnnotationLowerer<'_> {
                 operand,
             } => {
                 check_integer_lowering_work(1)?;
-                // As the Syntax lowering reads `-n` of a literal `n`: the
+                // Reads `-n` of a literal `n`: the
                 // literal `-n`, with its own unit of integer work.
                 if let SurfaceTerm::IntegerLiteral {
                     text,
@@ -1985,7 +1983,7 @@ impl AnnotationLowerer<'_> {
 
     /// Lower an algebraic Surface term: a typed constructor as the Syntax
     /// lowering builds one, its fields at their kinds.
-    /// Hands back the binder level, as the Syntax lowerings do.
+    /// Hands back the binder level.
     pub(super) fn lower_surface_algebraic(
         &mut self,
         term: &SurfaceTerm,
@@ -2006,7 +2004,7 @@ impl AnnotationLowerer<'_> {
         if let SurfaceTerm::Unbound { name } = term {
             return Err(format!("unbound variable `{name}`"));
         }
-        // As the Syntax lowering reads an enum program value.
+        // Reads an enum program value.
         if let SurfaceTerm::EnumValue { enum_type, value } = term {
             return Ok(SpecAlgebraicExpression {
                 algebraic_type: enum_type.algebraic_type(),
@@ -2015,7 +2013,7 @@ impl AnnotationLowerer<'_> {
                 )),
             });
         }
-        // As the Syntax lowering reaches an algebraic conditional: its
+        // Reaches an algebraic conditional: its
         // condition, then its branches, which must have one type.
         if let SurfaceTerm::AlgebraicIf {
             condition,
@@ -2038,7 +2036,7 @@ impl AnnotationLowerer<'_> {
                 },
             });
         }
-        // As the Syntax lowering reads an algebraic value at the function's
+        // Reads an algebraic value at the function's
         // entry, or at a recorded state.
         if let SurfaceTerm::Old { operand } = term {
             let entry = self.entry_scope(environment)?;
@@ -2053,16 +2051,16 @@ impl AnnotationLowerer<'_> {
             )?;
             return self.lower_surface_algebraic(operand, &retained_state);
         }
-        // As the Syntax lowering reads an algebraic resource field.
+        // Reads an algebraic resource field.
         if let SurfaceTerm::AlgebraicResourceField { access } = term {
             return self.lower_algebraic_resource_field(access, environment);
         }
-        // As the Syntax lowering reaches an inlined application: its
+        // Reaches an inlined application: its
         // specialized body.
         if let SurfaceTerm::Specialized { body } = term {
             return self.lower_surface_algebraic(body, environment);
         }
-        // As the Syntax lowering converts an Integer to a natural number.
+        // Converts an Integer to a natural number.
         if let SurfaceTerm::ToNat { operand } = term {
             let value = self.lower_surface_integer(operand, environment)?;
             let algebraic_type =
@@ -2075,14 +2073,14 @@ impl AnnotationLowerer<'_> {
                 },
             });
         }
-        // As the Syntax lowering reaches an algebraic `let`: the value
+        // Reaches an algebraic `let`: the value
         // bound for the body.
         if let SurfaceTerm::AlgebraicLet { name, value, body } = term {
             let body_environment = self.let_body_environment(name, value, environment)?;
             return self.lower_surface_algebraic(body, &body_environment);
         }
-        // As the Syntax lowering reads a name among the algebraic bindings.
-        // As the Syntax lowering reads a generated algebraic binder.
+        // Reads a name among the algebraic bindings.
+        // Reads a generated algebraic binder.
         if let SurfaceTerm::GeneratedAlgebraic { binder, .. } = term {
             return environment
                 .algebraic_values
@@ -2090,7 +2088,7 @@ impl AnnotationLowerer<'_> {
                 .cloned()
                 .ok_or_else(|| format!("unbound specification binder `{binder}`"));
         }
-        // As the Syntax lowering reads a resolved algebraic variable.
+        // Reads a resolved algebraic variable.
         if let SurfaceTerm::AlgebraicVariable {
             name,
             algebraic_type,
@@ -2109,7 +2107,7 @@ impl AnnotationLowerer<'_> {
                 .cloned()
                 .ok_or_else(|| format!("`{name}` is not an algebraic binding in this scope"));
         }
-        // As the Syntax lowering applies a function returning an algebraic
+        // Applies a function returning an algebraic
         // value.
         if let SurfaceTerm::AlgebraicApply {
             definition,
@@ -2130,7 +2128,7 @@ impl AnnotationLowerer<'_> {
                 },
             });
         }
-        // As the Syntax lowering reaches an algebraic `match`: the
+        // Reaches an algebraic `match`: the
         // scrutinee, then each arm's body with its bindings bound to the
         // variant's fields, the result at the first arm's type. A match of a
         // rigid result over a constructor is the arm it selects.
@@ -2193,7 +2191,7 @@ impl AnnotationLowerer<'_> {
                 crate::surface::SurfaceField::Algebraic(value) => self
                     .lower_surface_algebraic(value, environment)
                     .map(SpecAlgebraicValue::Algebraic),
-                // As the Syntax lowering reads a C-valued field at its
+                // Reads a C-valued field at its
                 // type.
                 crate::surface::SurfaceField::Program(field) => match field {
                     crate::surface::SurfaceProgramField::Value(value) => Ok(
@@ -2227,7 +2225,7 @@ impl AnnotationLowerer<'_> {
     /// or through the array reference it is bound to; `old` and `at` in
     /// that state's context; a step by whole elements; and any other pointer
     /// in the current state; each at the element type elaboration chose.
-    /// Hands back the binder level, as the Syntax lowerings do.
+    /// Hands back the binder level.
     pub(super) fn lower_surface_array_ref(
         &mut self,
         array: &crate::surface::SurfaceArrayRef,
@@ -2327,8 +2325,7 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    /// Lower an elaborated resource subject, as the Syntax lowering lowers
-    /// the subject it was elaborated from.
+    /// Lower an elaborated resource subject.
     fn lower_surface_resource(
         &mut self,
         resource: &crate::surface::SurfaceResource,
@@ -2373,7 +2370,7 @@ impl AnnotationLowerer<'_> {
                 crate::kernel::Resource::Parameter(crate::kernel::Variable(*index as u64)),
             )),
             R::Captured { value } => Ok(SpecResource::Value(value.clone())),
-            // As the Syntax lowering reads a contract segment, in the state
+            // Reads a contract segment, in the state
             // it names, at the width elaboration gave it.
             R::Memory {
                 segment,
@@ -2394,7 +2391,7 @@ impl AnnotationLowerer<'_> {
                 element_width,
             } => {
                 let base = self.lower_surface_native(base, environment)?;
-                // As the Syntax lowering reads a saved range's width: from
+                // Reads a saved range's width: from
                 // the pointer type a loaded base records.
                 let element_width = match element_width {
                     RangeElementWidth::Declared(width) => *width,
@@ -2545,7 +2542,7 @@ impl AnnotationLowerer<'_> {
     }
 
     /// The context of a `let`'s body: `name` holds the lowered value,
-    /// shadowing it in every carrier, as the Syntax lowering binds it.
+    /// shadowing it in every carrier.
     fn let_body_environment(
         &mut self,
         name: &SurfaceBinder,
@@ -2644,7 +2641,7 @@ impl AnnotationLowerer<'_> {
 
     /// Lower an elaborated sequence, as `lower_contract_sequence_to_spec`
     /// lowers the syntax it was elaborated from.
-    /// Hands back the binder level, as the Syntax lowerings do.
+    /// Hands back the binder level.
     fn lower_surface_sequence(
         &mut self,
         term: &SurfaceTerm,
@@ -3110,9 +3107,9 @@ impl Elaborator<'_> {
     /// Whether declarations decide a range fold's index here: an Integer
     /// endpoint does, and otherwise each endpoint must be a literal, have
     /// a declared type, or be a C cast or typed load, which has the type it
-    /// names. An endpoint typed only by the value lowering binds
-    /// it to, such as a pure function's parameter, leaves the fold's index
-    /// unknown.
+    /// names, or an element of a declared array. An endpoint typed only by
+    /// the value lowering binds it to, such as a pure function's parameter,
+    /// leaves the fold's index unknown.
     fn range_fold_index_is_known(
         &self,
         start: &SyntaxTerm,
@@ -3132,6 +3129,9 @@ impl Elaborator<'_> {
                     .contract_expression_click_type(endpoint, typing)
                     .is_some()
                     || generics::explicit_cast_click_type(endpoint).is_some()
+                    // An element of a declared array is a typed load.
+                    || matches!(endpoint, SyntaxTerm::Index(base, _)
+                        if self.declared_array_element(base, typing).is_some())
             })
     }
 
@@ -3446,7 +3446,8 @@ impl Elaborator<'_> {
             };
         }
         // `&operand` reads the address the front end resolved, with
-        // `result` naming the contract result where it is in scope.
+        // `result` naming the contract result where it is in scope, unless
+        // the operand names the program's own `result` explicitly.
         // The parser builds an address only over a C operand, so its C form
         // is the operation applied to the operand's.
         if let SyntaxTerm::CUnary {
@@ -3455,7 +3456,9 @@ impl Elaborator<'_> {
         } = &term
             && let Some(lowered) = super::contract_expression_as_program_expression(&term)
             && let Ok(expression) = {
-                let values = if typing.contract_result_in_scope() {
+                let values = if typing.contract_result_in_scope()
+                    && !super::contract_expression_has_explicit_program_result_reference(operand)
+                {
                     BTreeMap::from([(
                         "result".to_string(),
                         SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -4281,8 +4284,7 @@ impl Elaborator<'_> {
         ))
     }
 
-    /// The array `base` names, read from memory as `lower_array_ref_to_spec`
-    /// reads it: an aggregate's name there is an array like any other. A
+    /// The array `base` names, read from memory: an aggregate's name there is an array like any other. A
     /// step's offset is typed where its array is read.
     /// The array `base` names as lowering reads an array ref: a declared
     /// array, or else a pointer-valued base.
@@ -5677,9 +5679,8 @@ impl Elaborator<'_> {
         }
     }
 
-    /// The Surface form of the slice operation `name(arguments)`, as
-    /// `lower_slice_operation_to_spec` reads it at the definition lowering
-    /// instantiates: a string or slice's length or data pointer, a slice
+    /// The Surface form of the slice operation `name(arguments)`, at the
+    /// definition lowering instantiates: a string or slice's length or data pointer, a slice
     /// cast, a slice from raw parts, or a subslice, whose components owe its
     /// bounds. `None` for a call lowering refuses: an unknown or
     /// uninstantiable function, or the wrong number of arguments.

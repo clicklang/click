@@ -107,6 +107,13 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
         BTreeSet::new(),
         BTreeMap::new(),
     );
+    // The contract result, a C variable `result`, and `bound` are declared
+    // pointers whose member at offset 8 the addresses below select.
+    lowerer.result_type = ProgramType::Int32Pointer;
+    lowerer.program_parameter_types = std::sync::Arc::new(BTreeMap::from([
+        ("bound".to_string(), ProgramType::Int32Pointer),
+        ("result".to_string(), ProgramType::Int32Pointer),
+    ]));
     context.contract_result_in_scope = true;
     let member = |name: &str| {
         crate::kernel::program_expression::typed_load(
@@ -147,7 +154,7 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
                 pointee_struct: None,
                 base: Box::new(base),
                 field: "value".into(),
-                field_type: None,
+                field_type: Some(crate::languages::interface::InterfaceType::Int32),
                 lowered: place.clone(),
                 offset_bytes: 8.into(),
             }),
@@ -156,7 +163,7 @@ fn addressed_result_members_bind_the_builtin_and_preserve_explicit_program_names
                 .0,
         };
         let lowered = lowerer
-            .lower_contract_expression_to_spec(&expression, &context)
+            .lower_written_native_term(&expression, &context)
             .expect("the selected member address lowers in the result scope");
         assert_eq!(
             lowered,
@@ -547,7 +554,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
     ] {
         assert_eq!(
             lowerer
-                .lower_contract_integer_to_spec(&expression, &context)
+                .lower_written_integer_term(&expression, &context)
                 .unwrap(),
             Spec::Term(expected.into())
         );
@@ -558,7 +565,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
             arguments: vec![*binding(), divisor],
         };
         let pure = lowerer
-            .lower_contract_integer_to_spec(&call(*one()), &context)
+            .lower_written_integer_term(&call(*one()), &context)
             .unwrap();
         assert_eq!(
             pure,
@@ -570,7 +577,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
         );
         // A symbolic divisor still needs its ordinary nonzero obligation.
         let deferred = lowerer
-            .lower_contract_integer_to_spec(&call(*binding()), &context)
+            .lower_written_integer_term(&call(*binding()), &context)
             .unwrap();
         assert!(matches!(
             deferred,
@@ -636,7 +643,7 @@ fn fixed_contract_result_is_separate_from_lexical_result_in_old_states() {
             (SyntaxTerm::ProgramBinding("result".into()), lexical),
         ] {
             let SpecExpression::Value(value) = lowerer
-                .lower_contract_expression_to_spec(&expression, context)
+                .lower_written_native_term(&expression, context)
                 .unwrap()
             else {
                 panic!("fixed program value");
@@ -745,7 +752,7 @@ fn an_exact_read_marks_only_its_outermost_read() {
         Box::new(SyntaxTerm::ProgramExpression(expression.clone()))
     };
     let mut lower =
-        |expression: SyntaxTerm| lowerer.lower_contract_expression_to_spec(&expression, &context);
+        |expression: SyntaxTerm| lowerer.lower_written_native_term(&expression, &context);
     // Returns the read's `exact` flag and, for a read through a pointer read,
     // that inner read's flag.
     fn flags(read: &SpecExpression) -> (bool, Option<bool>) {
