@@ -4569,6 +4569,26 @@ mod tests {
             roots.push(paths[0].outcome.clone());
         }
         assert!(roots.windows(2).all(|pair| pair[0] == pair[1]));
+
+        let written = |context: PureFactContext| {
+            evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &context.retaining_written_statement_domains(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+        };
+        let (Ok([before]), Ok([after])) = (
+            <[_; 1]>::try_from(written(empty)),
+            <[_; 1]>::try_from(written(valid)),
+        ) else {
+            panic!("written shifts have one prepared value path");
+        };
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.obligations.len(), 1);
+        assert_eq!(before.obligations, after.obligations);
+        assert!(after.obligations[0].requires_statement_entry());
     }
 
     fn machine_handoff_caller(rust: bool) -> ExecutionState {
