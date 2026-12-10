@@ -2716,6 +2716,20 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    if let Some(saved_base) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let region = points.call_result_naming_pointer(base)?;
+        recorded_result_range_base(points, &region, base, width)
+    }) {
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: saved_base,
+                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                end: Some(element_count),
+            },
+        });
+    }
     let element_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
@@ -8087,31 +8101,45 @@ fn synthesize_saved_result_range_base(
     if range.element_width() == 1 && range.carrier_has_known_bounds() {
         return None;
     }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        recorded_result_range_base(
+            points.as_ref()?,
+            region,
+            range.base(),
+            range.element_width(),
+        )
+    })
+}
+
+/// Spell the exact scalar pointer a call returned at its exit.
+fn recorded_result_range_base(
+    points: &RecordedStates,
+    region: &CodeRegionRef,
+    address: &Address,
+    width: u32,
+) -> Option<SyntaxTerm> {
     let selector = ProgramPointSelector::ProgramPoint(ProgramPointRef {
         region: region.clone(),
         kind: ProgramPointKind::Exit,
     });
-    SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        let points = slot.borrow();
-        let points = points.as_ref()?;
-        points.get(&selector)?;
-        let value = points
-            .region_result_value_at(region, Some(&selector))
-            .ok()?;
-        let pointer = value.value().pointer()?;
-        if pointer.address() != range.base()
-            || matches!(
-                pointer.object_class(),
-                Some(crate::kernel::effective_type::CAccessClass::Struct(_))
-            )
-            || pointer.program_type().pointee_type()?.byte_width() != range.element_width()
-        {
-            return None;
-        }
-        Some(SyntaxTerm::At {
-            selector,
-            expression: Box::new(base.clone()),
-        })
+    points.get(&selector)?;
+    let value = points
+        .region_result_value_at(region, Some(&selector))
+        .ok()?;
+    let pointer = value.value().pointer()?;
+    if pointer.address() != address
+        || matches!(
+            pointer.object_class(),
+            Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+        )
+        || pointer.program_type().pointee_type()?.byte_width() != width
+    {
+        return None;
+    }
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(SyntaxTerm::RegionResult(region.clone())),
     })
 }
 
@@ -13011,16 +13039,16 @@ fn synthesize_pointer_equality_operand(
                 && origin.point != **numeric)
                 .then_some(origin)
         });
-        let cast_at = |selected: &ExecutionState| {
+        let cast_at = |selected: &ExecutionState, cell: Option<&Address>| {
             let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
             else {
                 note_reason(|| "integer-converted pointer: its word has no spelling".into());
                 return None;
             };
-            let read_at_cast = if let Some(origin) = &split_origin {
+            let read_at_cast = if let Some(cell) = cell {
                 Some(
                     synthesize_cell_place(
-                        &origin.defining_address,
+                        cell,
                         format.program_type(),
                         parameter_binding,
                         selected,
@@ -13039,16 +13067,39 @@ fn synthesize_pointer_equality_operand(
                 read_at_cast,
             )
         };
-        let cast = match &split_origin {
-            Some(origin)
-                if state
-                    .program_point()
-                    .pointer_read_point(&origin.defining_address)
-                    != origin.point =>
-            {
-                synthesize_at_read_origin(&origin.point, state, cast_at)
-            }
-            _ => cast_at(state),
+        let cast = if let Some(origin) = &split_origin
+            && state
+                .program_point()
+                .pointer_read_point(&origin.defining_address)
+                != origin.point
+        {
+            synthesize_at_read_origin(&origin.point, state, |selected| {
+                cast_at(selected, Some(&origin.defining_address))
+            })
+        } else {
+            cast_at(
+                state,
+                split_origin.as_ref().map(|origin| &origin.defining_address),
+            )
+            .or_else(|| {
+                // Equal bytes can outlive the C name that reads them.
+                // Scope the entire cast at the retained origin, where its
+                // C place still names the recorded numeric word.
+                let (numeric, cell, kind) = read.as_ref()?;
+                let point = split_origin
+                    .as_ref()
+                    .map_or(*numeric, |origin| &origin.point);
+                synthesize_at_read_origin(point, state, |selected| {
+                    let selected_point = selected.program_point();
+                    if selected_point.point_for_read(cell, *kind).as_ref() == Some(*numeric)
+                        || selected_point.names_exact_read(numeric)
+                    {
+                        cast_at(selected, Some(cell))
+                    } else {
+                        None
+                    }
+                })
+            })
         };
         if cast.is_none() {
             note_reason(|| {
@@ -13147,6 +13198,9 @@ fn synthesize_integer_pointer_cast(
         (SyntaxTerm::BitwiseAnd(left, right), Some(false)) => (*left, Some((right, false))),
         (word, _) => (word, None),
     };
+    if read_at_cast.is_some() && mask_on_left.is_some() && mask.is_none() {
+        return None;
+    }
     let cast = |read| {
         let word = match mask {
             Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),
