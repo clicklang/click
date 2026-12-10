@@ -1188,7 +1188,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
    have len <= 9223372036854775807u64 by deduce(len == 0u64);
    have viewable(buf[0u64..len]) by deduce(len == 0u64);
    have zlib_prefix_count(old(len), len) == 5552 by {
-    reveal(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
+    reveal(zlib_prefix_count(old(len), len)); close();
    }
    have to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1) by deduce(
     to_integer(adler) == adler_spec_a(old(buf), 5552, 1),
@@ -1220,7 +1220,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
   }
  }
  have zlib_prefix_count(old(len), len) == 5552 by {
-  reveal(zlib_prefix_count(old(len), len)); deduce(old(len) == 5552u64, len == 0u64);
+  reveal(zlib_prefix_count(old(len), len)); close();
  }
  have to_integer(adler) == adler_spec_a(old(buf), 5552, 1) by deduce(
   to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1),
@@ -1236,6 +1236,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  have to_integer(adler | (sum2 << 16)) == adler_spec_checksum(old(buf), 5552, 1, 0) by {
   reveal(adler_spec_checksum(old(buf), 5552, 1, 0));
   deduce(
+   adler_spec_checksum(old(buf), 5552, 1, 0) == 65536 * adler_spec_b(old(buf), 5552, 1, 0) + adler_spec_a(old(buf), 5552, 1),
    to_integer(adler | (sum2 << 16)) == to_integer(adler) + 65536 * to_integer(sum2),
    to_integer(adler) == adler_spec_a(old(buf), 5552, 1),
    to_integer(sum2) == adler_spec_b(old(buf), 5552, 1, 0)
