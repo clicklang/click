@@ -14721,15 +14721,17 @@ fn symbolic_pointer_with_checked_root_bounds_keeps_byte_view_cast() {
     assert!(byte_view.bounds_are_known() && byte_view.bounds().is_none());
     assert!(retagged.bounds_are_known() && retagged.bounds().is_none());
 
-    let opaque_spelled = synthesize_pointer_equality_operand(&opaque, binding, &state, &names)
-        .expect("opaque parameter pointer should spell");
+    let opaque_spelled =
+        synthesize_pointer_equality_operand(&opaque, binding, &state, &names, false)
+            .expect("opaque parameter pointer should spell");
     assert_eq!(
         crate::surface::diagnostics::describe_contract_expression(&opaque_spelled),
         "node"
     );
 
-    let byte_spelled = synthesize_pointer_equality_operand(&byte_view, binding, &state, &names)
-        .expect("byte-viewed parameter pointer should spell");
+    let byte_spelled =
+        synthesize_pointer_equality_operand(&byte_view, binding, &state, &names, false)
+            .expect("byte-viewed parameter pointer should spell");
     assert_eq!(
         crate::surface::diagnostics::describe_contract_expression(&byte_spelled),
         "(node as (uint8 *))"
@@ -14740,8 +14742,9 @@ fn symbolic_pointer_with_checked_root_bounds_keeps_byte_view_cast() {
     );
     assert_eq!(byte_roundtrip, byte_view);
 
-    let retagged_spelled = synthesize_pointer_equality_operand(&retagged, binding, &state, &names)
-        .expect("retagged byte-viewed parameter pointer should spell");
+    let retagged_spelled =
+        synthesize_pointer_equality_operand(&retagged, binding, &state, &names, false)
+            .expect("retagged byte-viewed parameter pointer should spell");
     assert_eq!(
         crate::surface::diagnostics::describe_contract_expression(&retagged_spelled),
         "((node as (uint8 *)) as (int32 *))"
