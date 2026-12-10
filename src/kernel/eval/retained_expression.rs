@@ -1614,16 +1614,44 @@ fn written_pointer_index_domain(
         };
         Some((StoredConditionTerm::signed_less_equal(start, index), upper))
     };
-    let (lower, upper) = if address.base.is_local_block() && format == MachineIntegerType::Int32 {
+    let (lower, upper) = if address.base.is_local_block() {
         let bytes = state.memory().block_size(&address.base)?.as_const()?;
         let elements = bytes.checked_div(byte_width)?;
         if bytes % byte_width != 0 || elements > i32::MAX as u32 {
             return None;
         }
-        signed_bounds(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(elements),
-        )?
+        if format == MachineIntegerType::Int32 {
+            signed_bounds(
+                OldMachineTerm::constant(0),
+                OldMachineTerm::constant(elements),
+            )?
+        } else {
+            let constant = match format {
+                MachineIntegerType::UInt32 => OldMachineTerm::uint32_constant,
+                MachineIntegerType::Int64 => {
+                    |value| OldMachineTerm::int64_constant(i64::from(value))
+                }
+                MachineIntegerType::UInt64 => {
+                    |value| OldMachineTerm::uint64_constant(u64::from(value))
+                }
+                _ => return None,
+            };
+            let zero = constant(0);
+            let end = constant(elements);
+            let compare = crate::kernel::machine_integer::comparison::condition_for_operand_views;
+            (
+                compare(
+                    format,
+                    CompareRelation::LessEqual,
+                    [MachineOperandView::Old(&zero), index],
+                ),
+                compare(
+                    format,
+                    upper_relation,
+                    [index, MachineOperandView::Old(&end)],
+                ),
+            )
+        }
     } else if address.base == AddressBase::ExternalArgument {
         let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
         let range = state
@@ -1662,6 +1690,23 @@ fn written_pointer_index_domain(
                     StoredConditionTerm::unsigned_word64_order_views(
                         upper_relation,
                         MachineOperandView::Old(&unsigned),
+                        MachineOperandView::Old(end),
+                    ),
+                )
+            }
+            (MachineIntegerType::UInt32, Some((start, end))) => {
+                let index = OldMachineTerm::uint64_from_32(
+                    index.try_written_predicate_operand().ok()?.into_owned(),
+                );
+                (
+                    StoredConditionTerm::unsigned_word64_order_views(
+                        CompareRelation::LessEqual,
+                        MachineOperandView::Old(start),
+                        MachineOperandView::Old(&index),
+                    ),
+                    StoredConditionTerm::unsigned_word64_order_views(
+                        upper_relation,
+                        MachineOperandView::Old(&index),
                         MachineOperandView::Old(end),
                     ),
                 )
@@ -2076,22 +2121,14 @@ fn prepare_conditional_address_requirements(
         let Some(value_type) = program_expression_lvalue_type(state, arm) else {
             return Ok(None);
         };
-        let numeric = index.native();
-        let Some((format, index)) = numeric.numeric_value().written_integer_operand() else {
+        let Some((index, unsigned, wide)) =
+            super::operators::pointer_index_term(index.clone().into_native())
+        else {
             return Ok(None);
         };
-        let Ok(index) = index.try_written_predicate_operand() else {
-            return Ok(None);
-        };
-        let wide = matches!(
-            format,
-            MachineIntegerType::Int64 | MachineIntegerType::UInt64
-        );
-        let unsigned = format == MachineIntegerType::UInt64;
-        let address =
-            pointer
-                .address()
-                .offset_by_typed_elements(index.into_owned(), width, unsigned, wide);
+        let address = pointer
+            .address()
+            .offset_by_typed_elements(index, width, unsigned, wide);
         obligations.extend(super::memory_loads::written_initialization_requirement(
             state.memory(),
             state.path_link(),
