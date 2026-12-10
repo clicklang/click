@@ -2671,6 +2671,43 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_pure_call_argument_keeps_its_struct_pointer_allocation_view() {
+        let records = round_trip_records(
+            "argument.md",
+            r#"
+```c filename=argument.c
+struct node { int32 value; };
+void check(struct node *node) {}
+```
+```click
+verifying "argument.c";
+function pointer_value(p: struct node*) -> int32 { if p == 0 { 0 } else { 1 } }
+void check(struct node* node) {
+    views *node;
+    requires node != 0;
+} by {
+    have pointer_value((node as (uint8 *)) as (struct node *)) == 1 by {
+        reveal(pointer_value((node as (uint8 *)) as (struct node *)));
+        close();
+    }
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let call = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[4] == "have" && fields[6] == "pointer_value(node) == 1"
+        });
+        let call = call.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(call[0], "same", "{call:#?}");
+        assert!(
+            call[7].contains("((node as (uint8 *)) as (struct node *))"),
+            "{call:#?}"
+        );
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",

@@ -6238,14 +6238,55 @@ fn raise_whole_pointer(
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| {
-                synthesize_surface_pointer_expression(
+                let expression = synthesize_surface_pointer_expression(
                     pointer.address(),
                     parameter_binding,
                     state,
                     bound_variables,
-                )
+                )?;
+                spell_parameter_struct_allocation_view(expression, pointer, parameter_binding)
             }),
     }
+}
+
+/// A bare struct parameter can name the address without naming the whole
+/// allocation view retained by a call argument. Keep that view and the
+/// nominal struct type through the written character-pointer conversion.
+fn spell_parameter_struct_allocation_view(
+    expression: SyntaxTerm,
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::{KernelArrayObject, effective_type::CAccessClass};
+    if pointer.program_type() == ProgramType::Int32Pointer
+        && matches!(pointer.shared().node().array, KernelArrayObject::Allocation)
+        && let Some(CAccessClass::Struct(record)) = pointer.object_class()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, argument)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer.address()))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+        && let Some(argument) = argument.pointer_literal()
+        && argument.provenance() == pointer.provenance()
+        && !matches!(
+            argument.shared().node().array,
+            KernelArrayObject::Allocation
+        )
+    {
+        let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8Pointer)?;
+        let shape = CastShape {
+            pointee_struct: Some(record.tag().to_owned()),
+            ..CastShape::new(
+                ProgramType::Int32Pointer,
+                crate::kernel::IntegerCastMode::Standard,
+            )
+        };
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(byte_view),
+            op: CUnaryOp::Cast(shape),
+        });
+    }
+    Some(expression)
 }
 
 /// A C local that holds exactly this pointer names it. Several locals can
