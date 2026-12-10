@@ -1547,13 +1547,13 @@ fn written_pointer_formation_bounds(
             (MachineIntegerType::UInt64, Some((start, end))) => (
                 StoredConditionTerm::unsigned_word64_order_views(
                     CompareRelation::LessEqual,
-                    start.operand_view(),
+                    MachineOperandView::Old(start),
                     index,
                 ),
                 StoredConditionTerm::unsigned_word64_order_views(
                     CompareRelation::LessEqual,
                     index,
-                    end.operand_view(),
+                    MachineOperandView::Old(end),
                 ),
             ),
             _ => return None,
