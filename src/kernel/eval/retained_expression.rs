@@ -1636,6 +1636,36 @@ fn written_pointer_index_domain(
             (MachineIntegerType::Int32, None) => {
                 signed_bounds(range.start().clone(), range.end().clone())?
             }
+            (
+                format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64),
+                Some((start, end)),
+            ) if MachineOperandView::Old(start).uint64_constant() == Some(0) => {
+                let zero = match format {
+                    MachineIntegerType::Int32 => OldMachineTerm::constant(0),
+                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(0),
+                    _ => unreachable!(),
+                };
+                let nonnegative =
+                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                        format,
+                        CompareRelation::LessEqual,
+                        [MachineOperandView::Old(&zero), index],
+                    );
+                let index = index.try_written_predicate_operand().ok()?.into_owned();
+                let unsigned = match format {
+                    MachineIntegerType::Int32 => OldMachineTerm::uint64_from_int32(index),
+                    MachineIntegerType::Int64 => OldMachineTerm::uint64_from_int64(index),
+                    _ => unreachable!(),
+                };
+                (
+                    nonnegative,
+                    StoredConditionTerm::unsigned_word64_order_views(
+                        upper_relation,
+                        MachineOperandView::Old(&unsigned),
+                        MachineOperandView::Old(end),
+                    ),
+                )
+            }
             (MachineIntegerType::UInt64, Some((start, end))) => (
                 StoredConditionTerm::unsigned_word64_order_views(
                     CompareRelation::LessEqual,
@@ -1936,13 +1966,18 @@ impl PreparedConditionalArm {
     }
 }
 
+struct PreparedConditionalAddress {
+    obligations: Vec<ProofObligation>,
+    indexed_read: Option<(Pointer, Address, ProgramType)>,
+}
+
 /// Prepare a guarded address's obligations without using the address for a read.
 fn prepare_conditional_address_requirements(
     state: &ExecutionState,
     arm: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<Option<Vec<ProofObligation>>> {
+) -> ExecutionResult<Option<PreparedConditionalAddress>> {
     let (operation, [left, right], result_use) =
         if let Some(operands) = conditional_indexed_read_operands(arm) {
             (Op::Add, operands, PointerResultUse::IndexedRead)
@@ -2037,7 +2072,7 @@ fn prepare_conditional_address_requirements(
             .map(|(_, requirement)| requirement),
     );
     obligations.push(pointer_index_requirement(domain.bounds, result_use));
-    if matches!(result_use, PointerResultUse::IndexedRead) {
+    let indexed_read = if matches!(result_use, PointerResultUse::IndexedRead) {
         let Some(value_type) = program_expression_lvalue_type(state, arm) else {
             return Ok(None);
         };
@@ -2048,19 +2083,29 @@ fn prepare_conditional_address_requirements(
         let Ok(index) = index.try_written_predicate_operand() else {
             return Ok(None);
         };
-        let wide = format == MachineIntegerType::UInt64;
+        let wide = matches!(
+            format,
+            MachineIntegerType::Int64 | MachineIntegerType::UInt64
+        );
+        let unsigned = format == MachineIntegerType::UInt64;
         let address =
             pointer
                 .address()
-                .offset_by_typed_elements(index.into_owned(), width, wide, wide);
+                .offset_by_typed_elements(index.into_owned(), width, unsigned, wide);
         obligations.extend(super::memory_loads::written_initialization_requirement(
             state.memory(),
             state.path_link(),
             &address,
             value_type,
         ));
-    }
-    Ok(Some(obligations))
+        Some((pointer.clone(), address, value_type))
+    } else {
+        None
+    };
+    Ok(Some(PreparedConditionalAddress {
+        obligations,
+        indexed_read,
+    }))
 }
 
 /// Prepare guarded domains where both arms can be read as scalar terms.
@@ -2097,14 +2142,37 @@ fn prepare_scalar_conditional_paths(
             if let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
                 return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
             }
-            if let Some(requirements) =
+            if let Some(address) =
                 prepare_conditional_address_requirements(state, arm, &entry, budget)?
             {
-                return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+                return Ok(Some(PreparedConditionalArm::Deferred(address.obligations)));
             }
         }
         let _boolean = super::ConditionValueScope::enter();
         let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
+            vec![path]
+        } else if retain_value
+            && matches!(arm, ProgramExpression::Index(_, index) if !matches!(
+                index.as_ref(), ProgramExpression::Variable(_) | ProgramExpression::Value(_)
+            ))
+            && let Some(PreparedConditionalAddress {
+                obligations,
+                indexed_read: Some((base, address, value_type)),
+            }) = prepare_conditional_address_requirements(state, arm, &entry, budget)?
+            && let Some(range) = state
+                .resources()
+                .unique_memory_member_with_base(base.address(), true)
+            && let Some(path) = prepare_indexed_entry_value(
+                state,
+                &base,
+                range,
+                address,
+                value_type,
+                obligations,
+                &entry,
+                budget,
+            )?
+        {
             vec![path]
         } else {
             evaluate_expression_value_paths(state, arm, &entry, budget)?
