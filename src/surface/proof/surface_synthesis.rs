@@ -8367,9 +8367,8 @@ impl Drop for SynthesisFootprintEntryScope {
     }
 }
 
-/// `at(R.entry, b)` for an instance in region `R`'s footprint: one state
-/// lookup confirms the entry holds this very instance, and one scope lookup
-/// reads the binder that named it there. Otherwise refused with the reason.
+/// `at(R.entry, b)` for an instance in region `R`'s footprint. The recorded
+/// entry names the same value even if call preparation rebuilt its storage.
 fn spell_instance_at_footprint_entry(
     instance: &crate::kernel::ResourceInstance,
     selector: ProgramPointSelector,
@@ -8381,7 +8380,7 @@ fn spell_instance_at_footprint_entry(
         let held = points.get(&selector).is_some_and(|entry| {
             entry
                 .resource_instance_at_path(identity, &[])
-                .is_some_and(|held| held.is_same_value(instance))
+                .is_some_and(|held| held.is_same_value(instance) || held == instance)
         });
         if !held {
             crate::surface::proof::raise_lower_audit::note_reason(|| {

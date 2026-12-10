@@ -4722,6 +4722,52 @@ fn a_mint_is_named_at_the_innermost_transition_that_made_it_in_any_recording_ord
 }
 
 #[test]
+fn a_footprint_instance_raises_at_the_entry_that_holds_its_value() {
+    use crate::kernel::{
+        AlgebraicValue, InstanceId, Resource, ResourceContext, ResourceFact, ResourceFieldSchema,
+        ResourceFieldType, ResourceInstance,
+    };
+    let identity = InstanceId::from_variable(Variable(930_151));
+    let schema = ResourceFieldSchema::new(vec![(
+        "size".into(),
+        ResourceFieldType::Program(ProgramType::Int32),
+    )])
+    .unwrap();
+    let instance = |size| {
+        ResourceInstance::new(
+            identity,
+            "object".into(),
+            vec![].into(),
+            schema.clone(),
+            vec![AlgebraicValue::Program(crate::kernel::int32(size))].into(),
+        )
+        .unwrap()
+    };
+    let held = instance(1);
+    let remade = instance(1);
+    assert_eq!(held, remade);
+    assert!(!held.is_same_value(&remade));
+    let state = ExecutionState::new().with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own(Resource::Instance(held))),
+    );
+    let entry = ProgramPointSelector::from(ProgramPointRef {
+        region: CodeRegionRef::Region(0),
+        kind: ProgramPointKind::Entry,
+    });
+    let mut points = RecordedStates::new();
+    points.bind_scope_name("o", identity, "object");
+    points.insert(entry.clone(), state);
+    let _points = SynthesisRecordedPointsScope::enter(&points);
+    assert!(matches!(
+        spell_instance_at_footprint_entry(&remade, entry.clone()),
+        Some(ResourceSubject::At { selector, resource })
+            if selector == entry
+                && matches!(resource.as_ref(), ResourceSubject::Instance { name, .. } if name == "o")
+    ));
+    assert!(spell_instance_at_footprint_entry(&instance(2), entry).is_none());
+}
+
+#[test]
 fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_introduced() {
     // A loop head replaces `o`'s model, so the earlier `o.size` value is
     // held by no current instance; it is spelled at the head that minted
