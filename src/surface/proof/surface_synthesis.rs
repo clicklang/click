@@ -5956,6 +5956,28 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    // A predicate over an aggregate local needs its declared pointee view.
+    // The exact slot names the aggregate before the generic address routes
+    // spell its byte storage.
+    if pointer.program_type() == ProgramType::Int32Pointer
+        && let Some(binding) = state.locals().name_for_slot(pointer.address())
+        && let Some(name) = binding.struct_name()
+        && let Some(layout) = state.locals().aggregate_layout(binding)
+    {
+        let address = ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
+            surface_local_name(binding),
+        )));
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
+            expression: Box::new(address),
+            target_type: ProgramType::Int32Pointer,
+            integer_mode: crate::kernel::IntegerCastMode::Standard,
+            pointee_struct: Some(name.to_string()),
+            pointee_struct_size: Some(layout.size_bytes()),
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        }));
+    }
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
     let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);

@@ -193,6 +193,8 @@ impl PendingCreateAuthority {
 
 struct PendingThreadCreateStorage {
     identity: u64,
+    /// The source call's step result number, shared by its status paths.
+    call: Option<u32>,
     status: StoredMachineTerm,
     handle_slot: Address,
     handle_value: super::KernelTerm,
@@ -230,12 +232,14 @@ impl PendingThreadCreate {
         handle_value: super::KernelTerm,
         success: &ExecutionState,
         failure: &ExecutionState,
+        call: Option<u32>,
     ) -> Self {
         debug_assert!(success.pending_thread_create.is_none());
         debug_assert!(failure.pending_thread_create.is_none());
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
+                call,
                 status: status.into(),
                 handle_slot,
                 handle_value,
@@ -254,6 +258,7 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
+                call: storage.call,
                 status: storage.status.clone(),
                 handle_slot: storage.handle_slot.clone(),
                 handle_value: storage.handle_value.clone(),
@@ -330,6 +335,7 @@ impl PendingThreadCreate {
         Self {
             storage: Arc::new(PendingThreadCreateStorage {
                 identity: Self::fresh_identity(),
+                call: storage.call,
                 status: status(&storage.status),
                 handle_slot: pointer(&storage.handle_slot),
                 handle_value: storage.handle_value.clone(),
@@ -431,6 +437,32 @@ impl PendingThreadCreate {
             self.storage.failure.install(&mut selected);
         }
         Some(selected)
+    }
+}
+
+impl ExecutionState {
+    pub(crate) fn pending_pthread_create_call(&self) -> Option<u32> {
+        self.pending_thread_create.as_ref()?.storage.call
+    }
+
+    /// The successful branch can name the worker's exact observation view
+    /// with the caller's locals and the create's checked parent partition.
+    /// The worker's completion facts and outputs remain behind its join right.
+    pub(crate) fn resolved_pthread_create_effect(
+        &self,
+        resolved: &Self,
+        entry: &Self,
+    ) -> Option<Self> {
+        if resolved.pending_thread_create.is_some() {
+            return None;
+        }
+        let pending = &self.pending_thread_create.as_ref()?.storage;
+        let handle = super::MachineOperandView::Shared(&pending.handle_value).thread_handle()?;
+        let completion = &resolved.thread_ledger.as_ref()?.right(handle)?.completion;
+        let mut effect = entry.clone();
+        pending.success.install(&mut effect);
+        effect.keep_memory_of(&Self::at_point(&completion.point));
+        Some(effect)
     }
 }
 
