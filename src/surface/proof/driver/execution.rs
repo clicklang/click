@@ -231,26 +231,116 @@ fn observes_memory_subject(mut subject: &ResourceSubject) -> bool {
     )
 }
 
-fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[IndexedTactic]> {
-    let steps = linear_execution_tactics(body)?;
-    steps
-        .iter()
-        .all(|step| {
-            matches!(
-                step.tactic,
-                ProofTactic::Have(_)
-                    | ProofTactic::ApplyFact(_)
-                    | ProofTactic::ApplyTheorem(_)
-                    | ProofTactic::Instantiate { .. }
-                    | ProofTactic::Reveal(_)
-                    | ProofTactic::PointLet { .. }
-                    | ProofTactic::ObserveResource(
-                        ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_)
-                    )
-            ) || matches!(&step.tactic, ProofTactic::ObserveSubject(subject) if observes_memory_subject(subject))
-                || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
-        })
-        .then_some(steps)
+// A return interface borrows the outcome's fixed state. Lower the written
+// logical structure into the proposition runner; operations that can change
+// the outcome itself still belong to the outcome cursor.
+fn return_fact_script(mut body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
+    let mut script = Vec::new();
+    loop {
+        body = match body {
+            InternalProofNode::Done => return Some(script),
+            InternalProofNode::Linear {
+                tactics,
+                continuation,
+            } => {
+                for step in tactics {
+                    match &step.tactic {
+                        ProofTactic::Have(_)
+                        | ProofTactic::ApplyFact(_)
+                        | ProofTactic::ApplyTheorem(_)
+                        | ProofTactic::Instantiate { .. }
+                        | ProofTactic::Reveal(_)
+                        | ProofTactic::Mark(_)
+                        | ProofTactic::PointLet { .. }
+                        | ProofTactic::ObserveResource(
+                            ResourceClause::OwnMemory(_) | ResourceClause::ViewMemory(_),
+                        ) => {}
+                        ProofTactic::ObserveSubject(subject)
+                            if observes_memory_subject(subject) => {}
+                        ProofTactic::Close | ProofTactic::CloseByFact if explicit => {}
+                        _ => return None,
+                    }
+                    script.push(step.tactic.clone());
+                }
+                continuation
+            }
+            InternalProofNode::If {
+                condition,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                script.push(ProofTactic::If(ProofIf {
+                    condition: condition.clone(),
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    then_tactics: return_fact_script(then_branch, ensuring.is_some())?,
+                    else_tactics: return_fact_script(else_branch, ensuring.is_some())?,
+                }));
+                continuation
+            }
+            InternalProofNode::Cases {
+                disjunction,
+                ensuring,
+                then_branch,
+                else_branch,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(ensuring.as_deref())?;
+                script.push(ProofTactic::Cases(ProofCases::from_binary_with_ensuring(
+                    disjunction,
+                    ensuring.map(<[_]>::to_vec),
+                    return_fact_script(then_branch, ensuring.is_some())?,
+                    return_fact_script(else_branch, ensuring.is_some())?,
+                )));
+                continuation
+            }
+            InternalProofNode::Match {
+                proof_match,
+                arms,
+                continuation,
+                ..
+            } => {
+                let ensuring = return_fact_assertions(proof_match.ensuring.as_deref())?;
+                let arms = proof_match
+                    .arms
+                    .iter()
+                    .zip(arms)
+                    .map(|(arm, body)| {
+                        Some(crate::surface::ProofInductionArm {
+                            type_name: arm.type_name.clone(),
+                            variant: arm.variant.clone(),
+                            bindings: arm.bindings.clone(),
+                            tactics: return_fact_script(body, ensuring.is_some())?,
+                        })
+                    })
+                    .collect::<Option<_>>()?;
+                script.push(ProofTactic::Match(Arc::new(ProofMatch {
+                    scrutinee: proof_match.scrutinee.clone(),
+                    ensuring: ensuring.map(<[_]>::to_vec),
+                    arms,
+                })));
+                continuation
+            }
+            _ => return None,
+        };
+    }
+}
+
+fn return_fact_assertions(
+    assertions: Option<&[ProofAssertion]>,
+) -> Option<Option<&[ProofAssertion]>> {
+    if assertions.is_some_and(|assertions| {
+        assertions
+            .iter()
+            .any(|assertion| matches!(assertion, ProofAssertion::Resource(_)))
+    }) {
+        return None;
+    }
+    Some(assertions)
 }
 
 fn preservation_join_prefix(body: &InternalProofNode) -> bool {
@@ -304,8 +394,7 @@ fn preservation_fact_join_prefix(mut body: &InternalProofNode) -> bool {
 }
 
 fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
-    let steps = fact_interface_steps(body, explicit)?;
-    let mut body: Vec<_> = steps.iter().map(|step| step.tactic.clone()).collect();
+    let mut body = return_fact_script(body, explicit)?;
     body.push(ProofTactic::CloseByFact);
     Some(body)
 }
@@ -499,7 +588,7 @@ fn group_return_case_arms(
         || continuing.is_empty()
         || continuing
             .iter()
-            .any(|(_, (_, arm))| fact_interface_steps(arm, ensuring.is_some()).is_none())
+            .any(|(_, (_, arm))| return_fact_script(arm, ensuring.is_some()).is_none())
     {
         return None;
     }
@@ -773,7 +862,7 @@ fn group_return_match_arms(
         return None;
     }
     if arms.iter().zip(&finishes).any(|(arm, finishes)| {
-        !finishes && fact_interface_steps(arm, source.ensuring.is_some()).is_none()
+        !finishes && return_fact_script(arm, source.ensuring.is_some()).is_none()
     }) {
         return None;
     }
@@ -3013,7 +3102,7 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let scope = proof.begin_open(resource.clone(), *source_index)?;
-                if let Some(terminal) = driven!(try_finish_through_open_scope(
+                let scope = match driven!(advance_named_open_split(
                     &scope,
                     body,
                     continuation,
@@ -3021,17 +3110,20 @@ fn try_check_structural_function_proof_inner<'a>(
                     proof_site.as_ref(),
                     owning_source_index,
                 )) {
-                    proof = terminal;
-                    current = &DONE_PROOF;
-                    continue;
-                }
-                let scope = driven!(advance_checked_open_scope(
-                    scope,
-                    body,
-                    staged_expansion_capture.as_mut(),
-                    proof_site.as_ref(),
-                    owning_source_index,
-                ));
+                    Some(ScopedSplitAdvance::Terminal(terminal)) => {
+                        proof = terminal;
+                        current = &DONE_PROOF;
+                        continue;
+                    }
+                    Some(ScopedSplitAdvance::Scope(scope)) => scope,
+                    None => driven!(advance_checked_open_scope(
+                        scope,
+                        body,
+                        staged_expansion_capture.as_mut(),
+                        proof_site.as_ref(),
+                        owning_source_index,
+                    )),
+                };
                 proof = scope.driver().complete_scope()?;
                 current = continuation;
             }
@@ -7368,17 +7460,22 @@ impl<'a> ScopedFinishSplit<'a> {
     }
 }
 
+enum ScopedSplitAdvance<'a> {
+    Scope(ProofScope<'a>),
+    Terminal(Proof<'a>),
+}
+
 /// A direct split in a function's resource scope can finish one arm
 /// while its sibling restores the instance and takes the outer continuation.
 #[allow(clippy::too_many_arguments)]
-fn try_finish_through_open_scope<'a>(
+fn advance_named_open_split<'a>(
     scope: &ProofScope<'a>,
     body: &InternalProofNode,
     outside: &InternalProofNode,
     expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
-) -> Driven<Option<Proof<'a>>> {
+) -> Driven<Option<ScopedSplitAdvance<'a>>> {
     if !scope.has_named_restoration() {
         return Ok(Ok(None));
     }
@@ -7389,6 +7486,35 @@ fn try_finish_through_open_scope<'a>(
         } => (tactics.as_slice(), continuation.as_ref()),
         _ => (&[][..], body),
     };
+    if let InternalProofNode::CallOutcomes { continuation, .. } = split_node {
+        let mut capture = expansion_capture;
+        let scope = driven!(advance_linear_open_scope(
+            scope.clone(),
+            prefix,
+            capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        ));
+        let (scope, terminal) = driven!(advance_open_call_outcomes(
+            scope,
+            split_node,
+            Some(outside),
+            capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        ));
+        if let Some(terminal) = terminal {
+            return Ok(Ok(Some(ScopedSplitAdvance::Terminal(terminal))));
+        }
+        let scope = driven!(advance_checked_open_scope(
+            scope,
+            continuation,
+            capture,
+            proof_site,
+            owning_source_index,
+        ));
+        return Ok(Ok(Some(ScopedSplitAdvance::Scope(scope))));
+    }
     let (index, condition, ensuring, then_branch, else_branch, continuation) = match split_node {
         InternalProofNode::If {
             index,
@@ -7553,7 +7679,7 @@ fn try_finish_through_open_scope<'a>(
     if let (Some(destination), Some(capture)) = (expansion_capture, capture) {
         *destination = capture;
     }
-    Ok(Ok(Some(closed)))
+    Ok(Ok(Some(ScopedSplitAdvance::Terminal(closed))))
 }
 
 /// Run the continuing arm's tail in the same resource scope, then let
@@ -7609,6 +7735,140 @@ fn advance_scoped_finishing_cases<'a>(
     )
 }
 
+/// Check a resource scope's call arms once. Mixed outcomes use the same
+/// per-path restoration as a finishing C branch in a resource scope.
+#[allow(clippy::too_many_arguments)]
+fn advance_open_call_outcomes<'a>(
+    scope: ProofScope<'a>,
+    node: &InternalProofNode,
+    outside: Option<&InternalProofNode>,
+    mut capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+) -> Driven<(ProofScope<'a>, Option<Proof<'a>>)> {
+    let InternalProofNode::CallOutcomes {
+        index,
+        ensuring,
+        payload_bindings,
+        returned_branch,
+        threw_branch,
+        continuation,
+        ..
+    } = node
+    else {
+        unreachable!("call outcomes driver requires a call split");
+    };
+    let scope = scope.with_execution_tactic_index(*index)?;
+    let owner = scope.body();
+    if owner.is_at_function_exit() {
+        return Err(
+            owner.step_error("`outcomes` requires a maybe-throwing call at the execution frontier")
+        );
+    }
+    let Some((split, record)) = owner.split_focused_call_outcomes(payload_bindings.clone())? else {
+        return Err(
+            owner.step_error("`outcomes` requires a maybe-throwing call at the execution frontier")
+        );
+    };
+    let mut advanced = split;
+    let mut returned = None;
+    for (normal, arm) in [
+        (true, returned_branch.as_ref()),
+        (false, threw_branch.as_ref()),
+    ] {
+        let focused = advanced.focus_call_outcome_arm(&record, normal, owner)?;
+        advanced = if let Some(site) = direct_finish_site(arm) {
+            driven!(advance_finishing_function_arm(
+                focused,
+                None,
+                arm,
+                site,
+                0,
+                capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                1,
+            ))
+        } else {
+            driven!(advance_focused_execution_region(
+                focused,
+                Some(&record),
+                arm,
+                capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                1,
+            ))
+        }
+        .leave_call_outcome_arm(owner);
+        if normal {
+            returned = Some(advanced.clone());
+        }
+    }
+    let returned = returned.expect("the returned arm was checked");
+    if same_live_execution_point(&returned, &advanced) {
+        let joined = advanced
+            .join_focused_call_outcomes_interface(&record, ensuring.clone().unwrap_or_default())?;
+        let scope = driven!(scope.try_execution_outcome_join(|owner| Ok(Ok(
+            joined.restore_execution_tactic_attribution(&owner)?
+        ))));
+        return Ok(Ok((scope, None)));
+    }
+
+    let returned_exit = returned.is_at_function_exit();
+    let threw_exit = advanced.is_at_function_exit();
+    if returned_exit && threw_exit {
+        if !ends_after_split(continuation) {
+            return Err(owner.no_split_continuation("outcomes"));
+        }
+        let joined = advanced
+            .join_focused_call_outcomes_terminal(&record)?
+            .finish_execution_split("outcomes")?;
+        let scope = driven!(scope.try_execution_outcome_join(|owner| Ok(Ok(
+            joined.restore_execution_tactic_attribution(&owner)?
+        ))));
+        return Ok(Ok((scope, None)));
+    }
+    let Some(outside) = outside.filter(|_| returned_exit != threw_exit) else {
+        return Err(owner.step_error(
+            "the arms of `outcomes` inside `with` must reach a shared program point or both finish the function",
+        ));
+    };
+    let leaving = advanced
+        .focus_split_arm(&record, returned_exit)?
+        .restore_branch_local_scope_from(owner);
+    let restored = scope.restore_open_split_arm(leaving, false)?;
+    let mut continuing = restored
+        .focus_split_arm(&record, !returned_exit)?
+        .restore_branch_local_scope_from(owner);
+    if let Some(assertions) = ensuring {
+        continuing = continuing.check_named_sole_arm_interface("outcomes ensuring", assertions)?;
+    }
+    let continuing = driven!(advance_focused_execution_region(
+        continuing,
+        None,
+        continuation,
+        capture.as_deref_mut(),
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    let emit_fold = !continuing.is_at_function_exit();
+    let continuing = scope.restore_open_split_arm(continuing, emit_fold)?;
+    let continuing = driven!(advance_focused_execution_region(
+        continuing,
+        None,
+        outside,
+        capture,
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    let terminal = driven!(finish_terminal_if_arm(continuing));
+    let closed = scope.finish_open_call_outcomes(&record, terminal)?;
+    Ok(Ok((scope, Some(closed))))
+}
+
 fn advance_checked_open_scope<'a>(
     scope: ProofScope<'a>,
     body: &InternalProofNode,
@@ -7652,53 +7912,15 @@ fn advance_checked_open_scope<'a>(
         && scope.body().execution().is_some_and(|execution| {
             execution.core.frontier.region == crate::kernel::proof::ExecutionRegionKind::Function
         });
-    if let InternalProofNode::CallOutcomes {
-        index,
-        ensuring,
-        payload_bindings,
-        returned_branch,
-        threw_branch,
-        continuation,
-        ..
-    } = body
-    {
-        let scope = scope.with_execution_tactic_index(*index)?;
-        let scope = driven!(scope.try_execution_outcome_join(|owner| {
-            let Some((split, record)) =
-                owner.split_focused_call_outcomes(payload_bindings.clone())?
-            else {
-                return Err(owner.step_error(
-                    "`outcomes` requires a maybe-throwing call at the execution frontier",
-                ));
-            };
-            let [returned, threw] = driven!(advance_call_outcome_arms(
-                &owner,
-                split,
-                &record,
-                [returned_branch, threw_branch],
-                expansion_capture.as_deref_mut(),
-                proof_site,
-                owning_source_index,
-                0,
-            ));
-            let joined = if same_live_execution_point(&returned, &threw) {
-                threw.join_focused_call_outcomes_interface(
-                    &record,
-                    ensuring.clone().unwrap_or_default(),
-                )?
-            } else if returned.is_at_function_exit() && threw.is_at_function_exit() {
-                if !ends_after_split(continuation) {
-                    return Err(owner.no_split_continuation("outcomes"));
-                }
-                threw.join_focused_call_outcomes_terminal(&record)?
-                    .finish_execution_split("outcomes")?
-            } else {
-                return Err(owner.step_error(
-                    "the arms of `outcomes` inside `with` must reach a shared program point or both finish the function",
-                ));
-            };
-            Ok(Ok(joined.restore_execution_tactic_attribution(&owner)?))
-        }));
+    if let InternalProofNode::CallOutcomes { continuation, .. } = body {
+        let (scope, _) = driven!(advance_open_call_outcomes(
+            scope,
+            body,
+            None,
+            expansion_capture.as_deref_mut(),
+            proof_site,
+            owning_source_index,
+        ));
         return advance_checked_open_scope(
             scope,
             continuation,

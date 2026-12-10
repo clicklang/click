@@ -1142,6 +1142,18 @@ impl<'a> ProofScope<'a> {
         self.finish_open_terminal_split(closed, body)
     }
 
+    /// Retain the checked outcome split after each arm restored its scope.
+    pub(in crate::surface::proof) fn finish_open_call_outcomes(
+        &self,
+        record: &ExecutionSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let closed = terminal.join_focused_call_outcomes_terminal(record)?;
+        closed.certificate_since(&self.body.checkpoint())?;
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
+    }
+
     fn finish_open_terminal_split(
         &self,
         closed: Proof<'a>,

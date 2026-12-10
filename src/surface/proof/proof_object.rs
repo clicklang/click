@@ -1273,6 +1273,15 @@ impl ProofExecutionView<'_> {
         let mut path = Vec::new();
         let mut current = super::execution_state::through_single_arm_matches(steps);
         loop {
+            if let Some(ProofStep::Open {
+                proof,
+                deferred_tail: None,
+                ..
+            }) = current.last()
+                && matches!(proof.steps().last(), Some(ProofStep::CallOutcomes { .. }))
+            {
+                current = proof.steps();
+            }
             let (selected, first, second) = match current.last() {
                 Some(ProofStep::If {
                     condition,
