@@ -1020,10 +1020,15 @@ fn observation_comparison(
         } else {
             IntegerTerm::Machine(match operand {
                 V::Old(value) => SharedMachineIntegerTerm::intern(format, value.clone()),
-                V::Shared(root) => SharedMachineIntegerTerm::observe_shared(
-                    format,
-                    root.with_machine_observation_type(format),
-                )?,
+                V::Shared(root) => SharedMachineIntegerTerm::observe_shared_same_width(
+                    format, root,
+                )
+                .or_else(|| {
+                    SharedMachineIntegerTerm::observe_shared(
+                        format,
+                        root.with_machine_observation_type(format),
+                    )
+                })?,
             })
         })
     });

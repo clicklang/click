@@ -12,7 +12,7 @@ fn conjunction(size: usize) -> super::super::SyntaxProposition {
 }
 
 /// The atoms of a connective chain, visited iteratively.
-fn atoms<'a, 's>(proposition: &'a SurfaceProposition<'s>) -> Vec<&'a SurfaceProposition<'s>> {
+fn atoms<'a, 's>(proposition: &'a SurfaceProposition) -> Vec<&'a SurfaceProposition> {
     let mut pending = vec![proposition];
     let mut atoms = Vec::new();
     while let Some(node) = pending.pop() {
@@ -40,23 +40,5 @@ fn elaborating_connectives_visits_each_atom_once_at_every_size() {
         });
         assert_eq!(visits, size);
         assert_eq!(atoms(&surface).len(), size);
-    }
-}
-
-#[test]
-fn owning_a_built_proposition_is_linear_and_needs_no_deep_stack() {
-    // A built proposition owns each atom once, and a long chain is owned
-    // iteratively rather than by recursion over its depth.
-    for size in [16, 1024, 10_000] {
-        let written = conjunction(size);
-        let owned =
-            elaborate_connectives(&written, &mut |_| SurfaceProposition::Truth(true)).into_owned();
-        let atoms = atoms(&owned);
-        assert_eq!(atoms.len(), size);
-        assert!(
-            atoms
-                .iter()
-                .all(|atom| matches!(atom, SurfaceProposition::Truth(true)))
-        );
     }
 }

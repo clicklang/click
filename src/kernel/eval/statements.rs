@@ -5396,7 +5396,10 @@ fn execute_execution_statement_leaf_paths(
                     callee.as_ref(),
                     arguments,
                     assumptions,
-                    execution_context,
+                    ExecutionContext {
+                        aggregate_call_result: aggregate_layout.as_ref(),
+                        ..execution_context
+                    },
                     budget,
                 )?
             };
@@ -5442,12 +5445,15 @@ fn execute_execution_statement_leaf_paths(
                         };
                         let pointer = pointer.address().clone();
                         let size = result_layout.layout.size_bytes();
-                        // The call already materialized its by-value result in caller storage.
-                        // Keep that object as the step's result, with its C lifetime and type.
-                        state.set_memory(state.memory().clone().freeze_aggregate_result(
+                        // Modular calls finish the temporary as part of their exit.
+                        // An inline body still needs this finalization here.
+                        let frozen = state.memory().clone().freeze_aggregate_result(
                             &pointer.base,
                             result_layout.declared_class.clone(),
-                        ));
+                        );
+                        if !frozen.same_storage_roots(state.memory()) {
+                            state.set_memory(frozen);
+                        }
                         let owner = ResourceFact::own_memory(MemoryRange::new_with_element_width(
                             pointer.clone(),
                             0.into(),
