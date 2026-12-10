@@ -14619,3 +14619,90 @@ fn machine_call_raises_bare_at_its_declared_type_and_cast_at_the_other_signednes
     let undeclared = KernelTerm::signed_atom_key_call("pick".into(), vec![]);
     assert_eq!(raise(&undeclared), None);
 }
+
+#[test]
+fn symbolic_pointer_with_checked_root_bounds_keeps_byte_view_cast() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::symbolic(Variable(983_001));
+    let parameter = crate::languages::interface::ImportedParameter::new(
+        crate::languages::interface::InterfaceType::Int32Pointer,
+        "node".into(),
+        None,
+    );
+    let opaque = crate::kernel::Pointer::new(address, ProgramType::Int32Pointer);
+    assert!(!opaque.bounds_are_known());
+    let parameters = [parameter];
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
+        opaque.clone(),
+    ))];
+    let binding = ParameterBinding::new(&parameters, &arguments);
+    let state = ExecutionState::new();
+    let names = BTreeMap::new();
+    let values = crate::surface::lowering::parameter_values(binding).expect("parameter values");
+    let array_refs = BTreeMap::new();
+    let env =
+        crate::surface::ContractEnvironment::new(&values, &array_refs).with_parameters(binding);
+    let eval_pointer = |expr: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
+            expr,
+            &PureFactContext::new(),
+            env,
+            &state,
+            None,
+        )
+        .expect("cast expression evaluates")
+        .pointer()
+        .expect("pointer value")
+        .clone()
+    };
+    let cast = |expr: ProgramExpression, target_type: ProgramType| ProgramExpression::Cast {
+        expression: Box::new(expr),
+        target_type,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: None,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    };
+    let byte_expr = cast(
+        ProgramExpression::Variable("node".into()),
+        ProgramType::UInt8Pointer,
+    );
+    let retagged_expr = cast(byte_expr.clone(), ProgramType::Int32Pointer);
+    let byte_view = eval_pointer(&byte_expr);
+    let retagged = eval_pointer(&retagged_expr);
+    assert!(byte_view.bounds_are_known() && byte_view.bounds().is_none());
+    assert!(retagged.bounds_are_known() && retagged.bounds().is_none());
+
+    let opaque_spelled = synthesize_pointer_equality_operand(&opaque, binding, &state, &names)
+        .expect("opaque parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&opaque_spelled),
+        "node"
+    );
+
+    let byte_spelled = synthesize_pointer_equality_operand(&byte_view, binding, &state, &names)
+        .expect("byte-viewed parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&byte_spelled),
+        "(node as (uint8 *))"
+    );
+    let byte_roundtrip = eval_pointer(
+        &crate::surface::lowering::contract_expression_as_program_expression(&byte_spelled)
+            .expect("program expression"),
+    );
+    assert_eq!(byte_roundtrip, byte_view);
+
+    let retagged_spelled = synthesize_pointer_equality_operand(&retagged, binding, &state, &names)
+        .expect("retagged byte-viewed parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&retagged_spelled),
+        "((node as (uint8 *)) as (int32 *))"
+    );
+    let retagged_roundtrip = eval_pointer(
+        &crate::surface::lowering::contract_expression_as_program_expression(&retagged_spelled)
+            .expect("program expression"),
+    );
+    assert_eq!(retagged_roundtrip, retagged);
+}
