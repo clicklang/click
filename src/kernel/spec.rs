@@ -6605,12 +6605,7 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = argument_path.value.pointer().and_then(|pointer| {
-                        indexed_array_version(&source, &pointer.address().base)
-                    });
-                    // With no earlier indexed version, the array is read
-                    // at the source itself.
-                    let point = point.unwrap_or_else(|| source.for_exact_read());
+                    let point = predicate_array_read_point(source, argument_path.value.pointer());
                     arguments.push(Term::ArrayReadPoint(point));
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
@@ -9381,6 +9376,17 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
         }
         _ => start,
     }
+}
+
+/// The array version a predicate argument selects when evaluated at `source`.
+pub(crate) fn predicate_array_read_point(
+    source: ProgramPoint,
+    pointer: Option<&Pointer>,
+) -> ProgramPoint {
+    // With no earlier indexed version, the array is read at the source itself.
+    pointer
+        .and_then(|pointer| indexed_array_version(&source, &pointer.address().base))
+        .unwrap_or_else(|| source.for_exact_read())
 }
 
 fn indexed_array_version(source: &ProgramPoint, block: &AddressBase) -> Option<ProgramPoint> {

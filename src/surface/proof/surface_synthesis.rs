@@ -4036,15 +4036,26 @@ fn synthesize_surface_atomic_proposition(
                 .or_declined(|| format!("predicate {name}: is_a argument is not a pointer"))?;
             let class = crate::kernel::object_type_predicate_class(name)
                 .or_declined(|| format!("predicate {name}: names no class is_a<T> can write"))?;
-            return Some(SyntaxProposition::IsA {
-                class,
-                pointer: synthesize_surface_pointer_expression(
+            let pointer = if pointer.is_null()
+                && matches!(
+                    pointer.program_type(),
+                    ProgramType::Int32Pointer | ProgramType::Int32PointerPointer
+                ) {
+                // The address of null loses the native carrier retained
+                // by the type-evidence predicate's argument.
+                synthesize_observation_operand(
+                    SyntaxTerm::IntegerLiteral("0".into()),
+                    pointer.program_type(),
+                )?
+            } else {
+                synthesize_surface_pointer_expression(
                     pointer,
                     parameter_binding,
                     state,
                     bound_variables,
-                )?,
-            });
+                )?
+            };
+            return Some(SyntaxProposition::IsA { class, pointer });
         }
         let historical = match kernel_arguments.first() {
             Some(Term::ExecutionState(snapshot))
@@ -4077,22 +4088,31 @@ fn synthesize_surface_atomic_proposition(
                     let pointer = value.pointer().or_declined(|| {
                         format!("predicate {name}: argument {index}'s value is not a pointer")
                     })?;
-                    call_arguments.push(
-                        synthesize_at_read_origin(point, state, |selected| {
-                            raise_predicate_pointer_argument(
-                                pointer,
-                                parameter_binding,
-                                selected,
-                                bound_variables,
-                            )
-                        })
-                        .or_declined(|| {
-                            format!(
-                                "predicate {name}: argument {index}'s pointer is unspelled \
-                                 at its read point"
-                            )
-                        })?,
-                    );
+                    let raise_argument = |selected: &ExecutionState| {
+                        raise_predicate_pointer_argument(
+                            pointer,
+                            parameter_binding,
+                            selected,
+                            bound_variables,
+                        )
+                    };
+                    // The current state's array read can select the retained
+                    // version even if the point that introduced it has no name.
+                    let argument = if crate::kernel::predicate_array_read_point(
+                        state.program_point(),
+                        Some(pointer),
+                    ) == *point
+                    {
+                        raise_argument(state)
+                    } else {
+                        synthesize_at_read_origin(point, state, raise_argument)
+                    };
+                    call_arguments.push(argument.or_declined(|| {
+                        format!(
+                            "predicate {name}: argument {index}'s pointer is unspelled \
+                             at its read point"
+                        )
+                    })?);
                     index += 2;
                 }
                 Term::ProgramValue(value) => {

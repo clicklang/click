@@ -2248,6 +2248,42 @@ int32 lookup() {
         assert_eq!(outcomes, ["same"; 6], "{records:#?}");
     }
 
+    #[test]
+    fn type_evidence_for_a_null_pointer_round_trips_at_its_carrier_type() {
+        let records = round_trip_records(
+            "nullable.md",
+            r#"
+```c filename=nullable.c
+struct node { int32 value; };
+int32 example(void) { return 0; }
+```
+```click
+verifying "nullable.c";
+
+spec enum NodeRef { Empty, At(struct node*), }
+resource nullable(p: struct node*) {
+    field model: NodeRef;
+    match model {
+        NodeRef::Empty => { fact p == 0; },
+        NodeRef::At(q) => { fact p == q; },
+    }
+}
+int32 example() { ensures result == 0; } by {
+    let cell = fold(nullable(0), { model: NodeRef::Empty });
+    unfold(cell);
+    step();
+}
+```
+"#,
+        );
+        let receipt = records.iter().find(|fields| {
+            fields[2] == "predicate" && fields[4] == "unfold" && fields[6] == "is_a<struct node>(0)"
+        });
+        let receipt = receipt.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(receipt[0], "same", "{receipt:#?}");
+        assert!(receipt[7].contains("0 as (int32 *)"), "{receipt:#?}");
+    }
+
     /// A null pointer in a constructor's pointer field raises as the literal
     /// `0` source writes there, which lowers to the field type's null. It
     /// raised as an `int32` zero value, which also prints `0` but does not
@@ -2558,6 +2594,45 @@ int32 keep(int32* p) {
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
             "{lines:#?}"
         );
+    }
+
+    #[test]
+    fn a_predicate_array_argument_raises_through_its_current_version() {
+        let records = round_trip_records(
+            "array.md",
+            r#"
+```c filename=array.c
+int32 fill(int32 *p) {
+    int32 i = 0;
+    while (i < 2) {
+        if (i == 0) {
+            p[0] = 7;
+        }
+        i = i + 1;
+    }
+    return p[0];
+}
+```
+```click
+verifying "array.c";
+predicate first_is_seven(p: int32[]) { p[0] == 7 }
+int32 fill(int32* p) {
+    owns p[0..1];
+    ensures result == 7;
+} by {
+    step_until(function.exit);
+    have first_is_seven(p) by { reveal(first_is_seven(p)); close(); }
+    close();
+}
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|fields| fields[1] == "fact" && fields[2] == "predicate" && fields[4] == "have");
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert_eq!(fact[7], "first_is_seven(p)", "{fact:#?}");
     }
 
     #[test]
