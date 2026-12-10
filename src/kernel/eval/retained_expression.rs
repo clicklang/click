@@ -1652,6 +1652,27 @@ fn written_pointer_index_domain(
                 ),
             )
         }
+    } else if matches!(address.base, AddressBase::Heap(_)) {
+        let size = state.memory().live_heap_block_size(address)?;
+        let count = size.stored_element_count(byte_width)?;
+        match count.format() {
+            MachineIntegerType::Int32 if format == MachineIntegerType::Int32 => signed_bounds(
+                OldMachineTerm::constant(0),
+                count
+                    .operand_view()
+                    .try_written_predicate_operand()
+                    .ok()?
+                    .into_owned(),
+            )?,
+            MachineIntegerType::UInt64 => written_wide_pointer_index_bounds(
+                format,
+                index,
+                MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)),
+                count.operand_view(),
+                upper_relation,
+            )?,
+            _ => return None,
+        }
     } else if address.base == AddressBase::ExternalArgument {
         let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
         let range = state
@@ -1664,65 +1685,13 @@ fn written_pointer_index_domain(
             (MachineIntegerType::Int32, None) => {
                 signed_bounds(range.start().clone(), range.end().clone())?
             }
-            (
-                format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64),
-                Some((start, end)),
-            ) if MachineOperandView::Old(start).uint64_constant() == Some(0) => {
-                let zero = match format {
-                    MachineIntegerType::Int32 => OldMachineTerm::constant(0),
-                    MachineIntegerType::Int64 => OldMachineTerm::int64_constant(0),
-                    _ => unreachable!(),
-                };
-                let nonnegative =
-                    crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                        format,
-                        CompareRelation::LessEqual,
-                        [MachineOperandView::Old(&zero), index],
-                    );
-                let index = index.try_written_predicate_operand().ok()?.into_owned();
-                let unsigned = match format {
-                    MachineIntegerType::Int32 => OldMachineTerm::uint64_from_int32(index),
-                    MachineIntegerType::Int64 => OldMachineTerm::uint64_from_int64(index),
-                    _ => unreachable!(),
-                };
-                (
-                    nonnegative,
-                    StoredConditionTerm::unsigned_word64_order_views(
-                        upper_relation,
-                        MachineOperandView::Old(&unsigned),
-                        MachineOperandView::Old(end),
-                    ),
-                )
-            }
-            (MachineIntegerType::UInt32, Some((start, end))) => {
-                let index = OldMachineTerm::uint64_from_32(
-                    index.try_written_predicate_operand().ok()?.into_owned(),
-                );
-                (
-                    StoredConditionTerm::unsigned_word64_order_views(
-                        CompareRelation::LessEqual,
-                        MachineOperandView::Old(start),
-                        MachineOperandView::Old(&index),
-                    ),
-                    StoredConditionTerm::unsigned_word64_order_views(
-                        upper_relation,
-                        MachineOperandView::Old(&index),
-                        MachineOperandView::Old(end),
-                    ),
-                )
-            }
-            (MachineIntegerType::UInt64, Some((start, end))) => (
-                StoredConditionTerm::unsigned_word64_order_views(
-                    CompareRelation::LessEqual,
-                    MachineOperandView::Old(start),
-                    index,
-                ),
-                StoredConditionTerm::unsigned_word64_order_views(
-                    upper_relation,
-                    index,
-                    MachineOperandView::Old(end),
-                ),
-            ),
+            (_, Some((start, end))) => written_wide_pointer_index_bounds(
+                format,
+                index,
+                MachineOperandView::Old(start),
+                MachineOperandView::Old(end),
+                upper_relation,
+            )?,
             _ => return None,
         }
     } else {
@@ -1742,6 +1711,51 @@ fn written_pointer_index_domain(
         ],
         accumulated_offset,
     })
+}
+
+/// Compare the written index against an unsigned 64-bit extent. A signed
+/// index at a zero-based extent also needs an explicit nonnegative bound.
+fn written_wide_pointer_index_bounds(
+    format: MachineIntegerType,
+    index: MachineOperandView<'_>,
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
+    upper_relation: CompareRelation,
+) -> Option<(StoredConditionTerm, StoredConditionTerm)> {
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views as compare;
+    use crate::kernel::machine_integer::conversion::convert_term;
+    use MachineIntegerType as T;
+
+    let signed_zero = match format {
+        T::Int32 if start.uint64_constant() == Some(0) => Some(OldMachineTerm::constant(0)),
+        T::Int64 if start.uint64_constant() == Some(0) => Some(OldMachineTerm::int64_constant(0)),
+        T::UInt32 | T::UInt64 => None,
+        _ => return None,
+    };
+    let unsigned;
+    let bits = if format == T::UInt64 {
+        index
+    } else {
+        unsigned = convert_term(
+            format,
+            T::UInt64,
+            index.try_written_predicate_operand().ok()?.into_owned(),
+        );
+        MachineOperandView::Old(&unsigned)
+    };
+    let lower = if let Some(zero) = signed_zero {
+        compare(
+            format,
+            CompareRelation::LessEqual,
+            [MachineOperandView::Old(&zero), index],
+        )
+    } else {
+        StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessEqual, start, bits)
+    };
+    Some((
+        lower,
+        StoredConditionTerm::unsigned_word64_order_views(upper_relation, bits, end),
+    ))
 }
 
 fn retain_pointer_arithmetic_path(
