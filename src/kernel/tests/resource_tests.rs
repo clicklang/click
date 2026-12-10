@@ -3924,9 +3924,9 @@ fn matched_resource_integer_binding_is_checked_and_substituted() {
                 binding_variables: vec![Some(binding)],
                 contains: vec![],
                 facts: vec![SpecProposition::IntegerComparison {
-                    left: SpecIntegerExpression::Term(IntegerTerm::var(binding)),
+                    left: SpecIntegerExpression::Term(IntegerTerm::var(binding).into()),
                     operator: IntegerComparisonOperator::GreaterEqual,
-                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                 }],
                 children: vec![],
             },
@@ -4065,7 +4065,7 @@ fn matched_resource_integer_binding_does_not_capture_free_integer_field() {
                 facts: vec![SpecProposition::IntegerComparison {
                     left: field,
                     operator: IntegerComparisonOperator::Equal,
-                    right: SpecIntegerExpression::Term(IntegerTerm::var(binding)),
+                    right: SpecIntegerExpression::Term(IntegerTerm::var(binding).into()),
                 }],
                 children: vec![],
             },

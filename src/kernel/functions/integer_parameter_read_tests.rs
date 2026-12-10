@@ -20,7 +20,7 @@ fn nested_integer_conversions_keep_current_parameter_reads_visible() {
         &("other").into()
     ));
     let comparison = SpecProposition::IntegerComparison {
-        left: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+        left: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
         operator: IntegerComparisonOperator::Equal,
         right: value,
     };

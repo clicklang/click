@@ -738,12 +738,9 @@ fn match_binding_variables(
         .zip(field_types)
         .map(
             |(binding, field_type)| match (field_type, scope.integer_values.get(binding)) {
-                (
-                    AlgebraicValueType::Integer,
-                    Some(SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(
-                        variable,
-                    ))),
-                ) => Some(*variable),
+                (AlgebraicValueType::Integer, Some(SpecIntegerExpression::Term(term))) => {
+                    term.as_variable()
+                }
                 _ => None,
             },
         )
@@ -875,6 +872,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             source_bindings: None,
             structural_clauses: StructuralClauses::empty(),
             elaborated_loop_invariants: BTreeMap::new(),
+            spelled_local_types: Default::default(),
             implicit_contract_mutable_segments: &[],
             loop_resources: BTreeMap::new(),
             inherits_resource_derived_frame: false,
@@ -1074,6 +1072,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: Default::default(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -1180,6 +1179,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: Default::default(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -1237,7 +1237,9 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
     for (name, variable) in integer_binding_variables {
         environment.integer_values.insert(
             name.clone(),
-            crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(*variable)),
+            crate::kernel::SpecIntegerExpression::Term(
+                crate::kernel::IntegerTerm::var(*variable).into(),
+            ),
         );
     }
     for (name, ty) in bindings {
@@ -1725,6 +1727,11 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: parsed_function
+            .spelled_local_types()
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         implicit_contract_mutable_segments,
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: shape.resource_derived_mutable_frame,
@@ -2235,6 +2242,11 @@ fn annotate_function(
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: parsed_function
+            .spelled_local_types()
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         implicit_contract_mutable_segments,
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: resource_derived_mutable_frame,
@@ -2605,6 +2617,11 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: parsed_function
+            .spelled_local_types()
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -2700,6 +2717,7 @@ fn fixed_state_elaboration<'a>(
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: Default::default(),
         spec_definitions,
         entry_state,
         result_type: result
@@ -3224,18 +3242,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     // A state the expression enters reads only these names, as for a
     // proposition, rather than every local the state's state binds.
     lowerer.capture_referenced_names = Some(Arc::new(names));
-    // The term is elaborated from declarations and the names the context
-    // binds, then lowered from its Surface form, as a clause is.
-    let declarations = lowerer.declarations();
-    let scope =
-        declared_scope::DeclaredScope::of_context(&declarations, &context, lowerer.retained_states);
-    let typing = TypingEnvironment::in_scope(&scope);
-    let surface = lowerer.with_elaborator(|elaborator| {
-        elaborator
-            .native_operand(expression, &typing)
-            .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
-    })?;
-    lowerer.lower_surface_native(&surface, &context)
+    lowerer.lower_written_native_term(expression, &context)
 }
 
 /// Elaborates one `requires` proposition into the kernel's spec form, exactly
@@ -3278,6 +3285,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         source_bindings: None,
         structural_clauses: StructuralClauses::empty(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: Default::default(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -3835,6 +3843,11 @@ fn function_contract_summary_with_source(
         source_bindings: None,
         structural_clauses: function_block.structural_clauses(),
         elaborated_loop_invariants: BTreeMap::new(),
+        spelled_local_types: parsed_function
+            .spelled_local_types()
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         implicit_contract_mutable_segments: &[],
         loop_resources: BTreeMap::new(),
         inherits_resource_derived_frame: false,
@@ -4817,6 +4830,10 @@ struct LoopResourceDeclaration {
 }
 
 struct AnnotationLowerer<'a> {
+    /// The declared type of each local the front end binds by its spelling
+    /// alone, for the function being lowered
+    /// (`ImportedFunction::spelled_local_types`).
+    spelled_local_types: Arc<BTreeMap<String, ProgramType>>,
     capture_referenced_names: Option<Arc<BTreeSet<String>>>,
     source_bindings: Option<syntax::CSourceBindings>,
     structural_clauses: &'a StructuralClauses,
@@ -5084,9 +5101,7 @@ pub(in crate::surface) fn lower_contract_integer_to_spec(
 ) -> Result<crate::kernel::SpecIntegerExpression, String> {
     let term = lower_surface_integer_term(expression, integer_values)?;
     let value = crate::kernel::KernelTermExport::default().integer(&term)?;
-    Ok(crate::kernel::SpecIntegerExpression::Term(
-        value.as_ref().clone(),
-    ))
+    Ok(crate::kernel::SpecIntegerExpression::Term(value.into()))
 }
 
 /// Lower one mathematical comparison directly from its typed common operands.
@@ -5138,7 +5153,7 @@ pub(in crate::surface) fn lower_surface_integer_term(
                 return Ok(value.clone());
             }
             if let Some(SpecIntegerExpression::Term(term)) = integer_values.get(&id) {
-                return Ok(importer.integer(&term.clone().into()));
+                return Ok(importer.integer(term));
             }
             return Err(format!("`{id}` is not an Integer binding"));
         }
@@ -5167,7 +5182,7 @@ pub(in crate::surface) fn lower_surface_integer_term(
                     );
                 };
                 check_integer_lowering_work(integer_root_work(term))?;
-                Ok(importer.integer(&term.clone().into()))
+                Ok(importer.integer(term))
             }
             SyntaxTerm::Negate(inner) => {
                 if let Some(literal) = integer_literal_spelling(expression) {
@@ -5232,8 +5247,8 @@ enum IntegerOperation {
     Multiply,
 }
 
-fn integer_root_work(term: &crate::kernel::IntegerTerm) -> usize {
-    term.as_const().map_or(1, |value| {
+fn integer_root_work(term: &crate::kernel::SharedIntegerTerm) -> usize {
+    term.as_constant().map_or(1, |value| {
         usize::try_from(value.bits())
             .unwrap_or(usize::MAX)
             .saturating_add(1)
@@ -5275,7 +5290,7 @@ fn lower_integer_operation(
         IntegerOperation::Subtract => Op::Subtract,
         IntegerOperation::Multiply => Op::Multiply,
     };
-    construct_integer_operation(operator, vec![left, right])
+    construct_integer_operation(operator, vec![left.into_shared(), right.into_shared()])
 }
 
 /// Ordinary specification arithmetic shares the certificate term constructor.
@@ -5283,17 +5298,17 @@ fn lower_integer_operation(
 /// become values; this bridge neither evaluates them nor discharges obligations.
 fn construct_integer_operation(
     operator: crate::kernel::KernelIntegerOperator,
-    operands: Vec<crate::kernel::IntegerTerm>,
+    operands: Vec<crate::kernel::SharedIntegerTerm>,
 ) -> Result<crate::kernel::SpecIntegerExpression, String> {
     use crate::kernel::{KernelTerm, KernelTermExport, KernelTermImport, SpecIntegerExpression};
     let mut importer = KernelTermImport::default();
     let arguments = operands
-        .into_iter()
-        .map(|operand| importer.integer(&operand.into()))
+        .iter()
+        .map(|operand| importer.integer(operand))
         .collect();
     let term = KernelTerm::integer_operation(operator, arguments)?;
     let value = KernelTermExport::default().integer(&term)?;
-    Ok(SpecIntegerExpression::Term(value.as_ref().clone()))
+    Ok(SpecIntegerExpression::Term(value.into()))
 }
 
 /// The context a state reference reads its operand in.
@@ -5317,7 +5332,7 @@ fn spec_argument_to_pure_term(
 ) -> Option<crate::kernel::PureFunctionArgument> {
     match argument {
         crate::kernel::SpecPureFunctionArgument::Integer(expression) => Some(
-            crate::kernel::PureFunctionArgument::Integer(spec_integer_to_term(expression)?.into()),
+            crate::kernel::PureFunctionArgument::Integer(spec_integer_to_term(expression)?),
         ),
         crate::kernel::SpecPureFunctionArgument::Value(crate::kernel::SpecExpression::Value(
             value,
@@ -5328,11 +5343,11 @@ fn spec_argument_to_pure_term(
 
 fn spec_integer_to_term(
     expression: &crate::kernel::SpecIntegerExpression,
-) -> Option<crate::kernel::IntegerTerm> {
+) -> Option<crate::kernel::SharedIntegerTerm> {
     match expression {
-        crate::kernel::SpecIntegerExpression::Term(term) => Some(term.clone()),
-        crate::kernel::SpecIntegerExpression::PureFunctionApplication { name, arguments } => {
-            Some(crate::kernel::IntegerTerm::PureFunctionApplication(
+        crate::kernel::SpecIntegerExpression::Term(term) => Some(term.shared().clone()),
+        crate::kernel::SpecIntegerExpression::PureFunctionApplication { name, arguments } => Some(
+            crate::kernel::IntegerTerm::PureFunctionApplication(
                 // An Integer application is one of a function declared at
                 // `Integer`, as the expression's variant records.
                 crate::kernel::SharedPureApplication::intern_declared(
@@ -5343,8 +5358,9 @@ fn spec_integer_to_term(
                         .collect::<Option<Vec<_>>>()?,
                     crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
                 ),
-            ))
-        }
+            )
+            .into(),
+        ),
         _ => None,
     }
 }
@@ -5767,6 +5783,28 @@ impl AnnotationLowerer<'_> {
         clause: &StructuralClause,
         source_bindings: Option<&syntax::CSourceBindings>,
     ) -> Result<Vec<crate::kernel::RankingComponent>, ClickError> {
+        // The measure is read at the loop head: its names are declared by
+        // the head's bindings, as the loop's invariants' are.
+        let saved = match source_bindings {
+            Some(bindings) => Some(std::mem::replace(
+                &mut self.source_bindings,
+                Some(bindings.clone()),
+            )),
+            None => None,
+        };
+        let components = self.loop_ranking_components_at_head(loop_index, clause, source_bindings);
+        if let Some(saved) = saved {
+            self.source_bindings = saved;
+        }
+        components
+    }
+
+    fn loop_ranking_components_at_head(
+        &mut self,
+        loop_index: usize,
+        clause: &StructuralClause,
+        source_bindings: Option<&syntax::CSourceBindings>,
+    ) -> Result<Vec<crate::kernel::RankingComponent>, ClickError> {
         let Some(measure) = clause.decreases() else {
             return Ok(Vec::new());
         };
@@ -5858,11 +5896,12 @@ impl AnnotationLowerer<'_> {
                     arguments: vec![expression.clone()],
                 };
                 let lowered = self
-                    .lower_contract_integer_to_spec(&observed, &context)
+                    .lower_written_integer_term(&observed, &context)
                     .map_err(|message| {
                         ClickError::new(format!(
                             "loop {loop_index} `decreases` component `{source}`: {message}"
                         ))
+                        .with_proof_refusal(crate::surface::ProofRefusal::Contract)
                     })?;
                 components.push(crate::kernel::RankingComponent::PureInteger {
                     source,
@@ -5876,11 +5915,12 @@ impl AnnotationLowerer<'_> {
             // over `Integer`.
             if self.contract_expression_is_integer(expression, &TypingEnvironment::of(&context)) {
                 let lowered = self
-                    .lower_contract_integer_to_spec(expression, &context)
+                    .lower_written_integer_term(expression, &context)
                     .map_err(|message| {
                         ClickError::new(format!(
                             "loop {loop_index} `decreases` component `{source}`: {message}"
                         ))
+                        .with_proof_refusal(crate::surface::ProofRefusal::Contract)
                     })?;
                 components.push(crate::kernel::RankingComponent::PureInteger {
                     source,
@@ -5889,11 +5929,12 @@ impl AnnotationLowerer<'_> {
                 continue;
             }
             let lowered = self
-                .lower_contract_expression_to_spec(expression, &context)
+                .lower_written_native_term(expression, &context)
                 .map_err(|message| {
                     ClickError::new(format!(
                         "loop {loop_index} `decreases` component `{source}`: {message}"
                     ))
+                    .with_proof_refusal(crate::surface::ProofRefusal::Contract)
                 })?;
             components.push(crate::kernel::RankingComponent::Pure {
                 source,
@@ -5964,12 +6005,13 @@ impl AnnotationLowerer<'_> {
         // same two obligations there.
         if self.contract_expression_is_integer(expression, &TypingEnvironment::of(context)) {
             let lowered = self
-                .lower_contract_integer_to_spec(expression, context)
+                .lower_written_integer_term(expression, context)
                 .map_err(|message| {
                     ClickError::new(format!(
                         "function-level `decreases` component `{}` in `{name}`: {message}",
                         crate::surface::verification::termination_measure_source(expression)
                     ))
+                    .with_proof_refusal(crate::surface::ProofRefusal::Contract)
                 })?;
             return Ok(crate::kernel::RankingComponent::PureInteger {
                 source: crate::surface::verification::termination_measure_source(expression),
@@ -5977,12 +6019,13 @@ impl AnnotationLowerer<'_> {
             });
         }
         let lowered = self
-            .lower_contract_expression_to_spec(expression, context)
+            .lower_written_native_term(expression, context)
             .map_err(|message| {
                 ClickError::new(format!(
                     "function-level `decreases` component `{}` in `{name}`: {message}",
                     crate::surface::verification::termination_measure_source(expression)
                 ))
+                .with_proof_refusal(crate::surface::ProofRefusal::Contract)
             })?;
         Ok(crate::kernel::RankingComponent::Pure {
             source: crate::surface::verification::termination_measure_source(expression),
@@ -6171,7 +6214,7 @@ impl AnnotationLowerer<'_> {
                     body_environment.integer_values.insert(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable),
+                            crate::kernel::IntegerTerm::var(variable).into(),
                         ),
                     );
                     #[cfg(test)]
@@ -6350,7 +6393,7 @@ impl AnnotationLowerer<'_> {
                     body_environment.integer_values.insert(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable),
+                            crate::kernel::IntegerTerm::var(variable).into(),
                         ),
                     );
                     #[cfg(test)]
@@ -7157,7 +7200,7 @@ impl AnnotationLowerer<'_> {
             let AlgebraicValue::Integer(value) = value else {
                 return Err("resource field type mismatch".into());
             };
-            return Ok(crate::kernel::SpecIntegerExpression::Term(value));
+            return Ok(crate::kernel::SpecIntegerExpression::Term(value.into()));
         }
         Ok(crate::kernel::SpecIntegerExpression::ResourceField(
             crate::kernel::ResourceFieldProjection {
@@ -7370,7 +7413,7 @@ impl AnnotationLowerer<'_> {
                         check_integer_lowering_work(integer_root_work(&term))?;
                         construct_integer_operation(
                             crate::kernel::KernelIntegerOperator::Negate,
-                            vec![term],
+                            vec![term.into_shared()],
                         )
                     }
                     inner => Ok(SpecIntegerExpression::Negate(Box::new(inner))),
@@ -7464,13 +7507,15 @@ impl AnnotationLowerer<'_> {
                 let mut body_environment = environment.clone();
                 body_environment.integer_values.insert(
                     accumulator.clone(),
-                    SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(
-                        accumulator_variable,
-                    )),
+                    SpecIntegerExpression::Term(
+                        crate::kernel::IntegerTerm::var(accumulator_variable).into(),
+                    ),
                 );
                 body_environment.integer_values.insert(
                     item.clone(),
-                    SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(item_variable)),
+                    SpecIntegerExpression::Term(
+                        crate::kernel::IntegerTerm::var(item_variable).into(),
+                    ),
                 );
                 if integer_index {
                     let start = self.lower_contract_integer_to_spec(start, environment)?;
@@ -7705,6 +7750,47 @@ impl AnnotationLowerer<'_> {
     /// Binder numbering is a de Bruijn level: whatever this lowering binds,
     /// it hands the level back, so one written term lowers to one term
     /// wherever it occurs at the same depth.
+    /// A written C-valued term, elaborated from declarations and the names
+    /// `environment` binds and lowered from its Surface form, as a clause is.
+    fn lower_written_native_term(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
+        let declarations = self.declarations();
+        let scope = declared_scope::DeclaredScope::of_context(
+            &declarations,
+            environment,
+            self.retained_states,
+        );
+        let typing = TypingEnvironment::in_scope(&scope);
+        let surface = self.with_elaborator(|elaborator| {
+            elaborator
+                .native_operand(expression, &typing)
+                .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
+        })?;
+        self.lower_surface_native(&surface, environment)
+    }
+
+    /// A written Integer term, elaborated and lowered from its Surface form.
+    fn lower_written_integer_term(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        let declarations = self.declarations();
+        let scope = declared_scope::DeclaredScope::of_context(
+            &declarations,
+            environment,
+            self.retained_states,
+        );
+        let typing = TypingEnvironment::in_scope(&scope);
+        let surface = self.with_elaborator(|elaborator| {
+            elaborator.integer_surface_term(expression.clone(), &typing)
+        });
+        self.lower_surface_integer(&surface, environment)
+    }
+
     fn lower_contract_expression_to_spec(
         &mut self,
         expression: &SyntaxTerm,
@@ -9026,7 +9112,7 @@ impl AnnotationLowerer<'_> {
                         self.quantifier_producer,
                     )?;
                     SpecAlgebraicValue::Integer(SpecIntegerExpression::Term(
-                        crate::kernel::IntegerTerm::var(variable),
+                        crate::kernel::IntegerTerm::var(variable).into(),
                     ))
                 }
             };
@@ -11763,7 +11849,9 @@ mod integer_source_quantifier_tests {
                 exact: false,
             }));
         let captured = SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::var(explicit))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::var(explicit).into(),
+            )),
             Box::new(SpecIntegerExpression::Add(
                 Box::new(captured_array),
                 Box::new(captured_from_machine_load),
@@ -11884,7 +11972,7 @@ mod integer_source_quantifier_tests {
         ] {
             let integer_values = [(
                 "x".to_string(),
-                SpecIntegerExpression::Term(IntegerTerm::var(captured_variable)),
+                SpecIntegerExpression::Term(IntegerTerm::var(captured_variable).into()),
             )]
             .into_iter()
             .collect();
@@ -11927,8 +12015,8 @@ mod integer_source_quantifier_tests {
             else {
                 panic!("expected Integer comparison")
             };
-            assert_eq!(left, IntegerTerm::var(captured_variable));
-            assert_eq!(right, IntegerTerm::var(variable));
+            assert_eq!(left.as_variable(), Some(captured_variable));
+            assert_eq!(right.as_variable(), Some(variable));
         }
     }
 }
@@ -12166,13 +12254,16 @@ pub(super) fn integer_function_application(
         .map(spec_argument_to_pure_term)
         .collect::<Option<Vec<_>>>()
     {
-        return SpecIntegerExpression::Term(crate::kernel::IntegerTerm::PureFunctionApplication(
-            crate::kernel::SharedPureApplication::intern_declared(
-                name.to_string(),
-                arguments,
-                crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
-            ),
-        ));
+        return SpecIntegerExpression::Term(
+            crate::kernel::IntegerTerm::PureFunctionApplication(
+                crate::kernel::SharedPureApplication::intern_declared(
+                    name.to_string(),
+                    arguments,
+                    crate::kernel::DeclaredResultType::declared(crate::kernel::KernelType::Integer),
+                ),
+            )
+            .into(),
+        );
     }
     SpecIntegerExpression::PureFunctionApplication {
         name: name.to_string(),
@@ -12191,7 +12282,7 @@ pub(super) fn integer_truncation(
     // Only a pure, nonzero constant divisor removes the domain check.
     // Deferred operand effects must survive surrounding simplification.
     if let (SpecIntegerExpression::Term(a), SpecIntegerExpression::Term(b)) = (&left, &right)
-        && b.as_const()
+        && b.as_constant()
             .is_some_and(|b| b != &num_bigint::BigInt::from(0))
     {
         check_integer_lowering_work(integer_root_work(a).saturating_mul(integer_root_work(b)))?;
@@ -12201,7 +12292,7 @@ pub(super) fn integer_truncation(
             } else {
                 crate::kernel::KernelIntegerOperator::TruncatingQuotient
             },
-            vec![a.clone(), b.clone()],
+            vec![a.shared().clone(), b.shared().clone()],
         );
     }
     Ok(if remainder {
@@ -12229,7 +12320,7 @@ pub(super) fn machine_value_to_integer(
             .ok_or_else(|| "to_integer expects a signed or unsigned machine integer".to_string())?;
         return operand
             .observe(destination)
-            .map(SpecIntegerExpression::Term)
+            .map(|term| SpecIntegerExpression::Term(term.into()))
             .ok_or_else(|| "invalid machine integer representation".to_string());
     }
     Ok(SpecIntegerExpression::FromMachine(Box::new(argument)))

@@ -344,8 +344,8 @@ impl<'a> SpecEvaluation<'a> {
         result
     }
 
-    fn bound_integer_term(&self, term: &IntegerTerm) -> ExecutionResult<IntegerResult> {
-        if *term == IntegerTerm::Variable(LOOP_ITERATIONS_VARIABLE)
+    fn bound_integer_term(&self, term: &SharedIntegerTerm) -> ExecutionResult<IntegerResult> {
+        if term.as_variable() == Some(LOOP_ITERATIONS_VARIABLE)
             && !self
                 .integer_bindings
                 .contains_key(&LOOP_ITERATIONS_VARIABLE)
@@ -355,23 +355,24 @@ impl<'a> SpecEvaluation<'a> {
         if self.integer_bindings.is_empty() {
             return Ok(term.clone().into());
         }
-        match term {
-            IntegerTerm::Variable(variable) => {
-                crate::instrumentation::record_deterministic_work(1);
-                return Ok(self
-                    .integer_bindings
-                    .get(variable)
-                    .cloned()
-                    .unwrap_or_else(|| term.clone().into()));
-            }
-            IntegerTerm::Constant(_) => return Ok(term.clone().into()),
-            _ => {}
+        if let Some(variable) = term.as_variable() {
+            crate::instrumentation::record_deterministic_work(1);
+            return Ok(self
+                .integer_bindings
+                .get(&variable)
+                .cloned()
+                .unwrap_or_else(|| term.clone().into()));
+        }
+        if term.as_constant().is_some() {
+            return Ok(term.clone().into());
         }
         // Select replacements from this payload only. Never scan the ambient
         // binder stack or rewrite entire descendant specification bodies.
         let mut variables = BTreeSet::new();
+        // Variable collection still reads the native form of a compound
+        // payload; constants and variables above are read from the root.
         crate::kernel::reasoning::variable_collection::collect_integer_variables(
-            term,
+            term.as_ref(),
             &mut variables,
         );
         let replacements = variables
@@ -390,7 +391,7 @@ impl<'a> SpecEvaluation<'a> {
         // checking boundary. Only selected replacements are exported; the
         // evaluator bindings and returned result retain common roots.
         rewrite_integer_match_typed_body(
-            term.clone(),
+            term.as_ref().clone(),
             &BTreeMap::new(),
             &replacements,
             &BTreeMap::new(),
@@ -10518,7 +10519,8 @@ fn obligations_owed_under(
 fn simple_integer_if_arm(expression: &SpecIntegerExpression) -> bool {
     matches!(
         expression,
-        SpecIntegerExpression::Term(IntegerTerm::Constant(_) | IntegerTerm::Variable(_))
+        SpecIntegerExpression::Term(term)
+            if term.as_constant().is_some() || term.as_variable().is_some()
     )
 }
 

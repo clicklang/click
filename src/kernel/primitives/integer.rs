@@ -2650,6 +2650,44 @@ impl SharedIntegerTerm {
         self.0.is_literal_integer_arithmetic()
     }
 
+    /// The value reading of this term's machine observation (rule W), when
+    /// it reads as something other than itself: the observation's own
+    /// memoized [`SharedMachineIntegerTerm::value_reading`]. The Integer's
+    /// compatibility output is not built.
+    pub(crate) fn observation_value_reading(&self) -> Option<SharedIntegerTerm> {
+        self.0
+            .exact_shared_integer_observation()?
+            .value_reading()
+            .cloned()
+            .map(Into::into)
+    }
+
+    /// This term as a stored rewrite input, as its native form would store:
+    /// a mathematical root is stored as itself. Any other root still crosses
+    /// the native boundary here until the stored form admits it directly.
+    pub(crate) fn to_stored(&self) -> StoredIntegerTerm {
+        match self.mathematical_root() {
+            Some(root) => StoredIntegerTerm::from_root(root.clone()).expect("Integer root"),
+            None => StoredIntegerTerm::from(self.as_ref().clone()),
+        }
+    }
+
+    /// The variable this term is, read from its root.
+    pub(crate) fn as_variable(&self) -> Option<Variable> {
+        match self.0.node() {
+            KernelTermNode::Variable(variable) => Some(*variable),
+            _ => None,
+        }
+    }
+
+    /// The constant this term is, read from its root.
+    pub(crate) fn as_constant(&self) -> Option<&BigInt> {
+        match self.0.node() {
+            KernelTermNode::IntegerLiteral(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub(super) fn mathematical_id(root: &KernelTerm) -> u64 {
         (1 << 63) | root.id()
     }
@@ -2817,6 +2855,79 @@ impl fmt::Debug for SharedIntegerTerm {
             .debug_struct("SharedIntegerTerm")
             .field("id", &self.id())
             .finish()
+    }
+}
+
+/// The payload of a specification Integer term: a shared root that compares,
+/// orders and hashes by its shallow key, as the native [`IntegerTerm`] it
+/// replaces did. Root identity alone is not stable once a root is dropped and
+/// the same term is built again, and definition fingerprints rely on it.
+#[derive(Clone)]
+pub struct SpecIntegerTerm(SharedIntegerTerm);
+
+impl SpecIntegerTerm {
+    fn key(&self) -> IntegerShallowKey {
+        self.0.root().integer_exact_key().expect("Integer key")
+    }
+
+    pub(crate) fn shared(&self) -> &SharedIntegerTerm {
+        &self.0
+    }
+
+    pub(crate) fn into_shared(self) -> SharedIntegerTerm {
+        self.0
+    }
+}
+
+impl From<SharedIntegerTerm> for SpecIntegerTerm {
+    fn from(term: SharedIntegerTerm) -> Self {
+        Self(term)
+    }
+}
+
+impl From<IntegerTerm> for SpecIntegerTerm {
+    fn from(term: IntegerTerm) -> Self {
+        Self(term.into())
+    }
+}
+
+impl std::ops::Deref for SpecIntegerTerm {
+    type Target = SharedIntegerTerm;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq for SpecIntegerTerm {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for SpecIntegerTerm {}
+
+impl Hash for SpecIntegerTerm {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key().hash(state);
+    }
+}
+
+impl PartialOrd for SpecIntegerTerm {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SpecIntegerTerm {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl fmt::Debug for SpecIntegerTerm {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.0.as_ref(), formatter)
     }
 }
 

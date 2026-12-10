@@ -117,14 +117,13 @@ impl<'a> StatedSite<'a> {
             .into_iter()
             .flat_map(|values| values.iter())
         {
-            if let crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(
-                variable,
-            )) = value
+            if let crate::kernel::SpecIntegerExpression::Term(term) = value
+                && let Some(variable) = term.as_variable()
                 && !name
                     .written()
                     .is_some_and(|name| self.values.contains_key(name))
             {
-                labels.integer_source_name(*variable, name.to_string());
+                labels.integer_source_name(variable, name.to_string());
             }
         }
         labels

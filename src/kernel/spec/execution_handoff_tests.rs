@@ -139,9 +139,9 @@ fn symbolic_integer_conversions_produce_shared_roots_with_the_same_bounds() {
         MachineIntegerType::UInt128,
     ] {
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(
-                Variable(999996),
-            ))),
+            value: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Variable(Variable(999996)).into(),
+            )),
             destination,
         };
         let evaluate = |disabled| {
@@ -885,9 +885,9 @@ fn mixed_call_assembly_preserves_typed_roots_without_exports() {
             algebraic_type,
             node: SpecAlgebraicExpressionNode::Variable(Variable(999963)),
         }),
-        SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(IntegerTerm::Variable(
-            Variable(999964),
-        ))),
+        SpecPureFunctionArgument::Integer(SpecIntegerExpression::Term(
+            IntegerTerm::Variable(Variable(999964)).into(),
+        )),
         SpecPureFunctionArgument::Value(SpecExpression::value(ProgramValue::from_written_bool(
             OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
         ))),

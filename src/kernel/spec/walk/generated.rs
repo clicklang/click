@@ -240,8 +240,8 @@ impl Gen {
     pub(in crate::kernel) fn int(&mut self, depth: u32) -> SpecIntegerExpression {
         if depth == 0 || self.pick(8) == 0 {
             return match self.pick(3) {
-                0 => SpecIntegerExpression::Term(IntegerTerm::constant_i64(3)),
-                1 => SpecIntegerExpression::Term(IntegerTerm::var(self.variable())),
+                0 => SpecIntegerExpression::Term(IntegerTerm::constant_i64(3).into()),
+                1 => SpecIntegerExpression::Term(IntegerTerm::var(self.variable()).into()),
                 _ => SpecIntegerExpression::ResourceField(self.projection()),
             };
         }

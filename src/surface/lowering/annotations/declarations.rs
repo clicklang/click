@@ -101,7 +101,7 @@ impl<'a> AnnotationLowerer<'a> {
             click_parameter_types: self.click_parameter_types.clone(),
             pointer_element_types: self.pointer_element_types.clone(),
             parameter_pointer_element_widths: self.parameter_pointer_element_widths.clone(),
-            spelled_local_types: Default::default(),
+            spelled_local_types: self.spelled_local_types.clone(),
             aggregate_parameters: self.aggregate_parameters.clone(),
             statement_declarations: None,
         }

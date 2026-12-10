@@ -326,6 +326,7 @@ mod wide_order_guards;
 pub use integer::{
     AlgebraicIntegerMatchArm, IntegerComparisonOperator, IntegerRangeFoldIndex, IntegerTerm,
     SharedIntegerApplication, SharedIntegerRangeEndpoint, SharedIntegerTerm, SharedPureApplication,
+    SpecIntegerTerm,
 };
 pub(crate) use integer::{
     MachineCallWords, MachineOperandView, PureApplicationIdentity, WrittenMachineLeaf,
@@ -4661,7 +4662,7 @@ pub enum SpecIntegerExpression {
     ResourceField(ResourceFieldProjection),
     /// A pure mathematical value. Shared children preserve specification
     /// abbreviations without copying their expanded expression trees.
-    Term(IntegerTerm),
+    Term(SpecIntegerTerm),
     /// An opaque pure function returning a mathematical Integer. Arguments
     /// are evaluated for facts and definedness, while the call remains a
     /// symbolic application until an explicit unfold step.

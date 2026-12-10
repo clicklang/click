@@ -1523,11 +1523,12 @@ pub(crate) fn native_comparison_from_integer_operands(
     // An observation is read through its value relations (rule W):
     // `to_integer(d as int128) != 0` is `d != 0`.
     let operand = |term: &SharedIntegerTerm| -> Option<SharedIntegerTerm> {
-        let read = term.value_read();
-        if !std::ptr::eq(read, term.as_ref()) {
-            return Some(read.clone().into());
+        if let Some(read) = term.observation_value_reading() {
+            return Some(read);
         }
-        if !term.is_literal_arithmetic() || term.as_const().is_some() {
+        if !term.is_literal_arithmetic()
+            || matches!(term.root().node(), KernelTermNode::IntegerLiteral(_))
+        {
             return Some(term.clone());
         }
         crate::kernel::proof::integer_arithmetic::literal_integer_value(term)
@@ -1536,13 +1537,12 @@ pub(crate) fn native_comparison_from_integer_operands(
     let [left, right] = written;
     let (read_left, read_right) = (operand(left)?, operand(right)?);
     let (relation, left, right) =
-        order_integer_operands(operator, [read_left.as_ref(), read_right.as_ref()], value);
+        order_integer_operands(operator, [&read_left, &read_right], value);
     // Exact extensions can expose different formats. Retry at the written
     // formats when the value readings no longer share a machine format.
-    structural_native_comparison_from_operands(relation, left, right).or_else(|| {
-        let (relation, left, right) =
-            order_integer_operands(operator, written.map(SharedIntegerTerm::as_ref), value);
-        structural_native_comparison_from_operands(relation, left, right)
+    structural_native_comparison_from_roots(relation, left.root(), right.root()).or_else(|| {
+        let (relation, left, right) = order_integer_operands(operator, written, value);
+        structural_native_comparison_from_roots(relation, left.root(), right.root())
     })
 }
 
@@ -1624,11 +1624,7 @@ fn ordered_machine_spelling(
         _ => return None,
     }
     let (relation, left, right) = order_integer_operands(operator, operands, true);
-    let view = structural_native_comparison_from_operands(
-        relation,
-        left.integer_native_compat()?,
-        right.integer_native_compat()?,
-    )?;
+    let view = structural_native_comparison_from_roots(relation, left, right)?;
     if let Some((condition, truth)) = view.canonical_atom_condition() {
         return condition
             .producer_view()
@@ -1720,26 +1716,62 @@ pub(crate) fn structural_comparison_from_integer_operands(
     value: bool,
 ) -> Option<NativeComparisonView<'static>> {
     let (relation, left, right) = order_integer_operands(operator, operands, value);
-    structural_native_comparison_from_operands(relation, left, right)
+    structural_native_comparison_from_roots(relation, left.root(), right.root())
 }
 
-fn structural_native_comparison_from_operands(
+/// One side of an Integer comparison that has a native reading: a machine
+/// observation or a constant. Read from a native term or, without building
+/// its Integer output, from a shared root.
+enum ComparisonSide<'a> {
+    Observation(SharedMachineIntegerTerm),
+    Constant(&'a num_bigint::BigInt),
+}
+
+impl<'a> ComparisonSide<'a> {
+    fn of_native(term: &'a IntegerTerm) -> Option<Self> {
+        match term {
+            IntegerTerm::Machine(machine) => Some(Self::Observation(machine.clone())),
+            IntegerTerm::Constant(constant) => Some(Self::Constant(constant)),
+            _ => None,
+        }
+    }
+
+    /// The side a root's Integer output would spell: a literal is its
+    /// constant and an observation node is its exact observation.
+    fn of_root(root: &'a KernelTerm) -> Option<Self> {
+        match root.node() {
+            KernelTermNode::IntegerLiteral(constant) => Some(Self::Constant(constant)),
+            KernelTermNode::MachineObservation { .. } => root
+                .exact_shared_integer_observation()
+                .map(Self::Observation),
+            _ => None,
+        }
+    }
+}
+
+fn structural_native_comparison_from_roots(
     relation: Relation,
-    left: &IntegerTerm,
-    right: &IntegerTerm,
+    left: &KernelTerm,
+    right: &KernelTerm,
 ) -> Option<NativeComparisonView<'static>> {
+    let (left, right) = (
+        ComparisonSide::of_root(left)?,
+        ComparisonSide::of_root(right)?,
+    );
     // A 128-bit comparison has a native node, but the kernel's order
     // reasoning (the difference graph, interval bounds) works on its
     // Integer form, so an Integer comparison of 128-bit observations keeps
     // that spelling (`representation::spells_comparison_natively`).
-    let spelled_natively = |side: &IntegerTerm| match side {
-        IntegerTerm::Machine(machine) => representation::spells_comparison_natively(machine.ty()),
-        _ => true,
+    let spelled_natively = |side: &ComparisonSide<'_>| match side {
+        ComparisonSide::Observation(machine) => {
+            representation::spells_comparison_natively(machine.ty())
+        }
+        ComparisonSide::Constant(_) => true,
     };
-    if !spelled_natively(left) || !spelled_natively(right) {
+    if !spelled_natively(&left) || !spelled_natively(&right) {
         return None;
     }
-    comparison_view_at_format_from_operands(relation, left, right)
+    comparison_view_at_format_from_sides(relation, left, right)
 }
 
 /// Whether `proposition` is an Integer comparison of exact observations of
@@ -1761,15 +1793,11 @@ fn comparison_view_at_format_from_handles(
     left: &SharedIntegerTerm,
     right: &SharedIntegerTerm,
 ) -> Option<NativeComparisonView<'static>> {
-    if [left, right].iter().any(|operand| {
-        !matches!(
-            operand.root().node(),
-            KernelTermNode::MachineObservation { .. } | KernelTermNode::IntegerLiteral(_)
-        )
-    }) {
-        return None;
-    }
-    comparison_view_at_format_from_operands(relation, left, right)
+    comparison_view_at_format_from_sides(
+        relation,
+        ComparisonSide::of_root(left.root())?,
+        ComparisonSide::of_root(right.root())?,
+    )
 }
 
 fn comparison_view_at_format_from_operands(
@@ -1777,12 +1805,26 @@ fn comparison_view_at_format_from_operands(
     left: &IntegerTerm,
     right: &IntegerTerm,
 ) -> Option<NativeComparisonView<'static>> {
-    let ty = match (left, right) {
-        (IntegerTerm::Machine(left), IntegerTerm::Machine(right)) if left.ty() == right.ty() => {
+    comparison_view_at_format_from_sides(
+        relation,
+        ComparisonSide::of_native(left)?,
+        ComparisonSide::of_native(right)?,
+    )
+}
+
+fn comparison_view_at_format_from_sides(
+    relation: Relation,
+    left: ComparisonSide<'_>,
+    right: ComparisonSide<'_>,
+) -> Option<NativeComparisonView<'static>> {
+    let ty = match (&left, &right) {
+        (ComparisonSide::Observation(left), ComparisonSide::Observation(right))
+            if left.ty() == right.ty() =>
+        {
             left.ty()
         }
-        (IntegerTerm::Machine(machine), IntegerTerm::Constant(_))
-        | (IntegerTerm::Constant(_), IntegerTerm::Machine(machine)) => machine.ty(),
+        (ComparisonSide::Observation(machine), ComparisonSide::Constant(_))
+        | (ComparisonSide::Constant(_), ComparisonSide::Observation(machine)) => machine.ty(),
         _ => return None,
     };
     // An 8- or 16-bit observation is a native value of its format, compared
@@ -1790,9 +1832,9 @@ fn comparison_view_at_format_from_operands(
     // whose operand is a word of another width (the byte of a 32-bit sum)
     // has no native comparison: its root width, read in O(1), decides.
     let narrow = ty.format().bits() < 32;
-    let carrier = |side: &IntegerTerm| -> Option<ComparisonOperand<'static>> {
+    let carrier = |side: ComparisonSide<'_>| -> Option<ComparisonOperand<'static>> {
         match side {
-            IntegerTerm::Machine(machine)
+            ComparisonSide::Observation(machine)
                 if narrow
                     && machine
                         .operand_view_preserving_casts()
@@ -1803,9 +1845,8 @@ fn comparison_view_at_format_from_operands(
             {
                 None
             }
-            IntegerTerm::Machine(machine) => Some(ComparisonOperand::Observation(machine.clone())),
-            IntegerTerm::Constant(constant) => ComparisonOperand::literal_at(ty, constant),
-            _ => None,
+            ComparisonSide::Observation(machine) => Some(ComparisonOperand::Observation(machine)),
+            ComparisonSide::Constant(constant) => ComparisonOperand::literal_at(ty, constant),
         }
     };
     let left = carrier(left)?;
@@ -2438,6 +2479,99 @@ mod borrowed_comparison_tests {
                     literal_native_comparison_value(symbolic.producer_view()),
                     None
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn integer_operand_comparisons_read_shared_roots_without_integer_output() {
+        use crate::kernel::{
+            Address, LoadKind, MachineCastSpelling, ProgramPoint, SharedIntegerTerm,
+            SharedMachineIntegerTerm, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let read = |format: MachineIntegerType, kind, id| {
+            KernelTerm::scalar_read_descriptor(
+                format,
+                &point,
+                &Address::symbolic(Variable(id)),
+                kind,
+            )
+            .unwrap()
+        };
+        let observe = |format, root: KernelTerm| {
+            SharedIntegerTerm::from(IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
+            ))
+        };
+        let byte = read(MachineIntegerType::Int8, LoadKind::Int8, 1_008_410);
+        // `(int32) b` reads through its widening as the byte's observation.
+        let widened = KernelTerm::machine_cast_shared(
+            MachineCastSpelling::Generic,
+            MachineIntegerType::Int8,
+            MachineIntegerType::Int32,
+            byte.clone(),
+        );
+        let word = read(MachineIntegerType::Int32, LoadKind::Int32, 1_008_411);
+        let cases = [
+            (
+                observe(MachineIntegerType::Int32, word.clone()),
+                IntegerTerm::constant_i64(5).into(),
+            ),
+            (
+                observe(MachineIntegerType::Int32, widened),
+                IntegerTerm::constant_i64(-3).into(),
+            ),
+            (
+                observe(
+                    MachineIntegerType::Int32,
+                    read(MachineIntegerType::Int32, LoadKind::Int32, 1_008_413),
+                ),
+                observe(
+                    MachineIntegerType::Int32,
+                    read(MachineIntegerType::Int32, LoadKind::Int32, 1_008_412),
+                ),
+            ),
+        ];
+        assert!(cases[0].0.observation_value_reading().is_none());
+        assert!(cases[1].0.observation_value_reading().is_some());
+        let questions = [
+            IntegerComparisonOperator::LessThan,
+            IntegerComparisonOperator::Equal,
+        ]
+        .into_iter()
+        .flat_map(|operator| [(operator, true), (operator, false)]);
+        for (left, right) in cases {
+            let operands: [&SharedIntegerTerm; 2] = [&left, &right];
+            let shared = questions
+                .clone()
+                .map(|(operator, value)| {
+                    native_comparison_from_integer_operands(operator, operands, value)
+                        .and_then(|view| view.canonical_condition())
+                })
+                .collect::<Vec<_>>();
+            assert!(shared.iter().all(Option::is_some));
+            for operand in operands {
+                assert!(!operand.root().has_cached_native_argument());
+            }
+            // The native reading of the same operands agrees.
+            let read = |term: &SharedIntegerTerm| -> SharedIntegerTerm {
+                let native = term.as_ref();
+                let read = native.value_read();
+                if std::ptr::eq(read, native) {
+                    term.clone()
+                } else {
+                    read.clone().into()
+                }
+            };
+            let (read_left, read_right) = (read(&left), read(&right));
+            for ((operator, value), shared) in questions.clone().zip(shared) {
+                let (relation, a, b) =
+                    order_integer_operands(operator, [&read_left, &read_right], value);
+                let native = comparison_view_at_format_from_operands(relation, a, b)
+                    .and_then(|view| view.canonical_condition());
+                assert_eq!(shared, native);
             }
         }
     }

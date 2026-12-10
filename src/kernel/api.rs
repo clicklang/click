@@ -9329,9 +9329,9 @@ mod retained_lowering_result_tests {
                 )),
             ),
             SpecExpression::IntegerToMachine {
-                value: Box::new(SpecIntegerExpression::Term(IntegerTerm::Variable(
-                    Variable(999993),
-                ))),
+                value: Box::new(SpecIntegerExpression::Term(
+                    IntegerTerm::Variable(Variable(999993)).into(),
+                )),
                 destination: MachineIntegerType::Int32,
             },
         ];

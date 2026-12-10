@@ -8051,6 +8051,8 @@ fn collect_expression_value_bitvector_variables(
 ) {
     if let Some((_, operand)) = value.machine() {
         collect_machine_term_variables(operand, false, variables);
+    } else if let Some(pointer) = value.pointer() {
+        collect_written_pointer_bitvector_variables(pointer, variables);
     } else {
         collect_program_value_bitvector_variables(&value.native(), variables);
     }
@@ -8206,7 +8208,9 @@ mod integer_expression_tests {
     fn deferred_integer_arithmetic_collects_machine_variables() {
         let variable = Variable(781);
         let expression = SpecIntegerExpression::Negate(Box::new(SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::Constant(1.into()))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::Constant(1.into()).into(),
+            )),
             Box::new(SpecIntegerExpression::FromMachine(Box::new(
                 SpecExpression::value(ProgramValue::int32_variable(variable)),
             ))),
@@ -8788,5 +8792,42 @@ mod float_scope_summary_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod expression_pointer_value_tests {
+    use super::*;
+    use crate::kernel::KernelTermImport;
+
+    /// A retained pointer value names the variables its compatibility export
+    /// names: the walk reads the borrowed handle.
+    #[test]
+    fn a_retained_pointer_value_keeps_its_exported_variables() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = |variable| Address::symbolic(Variable(variable));
+        let plain = Pointer::new(address(1_099_600), ProgramType::Int32Pointer);
+        let mut walked = 0;
+        for pointer in [
+            plain.clone(),
+            plain.clone().with_test_provenance(address(1_099_601)),
+            plain.clone().with_address(Address::new(
+                AddressBase::Symbolic(Variable(1_099_602)),
+                AddressOffset::constant(8),
+            )),
+            plain.with_element_count(OldMachineTerm::var(Variable(1_099_603))),
+        ] {
+            let native = ProgramValue::Pointer(pointer);
+            let value = ExecutionValue::Shared(
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone())),
+            );
+            let mut retained = BTreeSet::new();
+            collect_expression_value_bitvector_variables(&value, &mut retained);
+            let mut exported = BTreeSet::new();
+            collect_program_value_bitvector_variables(&value.native(), &mut exported);
+            assert_eq!(retained, exported, "{native:?}");
+            walked += usize::from(value.pointer().is_some());
+        }
+        assert!(walked > 0, "no retained pointer was walked");
     }
 }
