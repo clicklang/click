@@ -117,6 +117,16 @@ impl<'a> Proof<'a> {
         let Some(execution) = self.execution() else {
             return Ok(false);
         };
+        // A proof-level split retains the case's continuation on both paths.
+        // An `if` inside the case can transfer control to that continuation.
+        if execution.core.frontier.in_switch_case()
+            && context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
+        {
+            return Ok(false);
+        }
         if self.state().open_branches().is_discharged()
             || !matches!(self.focused_obligation(), Some(Obligation::Frontier(_)))
         {
@@ -3601,6 +3611,14 @@ impl<'a> Proof<'a> {
         let Some(execution) = self.execution() else {
             return Ok(FrontierCases::Branch(None));
         };
+        if execution.core.frontier.in_switch_case()
+            && context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(execution.core.frontier.next_statement_index)
+        {
+            return Ok(FrontierCases::PathCases);
+        }
         if matches!(
             execution.core.frontier.position,
             FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary
@@ -3802,6 +3820,7 @@ impl<'a> Proof<'a> {
                     remaining: Some(remaining),
                     next_statement_index: record.continuation_index,
                     loop_control: None,
+                    switch_exit: None,
                     exceptional: None,
                 });
             }

@@ -473,8 +473,10 @@ context. One `step()` executes exactly one of these:
   advances past the loop. A `for` initializer and increment are one step each,
   the first entry into a `do` body is one step, and the back edge is not a
   step.
-- A `switch` whose selector the context decides runs as one step through the
-  selected case to its `break`.
+- A C `switch` whose selector the context decides enters the selected case
+  in one step. The statements in the case step individually, including calls,
+  and fallthrough continues into the following case. A `break` leaves the switch.
+  If the switch has no matching label and no default, the step advances past it.
 
 The diagnostic `the frontier is at statement N, ...` names the next statement,
 and `click expand` on the implicit tail prints one `step` per statement,
@@ -492,10 +494,6 @@ body or ordinary implicit `close()`, even if the fact is already available.
 An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
-
-A bare `step()` through a `switch` checks calls against the facts available at
-each call, including the case condition. Preconditions established there do
-not require a proof at the entry to the `switch`.
 
 Arithmetic evaluation still decides some safety conditions before generating
 an obligation; migrating those decisions is separate remaining work. Pointer

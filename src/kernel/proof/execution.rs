@@ -5982,6 +5982,12 @@ pub(crate) struct ExecutionFrontier {
 }
 
 impl ExecutionFrontier {
+    pub(crate) fn in_switch_case(&self) -> bool {
+        self.continuations
+            .last()
+            .is_some_and(|frame| frame.switch_exit.is_some())
+    }
+
     pub(crate) fn active_loop_phase_source(&self) -> Option<LoopPhaseSource> {
         self.continuations
             .last()
@@ -6098,7 +6104,13 @@ pub(crate) struct ProofExecutionContinuation {
     /// The exceptional successor of an entered `try` body. A throw abandons
     /// its remaining statements and resumes at this handler entry.
     pub(crate) exceptional: Option<ExceptionalContinuation>,
+    /// The remaining source after a switch case's `break`, including any
+    /// enclosing continuation. An empty source still identifies a switch.
+    pub(crate) switch_exit: Option<SwitchExitSource>,
 }
+
+#[derive(Clone)]
+pub(crate) struct SwitchExitSource(pub(crate) Option<Arc<ProgramStatement>>);
 
 impl ProofExecutionContinuation {
     pub(crate) fn loop_body(
@@ -6142,6 +6154,7 @@ impl ProofExecutionContinuation {
             remaining: Some(repeat),
             next_statement_index: repeat_index,
             exceptional: None,
+            switch_exit: None,
         })
     }
 }
@@ -6659,6 +6672,61 @@ fn prepend_shared_source(
     }
 }
 
+/// The checked dispatch evaluates the original selector with the ordinary
+/// switch rule. Its jumps identify case ordinals, independently of any C
+/// labels in the function. The proof consumes the ordinal at the switch head.
+pub(crate) fn switch_dispatch_statement(statement: &ProgramStatement) -> Option<ProgramStatement> {
+    let ProgramStatement::Switch { expression, cases } = statement else {
+        return None;
+    };
+    let cases = cases
+        .iter()
+        .zip(0u32..)
+        .map(|(case, index)| crate::kernel::SwitchCase {
+            value: case.value,
+            body: Box::new(ProgramStatement::Goto {
+                target: crate::kernel::ControlTargetId(index),
+                exited_locals: Default::default(),
+            }),
+        })
+        .collect();
+    Some(crate::kernel::program_switch(expression.clone(), cases))
+}
+
+fn switch_case_suffix(
+    statement: &ProgramStatement,
+    index: usize,
+    tail: Option<Arc<ProgramStatement>>,
+) -> Option<Arc<ProgramStatement>> {
+    let ProgramStatement::Switch { cases, .. } = statement else {
+        return None;
+    };
+    let cases = cases.get(index..)?;
+    cases.iter().rev().fold(tail, |tail, case| {
+        Some(prepend_shared_source(Arc::new((*case.body).clone()), tail))
+    })
+}
+
+fn checked_switch_case(
+    dispatch: &ProgramStatement,
+    source: &ProgramStatement,
+    outcome: &StatementOutcome,
+) -> Option<Option<usize>> {
+    if switch_dispatch_statement(source).as_ref() != Some(dispatch) {
+        return None;
+    }
+    let ProgramStatement::Switch { cases, .. } = source else {
+        return None;
+    };
+    match outcome {
+        StatementOutcome::Jump { target, .. } if (target.0 as usize) < cases.len() => {
+            Some(Some(target.0 as usize))
+        }
+        StatementOutcome::Normal(_) => Some(None),
+        _ => None,
+    }
+}
+
 fn prepend_checked_evidence_statement(
     statement: ProgramStatement,
     tail: Option<ProgramStatement>,
@@ -6918,6 +6986,7 @@ fn check_evidence_events(
     mut remaining: Option<ProgramStatement>,
 ) -> Option<CheckedEvidenceProgress> {
     let mut completed = None;
+    let mut switch_tails = Vec::new();
     for event in events {
         // A completed path's context follows its completion and changes
         // nothing the walk follows.
@@ -7054,14 +7123,47 @@ fn check_evidence_events(
             state = *next_state;
             continue;
         }
+        while remaining.is_none() && !switch_tails.is_empty() {
+            remaining = switch_tails.pop().flatten();
+        }
         let source = remaining.take()?;
         let (next_statement, tail) = split_checked_evidence_statement(source);
         match event {
             CheckedExecutionEvent::Statement(theorem) => {
+                if matches!(next_statement, ProgramStatement::Switch { .. })
+                    && let Proposition::ProgramStatementVerifies {
+                        statement,
+                        state: entry,
+                        outcome,
+                    } = checked_evidence_conclusion(theorem)
+                    && let Some(case) = checked_switch_case(statement, &next_statement, outcome)
+                {
+                    if **entry != state {
+                        return None;
+                    }
+                    match (case, outcome) {
+                        (Some(case), StatementOutcome::Jump { state: reached, .. }) => {
+                            switch_tails.push(tail);
+                            remaining = switch_case_suffix(&next_statement, case, None)
+                                .map(Arc::unwrap_or_clone);
+                            state = *reached.clone();
+                        }
+                        (None, StatementOutcome::Normal(reached)) => {
+                            remaining = tail;
+                            state = *reached.clone();
+                        }
+                        _ => return None,
+                    }
+                    continue;
+                }
                 match checked_statement_event(theorem, &state, &next_statement)? {
                     StatementOutcome::Normal(next_state) => {
                         state = *next_state;
                         remaining = tail;
+                    }
+                    StatementOutcome::Break(next_state) if !switch_tails.is_empty() => {
+                        state = *next_state;
+                        remaining = switch_tails.pop().flatten();
                     }
                     outcome @ (StatementOutcome::LoopTestFalse(_)
                     | StatementOutcome::Break(_)
@@ -7069,9 +7171,10 @@ fn check_evidence_events(
                     | StatementOutcome::Return { .. }
                     | StatementOutcome::Throw { .. }
                     | StatementOutcome::VerificationDiverges) => {
-                        if tail.is_some() {
+                        if tail.is_some() && switch_tails.is_empty() {
                             return None;
                         }
+                        switch_tails.clear();
                         completed = Some(outcome);
                     }
                     StatementOutcome::UndefinedBehavior(_)
@@ -7119,6 +7222,9 @@ fn check_evidence_events(
                 unreachable!("handled before source advance")
             }
         }
+    }
+    while remaining.is_none() && !switch_tails.is_empty() {
+        remaining = switch_tails.pop().flatten();
     }
     Some(CheckedEvidenceProgress {
         state,
@@ -8373,7 +8479,7 @@ impl ExecutionProofCore {
                 | StatementOutcome::Break(_)
                 | StatementOutcome::Continue(_)
         ) {
-            self.leave_loop_control_scopes();
+            self.leave_loop_control_scopes(matches!(&outcome, StatementOutcome::Break(_)));
         }
         // A `break` or `continue` this frontier's own region owns, rather
         // than one belonging to a concretely executed loop it contains.
@@ -8549,13 +8655,10 @@ impl ExecutionProofCore {
 
     /// Abandon only the lexical continuations this transfer leaves. The
     /// nearest loop stays on top; unrelated enclosing frames are untouched.
-    fn leave_loop_control_scopes(&mut self) {
-        while self
-            .frontier
-            .continuations
-            .last()
-            .is_some_and(|frame| frame.loop_control.is_none())
-        {
+    fn leave_loop_control_scopes(&mut self, break_statement: bool) {
+        while self.frontier.continuations.last().is_some_and(|frame| {
+            frame.loop_control.is_none() && !(break_statement && frame.switch_exit.is_some())
+        }) {
             crate::instrumentation::record_deterministic_work(1);
             self.frontier.continuations.pop();
         }
@@ -8569,11 +8672,21 @@ impl ExecutionProofCore {
         continue_statement: bool,
     ) -> Result<Option<Arc<ProgramStatement>>, EvidenceRefusal> {
         crate::instrumentation::record_deterministic_work(1);
-        let continuation = self
+        let mut continuation = self
             .frontier
             .continuations
             .pop()
             .ok_or_else(|| EvidenceRefusal::from("loop control has no enclosing loop"))?;
+        if !continue_statement
+            && let Some(SwitchExitSource(source)) = continuation.switch_exit.take()
+        {
+            self.frontier.position = match continuation.remaining {
+                Some(remaining) => FrontierPosition::StatementEntry { remaining },
+                None => FrontierPosition::RegionBoundary,
+            };
+            self.frontier.next_statement_index = continuation.next_statement_index;
+            return Ok(source);
+        }
         let control = continuation
             .loop_control
             .as_ref()
@@ -9753,6 +9866,74 @@ impl ExecutionProofCore {
         self.evidence_state = Some(reached);
         self.evidence_source = source_after;
         Ok(())
+    }
+
+    pub(crate) fn record_switch_dispatch(
+        &mut self,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        transition: &crate::kernel::SymbolicExecutionPath,
+        context: &PureFactContext,
+        surface_tail: Option<Arc<ProgramStatement>>,
+        continuation_index: usize,
+    ) -> Result<Option<(usize, Arc<ProgramStatement>)>, EvidenceRefusal> {
+        let theorem = &transition.theorem;
+        let Proposition::ProgramStatementVerifies {
+            state,
+            statement,
+            outcome,
+        } = checked_evidence_conclusion(theorem)
+        else {
+            return Err("switch dispatch requires a statement theorem".into());
+        };
+        let running_state = self.running_state(function, arguments)?;
+        self.check_evidence_state(function, &running_state, context, state)?;
+        let (source, tail) = self
+            .next_source_statement_and_tail(function)
+            .ok_or_else(|| EvidenceRefusal::from("switch dispatch has no source statement"))?;
+        let selected = checked_switch_case(statement, &source, outcome).ok_or_else(|| {
+            EvidenceRefusal::from("dispatch does not select a case of the source switch")
+        })?;
+        let body = selected.map(|index| {
+            let body =
+                switch_case_suffix(&source, index, None).expect("a checked switch case has a body");
+            (index, body)
+        });
+        let reached = match outcome {
+            StatementOutcome::Jump { state, .. } | StatementOutcome::Normal(state) => {
+                *state.clone()
+            }
+            _ => unreachable!("checked switch dispatch selects a case or misses every label"),
+        };
+        if let Some(opened) = &self.descent {
+            opened
+                .accept_at_state(transition.descent_step.as_ref(), self.reached_state())
+                .map_err(EvidenceRefusal::from)?;
+        }
+        self.evidence_source = if let Some((_, body)) = &body {
+            let source_after = prepend_shared_source(body.clone(), tail.clone());
+            self.frontier
+                .continuations
+                .push(ProofExecutionContinuation {
+                    loop_control: None,
+                    remaining: surface_tail,
+                    next_statement_index: continuation_index,
+                    exceptional: None,
+                    switch_exit: Some(SwitchExitSource(tail)),
+                });
+            Some(source_after)
+        } else {
+            tail
+        };
+        self.last_footprint = None;
+        self.evidence_state = Some(reached);
+        self.append_statement_effects(transition.facts());
+        self.advance_path_context(context);
+        for trace in self.execution_evidence.iter_mut() {
+            trace.push(CheckedExecutionEvent::Statement(theorem.clone()));
+            trace.push(CheckedExecutionEvent::Context(Box::new(context.clone())));
+        }
+        Ok(body)
     }
 
     pub(crate) fn record_proof_case_arm(

@@ -5280,9 +5280,12 @@ fn c_source_statement_width(statement: &CStatement) -> usize {
                     .as_ref()
                     .map_or(0, |test| c_source_statement_width(test))
         }
-        // Switch is one source region in the current Surface layout. Goto
-        // functions reject it below, but keeping the count aligned avoids a
-        // second definition of source indexing.
+        CStatement::Switch { cases, .. } => {
+            1 + cases
+                .iter()
+                .map(|case| c_source_statement_width(case.body()))
+                .sum::<usize>()
+        }
         _ => 1,
     }
 }

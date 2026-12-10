@@ -2395,6 +2395,7 @@ mod proof_fact_store_tests {
                 loop_control: None,
                 remaining: Some(remaining.clone()),
                 next_statement_index: 1,
+                switch_exit: None,
                 exceptional: None,
             });
             let ancestor = frontier.clone();
@@ -2422,6 +2423,7 @@ mod proof_fact_store_tests {
                 loop_control: None,
                 remaining: Some(remaining.clone()),
                 next_statement_index: 2,
+                switch_exit: None,
                 exceptional: None,
             });
             assert!(
