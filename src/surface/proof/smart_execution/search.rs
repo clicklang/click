@@ -15,6 +15,20 @@ pub(in crate::surface::proof) fn execute_until<'a>(
         }
         ExecutionPoint::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Function,
+            kind: ProgramPointKind::Entry,
+        }) => {
+            let frontier = &proof
+                .execution()
+                .ok_or_else(|| proof.step_error("`step_until` requires an execution proof"))?
+                .core
+                .frontier;
+            if frontier.is_at_function_entry() {
+                return Ok(Some((proof.clone(), Vec::new())));
+            }
+            return Err(proof.step_error("`step_until(function.entry)` cannot move backward"));
+        }
+        ExecutionPoint::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Function,
             kind: ProgramPointKind::Exit,
         }) => {
             if proof.is_at_function_exit() {

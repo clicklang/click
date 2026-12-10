@@ -270,6 +270,20 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// Prepare a written obligation list, including the domains a bare step
+    /// may already have discharged during execution.
+    pub(in crate::surface::proof) fn prepare_written_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        crate::surface::proof::execution_planning::probe_written_step_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
     /// Reports an exhausted callback script at its actual frontier. Error
     /// reporting must not execute later operations or solve their obligations.
     pub(in crate::surface::proof) fn unfinished_callback_script_error(&self) -> Option<ClickError> {
@@ -1446,14 +1460,25 @@ impl<'a> Proof<'a> {
             recorded_states.insert(selector, state.clone());
             Ok(())
         };
-        if let Some(Obligation::FunctionOutcome(goal)) = self.focused_obligation() {
-            let mut goal = goal.clone();
-            let mut data = goal.data.as_ref().clone();
-            record(&mut data.presentation.recorded_states, &data.core.state)?;
-            goal.data = Arc::new(data);
+        let outcome = match self.focused_obligation() {
+            Some(Obligation::FunctionOutcome(goal)) => {
+                let mut goal = goal.clone();
+                let data = Arc::make_mut(&mut goal.data);
+                record(&mut data.presentation.recorded_states, &data.core.state)?;
+                Some(Obligation::FunctionOutcome(goal))
+            }
+            Some(Obligation::Proposition(goal)) if goal.outcome.is_some() => {
+                let mut goal = goal.clone();
+                let data = Arc::make_mut(goal.outcome.as_mut().expect("checked outcome"));
+                record(&mut data.presentation.recorded_states, &data.core.state)?;
+                Some(Obligation::Proposition(goal))
+            }
+            _ => None,
+        };
+        if let Some(outcome) = outcome {
             return self
                 .state
-                .replace_focused_obligation(Obligation::FunctionOutcome(goal))
+                .replace_focused_obligation(outcome)
                 .map_err(|_| self.step_error("outcome goal is no longer open"));
         }
         if !matches!(self.context.as_ref(), ProofContext::Execution(_)) {

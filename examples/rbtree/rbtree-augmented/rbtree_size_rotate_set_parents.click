@@ -91,6 +91,7 @@ theorem sized_context_parent_word_black(ctx: SizedContext, parent: struct rb_nod
                 reveal(sized_context_parent_word(SizedContext::Top, word));
                 have word == 1u64 by { rewrite(word, address(0) + 1); close(); }
                 apply(sized_word_matches_second(word, 0u64, 1u64));
+                close();
             },
             SizedContext::Left(a, ancestor, color, count, sibling, up) => {
                 have parent == a by {
@@ -104,6 +105,7 @@ theorem sized_context_parent_word_black(ctx: SizedContext, parent: struct rb_nod
                 rewrite(ctx, SizedContext::Left(a, ancestor, color, count, sibling, up));
                 reveal(sized_context_parent_word(SizedContext::Left(a, ancestor, color, count, sibling, up), word));
                 apply(sized_word_matches_second(word, address(a), address(a) + 1u64));
+                close();
             },
             SizedContext::Right(a, ancestor, color, count, sibling, up) => {
                 have parent == a by {
@@ -117,6 +119,7 @@ theorem sized_context_parent_word_black(ctx: SizedContext, parent: struct rb_nod
                 rewrite(ctx, SizedContext::Right(a, ancestor, color, count, sibling, up));
                 reveal(sized_context_parent_word(SizedContext::Right(a, ancestor, color, count, sibling, up), word));
                 apply(sized_word_matches_second(word, address(a), address(a) + 1u64));
+                close();
             },
         }
     }
@@ -175,6 +178,7 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
                                 rewrite(d.model, SizedContext::Top); reveal(sized_context_parent_word(SizedContext::Top, old->__rb_parent_color));
                                 apply(sized_word_matches_neither(old->__rb_parent_color, 0u64, 1u64));
+                                close();
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();
@@ -256,8 +260,11 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up)); reveal(sized_context_parent_word(SizedContext::Left(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, SizedContext::Left(id, above, pc, count, sibling, up));
+                                reveal(sized_context_parent_word(SizedContext::Left(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(sized_context_parent_word(SizedContext::Left(id, above, pc, count, sibling, up), old->__rb_parent_color), if old->__rb_parent_color == address(id) { 1 } else { if old->__rb_parent_color == address(id) + 1u64 { 1 } else { 0 } });
                                 apply(sized_word_matches_neither(old->__rb_parent_color, address(id), address(id) + 1u64));
+                                close();
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();
@@ -341,8 +348,11 @@ void insert::__rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have sized_context_parent_word(d.model, old->__rb_parent_color) == 0 by {
-                                rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up)); reveal(sized_context_parent_word(SizedContext::Right(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(d.model, SizedContext::Right(id, above, pc, count, sibling, up));
+                                reveal(sized_context_parent_word(SizedContext::Right(id, above, pc, count, sibling, up), old->__rb_parent_color));
+                                rewrite(sized_context_parent_word(SizedContext::Right(id, above, pc, count, sibling, up), old->__rb_parent_color), if old->__rb_parent_color == address(id) { 1 } else { if old->__rb_parent_color == address(id) + 1u64 { 1 } else { 0 } });
                                 apply(sized_word_matches_neither(old->__rb_parent_color, address(id), address(id) + 1u64));
+                                close();
                             }
                             have not(sized_context_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(sized_context_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();

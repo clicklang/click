@@ -3451,6 +3451,9 @@ pub struct LoweringRefusal {
     pub dropped_fold_body: Option<DroppedFoldBody>,
     /// Operand types and operator of a comparison that could not be built.
     pub dropped_comparison: Option<(ProgramType, ComparisonOperator, ProgramType)>,
+    /// The runtime error that ended every evaluation path, when the lowering
+    /// produced no path because of one.
+    pub dropped_runtime_error: Option<RuntimeError>,
 }
 
 impl From<LoweringRefusal> for String {
@@ -3813,6 +3816,7 @@ fn lower_checked_proof_proposition(
             limit: Some(limit),
             dropped_fold_body: None,
             dropped_comparison: None,
+            dropped_runtime_error: None,
         }
     })?;
     let Some(path) = exactly_selected_spec_proposition_path(&paths, assumptions) else {
@@ -3836,6 +3840,10 @@ fn lower_checked_proof_proposition(
                 .flatten(),
             dropped_comparison: (paths.is_empty() && budget.dropped_runtime_error().is_none())
                 .then_some(budget.dropped_comparison)
+                .flatten(),
+            dropped_runtime_error: paths
+                .is_empty()
+                .then(|| budget.dropped_runtime_error().cloned())
                 .flatten(),
         });
     };

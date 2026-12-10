@@ -1639,8 +1639,6 @@ pub(super) struct PreparedCallOutcomeSplit {
     pub(super) current_state: ExecutionState,
     pub(super) statement_index: usize,
     pub(super) statement: ProgramStatement,
-    pub(super) source_frontier_position: FrontierPosition,
-    pub(super) source_frontier_index: usize,
     pub(super) continuation_index: usize,
     pub(super) continuation_remaining: Option<ProgramStatement>,
     pub(super) next_opaque_call: u64,
@@ -1667,8 +1665,6 @@ pub(super) fn prepare_call_outcome_split(
     let claim_label = proof_context.claim_label;
     let tactic_index = proof_context.tactic_index;
     let mut statement_index = prepared.core.frontier.next_statement_index;
-    let source_frontier_position = prepared.core.frontier.position.clone();
-    let source_frontier_index = statement_index;
     let mut source_region = proof_context
         .constants
         .source_layout
@@ -1744,24 +1740,10 @@ pub(super) fn prepare_call_outcome_split(
     ) {
         return Ok(None);
     }
-    // Without an active handler the throw leaves the function: the threw arm
-    // ends at function exit with that throw outcome, while the returned arm
-    // continues with the rest of the function.
-    // The preparation may have started at `FunctionEntry`. Re-present the
-    // exact call source as a normal statement frontier for the arm's cursor;
-    // the original container is retained separately for evidence matching.
-    prepared.core.frontier.next_statement_index = statement_index;
+    // Keep the original frontier and state for evidence checking. In
+    // particular, a call at function entry is evaluated with bound arguments
+    // while the evidence checker still expects the caller-side entry state.
     prepared.core.frontier.execution_start_state = Some(execution_start_state.clone());
-    prepared.core.frontier.position = FrontierPosition::StatementEntry {
-        remaining: match remaining.clone() {
-            Some(tail) => Arc::new(ProgramStatement::seq(
-                Arc::new(statement.clone()),
-                Arc::new(tail),
-            )),
-            None => Arc::new(statement.clone()),
-        },
-    };
-    prepared.core.state = current_state.clone().into();
     let transition_label = format!("`{claim_label}` tactic {tactic_index}: `{tactic_name}`");
     let mut next_opaque_call = prepared.core.next_opaque_call;
     let mut next_kernel_variable = prepared.core.kernel_variable_mark();
@@ -1795,8 +1777,6 @@ pub(super) fn prepare_call_outcome_split(
         current_state,
         statement_index,
         statement,
-        source_frontier_position,
-        source_frontier_index,
         continuation_index: source_region.continuation_node,
         continuation_remaining: remaining,
         next_opaque_call,
@@ -1841,11 +1821,6 @@ pub(super) fn apply_prepared_call_outcome_transition(
     let tactic_index = proof_context.tactic_index;
     let transition_label = format!("`{claim_label}` tactic {tactic_index}: `outcomes`");
 
-    // Record the selected theorem against the original try wrapper. Matching
-    // it against the synthetic call-only cursor would bypass the kernel's
-    // validated try descent and leave the next source undefined.
-    execution.core.frontier.position = prepared.source_frontier_position.clone();
-    execution.core.frontier.next_statement_index = prepared.source_frontier_index;
     execution.core.next_opaque_call = prepared.next_opaque_call;
     execution
         .core

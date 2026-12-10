@@ -2199,7 +2199,14 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                 ) | (ProofObligation::Frontier(_), ProofObligation::Frontier(_))
             )
         };
-        if before.state.execution.is_some() || !accepts(&before.obligation) {
+        // Outcome propositions borrow an immutable checked execution.
+        // Arms can extend the proof's presentation, for example with a
+        // local mark, while keeping that execution and outcome state.
+        let outcome = match &before.obligation {
+            ProofObligation::Proposition(goal) => goal.outcome.as_deref(),
+            _ => None,
+        };
+        if (before.state.execution.is_some() && outcome.is_none()) || !accepts(&before.obligation) {
             return Err("proposition join requires a fixed-state frontier or proposition goal");
         }
         let candidates = children
@@ -2219,8 +2226,25 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             ));
         }
         for arm in candidates.clone() {
+            let same_execution = match (&before.state.execution, &arm.state.execution) {
+                (None, None) => true,
+                (Some(before), Some(after)) => Arc::ptr_eq(before, after),
+                _ => false,
+            };
+            let same_outcome = match (&arm.obligation, outcome) {
+                (ProofObligation::Proposition(goal), Some(outcome)) => {
+                    goal.outcome.as_ref().is_some_and(|other| {
+                        outcome.core.identity.same_as(&other.core.identity)
+                            && outcome.core.state.shares_storage_with(&other.core.state)
+                    })
+                }
+                (ProofObligation::Proposition(goal), None) => goal.outcome.is_none(),
+                (_, None) => true,
+                _ => false,
+            };
             if !accepts(&arm.obligation)
-                || arm.state.execution.is_some()
+                || !same_execution
+                || !same_outcome
                 || arm
                     .state
                     .facts
@@ -2243,7 +2267,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         }
         let branch = before.with_state(ProofBranchState {
             facts,
-            execution: None,
+            execution: before.state.execution.clone(),
         });
         let open_branches = self
             .state

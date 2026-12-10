@@ -401,8 +401,7 @@ pub(super) fn storage_write_refusal(
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     // An empty write, whose bounds are one term in either index kind.
-    let (write_start, write_end) = write.bound_terms();
-    if write_start == write_end {
+    if write.has_identical_bound_terms() {
         return None;
     }
     // A contract input's mutex storage is not checked here. Its initializer

@@ -471,6 +471,17 @@ impl<'a> ProofScope<'a> {
         )
     }
 
+    pub(in crate::surface::proof) fn try_execution_outcome_join(
+        &self,
+        advance: impl FnOnce(Proof<'a>) -> Driven<Proof<'a>>,
+    ) -> Driven<Self> {
+        self.advance_execution_join(
+            self.body.clone(),
+            |step| matches!(step, ProofStep::CallOutcomes { .. }),
+            advance,
+        )
+    }
+
     fn advance_execution_join(
         &self,
         prepared: Proof<'a>,
@@ -1126,6 +1137,18 @@ impl<'a> ProofScope<'a> {
         terminal: Proof<'a>,
     ) -> Result<Proof<'a>, ClickError> {
         let closed = terminal.join_focused_execution_split(record, false, None)?;
+        closed.certificate_since(&self.body.checkpoint())?;
+        let body = closed.certificate();
+        self.finish_open_terminal_split(closed, body)
+    }
+
+    /// Retain the checked outcome split after each arm restored its scope.
+    pub(in crate::surface::proof) fn finish_open_call_outcomes(
+        &self,
+        record: &ExecutionSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let closed = terminal.join_focused_call_outcomes_terminal(record)?;
         closed.certificate_since(&self.body.checkpoint())?;
         let body = closed.certificate();
         self.finish_open_terminal_split(closed, body)

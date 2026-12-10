@@ -19,11 +19,11 @@ struct Declared {
 type PointerElementDeclaration = (&'static str, ProgramType, u32);
 
 impl Declared {
-    fn elaborate<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition<'s> {
+    fn elaborate<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_proposition(proposition, typing))
     }
 
-    fn elaborate_clause<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition<'s> {
+    fn elaborate_clause<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_clause(proposition, typing))
     }
 
@@ -32,7 +32,7 @@ impl Declared {
         left: SyntaxTerm,
         operator: ComparisonOperator,
         right: SyntaxTerm,
-    ) -> Result<SurfaceProposition<'static>, String> {
+    ) -> Result<SurfaceProposition, String> {
         self.run(|elaborator, typing| {
             elaborator.elaborate_comparison(&left, operator, &right, typing)
         })
@@ -555,7 +555,6 @@ fn an_at_proposition_elaborates_its_body_where_it_is_read() {
                 operator: ComparisonOperator::Equal,
                 right: program_literal("3", ProgramType::Int32),
             }),
-            syntax: std::borrow::Cow::Borrowed(&proposition),
         }
     );
 }
@@ -1210,4 +1209,55 @@ fn a_body_local_under_at_a_statement_is_typed_from_the_declaration_in_scope_ther
         assert!(!matches!(left, SurfaceTerm::Refused { .. }), "{left:?}");
         assert_eq!(right, program_literal("3", ProgramType::Int32));
     }
+}
+
+#[test]
+fn an_element_of_a_predicate_array_parameter_is_read_from_the_bound_array() {
+    // `data[length] == 0` in the body of a predicate with an `int32[]`
+    // parameter, elaborated in the parameters' scope as lowering inlines it:
+    // `data` is the array its argument binds, read at its element type.
+    let parameter = |name: &str, click_type| FunctionParameter {
+        click_type,
+        name: name.to_owned(),
+        struct_name: None,
+        function_pointer_signature: None,
+        constant: false,
+        pointee_constant: false,
+        reference: false,
+    };
+    let parameters = [
+        parameter(
+            "data",
+            ClickType::Program(crate::languages::interface::InterfaceType::Int32Pointer),
+        ),
+        parameter(
+            "length",
+            ClickType::Program(crate::languages::interface::InterfaceType::Int32),
+        ),
+    ];
+    let element = SyntaxTerm::Index(Box::new(binder("data")), Box::new(binder("length")));
+    let surface = Declared {
+        binders: vec![],
+        c_parameters: vec![],
+    }
+    .run(|elaborator, _| {
+        let scope = super::predicate_scope::PredicateScope {
+            parameters: &parameters,
+        };
+        elaborator.elaborate_comparison(
+            &element,
+            ComparisonOperator::Equal,
+            &literal("0"),
+            &TypingEnvironment::in_scope(&scope),
+        )
+    });
+    let Ok(SurfaceProposition::Comparison { kind, left, .. }) = surface else {
+        panic!("an element comparison elaborates to a comparison: {surface:?}");
+    };
+    assert_eq!(kind, ComparisonKind::Native);
+    let SurfaceTerm::Element { array, element, .. } = left else {
+        panic!("the element of an array parameter is an element read: {left:?}");
+    };
+    assert_eq!(array, crate::surface::SurfaceArray::Name("data".into()));
+    assert_eq!(element, ProgramType::Int32);
 }

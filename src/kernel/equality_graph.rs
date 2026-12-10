@@ -206,11 +206,14 @@ impl MachineAtom {
         match value {
             crate::kernel::MachineOperandView::Old(value) => Self::new(ty, value.clone()),
             crate::kernel::MachineOperandView::Shared(root) => Self(
-                crate::kernel::SharedMachineIntegerTerm::observe_shared(
-                    ty,
-                    root.with_machine_observation_type(ty),
-                )
-                .expect("typed numeric endpoint"),
+                crate::kernel::SharedMachineIntegerTerm::observe_shared_same_width(ty, root)
+                    .or_else(|| {
+                        crate::kernel::SharedMachineIntegerTerm::observe_shared(
+                            ty,
+                            root.with_machine_observation_type(ty),
+                        )
+                    })
+                    .expect("typed numeric endpoint"),
             ),
         }
     }
@@ -485,6 +488,26 @@ pub(in crate::kernel) struct CanonicalPointer {
     pub(in crate::kernel) offset: AffineOffset,
 }
 
+/// An Integer operand of the pointer walk: a native term, or a shared root
+/// read without its native reading where the root allows.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum IntegerOperand<'a> {
+    Native(&'a crate::kernel::IntegerTerm),
+    Root(&'a crate::kernel::KernelTerm),
+}
+
+impl<'a> From<&'a crate::kernel::IntegerTerm> for IntegerOperand<'a> {
+    fn from(term: &'a crate::kernel::IntegerTerm) -> Self {
+        Self::Native(term)
+    }
+}
+
+impl<'a> From<&'a crate::kernel::SharedIntegerTerm> for IntegerOperand<'a> {
+    fn from(term: &'a crate::kernel::SharedIntegerTerm) -> Self {
+        Self::Root(term.root())
+    }
+}
+
 /// Closed, persistent pointer, offset, and int32 equality state. Query registration
 /// adds only terms and definitional load applications; hypotheses enter through
 /// `add_equality`, `add_offset_equality`, and `add_int32_equality`.
@@ -687,6 +710,11 @@ struct EqualityGraphState {
     condition_pointer_fact_inputs: terms::PointerFactSources,
     /// Pointer definitions alone must not activate scalar constant discovery.
     has_scalar_inputs: bool,
+    /// Non-equality integer comparisons admitted while no equality inputs are
+    /// present, deferred so sibling branches with deep shared expressions do
+    /// not walk their operand DAGs unless an equality or condition query needs
+    /// congruence over them.
+    pending_integer_comparisons: Option<std::sync::Arc<PendingIntegerComparison>>,
     terms: terms::TermClasses,
     input_history: Option<std::sync::Arc<inputs::History>>,
     checked_read_inputs: crate::persistent::PersistentSet<(Address, Address)>,
@@ -733,6 +761,14 @@ pub(in crate::kernel) struct PointerClassMerge {
     pub(in crate::kernel) moved: AddressBase,
     pub(in crate::kernel) kept: AddressBase,
     pub(in crate::kernel) moved_from_kept: AffineOffset,
+}
+
+#[derive(Clone)]
+struct PendingIntegerComparison {
+    op: Op,
+    operands: [crate::kernel::SharedIntegerTerm; 2],
+    value: bool,
+    parent: Option<std::sync::Arc<PendingIntegerComparison>>,
 }
 
 #[derive(Clone)]
@@ -829,6 +865,7 @@ impl EqualityGraph {
             return;
         }
         state.checked_read_inputs = state.checked_read_inputs.with_value(pair);
+        self.flush_pending_integer_comparisons(&mut state);
         self.register_logical_read_values(&mut state, [left, right]);
         state.register_blocks([left.base.clone(), right.base.clone()]);
         let left_address = state.register_pointer_address(left);
@@ -1190,7 +1227,7 @@ impl EqualityGraph {
         let observation =
             crate::kernel::IntegerTerm::Machine(V::Shared(&root).retain(MachineIntegerType::Int32));
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [], [&observation]);
+        self.register_expression_operands(&mut state, [], [], [(&observation).into()]);
         self.register_logical_read_values(&mut state, [base]);
         state.register_blocks([base.base.clone()]);
         state.register_pointer_address(base);
@@ -1746,6 +1783,7 @@ impl EqualityGraph {
             return false;
         }
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         self.register_expression_operands(&mut state, [], [left, right], []);
         let changed = state.terms.add_algebraic_equality(left, right);
         state.close(Vec::new());
@@ -1811,7 +1849,7 @@ impl EqualityGraph {
     fn expression_pointer_operands<'a>(
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
         algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
-        integer: impl IntoIterator<Item = &'a crate::kernel::IntegerTerm>,
+        integer: impl IntoIterator<Item = IntegerOperand<'a>>,
         pointer_calls: impl IntoIterator<Item = &'a SharedPureApplication>,
         shared_seen: &mut crate::persistent::PersistentSet<u64>,
     ) -> Vec<Address> {
@@ -1820,6 +1858,7 @@ impl EqualityGraph {
             Machine(&'a OldMachineTerm),
             Algebraic(&'a AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
+            IntegerRoot(&'a crate::kernel::KernelTerm),
             Value(&'a ProgramValue),
             Argument(&'a PureFunctionArgument),
         }
@@ -1844,7 +1883,19 @@ impl EqualityGraph {
         };
         let mut pending: Vec<_> = machine.into_iter().filter_map(machine_child).collect();
         pending.extend(algebraic.into_iter().map(Work::Algebraic));
-        pending.extend(integer.into_iter().map(Work::Integer));
+        // A mathematical root is walked from its root, one item per node as
+        // the native walk does; every other root takes its native reading.
+        fn integer_child(root: &crate::kernel::KernelTerm) -> Work<'_> {
+            if root.is_mathematical_integer() {
+                Work::IntegerRoot(root)
+            } else {
+                Work::Integer(root.integer_native_compat().expect("Integer root"))
+            }
+        }
+        pending.extend(integer.into_iter().map(|operand| match operand {
+            IntegerOperand::Native(term) => Work::Integer(term),
+            IntegerOperand::Root(root) => integer_child(root),
+        }));
         for call in pointer_calls {
             pending.extend(call.arguments().iter().map(Work::Argument));
         }
@@ -1853,6 +1904,21 @@ impl EqualityGraph {
         while let Some(work) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
             match work {
+                // A mathematical root holds only literals, Integer
+                // variables, arithmetic and Integer-indexed folds. As in the
+                // native walk, only arithmetic has children to visit.
+                Work::IntegerRoot(root) => {
+                    if !integer_seen
+                        .insert(crate::kernel::SharedIntegerTerm::from_root(root.clone()))
+                    {
+                        continue;
+                    }
+                    if let crate::kernel::KernelTermNode::IntegerOperation { arguments, .. } =
+                        root.node()
+                    {
+                        pending.extend(arguments.iter().map(integer_child));
+                    }
+                }
                 Work::Integer(term) => {
                     use crate::kernel::IntegerTerm as I;
                     if !integer_seen.insert(crate::kernel::SharedIntegerTerm::intern(term.clone()))
@@ -1867,13 +1933,13 @@ impl EqualityGraph {
                                 pending.push(Work::Machine(value.value()));
                             }
                         }
-                        I::Negate(value) => pending.push(Work::Integer(value)),
+                        I::Negate(value) => pending.push(integer_child(value.root())),
                         I::Add(a, b)
                         | I::Subtract(a, b)
                         | I::Multiply(a, b)
                         | I::TruncatingQuotient(a, b)
                         | I::TruncatingRemainder(a, b) => {
-                            pending.extend([Work::Integer(a), Work::Integer(b)])
+                            pending.extend([integer_child(a.root()), integer_child(b.root())])
                         }
                         I::PureFunctionApplication(application) => {
                             pending.extend(application.arguments().iter().map(Work::Argument))
@@ -1916,7 +1982,7 @@ impl EqualityGraph {
                         pending.push(Work::Value(value))
                     }
                     PureFunctionArgument::Algebraic(term) => pending.push(Work::Algebraic(term)),
-                    PureFunctionArgument::Integer(term) => pending.push(Work::Integer(term)),
+                    PureFunctionArgument::Integer(term) => pending.push(integer_child(term.root())),
                 },
                 Work::Value(value) => match value {
                     ProgramValue::Pointer(pointer) => pointers.push(pointer.address().clone()),
@@ -2070,7 +2136,7 @@ impl EqualityGraph {
         state: &mut EqualityGraphState,
         machine: impl IntoIterator<Item = MachineOperandView<'a>>,
         algebraic: impl IntoIterator<Item = &'a AlgebraicTerm>,
-        integer: impl IntoIterator<Item = &'a crate::kernel::IntegerTerm>,
+        integer: impl IntoIterator<Item = IntegerOperand<'a>>,
     ) {
         let pointers = Self::expression_pointer_operands(
             machine,
@@ -2274,6 +2340,7 @@ impl EqualityGraph {
     fn apply_machine_equality(&self, equality: &inputs::MachineEquality) -> bool {
         let operands = equality.views();
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         let scalar = equality.format == MachineIntegerType::Int32;
         if equality.may_have_pointer {
             if scalar {
@@ -2302,8 +2369,21 @@ impl EqualityGraph {
         right: &crate::kernel::IntegerTerm,
     ) -> bool {
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [], [left, right]);
+        self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
         let equal = state.terms.are_integer_equal(left, right);
+        state.close(Vec::new());
+        equal
+    }
+
+    /// [`Self::are_integer_equal`] for shared operands, read from their roots.
+    pub(in crate::kernel) fn are_shared_integer_equal(
+        &self,
+        left: &crate::kernel::SharedIntegerTerm,
+        right: &crate::kernel::SharedIntegerTerm,
+    ) -> bool {
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
+        let equal = state.terms.are_shared_integer_equal(left, right);
         state.close(Vec::new());
         equal
     }
@@ -2314,7 +2394,8 @@ impl EqualityGraph {
         right: &crate::kernel::SharedIntegerTerm,
     ) -> bool {
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
+        self.flush_pending_integer_comparisons(&mut state);
+        self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
         let changed = state.terms.add_integer_equality(left, right);
         let modular = state.terms.add_modular_integer_equality(left, right);
         let observation = native_comparison_from_integer_operands(Op::Equal, [left, right], true);
@@ -2411,6 +2492,7 @@ impl EqualityGraph {
         value: bool,
     ) {
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         if let Some(variable) = condition.variable() {
             state.terms.admit_bool_binder(*variable, value);
         } else {
@@ -2425,6 +2507,7 @@ impl EqualityGraph {
         value: bool,
     ) {
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         state.terms.admit_bool_call(call, value);
         state.close(Vec::new());
     }
@@ -2558,6 +2641,49 @@ impl EqualityGraph {
         })
     }
 
+    fn flush_pending_integer_comparisons(&self, state: &mut EqualityGraphState) {
+        let Some(mut cursor) = state.pending_integer_comparisons.take() else {
+            return;
+        };
+        let mut items = Vec::new();
+        loop {
+            items.push(cursor.clone());
+            let Some(parent) = cursor.parent.clone() else {
+                break;
+            };
+            cursor = parent;
+        }
+        for item in items.into_iter().rev() {
+            let operands = item.operands.each_ref();
+            self.register_expression_operands(
+                state,
+                [],
+                [],
+                [operands[0].into(), operands[1].into()],
+            );
+            if let Some(view) =
+                native_comparison_from_integer_operands(item.op, operands, item.value)
+            {
+                state.terms.admit_observation_comparison(&view);
+            }
+            state
+                .terms
+                .admit_integer_comparison(item.op, operands, item.value);
+        }
+        state.close(Vec::new());
+    }
+
+    fn integer_operand_has_deep_plain_word(term: &crate::kernel::IntegerTerm) -> bool {
+        const MAX_EAGER_PLAIN_WORD_DEPTH: usize = 4;
+        match term {
+            crate::kernel::IntegerTerm::Machine(word) => word
+                .shared_operand()
+                .and_then(crate::kernel::KernelTerm::plain_word_depth)
+                .is_some_and(|depth| depth > MAX_EAGER_PLAIN_WORD_DEPTH),
+            _ => false,
+        }
+    }
+
     pub(in crate::kernel) fn add_integer_comparison(
         &mut self,
         op: Op,
@@ -2570,7 +2696,24 @@ impl EqualityGraph {
             return;
         }
         let mut state = self.state.lock().expect("equality graph");
-        self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
+        if !state.has_scalar_inputs
+            && state.input_history.is_none()
+            && operands
+                .iter()
+                .any(|operand| Self::integer_operand_has_deep_plain_word(operand))
+        {
+            let parent = state.pending_integer_comparisons.clone();
+            state.pending_integer_comparisons =
+                Some(std::sync::Arc::new(PendingIntegerComparison {
+                    op,
+                    operands: [left.clone(), right.clone()],
+                    value,
+                    parent,
+                }));
+            return;
+        }
+        self.flush_pending_integer_comparisons(&mut state);
+        self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
         if let Some(view) = native_comparison_from_integer_operands(op, operands, value) {
             state.terms.admit_observation_comparison(&view);
         }
@@ -2604,6 +2747,7 @@ impl EqualityGraph {
         value: bool,
     ) -> bool {
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         if let Some(variable) = condition.variable() {
             return state.terms.knows_bool_binder(*variable, value);
         }
@@ -2621,6 +2765,7 @@ impl EqualityGraph {
     ) -> bool {
         with_graph_machine_operands(operands, |operands| {
             let mut state = self.state.lock().expect("equality graph");
+            self.flush_pending_integer_comparisons(&mut state);
             if !state.terms.may_know_machine_order(format, relation, value) {
                 return false;
             }
@@ -2667,6 +2812,7 @@ impl EqualityGraph {
             return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         if !state.terms.may_know_written_equality(condition, value) {
             return false;
         }
@@ -2695,6 +2841,7 @@ impl EqualityGraph {
         }
         with_graph_machine_operands(operands, |operands| {
             let mut state = self.state.lock().expect("equality graph");
+            self.flush_pending_integer_comparisons(&mut state);
             if format == MachineIntegerType::Int32
                 && let Some(known) = state
                     .terms
@@ -2727,7 +2874,7 @@ impl EqualityGraph {
     ) -> bool {
         let [left, right] = operands;
         if matches!((op, value), (Op::Equal, true) | (Op::NotEqual, false)) {
-            return self.are_integer_equal(left, right);
+            return self.are_shared_integer_equal(left, right);
         }
         // Exact mathematical observations use the same native comparison
         // classes without constructing a boxed native condition.
@@ -2742,13 +2889,9 @@ impl EqualityGraph {
                 view
             };
             let mut state = self.state.lock().expect("equality graph");
+            self.flush_pending_integer_comparisons(&mut state);
             if state.terms.may_know_observation_comparison(&view, value) {
-                self.register_expression_operands(
-                    &mut state,
-                    [],
-                    [],
-                    [left.as_ref(), right.as_ref()],
-                );
+                self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
                 let known = state.terms.knows_observation_comparison(&view, value);
                 state.close(Vec::new());
                 if known {
@@ -2757,10 +2900,11 @@ impl EqualityGraph {
             }
         }
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         if !state.terms.may_know_integer_comparison(op, value) {
             return false;
         }
-        self.register_expression_operands(&mut state, [], [], [left.as_ref(), right.as_ref()]);
+        self.register_expression_operands(&mut state, [], [], [left.into(), right.into()]);
         let known = state.terms.knows_integer_comparison(op, operands, value);
         state.close(Vec::new());
         known
@@ -2772,7 +2916,8 @@ impl EqualityGraph {
         left: &AddressOffset,
         right: &AddressOffset,
     ) -> bool {
-        let state = self.state.get_mut().expect("equality graph");
+        let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         let changed = state.terms.add_equality(left, right);
         state.close(Vec::new());
         if changed {
@@ -2787,6 +2932,7 @@ impl EqualityGraph {
     /// occurred, not whether the supplied equality is valid.
     pub(in crate::kernel) fn add_equality(&mut self, left: &Address, right: &Address) -> bool {
         let mut state = self.state.lock().expect("equality graph");
+        self.flush_pending_integer_comparisons(&mut state);
         // A read used by a checked premise is a dependency of later queries,
         // even when those queries name only another member of its class.
         // Register these two explicit operands now; never search the ambient

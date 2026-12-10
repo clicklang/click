@@ -294,8 +294,8 @@ impl TrailingLiterals {
 }
 
 pub(crate) use kernel_term::{
-    BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
-    KernelMatch, KernelTermExport, KernelTermImport,
+    BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
+    KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
 };
 pub(in crate::kernel) use kernel_term::{
     PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
@@ -8181,6 +8181,8 @@ impl ExecutionSemantics {
 pub(crate) struct ExecutionContext<'a> {
     pub(crate) environment: &'a ExecutionEnvironment,
     pub(crate) semantics: ExecutionSemantics,
+    /// The typed anonymous destination of the call being executed.
+    pub(crate) aggregate_call_result: Option<&'a AggregateResultLayout>,
 }
 
 impl<'a> ExecutionContext<'a> {
@@ -8191,6 +8193,7 @@ impl<'a> ExecutionContext<'a> {
         Self {
             environment,
             semantics,
+            aggregate_call_result: None,
         }
     }
 
@@ -9325,6 +9328,12 @@ impl RuntimeError {
 
     pub fn slice_type_mismatch_message(operation: &str) -> String {
         format!("type mismatch: {operation} takes a slice, not a thin pointer or a scalar")
+    }
+
+    /// Whether this error refuses an expression the contract wrote, for a
+    /// reason its author can fix, rather than reporting a verifier invariant.
+    pub fn is_contract_expression_refusal(&self) -> bool {
+        matches!(self, Self::PointerConversion(_))
     }
 
     pub fn kernel_summary(&self) -> String {
@@ -17718,6 +17727,7 @@ impl ReasoningPolicy {
     pub(super) const ASSUME_HELD_RESOURCE_DOMAINS: Self = Self(1 << 9);
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
+    pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

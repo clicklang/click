@@ -702,7 +702,7 @@ step's obligations. State any index disequality a store needs before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
-This also applies at function exit and at the current loop’s back edge.
+This also applies at function entry, function exit, and the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
 
@@ -1135,8 +1135,18 @@ an obligation a different proof than the implicit closer. Any `step` form,
 including `let` and call forms, followed by the proof of the one obligation its
 primitive generates. Emitted verification conditions and call preconditions
 remain obligations even when known: their ordinary `close()` proof is usually
-`close()`. Arithmetic evaluation still has safety decisions that precede
-obligation generation; those are not yet migrated.
+`close()`. See the architecture rule for
+[fact-stable obligation generation](../../internals/architecture.md#fact-stable-obligation-generation).
+An explicit step retains the range check for signed `int32` and `int64`
+addition, subtraction, multiplication, division, and remainder even when the
+arithmetic domain is known. Shift counts and float-to-integer conversion
+bounds also remain available to a written proof. Ternary and short-circuit
+expressions over initialized, nonvolatile integer bindings retain these
+arithmetic checks under the source guard. Written proofs also retain the common
+allocation required for pointer subtraction and ordering, and the bounds of an `int32` indexed read or store when its written base names
+one directly held range. Other operation checks can still decide safety before
+emitting an obligation. Adding a fact can discharge those checks inline and
+change which written `by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
 the step then runs with it stated. The body is one tactic call, such as
@@ -1165,8 +1175,9 @@ written at the step's pre-state over the caller's locals and the call's
 arguments, must state exactly one generated obligation, and is
 proved there as a `have`.
 
-Entries may appear in any order. An obligation no entry writes is checked as a
-bare `step()` checks it.
+Entries may appear in any order. An exact fact in scope discharges an omitted
+entry, including during checked-only replay. Other omitted obligations use
+the ordinary implicit closer during verification.
 
 **Failure, checking, and tools:**
 
@@ -1391,6 +1402,12 @@ at its checked successor. Inside a `try`/`catch (int name)` the `threw` arm
 follows the caught exceptional edge into the handler. When both arms reach
 the same continuation, they rejoin there and keep their common facts. Each
 joining arm also owes any assertion in the `ensuring` interface.
+Inside `with`, caught arms that reach the same live program point join in
+the open scope. The shared continuation can use their common facts before
+the resource is restored. In a function's named resource scope, one outcome
+can leave through function exit while the other continues. The scope restores
+the resource on each path, and only the continuing arm owes the interface.
+See `mdtests/outcomes_one_arm_leaves_with.md`.
 Inside `maintain`, a call caught within the iteration can use `outcomes`
 when both arms reach the same live point in the loop. The rest of
 `maintain` is checked once with their common facts.
@@ -3082,7 +3099,9 @@ At a returned or thrown outcome, `if ... ensuring` can join arms written with
 `have`, `apply`, and `close()` over the same resource state. Each arm proves the
 interface facts and the shared state supplies any listed resources. Click
 continues once on that outcome, retaining facts shared by the arms.
-See [the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
+The arms can use nested logical splits and local marks. See
+`mdtests/return_join_with_nested_splits_and_mark.md` and
+[the checked return example](https://github.com/clicklang/click/blob/master/mdtests/if_ensuring_after_return.md).
 
 After execution, arms written with `have`, `apply`, and `instantiate` can rejoin
 over the shared outcome state (`mdtests/if_after_execution_rejoins.md`). Arms can

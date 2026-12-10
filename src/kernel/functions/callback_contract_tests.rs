@@ -113,7 +113,7 @@ fn execute_description_contracts_paths(
         &applications,
         arguments,
         assumptions,
-        environment,
+        ExecutionContext::apply_verified_rules(environment),
         budget,
     )
 }
@@ -2164,7 +2164,7 @@ fn established_named_contract_frames_opaque_outputs_but_a_declaration_does_not()
         &established.iter().collect::<Vec<_>>(),
         &[argument],
         &facts,
-        &environment,
+        ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::new(),
     )
     .unwrap();
@@ -2241,7 +2241,7 @@ fn supplementary_callback_postcondition_uses_the_return_point() {
         &contracts.iter().collect::<Vec<_>>(),
         &[pointer_value(pointer.clone())],
         &assumptions,
-        &environment,
+        ExecutionContext::apply_verified_rules(&environment),
         &mut ExecutionBudget::new(),
     )
     .unwrap();

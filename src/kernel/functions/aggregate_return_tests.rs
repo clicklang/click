@@ -777,6 +777,7 @@ fn a_modular_call_preserves_sparse_caller_reservations() {
         representation_copy: None,
         value_arguments: &[],
         statement_free: false,
+        aggregate_result: None,
     };
     let caller = ExecutionState::new()
         .with_population_creation_tracking()

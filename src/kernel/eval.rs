@@ -27,6 +27,15 @@ thread_local! {
     static IN_CONDITIONAL_OPERAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Prefer explicit domains for written statement proofs. Legacy conditional
+/// operands and specification evaluation retain their own definedness paths.
+fn retains_written_statement_domains(assumptions: &PureFactContext) -> bool {
+    assumptions.retains_written_statement_domains()
+        && !assumptions.retains_argument_obligations()
+        && !SpecificationAccessScope::is_active()
+        && !IN_CONDITIONAL_OPERAND.get()
+}
+
 /// An unresolved safety check in this operand is owed under the condition
 /// that selected it. The caller attaches those already evaluated conditions.
 fn evaluate_conditional_operand<T>(evaluate: impl FnOnce() -> T) -> T {

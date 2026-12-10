@@ -58,7 +58,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
             have address(rb) != address(stop) by { rewrite(rb, old(rb)); close(); }
             have propagate_remaining(rb, stop) == 1 by {
                 reveal(propagate_remaining(rb, stop));
-                deduce(address(rb) != address(stop));
+                close();
             }
             // Expose the child links and keep the packed parent word folded across compute_size.
             let { parent: parent_word } = unfold(links);
@@ -112,6 +112,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                 });
                 have propagate_remaining(rb, stop) == 0 by {
                     reveal(propagate_remaining(rb, stop));
+                    close();
                 }
                 have metadata.value == 1 by { close(); }
                 have metadata.value == 1 or rb == old(rb) by { close(); }

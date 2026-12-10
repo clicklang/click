@@ -157,6 +157,31 @@ separates their different endings with a guard each outcome decides. Guards
 from conditional result claims retain their written field places when used as
 normalization premises.
 
+### Fact-stable obligation generation
+
+Adding available facts should preserve a valid written proof. A verifier
+improvement may establish a fact earlier, so a tactic's explicit proof
+interface must be stable under that change.
+
+The tactic's inputs, the selected operation, and its resource context
+determine the obligations. With those inputs fixed, adding known facts
+preserves the number and meaning of the obligations and how written proofs
+address them. Known facts can discharge an obligation, including by an
+inline check for a tactic with an omitted proof. An author can still
+supply a proof of that same obligation explicitly.
+
+Conditional execution follows the same rule. For a statement that evaluates
+`flag ? x + 1 : 0`, the overflow obligation for the addition is guarded by
+`flag`. A fact that `flag` is false discharges the guarded obligation.
+An explicit proof at that statement can still address it. A proof that
+reaches a different statement has that statement's own obligations.
+
+This is the design rule for operations with explicit obligation proofs.
+Some arithmetic checks still decide safety before generating an obligation,
+so they can change which proofs `step(...) by` accepts. See
+[statement obligations](../reference/tactics/index.md#one-statement-obligation)
+and [fact-stable lowering](raise-lower-principle.md).
+
 ### Contracts and callbacks
 
 One body-independent contract interface carries a function's typed

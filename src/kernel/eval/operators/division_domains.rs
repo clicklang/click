@@ -164,6 +164,25 @@ impl SignedDivision {
     }
 }
 
+pub(super) fn retained_signed_requirement(
+    format: MachineIntegerType,
+    [left, right]: [MachineOperandView<'_>; 2],
+    zero_divisor: &StoredConditionTerm,
+    assumptions: &PureFactContext,
+) -> Option<ProofObligation> {
+    if !retains_written_statement_domains(assumptions) {
+        return None;
+    }
+    let nonzero = Proposition::condition_is(zero_divisor.clone(), false);
+    let representable = Proposition::signed_division_exclusion_views(format, left, right);
+    let domain = Proposition::And(Box::new(nonzero), Box::new(representable));
+    let mut obligation = ProofObligation::verification_condition(domain)
+        .with_context("signed division requires a nonzero divisor and a representable quotient")
+        .with_statement_entry_required(true);
+    obligation.signed_arithmetic_bound = true;
+    Some(obligation)
+}
+
 pub(in crate::kernel::eval) fn retained_paths(
     format: MachineIntegerType,
     [left, right]: [MachineOperandView<'_>; 2],
@@ -183,7 +202,18 @@ pub(in crate::kernel::eval) fn retained_paths(
             zero_divisor,
             || equal(zero_view, right),
             &mut obligations,
+            assumptions,
         );
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(value),
+            facts,
+            obligations,
+        }];
+    }
+    if let Some(requirement) =
+        retained_signed_requirement(format, [left, right], &zero_divisor, assumptions)
+    {
+        obligations.push(requirement);
         return vec![ExpressionPath {
             outcome: ExpressionOutcome::Value(value),
             facts,
@@ -214,12 +244,16 @@ pub(super) fn unsigned_requirement(
     zero: StoredConditionTerm,
     reverse: impl FnOnce() -> StoredConditionTerm,
     obligations: &mut Vec<ProofObligation>,
+    assumptions: &PureFactContext,
 ) {
     let present = |condition| {
         facts.contains_indexed_proposition(&Proposition::condition_is(condition, false))
     };
-    if facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
-        obligations.push(ProofObligation::nonzero_unsigned_divisor(zero));
+    let retain = retains_written_statement_domains(assumptions);
+    if retain || facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
+        obligations.push(
+            ProofObligation::nonzero_unsigned_divisor(zero).with_statement_entry_required(retain),
+        );
     }
 }
 
@@ -309,6 +343,38 @@ mod tests {
         let paths = apply_nonzero(left, right, ExecutionFacts::new(), vec![], &facts, result);
         assert_eq!(paths.len(), 1);
         assert!(matches!(paths[0].outcome, ExpressionOutcome::Value(_)));
+    }
+
+    #[test]
+    fn written_division_domain_keeps_the_original_divisor_when_it_is_known() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (left, right) = terms();
+        let entry = PureFactContext::new().retaining_written_statement_domains();
+        let known = entry.clone().assume_condition(
+            StoredConditionTerm::int32_equal(right.clone(), OldMachineTerm::constant(2)),
+            true,
+        );
+        let prepare = |context| {
+            let [path]: [ExpressionPath; 1] = apply_program_int32_divide(
+                left.clone(),
+                right.clone(),
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+            )
+            .try_into()
+            .expect("written division has one prepared value");
+            assert_eq!(path.obligations.len(), 1);
+            path
+        };
+        let before = prepare(&entry);
+        let after = prepare(&known);
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.obligations, after.obligations);
+        assert_eq!(
+            before.obligations[0].proposition(),
+            &Proposition::signed_division_defined(MachineIntegerType::Int32, &left, &right),
+        );
     }
 
     #[test]

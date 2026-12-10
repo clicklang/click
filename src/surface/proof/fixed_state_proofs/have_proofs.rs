@@ -153,7 +153,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_algebraic_va
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     spec_definitions: SpecDefinitions<'_>,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause<'_>>,
+    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
     lower_fixed_state_proposition_with_proof_locals(
         proposition,
@@ -178,7 +178,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     spec_definitions: SpecDefinitions<'_>,
     is_conjunct_label: bool,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause<'_>>,
+    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<Proposition, String> {
     let names = proposition_referenced_names(proposition);
     let (values, array_refs) =
@@ -247,7 +247,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_assumptions_
     spec_definitions: SpecDefinitions<'_>,
     algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause<'_>>,
+    elaborated: Option<&crate::surface::lowering::ElaboratedProofClause>,
 ) -> Result<(Proposition, crate::kernel::LoweringIntroductions), String> {
     let names = proposition_referenced_names(proposition);
     let (values, array_refs) =
@@ -323,8 +323,7 @@ pub(in crate::surface) struct FixedStateLoweringOptions<'a> {
     pub(in crate::surface) is_conjunct_label: bool,
     /// The proposition as the proof driver elaborated it at its position,
     /// which lowering lowers instead of elaborating it.
-    pub(in crate::surface) elaborated:
-        Option<&'a crate::surface::lowering::ElaboratedProofClause<'a>>,
+    pub(in crate::surface) elaborated: Option<&'a crate::surface::lowering::ElaboratedProofClause>,
 }
 
 /// [`lower_fixed_state_proposition_through_kernel_with_facts`], keeping only

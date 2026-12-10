@@ -2962,6 +2962,13 @@ impl MemoryRange {
         (&self.start_bound, &self.end_bound)
     }
 
+    /// Whether both bounds are one term, in either index kind: an empty range
+    /// by spelling. Compares the stored bounds without building their old
+    /// form.
+    pub(crate) fn has_identical_bound_terms(&self) -> bool {
+        self.start_bound == self.end_bound
+    }
+
     /// Constructs a range of four-byte elements from retained Int32 bounds.
     /// Returns `None` when either bound has a different machine format.
     pub fn from_int32_bounds(
@@ -5572,6 +5579,88 @@ mod predicate_unfolding_clause_tests {
             .map(|marked| marked.identity.map(PredicateUnfolding::clause))
             .collect::<Vec<_>>();
         assert_eq!(identities, vec![None, Some(PredicateClause::Ensure(1))]);
+    }
+}
+
+#[cfg(test)]
+mod identical_bound_terms_tests {
+    use super::*;
+    use crate::kernel::{ExecutionValue, KernelTerm, VerificationSession};
+
+    /// Stored-bound identity agrees with old-form equality of the bounds, in
+    /// both index kinds, whether each bound is written or retained.
+    #[test]
+    fn identical_bound_terms_match_old_form_equality() {
+        let _session = VerificationSession::enter();
+        for wide in [false, true] {
+            let format = if wide {
+                MachineIntegerType::UInt64
+            } else {
+                MachineIntegerType::Int32
+            };
+            let constant = |x| {
+                if wide {
+                    OldMachineTerm::uint64_constant(x)
+                } else {
+                    OldMachineTerm::constant(x as u32)
+                }
+            };
+            let x = OldMachineTerm::var(Variable(10993710));
+            let y = OldMachineTerm::var(Variable(10993711));
+            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
+            let inputs = [
+                constant(0),
+                constant(1),
+                OldMachineTerm::uint32_constant(1),
+                x.clone(),
+                y.clone(),
+                add(x.clone(), constant(1)),
+                add(constant(1), x.clone()),
+                add(x.clone(), y.clone()),
+            ];
+            let retained = |term: &OldMachineTerm| {
+                StoredMachineTerm::from_value(ExecutionValue::Shared(
+                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(term)),
+                ))
+                .unwrap()
+            };
+            for start in &inputs {
+                for end in &inputs {
+                    for retain_start in [false, true] {
+                        for retain_end in [false, true] {
+                            let mut range = if wide {
+                                MemoryRange::new_wide(
+                                    Address::symbolic(Variable(10993712)),
+                                    start.clone(),
+                                    end.clone(),
+                                    4,
+                                )
+                            } else {
+                                MemoryRange::new_with_element_width(
+                                    Address::symbolic(Variable(10993712)),
+                                    start.clone(),
+                                    end.clone(),
+                                    4,
+                                )
+                            };
+                            if retain_start {
+                                range.start_bound = retained(start);
+                            }
+                            if retain_end {
+                                range.end_bound = retained(end);
+                            }
+                            let (old_start, old_end) = range.bound_terms();
+                            assert_eq!(
+                                range.has_identical_bound_terms(),
+                                old_start == old_end,
+                                "wide={wide}, start={start:?}, end={end:?}, \
+                                 retain_start={retain_start}, retain_end={retain_end}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

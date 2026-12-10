@@ -247,6 +247,25 @@ fn checked_wide_to_int_narrowing_requires_each_representability_bound() {
                     &Proposition::condition_is(bound.clone(), true)
                 );
             }
+
+            let mut written = Vec::new();
+            let retained = crate::kernel::eval::coerce_program_value_to_type_as(
+                input.clone(),
+                ProgramType::Int32,
+                crate::kernel::eval::IntegerConversion::Checked,
+                &mut written,
+                &assumptions.retaining_written_statement_domains(),
+            )
+            .unwrap();
+            assert_eq!(retained, modular);
+            assert_eq!(written.len(), bounds.len());
+            for (obligation, bound) in written.iter().zip(&bounds) {
+                assert_eq!(
+                    obligation.proposition(),
+                    &Proposition::condition_is(bound.clone(), true)
+                );
+                assert!(obligation.requires_statement_entry());
+            }
         }
     }
 }

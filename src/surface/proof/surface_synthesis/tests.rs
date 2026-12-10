@@ -12778,7 +12778,7 @@ fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer
     .unwrap();
     assert_eq!(
         crate::surface::printing::source_click_proposition(&surface),
-        "accepts((selected_arg() as uint32))"
+        "accepts(selected_arg())"
     );
     let malformed = predicate(vec![Term::ArrayReadPoint(state.program_point()), argument]);
     assert!(
@@ -14590,4 +14590,261 @@ fn a_literal_root_raises_at_its_written_carrier() {
         .expect("the written literal is spelled");
         assert_eq!(raised, written, "{word:?} at {observed:?}");
     }
+}
+
+/// A machine call is spelled from its callee's declared result type: the
+/// call as written where the root reads it at that type, a cast where the
+/// root reads its word at the other signedness, and no spelling where the
+/// node retains no declaration.
+#[test]
+fn machine_call_raises_bare_at_its_declared_type_and_cast_at_the_other_signedness() {
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let names = BTreeMap::new();
+    let raise = |term: &KernelTerm| {
+        raise_kernel_term(term, ParameterBinding::default(), &state, &names)
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    };
+    let int32 = KernelType::Program(ProgramType::Int32);
+    let declared = KernelTerm::declared_call(int32.clone(), "pick".into(), vec![], int32.clone());
+    assert_eq!(raise(&declared).as_deref(), Some("pick()"));
+    let reinterpreted = KernelTerm::declared_call(
+        KernelType::Program(ProgramType::UInt32),
+        "pick".into(),
+        vec![],
+        int32,
+    );
+    assert_eq!(raise(&reinterpreted).as_deref(), Some("(pick() as uint32)"));
+    let undeclared = KernelTerm::signed_atom_key_call("pick".into(), vec![]);
+    assert_eq!(raise(&undeclared), None);
+}
+
+#[test]
+fn symbolic_pointer_with_checked_root_bounds_keeps_byte_view_cast() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::symbolic(Variable(983_001));
+    let parameter = crate::languages::interface::ImportedParameter::new(
+        crate::languages::interface::InterfaceType::Int32Pointer,
+        "node".into(),
+        None,
+    );
+    let opaque = crate::kernel::Pointer::new(address, ProgramType::Int32Pointer);
+    assert!(!opaque.bounds_are_known());
+    let parameters = [parameter];
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
+        opaque.clone(),
+    ))];
+    let binding = ParameterBinding::new(&parameters, &arguments);
+    let state = ExecutionState::new();
+    let names = BTreeMap::new();
+    let values = crate::surface::lowering::parameter_values(binding).expect("parameter values");
+    let array_refs = BTreeMap::new();
+    let env =
+        crate::surface::ContractEnvironment::new(&values, &array_refs).with_parameters(binding);
+    let eval_pointer = |expr: &ProgramExpression| {
+        crate::surface::proof::evaluate_program_expression_through_kernel(
+            expr,
+            &PureFactContext::new(),
+            env,
+            &state,
+            None,
+        )
+        .expect("cast expression evaluates")
+        .pointer()
+        .expect("pointer value")
+        .clone()
+    };
+    let cast = |expr: ProgramExpression, target_type: ProgramType| ProgramExpression::Cast {
+        expression: Box::new(expr),
+        target_type,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: None,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    };
+    let byte_expr = cast(
+        ProgramExpression::Variable("node".into()),
+        ProgramType::UInt8Pointer,
+    );
+    let retagged_expr = cast(byte_expr.clone(), ProgramType::Int32Pointer);
+    let byte_view = eval_pointer(&byte_expr);
+    let retagged = eval_pointer(&retagged_expr);
+    assert!(byte_view.bounds_are_known() && byte_view.bounds().is_none());
+    assert!(retagged.bounds_are_known() && retagged.bounds().is_none());
+
+    let opaque_spelled = synthesize_pointer_equality_operand(&opaque, binding, &state, &names)
+        .expect("opaque parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&opaque_spelled),
+        "node"
+    );
+
+    let byte_spelled = synthesize_pointer_equality_operand(&byte_view, binding, &state, &names)
+        .expect("byte-viewed parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&byte_spelled),
+        "(node as (uint8 *))"
+    );
+    let byte_roundtrip = eval_pointer(
+        &crate::surface::lowering::contract_expression_as_program_expression(&byte_spelled)
+            .expect("program expression"),
+    );
+    assert_eq!(byte_roundtrip, byte_view);
+
+    let retagged_spelled = synthesize_pointer_equality_operand(&retagged, binding, &state, &names)
+        .expect("retagged byte-viewed parameter pointer should spell");
+    assert_eq!(
+        crate::surface::diagnostics::describe_contract_expression(&retagged_spelled),
+        "((node as (uint8 *)) as (int32 *))"
+    );
+    let retagged_roundtrip = eval_pointer(
+        &crate::surface::lowering::contract_expression_as_program_expression(&retagged_spelled)
+            .expect("program expression"),
+    );
+    assert_eq!(retagged_roundtrip, retagged);
+}
+
+#[test]
+fn uint64_call_conditional_equality_keeps_unsigned_cast_on_arithmetic_arm() {
+    let functions_source = r#"
+        function g(v: int64) -> uint64 { 0u64 }
+        function f(v: int64) -> uint64 {
+            if v < 0 { 1u64 + g(v) } else { g(v) }
+        }
+    "#;
+    let source = format!(
+        "{functions_source}\n\
+         theorem t(v: int64) {{\n\
+             requires f(v) == ((if v < 0 {{ 1u64 + g(v) }} else {{ g(v) }}) as uint64);\n\
+             ensures true;\n\
+         }}"
+    );
+    let file = crate::surface::parser::parse(&source).expect("parses");
+    let Requirement::Proposition(proposition) = &file.theorem_definitions()[0].requires()[0] else {
+        panic!("expected proposition requirement");
+    };
+    let v = ProgramValue::Int64(crate::kernel::RetainedInt64::from_test_word(
+        OldMachineTerm::var(Variable(999_801)),
+    ));
+    let state = ExecutionState::new().with_local("v", v.clone());
+    let values = ProgramValueBindings::from([("v".to_string(), v)]);
+    let empty = BTreeMap::new();
+    let lower = |surface: &SyntaxProposition| {
+        crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
+            surface,
+            &PureFactContext::new(),
+            ContractEnvironment::new(&values, &empty),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(file.click_function_definitions()),
+            ),
+            FixedStateLoweringOptions::default(),
+        )
+        .unwrap()
+        .0
+    };
+    let lowered = lower(proposition);
+    let raised = synthesize_surface_proposition(&lowered, ParameterBinding::default(), &state)
+        .expect("uint64 call == conditional equality raises");
+    let text = crate::surface::printing::source_click_proposition(&raised);
+    assert!(!text.ends_with("as int64)"), "{text}");
+    assert!(text.ends_with("as uint64)"), "{text}");
+    let reparsed = crate::surface::parser::parse(&format!(
+        "{functions_source}\ntheorem t(v: int64) {{ requires {text}; ensures true; }}"
+    ))
+    .expect("raised proposition reparses");
+    let Requirement::Proposition(written) = &reparsed.theorem_definitions()[0].requires()[0] else {
+        panic!("expected proposition requirement");
+    };
+    assert_eq!(lower(written), lowered, "{text}");
+}
+
+#[test]
+fn symbolic_field_offset_on_allocation_spells_without_temporary_local() {
+    use crate::languages::interface::{InterfaceType, RecordLayout};
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T"));
+    let node_layout = RecordLayout::symbolic(
+        "Node<T>",
+        vec![
+            ("value".into(), parameter, None),
+            ("next".into(), InterfaceType::UInt32, None),
+        ],
+        8,
+    )
+    .expect("a symbolic layout");
+    let crate::kernel::LayoutSize::Of(layout) = node_layout.size() else {
+        panic!("expected symbolic layout size");
+    };
+    let function =
+        crate::languages::c::syntax::parse_function("void f() { void* p; p = malloc(8); p = 0; }")
+            .unwrap();
+    let source_layout =
+        crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+    let region = source_layout
+        .source_path_region(&[SourcePathStep::Statement(1)], ProgramPointKind::Exit)
+        .unwrap();
+    let point = ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind: ProgramPointKind::Exit,
+    };
+    let allocation = Address::new(AddressBase::Heap(989_050), AddressOffset::constant(0));
+    let other_heap = Address::new(AddressBase::Heap(989_051), AddressOffset::constant(0));
+    let field_address = allocation.offset_by_layout(crate::kernel::LayoutOffset::Field(layout, 1));
+    let other_field = other_heap.offset_by_layout(crate::kernel::LayoutOffset::Field(layout, 1));
+    let temp_binding = crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+        crate::kernel::LocalFunctionId::new(None, "f".into()),
+        true,
+        0,
+        None,
+    ));
+    let p_binding = crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+        crate::kernel::LocalFunctionId::new(None, "f".into()),
+        false,
+        0,
+        Some("p".into()),
+    ));
+    let recorded_state = ExecutionState::new()
+        .with_local(
+            p_binding,
+            ProgramValue::typed_pointer(allocation.clone(), ProgramType::VoidPointer),
+        )
+        .with_local(
+            temp_binding.clone(),
+            ProgramValue::typed_pointer(other_heap.clone(), ProgramType::VoidPointer),
+        );
+    let mut retained_states = RecordedStates::new().with_source_layout(source_layout);
+    retained_states.insert(point.clone(), recorded_state);
+    let current = ExecutionState::new().with_local(
+        temp_binding,
+        ProgramValue::typed_pointer(other_heap, ProgramType::VoidPointer),
+    );
+    let _points = SynthesisRecordedPointsScope::enter(&retained_states);
+    let raised = synthesize_surface_pointer_expression(
+        &field_address,
+        ParameterBinding::default(),
+        &current,
+        &BTreeMap::new(),
+    )
+    .expect("symbolic field offset on allocation should raise");
+    let text = diagnostics::describe_contract_expression(&raised);
+    assert!(!text.contains("<temporary storage>"), "{text}");
+    assert!(text.contains(".allocation"), "{text}");
+    assert!(text.contains("offsetof(Node<T>, next)"), "{text}");
+
+    let temp_only = synthesize_surface_pointer_expression(
+        &other_field,
+        ParameterBinding::default(),
+        &current,
+        &BTreeMap::new(),
+    );
+    assert!(
+        temp_only.is_none(),
+        "a temporary local must never spell a pointer: {:?}",
+        temp_only.map(|term| diagnostics::describe_contract_expression(&term))
+    );
 }

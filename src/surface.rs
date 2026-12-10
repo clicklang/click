@@ -6701,7 +6701,26 @@ impl RecordedStates {
         pointer: &crate::kernel::Address,
         name_base: impl FnOnce(&crate::kernel::Address) -> Option<SyntaxTerm>,
     ) -> Option<SyntaxTerm> {
-        use crate::kernel::{AddressOffset, OffsetTree, OffsetView};
+        use crate::kernel::{
+            AddressOffset, OffsetTree, OffsetView, ProgramType, SymbolicLayoutName,
+        };
+        if let Some((rest, layout, field)) = SymbolicLayoutName::field_displacement(&pointer.offset)
+        {
+            let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
+            let base = Self::displaced_result_address(&pointer.with_offset(start), name_base)?;
+            let byte_base = crate::surface::lowering::click_cast_term(
+                base,
+                ProgramType::UInt8Pointer,
+                false,
+                false,
+            );
+            return Some(SyntaxTerm::Add(
+                Box::new(byte_base),
+                Box::new(SyntaxTerm::ProgramExpression(
+                    layout.offset_program_expression(field),
+                )),
+            ));
+        }
         let OffsetView::Constant(bytes) = pointer.offset.view() else {
             return None;
         };
