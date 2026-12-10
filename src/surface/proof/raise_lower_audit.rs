@@ -1108,6 +1108,25 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_resource_over_local_record_storage_round_trips() {
+        let records = round_trip_records(
+            "authority_family_exchange_stack_object.md",
+            include_str!("../../../mdtests/authority_family_exchange_stack_object.md"),
+        );
+        let containment = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[4] == "step"
+                && fields[6].starts_with("contains(item(&pool, &first),")
+        });
+        let containment = containment.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert!(
+            containment[7].starts_with("contains(item(&pool, &first), memory((&first"),
+            "{containment:#?}"
+        );
+    }
+
+    #[test]
     fn an_unnamed_entry_resource_round_trips_in_call_containment() {
         let name = "a_hidden_record_resource_is_held_without_a_name.md";
         let lines = round_trip_records(
@@ -2132,6 +2151,25 @@ int32 keep(int32* p) {
             constructor,
             [("same", "not Link::Node(p, 0, 1) == Link::End()")],
             "{records:?}"
+        );
+    }
+
+    #[test]
+    fn a_constructor_pointer_field_keeps_its_parameter_struct_cast() {
+        let records = round_trip_records(
+            "model_pointer_c_calls_accept_known_null.md",
+            include_str!("../../../mdtests/model_pointer_c_calls_accept_known_null.md"),
+        );
+        let constructor = records.iter().find(|fields| {
+            fields[2] == "equal:algebraic"
+                && fields[4] == "step"
+                && fields[6].starts_with("held.model == NodeRef::At(")
+        });
+        let constructor = constructor.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(constructor[0], "same", "{constructor:#?}");
+        assert!(
+            constructor[7].contains("p as (struct model_node *)"),
+            "{constructor:#?}"
         );
     }
 
