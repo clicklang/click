@@ -98,6 +98,12 @@ pub(super) trait TypeScope {
     fn call_result_point(&self) -> Option<&ProgramPointSelector>;
     /// Whether bare `result` names the contract's return value here.
     fn contract_result_in_scope(&self) -> bool;
+    /// Whether the scope is closed to the C declarations of the function
+    /// being lowered, as a predicate's body is: its names are its
+    /// parameters alone.
+    fn hides_declarations(&self) -> bool {
+        false
+    }
     /// The pointee of the contract result's value, where it is bound to a
     /// pointer.
     fn contract_result_pointee_type(&self) -> Option<ProgramType> {
@@ -230,6 +236,9 @@ impl TypeScope for SpecElaborationContext {
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
+    }
+    fn hides_declarations(&self) -> bool {
+        self.hides_declarations
     }
     /// A local of the state this context reads, as the declarations' scope
     /// answers it: an object local's declared type, or the type of the
@@ -671,6 +680,11 @@ impl<'a> TypingEnvironment<'a> {
 
     pub(super) fn contract_result_in_scope(&self) -> bool {
         self.outer.contract_result_in_scope()
+    }
+
+    /// Whether the outer scope is closed to the function's C declarations.
+    pub(super) fn hides_declarations(&self) -> bool {
+        self.outer.hides_declarations()
     }
 
     /// The pointee of the contract result's value, where the outer scope

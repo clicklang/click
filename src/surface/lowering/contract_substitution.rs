@@ -22,25 +22,6 @@ pub(in crate::surface) fn unfold_surface_predicates(
     )
 }
 
-pub(in crate::surface) fn unfold_click_predicates_in_proposition_with_active(
-    predicate_environment: &PredicateEnvironment,
-    selected_definitions: &[String],
-    proposition: &SyntaxProposition,
-    active: &mut BTreeSet<String>,
-) -> Result<SyntaxProposition, String> {
-    unfold_selected_predicates_in_proposition(
-        predicate_environment,
-        &|name| {
-            selected_definitions
-                .iter()
-                .any(|predicate| predicate == name)
-        },
-        proposition,
-        active,
-        true,
-    )
-}
-
 /// Uses the caller's membership index without exporting its unfolding history.
 pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
     predicate_environment: &PredicateEnvironment,
