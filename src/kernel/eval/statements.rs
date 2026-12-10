@@ -251,19 +251,21 @@ fn execute_program_lvalue_assignment_paths_with_source(
             }
         }
     }
-    if let Some([lower, upper]) = bounds {
-        let requirement = ProofObligation::verification_condition(Proposition::And(
-            Box::new(lower),
-            Box::new(upper),
-        ))
-        .with_context("indexed store requires an in-bounds index")
-        .with_statement_entry_required(retains_written_statement_domains(assumptions));
+    if let Some(bounds) = bounds {
+        let requirement =
+            indexed_store_requirement(bounds, retains_written_statement_domains(assumptions));
         for path in &mut paths {
             path.obligations.push(requirement.clone());
         }
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+fn indexed_store_requirement([lower, upper]: [Proposition; 2], at_entry: bool) -> ProofObligation {
+    ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+        .with_context("indexed store requires an in-bounds index")
+        .with_statement_entry_required(at_entry)
 }
 
 fn execute_program_lvalue_update_paths(
@@ -278,6 +280,16 @@ fn execute_program_lvalue_update_paths(
         ProgramExpression::TypedLoad { source, .. } => source.as_ref(),
         _ => None,
     };
+    let bounds = retains_written_statement_domains(assumptions)
+        .then(|| indexed_access_bounds(state, target, IndexedAccess::WrittenStore))
+        .flatten();
+    let conditional_context = bounds.as_ref().map(|[lower, upper]| {
+        assumptions
+            .clone()
+            .assume_proposition(lower.clone())
+            .assume_proposition(upper.clone())
+    });
+    let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
     let mut paths = Vec::new();
     for target_path in evaluate_program_lvalue_paths(state, target, assumptions, budget)? {
         let LValuePath {
@@ -479,6 +491,12 @@ fn execute_program_lvalue_update_paths(
                     }
                 }
             }
+        }
+    }
+    if let Some(bounds) = bounds {
+        let requirement = indexed_store_requirement(bounds, true);
+        for path in &mut paths {
+            path.obligations.push(requirement.clone());
         }
     }
     budget.check_path_width(paths.len())?;
