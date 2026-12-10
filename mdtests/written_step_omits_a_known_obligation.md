@@ -17,6 +17,13 @@ int32 convert(float x) {
     }
     close();
 }
+
+termination by {
+    check_termination_local("convert");
+    check_termination_component("convert", normal);
+    check_termination_callbacks();
+    close();
+}
 ```
 
 ```expect
