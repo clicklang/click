@@ -44,5 +44,5 @@ int32 f(struct cell* root) {
 ```
 
 ```expect
-fail: unproved obligation: `at(statement(4).exit, selected->value) == child.number`
+fail: unproved obligation: `load<int32>(old(byte_offset(load<Pointer>(root), 24))) == child.number`
 ```
