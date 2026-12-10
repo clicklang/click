@@ -2671,6 +2671,103 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_tactic_output_raises_at_the_entry_of_the_call_using_it() {
+        let records = round_trip_records(
+            "cell.md",
+            r#"
+```c filename=cell.c
+struct slot { int32 value; };
+int32 read_slot(struct slot *p) { return p->value; }
+int32 caller(struct slot *p) { return read_slot(p); }
+```
+```click
+verifying "cell.c";
+resource cell(p: struct slot*) {
+    field tag: int32;
+    owns p->value;
+}
+tactic remake(p: struct slot*) {
+    consumes before: cell(p);
+    produces after: cell(p);
+} by {
+    unfold(before);
+    let after = fold(cell(p), { tag: 0 });
+}
+int32 read_slot(struct slot* p) {
+    owns state: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    unfold(state);
+    step();
+    fold(state);
+    close();
+}
+int32 caller(struct slot* p) {
+    consumes input_cell: cell(p);
+    produces output_cell: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    let { after: output_cell } = remake(p, { before: input_cell });
+    step(read_slot, { state: output_cell });
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let containment = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[4] == "step"
+                && fields[6].contains(".footprint")
+        });
+        let containment = containment.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert!(
+            containment[7].contains(".entry, output_cell)"),
+            "{containment:#?}"
+        );
+    }
+
+    #[test]
+    fn a_pure_call_argument_keeps_its_struct_pointer_allocation_view() {
+        let records = round_trip_records(
+            "argument.md",
+            r#"
+```c filename=argument.c
+struct node { int32 value; };
+void check(struct node *node) {}
+```
+```click
+verifying "argument.c";
+function pointer_value(p: struct node*) -> int32 { if p == 0 { 0 } else { 1 } }
+void check(struct node* node) {
+    views *node;
+    requires node != 0;
+} by {
+    have pointer_value((node as (uint8 *)) as (struct node *)) == 1 by {
+        reveal(pointer_value((node as (uint8 *)) as (struct node *)));
+        close();
+    }
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let call = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[4] == "have" && fields[6] == "pointer_value(node) == 1"
+        });
+        let call = call.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(call[0], "same", "{call:#?}");
+        assert!(
+            call[7].contains("((node as (uint8 *)) as (struct node *))"),
+            "{call:#?}"
+        );
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",
@@ -3662,6 +3759,30 @@ pass
                 .iter()
                 .all(|(result, original)| original != fact || result == "same"),
             "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_narrowed_unsigned_sum_raises_with_its_signed_comparison() {
+        let records = round_trip_records(
+            "narrowing_retains_opaque_length_equalities.md",
+            include_str!("../../../mdtests/narrowing_retains_opaque_length_equalities.md"),
+        );
+        let sums = records
+            .iter()
+            .filter(|fields| {
+                fields[2] == "condition:Compare(int32 ==)"
+                    && fields[6].contains("1u32 + click::c::stdio::padded_length")
+            })
+            .collect::<Vec<_>>();
+        assert!(!sums.is_empty(), "{records:#?}");
+        assert!(
+            sums.iter().all(|fields| {
+                fields[0] == "same"
+                    && fields[7].contains("1u64 + click::c::stdio::padded_length")
+                    && fields[7].contains(") as int32) == 4")
+            }),
+            "{sums:#?}"
         );
     }
 

@@ -4752,6 +4752,17 @@ fn synthesize_surface_atomic_proposition(
         }));
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
+        if signed_word
+            && relation == CompareRelation::Equal
+            && let Some(sum) = raise_signed_low_word_sum(
+                MachineOperandView::Old(term),
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        {
+            return Some(sum);
+        }
         if let Some((widening, (narrow, unsigned))) = narrow_operand
             && std::ptr::eq(widening, term)
         {
@@ -4992,6 +5003,40 @@ fn synthesize_surface_atomic_proposition(
     } else {
         Some(SyntaxProposition::Not(Box::new(comparison)))
     }
+}
+
+/// Narrow the unsigned sum as a whole. Writing its low-word input as
+/// `uint32` inside the addition makes the whole comparison unsigned.
+fn raise_signed_low_word_sum(
+    term: MachineOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let (MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right]) = term.binary()? else {
+        return None;
+    };
+    let (constant, low_word, constant_on_left) =
+        match (left.word32_constant(), right.word32_constant()) {
+            (Some(constant), None) => (constant, right, true),
+            (None, Some(constant)) => (constant, left, false),
+            _ => return None,
+        };
+    let (MachineCastSpelling::UInt32From64, MachineIntegerType::UInt64, _, word) =
+        low_word.cast()?
+    else {
+        return None;
+    };
+    let constant = program_operand(ProgramExpression::value(ProgramValue::uint64_literal(
+        u64::from(constant),
+    )));
+    let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
+    let (left, right) = if constant_on_left {
+        (constant, word)
+    } else {
+        (word, constant)
+    };
+    synthesize_int32_operand(SyntaxTerm::Add(Box::new(left), Box::new(right)))
 }
 
 fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTerm) -> bool {
@@ -6238,14 +6283,55 @@ fn raise_whole_pointer(
         None => exact_pointer_holder(pointer, state)
             .map(SyntaxTerm::ProgramExpression)
             .or_else(|| {
-                synthesize_surface_pointer_expression(
+                let expression = synthesize_surface_pointer_expression(
                     pointer.address(),
                     parameter_binding,
                     state,
                     bound_variables,
-                )
+                )?;
+                spell_parameter_struct_allocation_view(expression, pointer, parameter_binding)
             }),
     }
+}
+
+/// A bare struct parameter can name the address without naming the whole
+/// allocation view retained by a call argument. Keep that view and the
+/// nominal struct type through the written character-pointer conversion.
+fn spell_parameter_struct_allocation_view(
+    expression: SyntaxTerm,
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<SyntaxTerm> {
+    use crate::kernel::{KernelArrayObject, effective_type::CAccessClass};
+    if pointer.program_type() == ProgramType::Int32Pointer
+        && matches!(pointer.shared().node().array, KernelArrayObject::Allocation)
+        && let Some(CAccessClass::Struct(record)) = pointer.object_class()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, argument)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer.address()))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+        && let Some(argument) = argument.pointer_literal()
+        && argument.provenance() == pointer.provenance()
+        && !matches!(
+            argument.shared().node().array,
+            KernelArrayObject::Allocation
+        )
+    {
+        let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8Pointer)?;
+        let shape = CastShape {
+            pointee_struct: Some(record.tag().to_owned()),
+            ..CastShape::new(
+                ProgramType::Int32Pointer,
+                crate::kernel::IntegerCastMode::Standard,
+            )
+        };
+        return Some(SyntaxTerm::CUnary {
+            operand: Box::new(byte_view),
+            op: CUnaryOp::Cast(shape),
+        });
+    }
+    Some(expression)
 }
 
 /// A C local that holds exactly this pointer names it. Several locals can
@@ -8530,6 +8616,18 @@ pub(super) fn synthesize_surface_resource_subject(
                 "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
             });
             return None;
+        }
+        // A proof tactic can produce an instance immediately before the
+        // region whose footprint includes it. That region's entry already
+        // names the exact instance even when there is no proof mark for
+        // the tactic itself.
+        if instance
+            .introduction()
+            .is_some_and(|mint| mint.minted_by.proof_step_callee().is_some())
+            && let Some(entry) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
+            && let Some(subject) = spell_instance_at_footprint_entry(instance, entry)
+        {
+            return Some(subject);
         }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let points = slot.borrow();
