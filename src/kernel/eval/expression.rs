@@ -3646,20 +3646,50 @@ pub(super) fn indexed_access_bounds(
     target: &ProgramExpression,
     access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
-    Some(indexed_access_plan(state, target, access)?.bounds)
+    indexed_access_plan(state, target, access)?.bounds
 }
 
 struct IndexedAccessPlan<'a> {
-    bounds: [Proposition; 2],
-    operand_read: Option<IndexedOperandRead<'a>>,
+    bounds: Option<[Proposition; 2]>,
+    storage: IndexedStorage<'a>,
+    index: OldMachineTerm,
+    element_type: ProgramType,
 }
 
-struct IndexedOperandRead<'a> {
-    base: &'a Pointer,
-    range: &'a MemoryRange,
-    index: OldMachineTerm,
-    wide: bool,
-    element_type: ProgramType,
+enum IndexedStorage<'a> {
+    LocalArray(&'a Address),
+    HeldRange {
+        base: &'a Pointer,
+        range: &'a MemoryRange,
+        wide: bool,
+    },
+}
+
+pub(super) fn has_written_indexed_read_plan(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+) -> bool {
+    indexed_access_plan(state, target, IndexedAccess::Read).is_some()
+}
+
+/// Prepare a guarded arm's conditions without fetching the selected element.
+pub(super) fn prepare_indexed_read_requirements(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+) -> Option<Vec<ProofObligation>> {
+    let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
+    let mut requirements = Vec::new();
+    if let IndexedStorage::LocalArray(slot) = plan.storage {
+        let address = slot.offset_by_elements(plan.index, plan.element_type.byte_width());
+        requirements.extend(super::memory_loads::written_initialization_requirement(
+            state.memory(),
+            state.path_link(),
+            &address,
+            plan.element_type,
+        ));
+    }
+    requirements.extend(plan.bounds.map(indexed_read_requirement));
+    Some(requirements)
 }
 
 fn indexed_access_plan<'a>(
@@ -3725,6 +3755,7 @@ fn indexed_access_plan<'a>(
         && let Some(LocalBinding::ArrayObject {
             element_type,
             length,
+            slot,
             ..
         }) = state.locals.binding(name)
         && program_expression_lvalue_type(state, target)? == *element_type
@@ -3732,12 +3763,14 @@ fn indexed_access_plan<'a>(
         let end = i32::try_from(*length).ok()? as u32;
         let bounds = indexed_bound_propositions(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
-            StoredConditionTerm::signed_less_than(index, OldMachineTerm::constant(end)),
+            StoredConditionTerm::signed_less_than(index.clone(), OldMachineTerm::constant(end)),
             implicit,
-        )?;
+        );
         return Some(IndexedAccessPlan {
             bounds,
-            operand_read: None,
+            storage: IndexedStorage::LocalArray(slot),
+            index,
+            element_type: *element_type,
         });
     }
     let Some(LocalBinding::Object {
@@ -3803,16 +3836,11 @@ fn indexed_access_plan<'a>(
             StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
         )
     };
-    let bounds = indexed_bound_propositions(lower, upper, implicit)?;
     Some(IndexedAccessPlan {
-        bounds,
-        operand_read: Some(IndexedOperandRead {
-            base,
-            range,
-            index,
-            wide,
-            element_type,
-        }),
+        bounds: indexed_bound_propositions(lower, upper, implicit),
+        storage: IndexedStorage::HeldRange { base, range, wide },
+        index,
+        element_type,
     })
 }
 
@@ -3849,20 +3877,20 @@ pub(super) fn prepare_indexed_scalar_read(
     let Some(plan) = indexed_access_plan(state, expression, IndexedAccess::Read) else {
         return Ok(None);
     };
-    let Some(read) = plan.operand_read else {
+    let IndexedStorage::HeldRange { base, range, wide } = plan.storage else {
         return Ok(None);
     };
-    if read.range.has_holes() || read.base.access_provenance() != read.range.access_provenance() {
+    if range.has_holes() || base.access_provenance() != range.access_provenance() {
         return Ok(None);
     }
-    let width = read.element_type.byte_width();
-    let address = read
-        .base
+    let value_type = plan.element_type;
+    let width = value_type.byte_width();
+    let address = base
         .address()
-        .offset_by_typed_elements(read.index, width, read.wide, read.wide);
-    let lvalue = LValue::memory_with_volatile(address.clone(), read.element_type, false)
-        .with_bounds_of(read.base)
-        .with_access_class(CAccessClass::of_kernel_type(read.element_type));
+        .offset_by_typed_elements(plan.index, width, wide, wide);
+    let lvalue = LValue::memory_with_volatile(address.clone(), value_type, false)
+        .with_bounds_of(base)
+        .with_access_class(CAccessClass::of_kernel_type(value_type));
     if state
         .memory()
         .may_read_uninitialized_object(&address, width)
@@ -3871,8 +3899,8 @@ pub(super) fn prepare_indexed_scalar_read(
         return Ok(None);
     }
     let origin = state.program_point();
-    let Some(version) = LoadKind::of_type(read.element_type)
-        .and_then(|kind| origin.entry_integer_version(&address, kind))
+    let Some(version) =
+        LoadKind::of_type(value_type).and_then(|kind| origin.entry_integer_version(&address, kind))
     else {
         return Ok(None);
     };
@@ -3881,9 +3909,12 @@ pub(super) fn prepare_indexed_scalar_read(
         version,
         &origin,
         address,
-        read.element_type,
+        value_type,
         ExecutionFacts::new(),
-        vec![indexed_read_requirement(plan.bounds)],
+        plan.bounds
+            .into_iter()
+            .map(indexed_read_requirement)
+            .collect(),
     );
     if let ExpressionOutcome::Value(value) = &path.outcome {
         add_retained_local_range_facts(&mut path.facts, assumptions, value);
