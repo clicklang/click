@@ -81,7 +81,7 @@ fn add_float_to_integer_obligations(
         )
     };
 
-    let retain = retains_written_arithmetic_domains(assumptions);
+    let retain = retains_written_statement_domains(assumptions);
     let mut require = |goal| {
         if retain {
             let mut obligation = ProofObligation::verification_condition(goal)
@@ -938,7 +938,7 @@ fn add_narrowing_bound_obligation(
     condition: StoredConditionTerm,
     context: &'static str,
 ) -> Option<()> {
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         obligations.push(
             ProofObligation::verification_condition(Proposition::condition_is(condition, true))
                 .with_context(context)
@@ -3560,7 +3560,7 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         ProgramExpression::TypedLoad { source, .. } => source.as_ref(),
         _ => None,
     };
-    let bounds = retains_written_arithmetic_domains(assumptions)
+    let bounds = retains_written_statement_domains(assumptions)
         .then(|| indexed_access_bounds(state, expression, IndexedAccess::Read))
         .flatten();
     let conditional_context = bounds.as_ref().map(|[lower, upper]| {

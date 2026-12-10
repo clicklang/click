@@ -145,7 +145,7 @@ fn execute_program_lvalue_assignment_paths_with_source(
     let bounds = assumptions
         .retains_required_obligations()
         .then(|| {
-            let access = if retains_written_arithmetic_domains(assumptions) {
+            let access = if retains_written_statement_domains(assumptions) {
                 IndexedAccess::WrittenStore
             } else {
                 IndexedAccess::ImplicitStore
@@ -257,7 +257,7 @@ fn execute_program_lvalue_assignment_paths_with_source(
             Box::new(upper),
         ))
         .with_context("indexed store requires an in-bounds index")
-        .with_statement_entry_required(retains_written_arithmetic_domains(assumptions));
+        .with_statement_entry_required(retains_written_statement_domains(assumptions));
         for path in &mut paths {
             path.obligations.push(requirement.clone());
         }
@@ -6357,7 +6357,7 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    let retain = retains_written_arithmetic_domains(assumptions);
+    let retain = retains_written_statement_domains(assumptions);
     let conditions = {
         let _boolean = retain.then(super::ConditionValueScope::enter);
         evaluate_retained_condition_paths(state, condition, assumptions, budget)?

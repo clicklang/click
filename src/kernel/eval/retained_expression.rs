@@ -36,7 +36,7 @@ fn evaluate_arithmetic_operand(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    if !retains_written_arithmetic_domains(assumptions) {
+    if !retains_written_statement_domains(assumptions) {
         return evaluate_expression_value_paths(state, expression, assumptions, budget);
     }
     let reading = match operation {
@@ -318,7 +318,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         );
     }
     if let ProgramExpression::And(left, right) | ProgramExpression::Or(left, right) = expression
-        && retains_written_arithmetic_domains(assumptions)
+        && retains_written_statement_domains(assumptions)
     {
         let short_circuit = matches!(expression, ProgramExpression::Or(..));
         let literal = ProgramExpression::value(int32(u32::from(short_circuit)));
@@ -703,7 +703,7 @@ fn evaluate_binary_paths(
                     crate::kernel::spec::execution_rust_shift(op, &left_value, &right_value)
                 {
                     let mut obligations = obligations;
-                    if retains_written_arithmetic_domains(assumptions) {
+                    if retains_written_statement_domains(assumptions) {
                         obligations.extend(
                             required
                                 .into_iter()
@@ -1516,7 +1516,13 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         {
             indexed_access_bounds(state, expression, IndexedAccess::Read).is_some()
         }
-        E::Add(left, right)
+        E::Equal(left, right)
+        | E::NotEqual(left, right)
+        | E::LessThan(left, right)
+        | E::LessEqual(left, right)
+        | E::GreaterThan(left, right)
+        | E::GreaterEqual(left, right)
+        | E::Add(left, right)
         | E::Subtract(left, right)
         | E::Multiply(left, right)
         | E::Divide(left, right)
@@ -1526,21 +1532,6 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
             scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
         }
         _ => false,
-    }
-}
-
-fn scalar_conditional_test(state: &ExecutionState, condition: &ProgramExpression) -> bool {
-    use ProgramExpression as E;
-    match condition {
-        E::Equal(left, right)
-        | E::NotEqual(left, right)
-        | E::LessThan(left, right)
-        | E::LessEqual(left, right)
-        | E::GreaterThan(left, right)
-        | E::GreaterEqual(left, right) => {
-            scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
-        }
-        _ => scalar_arithmetic_operand(state, condition),
     }
 }
 
@@ -1555,14 +1546,16 @@ fn prepare_scalar_conditional_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
-    if !scalar_conditional_test(state, condition)
+    if !scalar_arithmetic_operand(state, condition)
         || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm))
     {
         return Ok(None);
     }
 
+    let needs_condition_value = super::ConditionValueScope::is_active();
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
+        let _boolean = super::ConditionValueScope::enter();
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
@@ -1617,7 +1610,7 @@ fn prepare_scalar_conditional_paths(
                 }));
         }
         let reading = ARITHMETIC_OPERAND_READING.get();
-        if !matches!(reading, OperandReading::Selected) {
+        if needs_condition_value || !matches!(reading, OperandReading::Selected) {
             let [then_value, else_value] = arms.each_ref().map(|arm| {
                 let ExpressionOutcome::Value(value) = &arm.outcome else {
                     unreachable!("prepared arithmetic arm is a value")
@@ -1670,7 +1663,7 @@ fn conditional_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    if retains_written_arithmetic_domains(assumptions)
+    if retains_written_statement_domains(assumptions)
         && let Some(paths) = prepare_scalar_conditional_paths(
             state,
             condition,
@@ -1820,7 +1813,7 @@ pub(super) fn c_shift_paths(
     use super::operators::{
         signed_shift_fits_from_bounds, signed_shift_result_path, split_on_undefined_behavior,
     };
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         if let Some(domain) = operands.logical_domain(op, None) {
             let mut requirement =
                 ProofObligation::verification_condition(domain.proposition().clone())

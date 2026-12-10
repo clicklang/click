@@ -114,7 +114,7 @@ pub(super) fn retained_signed_arithmetic_requirement(
     [left, right]: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
 ) -> Option<ProofObligation> {
-    if !retains_written_arithmetic_domains(assumptions) {
+    if !retains_written_statement_domains(assumptions) {
         return None;
     }
     let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
@@ -1391,7 +1391,7 @@ fn wide_multiply_paths<V>(
     finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
 ) -> Vec<ExpressionPath<V>> {
     let destination = MachineIntegerType::Int128;
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         let product = IntegerTerm::multiply(left, right);
         let domain = Proposition::arithmetic_result_range(destination, product.clone());
         let mut requirement = ProofObligation::verification_condition(domain)
@@ -1674,7 +1674,7 @@ fn wide_division_paths<V>(
     let mut paths = Vec::new();
     let zero = crate::kernel::IntegerComparisonOperator::Equal
         .condition(right.clone(), IntegerTerm::constant_i64(0));
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         let mut domain = Proposition::condition_is(zero, false);
         if destination == MachineIntegerType::Int128 {
             let minimum = crate::kernel::IntegerComparisonOperator::Equal
@@ -2633,7 +2633,7 @@ fn apply_same_allocation_pointer_operation(
     assumptions: &PureFactContext,
     apply: impl FnOnce(Address, Address, ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         // This domain proves both nonnull guards and the common allocation.
         // An explicit proof is owed at entry, before adding it to the path.
         let domain = same_allocation_proposition(&left, &right);
@@ -5382,7 +5382,7 @@ pub(in crate::kernel) fn apply_program_shift_left(
             assumptions,
         );
     }
-    if retains_written_arithmetic_domains(assumptions)
+    if retains_written_statement_domains(assumptions)
         || left.numeric_value().program_type() == ProgramType::Int64
         || right.numeric_value().program_type() == ProgramType::Int64
     {
@@ -5483,7 +5483,7 @@ pub(in crate::kernel) fn apply_program_shift_right(
             assumptions,
         );
     }
-    if retains_written_arithmetic_domains(assumptions)
+    if retains_written_statement_domains(assumptions)
         || left.numeric_value().program_type() == ProgramType::Int64
         || right.numeric_value().program_type() == ProgramType::Int64
     {
@@ -5906,7 +5906,7 @@ fn apply_retained_uint64_shift(
     let finish = move |facts, obligations| {
         retained_uint64_operator_path(left.operator_binary(operation, count), facts, obligations)
     };
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         let bounds = negative
             .into_iter()
             .chain([too_large])
