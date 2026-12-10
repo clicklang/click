@@ -12778,7 +12778,7 @@ fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer
     .unwrap();
     assert_eq!(
         crate::surface::printing::source_click_proposition(&surface),
-        "accepts((selected_arg() as uint32))"
+        "accepts(selected_arg())"
     );
     let malformed = predicate(vec![Term::ArrayReadPoint(state.program_point()), argument]);
     assert!(
@@ -14590,4 +14590,32 @@ fn a_literal_root_raises_at_its_written_carrier() {
         .expect("the written literal is spelled");
         assert_eq!(raised, written, "{word:?} at {observed:?}");
     }
+}
+
+/// A machine call is spelled from its callee's declared result type: the
+/// call as written where the root reads it at that type, a cast where the
+/// root reads its word at the other signedness, and no spelling where the
+/// node retains no declaration.
+#[test]
+fn machine_call_raises_bare_at_its_declared_type_and_cast_at_the_other_signedness() {
+    use crate::kernel::{KernelTerm, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let names = BTreeMap::new();
+    let raise = |term: &KernelTerm| {
+        raise_kernel_term(term, ParameterBinding::default(), &state, &names)
+            .map(|raised| diagnostics::describe_contract_expression(&raised))
+    };
+    let int32 = KernelType::Program(ProgramType::Int32);
+    let declared = KernelTerm::declared_call(int32.clone(), "pick".into(), vec![], int32.clone());
+    assert_eq!(raise(&declared).as_deref(), Some("pick()"));
+    let reinterpreted = KernelTerm::declared_call(
+        KernelType::Program(ProgramType::UInt32),
+        "pick".into(),
+        vec![],
+        int32,
+    );
+    assert_eq!(raise(&reinterpreted).as_deref(), Some("(pick() as uint32)"));
+    let undeclared = KernelTerm::signed_atom_key_call("pick".into(), vec![]);
+    assert_eq!(raise(&undeclared), None);
 }
