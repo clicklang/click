@@ -17727,6 +17727,7 @@ impl ReasoningPolicy {
     pub(super) const ASSUME_HELD_RESOURCE_DOMAINS: Self = Self(1 << 9);
     pub(super) const RETAIN_REQUIRED_OBLIGATIONS: Self = Self(1 << 10);
     pub(super) const RETAIN_ARGUMENT_DOMAINS: Self = Self(1 << 11);
+    pub(super) const RETAIN_WRITTEN_STATEMENT_DOMAINS: Self = Self(1 << 12);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

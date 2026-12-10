@@ -90,6 +90,7 @@ pub(in crate::surface) struct OpenObligationProbe {
     /// A lowering refusal which has no requirement for the planner to prove.
     pub(in crate::surface) terminal_lowering_refusal: Option<ClickError>,
     collect_step_requirements: bool,
+    collect_written_statement_domains: bool,
 }
 
 thread_local! {
@@ -121,13 +122,19 @@ pub(in crate::surface) fn without_open_obligation_probe<R>(operation: impl FnOnc
 pub(in crate::surface) fn probe_open_obligations<R>(
     operation: impl FnOnce() -> R,
 ) -> (R, OpenObligationProbe) {
-    probe_obligations(false, operation)
+    probe_obligations(false, false, operation)
 }
 
 pub(in crate::surface) fn probe_step_obligations<R>(
     operation: impl FnOnce() -> R,
 ) -> (R, OpenObligationProbe) {
-    probe_obligations(true, operation)
+    probe_obligations(true, false, operation)
+}
+
+pub(in crate::surface) fn probe_written_step_obligations<R>(
+    operation: impl FnOnce() -> R,
+) -> (R, OpenObligationProbe) {
+    probe_obligations(true, true, operation)
 }
 
 pub(in crate::surface) fn collecting_step_requirements() -> bool {
@@ -141,6 +148,7 @@ pub(in crate::surface) fn collecting_step_requirements() -> bool {
 
 fn probe_obligations<R>(
     collect_step_requirements: bool,
+    collect_written_statement_domains: bool,
     operation: impl FnOnce() -> R,
 ) -> (R, OpenObligationProbe) {
     struct Restore(Option<OpenObligationProbe>);
@@ -153,6 +161,7 @@ fn probe_obligations<R>(
     let previous = OPEN_OBLIGATION_PROBE.with(|probe| {
         probe.borrow_mut().replace(OpenObligationProbe {
             collect_step_requirements,
+            collect_written_statement_domains,
             ..OpenObligationProbe::default()
         })
     });
@@ -597,6 +606,15 @@ pub(in crate::surface) fn certified_statement_transitions(
     }
     if collecting_step_requirements() {
         assumptions = assumptions.retaining_required_obligations();
+    }
+    let collect_written_statement_domains = OPEN_OBLIGATION_PROBE.with(|probe| {
+        probe
+            .borrow()
+            .as_ref()
+            .is_some_and(|probe| probe.collect_written_statement_domains)
+    });
+    if collect_written_statement_domains {
+        assumptions = assumptions.retaining_written_statement_domains();
     }
     let mut budget = ExecutionBudget::continuing_from(*next_kernel_variable)
         .with_next_opaque_call(*next_opaque_call);

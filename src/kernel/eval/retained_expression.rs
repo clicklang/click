@@ -893,6 +893,23 @@ fn evaluate_binary_paths(
                     }
                 {
                     let operands = [a, b].map(|value| value.machine().expect("signed word").1);
+                    if op == Op::Add
+                        && let Some(requirement) =
+                            super::operators::retained_signed_addition_requirement(
+                                format,
+                                operands,
+                                assumptions,
+                            )
+                    {
+                        let mut obligations = obligations;
+                        obligations.push(requirement);
+                        paths.push(ExecutionValuePath {
+                            outcome: ExpressionOutcome::Value(value),
+                            facts,
+                            obligations,
+                        });
+                        continue;
+                    }
                     let overflow = match (format, op) {
                         (MachineIntegerType::Int32, Op::Add) => {
                             let terms = operands.map(|word| {
