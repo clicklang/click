@@ -4806,7 +4806,7 @@ fn a_resolved_thread_create_memory_raises_at_the_resolving_statement() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: verifies and audits both worker joins in the fork/join example"]
-fn worker_predicates_round_trip_at_the_create_effect() {
+fn fork_join_worker_facts_round_trip() {
     let source = concat!(
         "target \"x86_64-unknown-linux-gnu\";\nruntime \"modeled-pthread\";\n",
         include_str!("../../../examples/concurrency-fork-join/fork_join.click"),
@@ -4831,6 +4831,23 @@ fn worker_predicates_round_trip_at_the_create_effect() {
                 fields[0] == "same" && fields[7].contains(".effect") && fields[7].contains(job)
             }),
             "{predicates:#?}"
+        );
+    }
+    for index in [0, 1] {
+        let cell = format!("output[{index}]) == 11");
+        let instances: Vec<_> = records
+            .iter()
+            .map(|record| record.split('\t').collect::<Vec<_>>())
+            .filter(|fields| {
+                fields[4] == "instantiate"
+                    && fields[6].ends_with(&cell)
+                    && fields[11].ends_with("(in fill_parallel)")
+            })
+            .collect();
+        assert!(!instances.is_empty(), "output[{index}] was not audited");
+        assert!(
+            instances.iter().all(|fields| fields[0] == "same"),
+            "{instances:#?}"
         );
     }
 }
