@@ -8572,6 +8572,18 @@ pub(super) fn synthesize_surface_resource_subject(
             });
             return None;
         }
+        // A proof tactic can produce an instance immediately before the
+        // region whose footprint includes it. That region's entry already
+        // names the exact instance even when there is no proof mark for
+        // the tactic itself.
+        if instance
+            .introduction()
+            .is_some_and(|mint| mint.minted_by.proof_step_callee().is_some())
+            && let Some(entry) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
+            && let Some(subject) = spell_instance_at_footprint_entry(instance, entry)
+        {
+            return Some(subject);
+        }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
             let points = slot.borrow();
             let points = points.as_ref()?;

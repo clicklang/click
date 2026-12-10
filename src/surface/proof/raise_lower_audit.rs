@@ -2671,6 +2671,66 @@ int32 fill(int32* p) {
     }
 
     #[test]
+    fn a_tactic_output_raises_at_the_entry_of_the_call_using_it() {
+        let records = round_trip_records(
+            "cell.md",
+            r#"
+```c filename=cell.c
+struct slot { int32 value; };
+int32 read_slot(struct slot *p) { return p->value; }
+int32 caller(struct slot *p) { return read_slot(p); }
+```
+```click
+verifying "cell.c";
+resource cell(p: struct slot*) {
+    field tag: int32;
+    owns p->value;
+}
+tactic remake(p: struct slot*) {
+    consumes before: cell(p);
+    produces after: cell(p);
+} by {
+    unfold(before);
+    let after = fold(cell(p), { tag: 0 });
+}
+int32 read_slot(struct slot* p) {
+    owns state: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    unfold(state);
+    step();
+    fold(state);
+    close();
+}
+int32 caller(struct slot* p) {
+    consumes input_cell: cell(p);
+    produces output_cell: cell(p);
+    requires p->value == 5;
+    ensures result == 5;
+} by {
+    let { after: output_cell } = remake(p, { before: input_cell });
+    step(read_slot, { state: output_cell });
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let containment = records.iter().find(|fields| {
+            fields[2] == "ResourceContains"
+                && fields[4] == "step"
+                && fields[6].contains(".footprint")
+        });
+        let containment = containment.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(containment[0], "same", "{containment:#?}");
+        assert!(
+            containment[7].contains(".entry, output_cell)"),
+            "{containment:#?}"
+        );
+    }
+
+    #[test]
     fn a_pure_call_argument_keeps_its_struct_pointer_allocation_view() {
         let records = round_trip_records(
             "argument.md",
