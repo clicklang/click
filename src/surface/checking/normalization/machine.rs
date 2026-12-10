@@ -1,6 +1,6 @@
 //! Normalize selected machine operands while keeping shared conditionals and folds.
 use super::*;
-use crate::kernel::{KernelTermImport, KernelType, MachineBinaryOp, MachineCastSpelling as Cast};
+use crate::kernel::{KernelType, MachineBinaryOp, MachineCastSpelling as Cast};
 
 fn format(root: &KernelTerm) -> MachineIntegerType {
     let KernelType::Program(carrier) = root.ty() else {
@@ -286,14 +286,9 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                             normalize(&opened).unwrap_or(opened)
                         }
                     }
-                    _ => {
-                        // Deletion blocker: no other machine producer reaches this
-                        // rule in the mdtests or the library tests.
-                        let field =
-                            StoredMachineTerm::from_root(term.clone()).expect("machine operand");
-                        KernelTermImport::for_exact_field_inputs()
-                            .machine(format(term), &normalize_bitvector(field.old_form()))
-                    }
+                    // No other machine producer has a normalization rule: it
+                    // stays as written.
+                    _ => term.clone(),
                 };
                 (term, value)
             }
@@ -618,23 +613,6 @@ fn reduce_bitwise(
             Left
         }),
         _ => None,
-    }
-}
-
-pub(super) fn normalize_written_bitwise(
-    operator: MachineBinaryOp,
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldMachineTerm {
-    match reduce_bitwise(
-        operator,
-        MachineOperandView::Old(&left),
-        MachineOperandView::Old(&right),
-    ) {
-        Some(BitwiseReduction::Left) => left,
-        Some(BitwiseReduction::Right) => right,
-        Some(BitwiseReduction::Bits(bits)) => OldMachineTerm::constant(bits),
-        None => OldMachineTerm::written_binary(MachineIntegerType::Int32, operator, left, right),
     }
 }
 
