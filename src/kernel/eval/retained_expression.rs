@@ -1176,26 +1176,18 @@ fn evaluate_binary_paths(
                 && matches!(pointer_result_use, PointerResultUse::Value)
                 && retains_written_statement_domains(assumptions)
                 && let Some((width, _)) = &pointer_arithmetic
-                && let Some([lower, upper]) =
-                    written_pointer_formation_bounds(state, &left_value, &right_value, *width)
             {
-                let context = assumptions
-                    .clone()
-                    .assume_proposition(lower.clone())
-                    .assume_proposition(upper.clone());
-                obligations.push(
-                    ProofObligation::verification_condition(Proposition::And(
-                        Box::new(lower),
-                        Box::new(upper),
-                    ))
-                    .with_context("pointer formation requires an in-bounds offset or the endpoint")
-                    .with_statement_entry_required(true),
-                );
-                Some(context)
+                retain_written_pointer_formation(
+                    state,
+                    [&left_value, &right_value],
+                    *width,
+                    assumptions,
+                    &mut obligations,
+                )
             } else {
                 None
             };
-            let assumptions = formation_context.as_ref().unwrap_or(assumptions);
+            let assumptions = formation_context.as_deref().unwrap_or(assumptions);
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
@@ -1443,6 +1435,28 @@ fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
         .or_else(|| ProgramValue::from_word32_root(root))
         .or_else(|| crate::kernel::RetainedInt64::from_exact_root(root).map(ProgramValue::Int64))
         .or_else(|| RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64))
+}
+
+// Keep the temporary propositions and fact context off the recursive evaluator's stack.
+#[inline(never)]
+fn retain_written_pointer_formation(
+    state: &ExecutionState,
+    [left, right]: [&ExecutionValue; 2],
+    byte_width: u32,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) -> Option<Box<PureFactContext>> {
+    let [lower, upper] = written_pointer_formation_bounds(state, left, right, byte_width)?;
+    let context = assumptions
+        .clone()
+        .assume_proposition(lower.clone())
+        .assume_proposition(upper.clone());
+    obligations.push(
+        ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+            .with_context("pointer formation requires an in-bounds offset or the endpoint")
+            .with_statement_entry_required(true),
+    );
+    Some(Box::new(context))
 }
 
 fn written_pointer_formation_bounds(
