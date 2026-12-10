@@ -4738,6 +4738,12 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         })
         .flatten();
+    let widen_to_unsigned = narrow_operand.is_some_and(|(widening, _)| {
+        matches!(
+            widening,
+            cast_term!(UInt64FromInt32, _) | cast_term!(UInt64From32, _)
+        )
+    });
     // A 64-bit equality the source wrote between `unsigned long` reads is
     // spelled unsigned throughout; see [`wide_equality_is_unsigned`].
     let wide_equality = format == MachineIntegerType::Int64
@@ -4795,6 +4801,21 @@ fn synthesize_surface_atomic_proposition(
             } else {
                 synthesize_int32_operand(narrow)
             };
+        }
+        // The neighboring word supplies the widening when the narrow
+        // operand is written without its cast. A neutral read must keep
+        // the unsigned type that selected the retained widening.
+        if widen_to_unsigned
+            && matches!(term, OldMachineTerm::MemoryLoad(_, _, kind)
+                if Some(*kind) == crate::kernel::LoadKind::of_type(ProgramType::UInt64))
+            && wide_operand_sign(term, parameter_binding, state) != WideOperandSign::Signed
+        {
+            return synthesize_unsigned_wide_operand(
+                term,
+                parameter_binding,
+                state,
+                bound_variables,
+            );
         }
         // A `uint32` equality's constant whose word reads negative as an
         // `int32` is written as its `uint32` value: the word it compares is

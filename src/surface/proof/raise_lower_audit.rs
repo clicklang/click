@@ -2018,6 +2018,35 @@ void keep(struct pair* p) {
     }
 
     #[test]
+    fn a_word_read_keeps_the_unsigned_widening_it_compares() {
+        let source = r#"
+verifying "wide.c";
+void keep(uint64 *p, uint32 v) {
+    views *p;
+    requires p[0] == (v as uint64);
+    ensures true;
+} by {
+    have p[0] == (v as uint64) by close();
+    step_until(function.exit);
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(
+                source,
+                &[("wide.c", "void keep(uint64 *p, uint32 v) {}")],
+            )
+            .unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "condition:Compare(int64 ==)" && fields[4] == "have")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
