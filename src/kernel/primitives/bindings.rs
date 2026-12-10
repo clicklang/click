@@ -880,6 +880,19 @@ impl AddressBase {
         };
         std::num::NonZeroUsize::new(pointer.addr())
     }
+
+    /// Hashes what [`Self::block_payload`] tells apart without its address:
+    /// equal payloads hash equally, and a load hashes its session id, so the
+    /// hash, and every term fingerprint holding it, repeats from run to run.
+    pub(super) fn hash_block_payload<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Self::Load(load) | Self::SliceData(load) => Some(load.id()).hash(state),
+            Self::AutomaticLocal { binding, .. } => binding.hash(state),
+            Self::StaticObject { binding } => binding.hash(state),
+            Self::ReferenceCarrier { referent, .. } => referent.hash(state),
+            _ => None::<u64>.hash(state),
+        }
+    }
 }
 
 impl BindingName {

@@ -129,7 +129,15 @@ impl Hash for StoredBinaryOperand {
 
 impl KernelTerm {
     /// A written operator refers directly to each selected child producer.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn written_operator(&self) -> Option<OldMachineTerm> {
+        let _conversion = crate::omt_census::enter_if(
+            matches!(
+                self.node(),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            ),
+            "written_operator",
+        );
         match self.node() {
             KernelTermNode::MachineBinary {
                 format,

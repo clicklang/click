@@ -5981,38 +5981,69 @@ fn raise_predicate_pointer_argument(
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
     let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);
-    spelled_at_character_view(expression, pointer.program_type())
+    spelled_at_character_view(expression, pointer, state, pointer.program_type())
 }
 
 /// `expression`, an address route's spelling, at the pointer type `view`.
-/// The address routes name an allocation by its region, which lowers at the
-/// pointer type that region recorded; a character view of it, such as C's
-/// `(unsigned char *)(void *)p`, is spelled through `void *`, whose
-/// conversion to a character pointer keeps the value (C11 6.3.2.3p7).
-fn spelled_at_character_view(expression: SyntaxTerm, view: ProgramType) -> Option<SyntaxTerm> {
-    let SyntaxTerm::RegionAllocation(region) = &expression else {
-        return Some(expression);
-    };
+/// The address routes name an allocation by its region (or an automatic local
+/// by `&name`), which lowers at the declared pointer type; a character view of
+/// it, such as C's `(unsigned char *)(void *)p` or `((&obj) as (uint8 *))`,
+/// must carry that view cast so pointer comparisons retain matching types.
+fn spelled_at_character_view(
+    expression: SyntaxTerm,
+    pointer: &Address,
+    state: &ExecutionState,
+    view: ProgramType,
+) -> Option<SyntaxTerm> {
     if !view.is_character_pointer() {
         return Some(expression);
     }
-    let recorded = SYNTHESIS_RECORDED_POINTS.with(|points| {
-        Some(
-            points
-                .borrow()
-                .as_ref()?
-                .region_allocation(region)
-                .ok()?
-                .program_type(),
-        )
-    })?;
-    if recorded == view {
-        return Some(expression);
+    match &expression {
+        SyntaxTerm::RegionAllocation(region) => {
+            let recorded = SYNTHESIS_RECORDED_POINTS.with(|points| {
+                Some(
+                    points
+                        .borrow()
+                        .as_ref()?
+                        .region_allocation(region)
+                        .ok()?
+                        .program_type(),
+                )
+            })?;
+            if recorded == view {
+                return Some(expression);
+            }
+            synthesize_observation_operand(
+                synthesize_observation_operand(expression, ProgramType::VoidPointer)?,
+                view,
+            )
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
+            if matches!(target.as_ref(), ProgramExpression::Variable(_)) =>
+        {
+            let needs_cast = match &pointer.base {
+                AddressBase::AutomaticLocal { binding, .. } => {
+                    binding.struct_name().is_some() || binding.program_type() != view.pointee_type()
+                }
+                _ => state
+                    .locals()
+                    .name_for_slot(&pointer.with_offset(AddressOffset::constant(0)))
+                    .is_some_and(|name| {
+                        state.locals().aggregate_layout(name).is_some()
+                            || state
+                                .locals()
+                                .scalar_object_type(name)
+                                .is_some_and(|ty| Some(ty) != view.pointee_type())
+                    }),
+            };
+            if needs_cast {
+                synthesize_observation_operand(expression, view)
+            } else {
+                Some(expression)
+            }
+        }
+        _ => Some(expression),
     }
-    synthesize_observation_operand(
-        synthesize_observation_operand(expression, ProgramType::VoidPointer)?,
-        view,
-    )
 }
 
 fn raise_whole_pointer(
@@ -12939,7 +12970,7 @@ fn synthesize_pointer_equality_address(
             bound_variables,
         )
     } else {
-        spelled_at_character_view(expression, program_type)
+        spelled_at_character_view(expression, pointer, state, program_type)
     }
 }
 

@@ -1685,7 +1685,9 @@ impl KernelTermExport {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("machine");
         use KernelTermNode as Node;
         use OldMachineTerm as Old;
         #[cfg(test)]

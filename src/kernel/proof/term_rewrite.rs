@@ -9229,7 +9229,9 @@ impl<'a> TermRewrite<'a> {
             .clone()
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn bits(&mut self, v: &OldMachineTerm) -> OldMachineTerm {
+        let _conversion = crate::omt_census::enter("term_rewrite_bits");
         self.bits_with_match_reduction(v, !MATCH_REDUCTION_SUSPENDED.with(std::cell::Cell::get))
     }
 
