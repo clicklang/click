@@ -47,12 +47,6 @@ pub(crate) fn structural_machine_comparison_view(
             crate::kernel::MachineOperandView::Old(value) => {
                 return Some(ComparisonOperand::Written(value));
             }
-            crate::kernel::MachineOperandView::Shared(root)
-                if format.format().bits() == 32
-                    && let Some(atom) = root.written_machine_atom() =>
-            {
-                return Some(ComparisonOperand::Owned(atom));
-            }
             _ => {}
         }
         operand

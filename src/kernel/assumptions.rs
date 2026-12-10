@@ -16379,9 +16379,18 @@ mod shared_load_atom_comparison_tests {
             for right in forms(b) {
                 let (lo, ll, lr) = left.as_fact_comparison().unwrap();
                 let (ro, rl, rr) = right.as_fact_comparison().unwrap();
-                let expected = lo == ro
-                    && terms_equal_with_load_atoms(&ll, &rl, &|_, _| true)
-                    && terms_equal_with_load_atoms(&lr, &rr, &|_, _| true);
+                // A shared 32-bit literal is one typed root whatever its
+                // written spelling, so equal bits are the same operand.
+                let same = |a: &OldMachineTerm, b: &OldMachineTerm| {
+                    terms_equal_with_load_atoms(a, b, &|_, _| true)
+                        || crate::kernel::MachineOperandView::from(a)
+                            .word32_constant()
+                            .is_some_and(|value| {
+                                crate::kernel::MachineOperandView::from(b).word32_constant()
+                                    == Some(value)
+                            })
+                };
+                let expected = lo == ro && same(&ll, &rl) && same(&lr, &rr);
                 assert_eq!(
                     boolean_operands_equal_with_load_atoms(
                         left.producer_view(),
