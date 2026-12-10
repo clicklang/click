@@ -675,14 +675,17 @@ impl Elaborator<'_> {
             } if method == "as_ptr" && arguments.is_empty() => {
                 if let Some(ClickType::Program(InterfaceType::Slice(element))) =
                     self.contract_expression_click_type(receiver, typing)
+                    && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                    && !matches!(pointee, ProgramType::Parameter(_))
                 {
-                    return element.thin_pointer_type().pointee_type();
+                    return Some(pointee);
                 }
                 let slice = contract_expression_as_program_expression(receiver)?;
                 match self.declarations.slice_expression_type(&slice, typing)? {
-                    ProgramType::SlicePointer(element) => {
-                        element.thin_pointer_type().pointee_type()
-                    }
+                    ProgramType::SlicePointer(element) => element
+                        .thin_pointer_type()
+                        .pointee_type()
+                        .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
                     _ => None,
                 }
             }
@@ -695,22 +698,21 @@ impl Elaborator<'_> {
                     (crate::surface::RUST_SLICE_AS_PTR, [slice]) => {
                         if let Some(ClickType::Program(InterfaceType::Slice(element))) =
                             self.contract_expression_click_type(slice, typing)
+                            && let Some(pointee) = element.thin_pointer_type().pointee_type()
+                            && !matches!(pointee, ProgramType::Parameter(_))
                         {
-                            return element.thin_pointer_type().pointee_type();
+                            return Some(pointee);
                         }
                         let slice = contract_expression_as_program_expression(slice)?;
                         match self.declarations.slice_expression_type(&slice, typing)? {
-                            ProgramType::SlicePointer(element) => {
-                                element.thin_pointer_type().pointee_type()
-                            }
+                            ProgramType::SlicePointer(element) => element
+                                .thin_pointer_type()
+                                .pointee_type()
+                                .filter(|pointee| !matches!(pointee, ProgramType::Parameter(_))),
                             _ => None,
                         }
                     }
-                    _ => self
-                        .contract_expression_click_type(expression, typing)?
-                        .interface_type()?
-                        .pointee_type()
-                        .map(InterfaceType::to_kernel_type),
+                    _ => None,
                 }
             }
             _ => None,

@@ -1188,59 +1188,13 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         {
             return Ok(self.closed_focused());
         }
-        let fact_available = |side: &Proposition| {
-            compound_available.contains(&std::ptr::from_ref(side))
-                || available(side)
-                || facts.contains(side)
-                || crate::kernel::spec::sequence_membership_view(side)
-                    .as_ref()
-                    .is_some_and(&available)
-                || super::fact_reasoning::order_claim_forms(side)
-                    .iter()
-                    .any(|form| facts.contains(form))
-                || super::arithmetic_special::known_pointer_alignment(side, facts.assumptions())
-                || super::arithmetic_special::known_signed_addition_bound(side, facts.assumptions())
-                || bridge_available(side)
-                || crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    side,
-                )
-                .iter()
-                .any(|reading| available(reading) || bridge_available(reading))
-        };
-        let leaf_available = |side: &Proposition| {
-            fact_available(side)
-                || super::fact_reasoning::computes_leaf(side)
-                || crate::kernel::machine_integer::comparison::integer_readings_with_promotions(
-                    side,
-                )
-                .iter()
-                .any(super::fact_reasoning::computes_leaf)
-        };
         // An implication whose consequent is an available fact holds
         // whatever its antecedent: one lookup of the consequent, as a guarded
-        // requirement (`left implies requirement`) or a multi-guard invariant
-        // bundle member (`g1 implies ... implies requirement`) needs once its
-        // requirement is known. Only peel down to the innermost non-implication
-        // consequent so we never hash intermediate suffix spines, and keep
-        // constant computation (`computes_leaf`) explicit under implications.
+        // requirement (`left implies requirement`) needs once its
+        // requirement is known.
         let consequent_available = |side: &Proposition| {
-            let Proposition::Implies(_, first) = side else {
-                return false;
-            };
-            let mut consequent = first.as_ref();
-            if let Proposition::Implies(_, second) = consequent {
-                if !matches!(second.as_ref(), Proposition::Implies(_, _))
-                    && (available(consequent) || facts.contains(consequent))
-                {
-                    return true;
-                }
-                while let Proposition::Implies(_, next) = consequent {
-                    consequent = next.as_ref();
-                }
-            }
-            fact_available(consequent)
-                || (matches!(consequent, Proposition::And(..) | Proposition::Or(..))
-                    && first_unavailable_connective_side(consequent, &fact_available).is_none())
+            matches!(side, Proposition::Implies(_, consequent)
+                if available(consequent) || facts.contains(consequent))
         };
         if consequent_available(proposition) {
             return Ok(self.closed_focused());
@@ -1252,8 +1206,18 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         if !matches!(proposition, Proposition::And(..) | Proposition::Or(..)) {
             return Err(PropositionCloseError::Unavailable);
         }
-        let side_available =
-            |side: &Proposition| leaf_available(side) || consequent_available(side);
+        let side_available = |side: &Proposition| {
+            compound_available.contains(&std::ptr::from_ref(side))
+                || available(side)
+                || consequent_available(side)
+                || facts.contains(side)
+                || super::fact_reasoning::order_claim_forms(side)
+                    .iter()
+                    .any(|form| facts.contains(form))
+                || super::fact_reasoning::computes_leaf(side)
+                || super::arithmetic_special::known_pointer_alignment(side, facts.assumptions())
+                || bridge_available(side)
+        };
         match first_unavailable_connective_side(proposition, &side_available) {
             None => Ok(self.closed_focused()),
             Some(missing) => Err(PropositionCloseError::UnavailableSide(missing.clone())),
@@ -4145,48 +4109,6 @@ mod tests {
                 arguments: vec![Term::Bitvector32(OldMachineTerm::var(introduced).into())],
             }
         );
-    }
-
-    #[test]
-    fn close_by_fact_closes_multi_guard_implication_with_conjunction_consequent() {
-        let g1 = Proposition::Predicate {
-            name: "g1".to_string(),
-            arguments: vec![],
-        };
-        let g2 = Proposition::Predicate {
-            name: "g2".to_string(),
-            arguments: vec![],
-        };
-        let a = Proposition::Predicate {
-            name: "a".to_string(),
-            arguments: vec![],
-        };
-        let b = Proposition::Predicate {
-            name: "b".to_string(),
-            arguments: vec![],
-        };
-        let goal = Proposition::Implies(
-            Box::new(g1),
-            Box::new(Proposition::Implies(
-                Box::new(g2),
-                Box::new(Proposition::And(Box::new(a.clone()), Box::new(b.clone()))),
-            )),
-        );
-        let branch = ProofBranch::new(
-            ProofObligation::Proposition(PropositionObligation::new(goal, ())),
-            ProofBranchState {
-                facts: PureFactStore::from_ordered(&[a, b]),
-                execution: None,
-            },
-        );
-        let proof: ProofObject<(), ProofObligation<(), Arc<OutcomeProofState<()>>>, ()> =
-            ProofObject::root((), branch);
-        let closed = proof
-            .apply_close_by_fact(PropositionKnownContext::Exact)
-            .unwrap_or_else(|_| {
-                panic!("multi-guard implication with available conjunction consequent should close")
-            });
-        assert!(closed.state().open_branches().is_empty());
     }
 
     #[cfg(test)]

@@ -265,30 +265,6 @@ fn initialize_script_layout<'a>(
             )
         });
     let invariant_bodies = names_every_invariant.then_some(grouped);
-    // When the script does not give each invariant its own body, every
-    // invariant runs `shared`. Hoisting any leading standalone fact-introducing
-    // prefix (`have`, `reveal`, `apply`) into `helpers` runs it once into the
-    // phase state instead of once per invariant, preserving the exact proof
-    // state seen by each invariant's entry goal.
-    let (helper_end, helpers, rest) = if names_every_invariant {
-        (helper_end, helpers, rest)
-    } else {
-        let shared_helper_end = tactics
-            .iter()
-            .position(|tactic| {
-                !matches!(
-                    tactic,
-                    ProofTactic::Have(_) | ProofTactic::Reveal(_) | ProofTactic::ApplyTheorem(_)
-                )
-            })
-            .unwrap_or(tactics.len());
-        let helpers = source_indices[..shared_helper_end]
-            .iter()
-            .copied()
-            .zip(&tactics[..shared_helper_end])
-            .collect::<Vec<_>>();
-        (shared_helper_end, helpers, &tactics[shared_helper_end..])
-    };
     // A closing call that stands for the rest of the phase is a whole-phase
     // closer. An earlier one belongs to an individual invariant proof.
     let closer_start = if names_every_invariant {
@@ -327,17 +303,13 @@ struct InitializePhaseExpansion {
 }
 
 impl InitializePhaseExpansion {
-    fn new(
-        layout: &InitializeScriptLayout<'_>,
-        phase_start: usize,
-        helper_certificate_tactics: usize,
-    ) -> Self {
+    fn new(layout: &InitializeScriptLayout<'_>, phase_start: usize) -> Self {
         let mut sites = layout.closers.clone();
         if layout.is_whole_proof() {
             sites.push(phase_start);
         }
         Self {
-            helpers: helper_certificate_tactics,
+            helpers: layout.helpers.len(),
             individual_bodies: layout.invariant_bodies.is_some(),
             sites,
             shared_start: layout.shared_source_indices.first().copied(),
@@ -486,18 +458,12 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         // its source position, as the other phases address theirs.
         phase = phase.at_source_tactic(*source_index);
         let checkpoint = phase.checkpoint();
-        phase = match helper {
-            ProofTactic::Have(have) => check_loop_phase_have(&phase, have, "initialization")?,
-            _ => {
-                let driver = phase.driver();
-                if let ProofTactic::ApplyTheorem(application) = helper {
-                    driver.apply_theorem_application(application)?
-                } else {
-                    let step = ProofStep::from_leaf_tactic(helper)
-                        .expect("definition helpers have certificate steps");
-                    driver.apply_step(step)?
-                }
-            }
+        phase = if let ProofTactic::Have(have) = helper {
+            check_loop_phase_have(&phase, have, "initialization")?
+        } else {
+            let step = ProofStep::from_leaf_tactic(helper)
+                .expect("definition helpers have certificate steps");
+            phase.driver().apply_step(step)?
         };
         if let Some(site) = initialize_site
             && capture_selects_source(expansion_capture.as_deref(), site, *source_index)
@@ -511,11 +477,6 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         }
     }
     // The invariant bodies are not the last helper's.
-    let helper_certificate_tactics = if layout.helpers.is_empty() {
-        0
-    } else {
-        phase.certificate().to_proof_tactics().len()
-    };
     phase = phase.at_site(&phase_site);
     let mut completions = Vec::new();
     for (invariant_index, (item, goals)) in invariant_items
@@ -653,11 +614,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         }
     }
     Ok(CheckedLoopInitialization {
-        expansion: InitializePhaseExpansion::new(
-            &layout,
-            initialize_source_index,
-            helper_certificate_tactics,
-        ),
+        expansion: InitializePhaseExpansion::new(&layout, initialize_source_index),
         certificate: phase.certificate(),
         entry_goals,
         completions,
