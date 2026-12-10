@@ -1883,6 +1883,40 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn bytes_of_a_static_struct_array_round_trip() {
+        let records = raised_round_trips(
+            "static_struct_array_byte_reads.md",
+            r#"
+```c filename=counter.c
+#include <stdint.h>
+struct counter { int32_t value; uint8_t name; };
+struct counter counters[] = {{10, 97}, {20, 98}};
+int lookup(void) { return counters[0].name; }
+```
+```click
+verifying "counter.c";
+
+int32 lookup() {
+    requires counters[0].name == 97;
+    requires counters[1].name == 98;
+    ensures result == 97;
+    ensures counters[1].name == 98;
+}
+```
+"#,
+        );
+        let byte_reads: Vec<_> = records
+            .iter()
+            .filter(|(_, raised)| raised.contains("load<uint8>") && raised.contains("counters"))
+            .collect();
+        assert_eq!(byte_reads.len(), 2, "{records:#?}");
+        assert!(
+            byte_reads.iter().all(|(outcome, _)| outcome == "same"),
+            "{byte_reads:#?}"
+        );
+    }
+
+    #[test]
     fn implicit_return_model_match_names_the_folded_field() {
         for (name, text, expected) in [
             (

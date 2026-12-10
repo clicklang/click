@@ -9214,6 +9214,13 @@ fn synthesize_cell_place(
         value_type
     };
     let address = if value_type == ProgramType::UInt8 {
+        // Static storage can be named by an aggregate declaration rather
+        // than a scalar pointer. Take its byte view through `void *`.
+        let address = if pointer.base.is_static_storage_block() {
+            synthesize_observation_operand(address, ProgramType::VoidPointer)?
+        } else {
+            address
+        };
         retype_pointer_arithmetic(
             address,
             ProgramType::UInt8Pointer,
