@@ -52,3 +52,14 @@ The probe compared the root's term type with the target format, not a binary nod
 so "Int64->Int32 MachineBinary" may be a 32-bit operator whose term was typed Int64 being read back at
 its own format, or a genuine narrowing. Whether consumers read a width change as truncation or
 extension (`shared_value_reading`, `value_reading`) is unverified.
+
+## A2 (long-term, not started): format-carrying operand view
+
+B1 ships as A1: the observation key is (format, same-width erased root); the observation keeps its source
+root and builds the same-width retype lazily, once per observation, only when `operand_view()` is read.
+The full producer-side fix (b) is A2: `MachineOperandView::Shared` carries the observation format (or a
+`Reading { format, root }` variant), and every signedness/width read on a shared view goes through it.
+Scale at master b38b828a3c: MachineOperandView in ~247 kernel files, ~195 `Shared(..)` match arms,
+~1,600 `.operand_view()` calls. Route: (1) typed format accessor on the view, every consumer migrated,
+behaviour-neutral (root.ty()); (2) the source flips to the observation format. Crosses lanes (Y's
+condition-side files, X's comparison.rs); the coordinator schedules it.
