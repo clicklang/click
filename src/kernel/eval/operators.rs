@@ -114,11 +114,7 @@ pub(super) fn retained_signed_arithmetic_requirement(
     [left, right]: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
 ) -> Option<ProofObligation> {
-    if !assumptions.retains_written_statement_domains()
-        || assumptions.retains_argument_obligations()
-        || SpecificationAccessScope::is_active()
-        || IN_CONDITIONAL_OPERAND.get()
-    {
+    if !retains_written_arithmetic_domains(assumptions) {
         return None;
     }
     let goal = Proposition::signed_arithmetic_domain_views(format, op, left, right);
