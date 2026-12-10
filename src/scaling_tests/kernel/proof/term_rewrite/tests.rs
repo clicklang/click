@@ -2689,3 +2689,50 @@ fn word_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
         "comparison work grows with unrelated replacements: {measured:?}"
     );
 }
+
+#[test]
+fn load_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replacements() {
+    // A comparison of a load with a literal is admitted to the shared walker
+    // by its node kinds alone; unrelated replacements never add work and
+    // leave the comparison as it is.
+    let mut measured = Vec::new();
+    for unrelated in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(crate::kernel::SymbolicMemory::new());
+        let pointer = Address::new(
+            AddressBase::Symbolic(Variable(974_000)),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(974_001)), 4),
+        );
+        let read = OldMachineTerm::read_named(
+            crate::kernel::ProgramPoint::at(&memory),
+            Box::new(pointer),
+            LoadKind::Int32,
+        );
+        let input = StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&read, &OldMachineTerm::constant(0)],
+        );
+        let program_values = (0..unrelated)
+            .map(|index| {
+                (
+                    Variable(975_000 + index as u64),
+                    TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let integer = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let mut rewrite = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+        let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.rewrite_written_field(&input)
+        });
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(output, input);
+        measured.push(work);
+    }
+    assert!(
+        measured.iter().all(|work| *work == measured[0]),
+        "comparison work grows with unrelated replacements: {measured:?}"
+    );
+}
