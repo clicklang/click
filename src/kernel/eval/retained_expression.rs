@@ -620,16 +620,19 @@ pub(super) fn inline_array_address_paths(
 }
 
 #[derive(Clone, Copy)]
-enum PointerResultUse {
+pub(super) enum PointerResultUse {
     Value,
     Access,
+    IndexedRead,
+    IndexedWrite,
 }
 
-/// A dereference consumes the address produced by its outer addition. Its
-/// own access domain already requires that address to designate an element.
+/// The outer addition supplies the address of a dereference. A written
+/// access condition uses the strict upper bound of the addressed element.
 pub(super) fn evaluate_access_address_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
@@ -641,7 +644,7 @@ pub(super) fn evaluate_access_address_paths(
             expression,
             Binary::Machine(Op::Add),
             [left, right],
-            PointerResultUse::Access,
+            result_use,
             assumptions,
             budget,
         );
@@ -649,10 +652,11 @@ pub(super) fn evaluate_access_address_paths(
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
-pub(super) fn evaluate_index_address_value_paths(
+pub(super) fn evaluate_index_address_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
     operands: [&ProgramExpression; 2],
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
@@ -661,7 +665,7 @@ pub(super) fn evaluate_index_address_value_paths(
         expression,
         Binary::Machine(Op::Add),
         operands,
-        PointerResultUse::Value,
+        result_use,
         assumptions,
         budget,
     )?
@@ -1167,14 +1171,15 @@ fn apply_retained_machine_operator(
     };
     let mut obligations = obligations;
     let formation_context = if op == Op::Add
-        && matches!(pointer_result_use, PointerResultUse::Value)
+        && !matches!(pointer_result_use, PointerResultUse::Access)
         && retains_written_statement_domains(assumptions)
         && let Some((width, _)) = &pointer_arithmetic
     {
-        retain_written_pointer_formation(
+        retain_written_pointer_index_bounds(
             state,
             [left_value, &right_value],
             *width,
+            pointer_result_use,
             assumptions,
             &mut obligations,
         )
@@ -1471,32 +1476,45 @@ fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
 
 // Keep the temporary propositions and fact context off the recursive evaluator's stack.
 #[inline(never)]
-fn retain_written_pointer_formation(
+fn retain_written_pointer_index_bounds(
     state: &ExecutionState,
     [left, right]: [&ExecutionValue; 2],
     byte_width: u32,
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<Box<PureFactContext>> {
-    let [lower, upper] = written_pointer_formation_bounds(state, left, right, byte_width)?;
+    let [lower, upper] = written_pointer_index_bounds(state, left, right, byte_width, result_use)?;
     let context = assumptions
         .clone()
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
-    obligations.push(
-        ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
-            .with_context("pointer formation requires an in-bounds offset or the endpoint")
-            .with_statement_entry_required(true),
-    );
+    let requirement = match result_use {
+        PointerResultUse::Value => pointer_formation_requirement([lower, upper]),
+        PointerResultUse::IndexedRead => indexed_read_requirement([lower, upper]),
+        PointerResultUse::IndexedWrite => {
+            super::statements::indexed_store_requirement([lower, upper], true)
+        }
+        PointerResultUse::Access => unreachable!("the access has a separate memory domain"),
+    };
+    obligations.push(requirement);
     Some(Box::new(context))
 }
 
-fn written_pointer_formation_bounds(
+fn pointer_formation_requirement([lower, upper]: [Proposition; 2]) -> ProofObligation {
+    ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+        .with_context("pointer formation requires an in-bounds offset or the endpoint")
+        .with_statement_entry_required(true)
+}
+
+fn written_pointer_index_bounds(
     state: &ExecutionState,
     left: &ExecutionValue,
     right: &ExecutionValue,
     byte_width: u32,
+    result_use: PointerResultUse,
 ) -> Option<[Proposition; 2]> {
+    let inclusive = matches!(result_use, PointerResultUse::Value);
     let (pointer, index) = [(left, right), (right, left)]
         .into_iter()
         .find_map(|(pointer, index)| Some((pointer.pointer()?, index)))?;
@@ -1516,12 +1534,19 @@ fn written_pointer_formation_bounds(
     } else {
         index.written_machine()?
     };
+    let upper_relation = if inclusive {
+        CompareRelation::LessEqual
+    } else {
+        CompareRelation::LessThan
+    };
     let signed_bounds = |start, end| {
         let index = index.try_written_predicate_operand().ok()?.into_owned();
-        Some((
-            StoredConditionTerm::signed_less_equal(start, index.clone()),
-            StoredConditionTerm::signed_less_equal(index, end),
-        ))
+        let upper = if inclusive {
+            StoredConditionTerm::signed_less_equal(index.clone(), end)
+        } else {
+            StoredConditionTerm::signed_less_than(index.clone(), end)
+        };
+        Some((StoredConditionTerm::signed_less_equal(start, index), upper))
     };
     let (lower, upper) = if address.base.is_local_block() && format == MachineIntegerType::Int32 {
         let bytes = state.memory().block_size(&address.base)?.as_const()?;
@@ -1534,10 +1559,11 @@ fn written_pointer_formation_bounds(
             OldMachineTerm::constant(elements),
         )?
     } else if address.base == AddressBase::ExternalArgument {
+        let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
         let range = state
             .resources()
-            .unique_memory_member_with_base(address, true)?;
-        if range.element_width() != byte_width || range.start_pointer() != *address {
+            .unique_memory_member_with_base(address, include_views)?;
+        if range.element_width() != byte_width || inclusive && range.start_pointer() != *address {
             return None;
         }
         match (format, range.wide_bounds()) {
@@ -1551,7 +1577,7 @@ fn written_pointer_formation_bounds(
                     index,
                 ),
                 StoredConditionTerm::unsigned_word64_order_views(
-                    CompareRelation::LessEqual,
+                    upper_relation,
                     index,
                     MachineOperandView::Old(end),
                 ),
@@ -1675,9 +1701,17 @@ fn retained_comparison(
 }
 
 /// These operands observe scalar values without a volatile access.
-fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpression) -> bool {
+fn scalar_arithmetic_operand(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    allow_pointer: bool,
+) -> bool {
     use ProgramExpression as E;
-    let scalar = |ty| {
+    let pure_operand = |operand| scalar_arithmetic_operand(state, operand, allow_pointer);
+    let scalar = |ty: ProgramType| {
+        if allow_pointer && ty.is_pointer() {
+            return true;
+        }
         matches!(
             ty,
             ProgramType::Bool | ProgramType::Float32 | ProgramType::Float64
@@ -1704,22 +1738,26 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
     crate::instrumentation::record_deterministic_work(1);
     match expression {
         E::Value(value) => scalar(value.program_type()),
-        E::Variable(name) => matches!(
-            state.locals.binding(name),
+        E::Variable(name) => match state.locals.binding(name) {
             Some(LocalBinding::Object {
                 storage_declared,
                 slot,
                 volatile: false,
                 program_type,
                 ..
-            }) if scalar(*program_type)
-                && (!storage_declared || !state.memory().requires_explicit_scalar_ownership(slot))
-        ),
+            }) => {
+                scalar(*program_type)
+                    && (!storage_declared
+                        || !state.memory().requires_explicit_scalar_ownership(slot))
+            }
+            Some(LocalBinding::ArrayObject { .. }) => allow_pointer,
+            _ => false,
+        },
         E::Cast {
             expression,
             target_type,
             ..
-        } => scalar(*target_type) && scalar_arithmetic_operand(state, expression),
+        } => scalar(*target_type) && pure_operand(expression),
         E::Not(operand)
         | E::BitwiseNot(operand)
         | E::Negate(operand)
@@ -1727,7 +1765,10 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         | E::FloatClassification {
             expression: operand,
             ..
-        } => scalar_arithmetic_operand(state, operand),
+        } => pure_operand(operand),
+        E::AddressOf(target) if allow_pointer && let E::Index(base, index) = target.as_ref() => {
+            pure_operand(base) && pure_operand(index)
+        }
         E::Index(base, _) => prepare_read(base),
         E::Load(pointer)
         | E::TypedLoad {
@@ -1754,18 +1795,12 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         | E::BitwiseOr(left, right)
         | E::BitwiseXor(left, right)
         | E::And(left, right)
-        | E::Or(left, right) => {
-            scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
-        }
+        | E::Or(left, right) => pure_operand(left) && pure_operand(right),
         E::Ternary {
             condition,
             then_branch,
             else_branch,
-        } => {
-            scalar_arithmetic_operand(state, condition)
-                && scalar_arithmetic_operand(state, then_branch)
-                && scalar_arithmetic_operand(state, else_branch)
-        }
+        } => pure_operand(condition) && pure_operand(then_branch) && pure_operand(else_branch),
         _ => false,
     }
 }
@@ -1807,16 +1842,89 @@ fn conditional_guard_proposition(condition: BooleanOperandView<'_>, holds: bool)
 
 enum PreparedConditionalArm {
     Scalar(ExecutionValuePath),
-    IndexedRead(Vec<ProofObligation>),
+    Deferred(Vec<ProofObligation>),
 }
 
 impl PreparedConditionalArm {
     fn obligations(&self) -> &[ProofObligation] {
         match self {
             Self::Scalar(path) => &path.obligations,
-            Self::IndexedRead(requirements) => requirements,
+            Self::Deferred(requirements) => requirements,
         }
     }
+}
+
+fn prepare_conditional_pointer_formation(
+    state: &ExecutionState,
+    arm: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<Vec<ProofObligation>>> {
+    let (left, right) = match arm {
+        ProgramExpression::Add(left, right)
+            if program_expression_pointee_type(state, arm).is_some() =>
+        {
+            (left, right)
+        }
+        ProgramExpression::AddressOf(target)
+            if let ProgramExpression::Index(base, index) = target.as_ref() =>
+        {
+            (base, index)
+        }
+        _ => return Ok(None),
+    };
+    let op = Binary::Machine(Op::Add);
+    let Ok([left_path]) = <[_; 1]>::try_from(evaluate_arithmetic_operand(
+        state,
+        left,
+        op,
+        assumptions,
+        budget,
+    )?) else {
+        return Ok(None);
+    };
+    let ExpressionOutcome::Value(left_value) = left_path.outcome else {
+        return Ok(None);
+    };
+    let right_context =
+        assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
+    let Ok([right_path]) = <[_; 1]>::try_from(evaluate_arithmetic_operand(
+        state,
+        right,
+        op,
+        &right_context,
+        budget,
+    )?) else {
+        return Ok(None);
+    };
+    let ExpressionOutcome::Value(right_value) = right_path.outcome else {
+        return Ok(None);
+    };
+    let Some((pointer, expression)) = [(&left_value, left), (&right_value, right)]
+        .into_iter()
+        .find_map(|(value, expression)| Some((value.pointer()?, expression)))
+    else {
+        return Ok(None);
+    };
+    let Some(width) = super::operators::pointer_value_step_width(
+        pointer,
+        program_expression_pointer_step_width(state, expression),
+    ) else {
+        return Ok(None);
+    };
+    let Some(bounds) = written_pointer_index_bounds(
+        state,
+        &left_value,
+        &right_value,
+        width,
+        PointerResultUse::Value,
+    ) else {
+        return Ok(None);
+    };
+    let mut obligations = left_path.obligations;
+    obligations.extend(right_path.obligations);
+    obligations.push(pointer_formation_requirement(bounds));
+    Ok(Some(obligations))
 }
 
 /// Prepare guarded domains where both arms can be read as scalar terms.
@@ -1831,17 +1939,18 @@ fn prepare_scalar_conditional_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<Vec<ExecutionValuePath>>> {
     let preparation = SCALAR_PREPARATION.get();
-    if !preparation.operands_validated
-        && (!scalar_arithmetic_operand(state, condition)
-            || !arms.iter().all(|arm| scalar_arithmetic_operand(state, arm)))
-    {
-        return Ok(None);
-    }
-
     let reading = preparation.reading;
     let retain_value = as_truth
         || super::ConditionValueScope::is_active()
         || !matches!(reading, OperandReading::Selected);
+    if !preparation.operands_validated
+        && (!scalar_arithmetic_operand(state, condition, false)
+            || !arms
+                .iter()
+                .all(|arm| scalar_arithmetic_operand(state, arm, !retain_value)))
+    {
+        return Ok(None);
+    }
     let _validated = ScalarPreparationScope::enter(ScalarPreparation {
         operands_validated: true,
         ..preparation
@@ -1849,7 +1958,13 @@ fn prepare_scalar_conditional_paths(
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
         if !retain_value && let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
-            return Ok(Some(PreparedConditionalArm::IndexedRead(requirements)));
+            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
+        }
+        if !retain_value
+            && let Some(requirements) =
+                prepare_conditional_pointer_formation(state, arm, &entry, budget)?
+        {
+            return Ok(Some(PreparedConditionalArm::Deferred(requirements)));
         }
         let _boolean = super::ConditionValueScope::enter();
         let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
@@ -1971,7 +2086,7 @@ fn prepare_scalar_conditional_paths(
                 let mut deferred;
                 let (selected, use_selected_obligations) = match &prepared[index] {
                     PreparedConditionalArm::Scalar(arm) => (std::slice::from_ref(arm), false),
-                    PreparedConditionalArm::IndexedRead(requirements) => {
+                    PreparedConditionalArm::Deferred(requirements) => {
                         let context = assumptions_with_path_context(
                             assumptions,
                             &truthiness.facts,
@@ -1979,7 +2094,7 @@ fn prepare_scalar_conditional_paths(
                         );
                         deferred =
                             evaluate_expression_value_paths(state, arms[index], &context, budget)?;
-                        // The written access conditions are already guarded.
+                        // The written conditions are already guarded.
                         for arm in &mut deferred {
                             arm.obligations.retain(|obligation| {
                                 !requirements.iter().any(|requirement| {
