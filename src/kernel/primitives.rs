@@ -9327,6 +9327,12 @@ impl RuntimeError {
         format!("type mismatch: {operation} takes a slice, not a thin pointer or a scalar")
     }
 
+    /// Whether this error refuses an expression the contract wrote, for a
+    /// reason its author can fix, rather than reporting a verifier invariant.
+    pub fn is_contract_expression_refusal(&self) -> bool {
+        matches!(self, Self::PointerConversion(_))
+    }
+
     pub fn kernel_summary(&self) -> String {
         match self {
             RuntimeError::LoadTypeMismatch {
