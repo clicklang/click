@@ -3822,8 +3822,9 @@ fn indexed_bound_propositions(
     ])
 }
 
-/// Build a conditional operand's symbolic read under its recorded access
-/// domain. The domain already places the indexed address inside the range.
+/// Build a conditional operand's read of an unchanged entry cell. The
+/// written range and its strict bounds supply authority for the same carrier.
+/// The program point supplies the value independently of facts about the cell.
 pub(super) fn prepare_indexed_scalar_read(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -3839,39 +3840,43 @@ pub(super) fn prepare_indexed_scalar_read(
     let Some(read) = plan.operand_read else {
         return Ok(None);
     };
-    let [lower, upper] = &plan.bounds;
-    let context = crate::kernel::admitted_memory_range_span_facts(read.range)
-        .into_iter()
-        .fold(
-            assumptions
-                .clone()
-                .assume_proposition(lower.clone())
-                .assume_proposition(upper.clone()),
-            PureFactContext::assume_proposition,
-        );
-    let address = read.base.address().offset_by_typed_elements(
-        read.index,
-        read.element_type.byte_width(),
-        read.wide,
-        read.wide,
-    );
-    let lvalue = LValue::memory_with_volatile(address, read.element_type, false)
+    if read.range.has_holes() || read.base.access_provenance() != read.range.access_provenance() {
+        return Ok(None);
+    }
+    let width = read.element_type.byte_width();
+    let address = read
+        .base
+        .address()
+        .offset_by_typed_elements(read.index, width, read.wide, read.wide);
+    let lvalue = LValue::memory_with_volatile(address.clone(), read.element_type, false)
         .with_bounds_of(read.base)
         .with_access_class(CAccessClass::of_kernel_type(read.element_type));
-    budget.consume_expression_step()?;
-    let paths = read_retained_lvalue_paths(
-        state,
-        LValueOutcome::LValue(lvalue),
-        ExecutionFacts::new(),
-        vec![indexed_read_requirement(plan.bounds)],
-        None,
-        &context,
-        budget,
-    )?;
-    let Ok([path]) = <[_; 1]>::try_from(paths) else {
+    if state
+        .memory()
+        .may_read_uninitialized_object(&address, width)
+        || effective_type_refusal(state.memory(), &address, &lvalue).is_some()
+    {
+        return Ok(None);
+    }
+    let origin = state.program_point();
+    let Some(version) = LoadKind::of_type(read.element_type)
+        .and_then(|kind| origin.entry_integer_version(&address, kind))
+    else {
         return Ok(None);
     };
-    Ok(matches!(path.outcome, ExpressionOutcome::Value(_)).then_some(path))
+    budget.consume_expression_step()?;
+    let mut path = super::memory_loads::evaluate_program_indexed_read(
+        version,
+        &origin,
+        address,
+        read.element_type,
+        ExecutionFacts::new(),
+        vec![indexed_read_requirement(plan.bounds)],
+    );
+    if let ExpressionOutcome::Value(value) = &path.outcome {
+        add_retained_local_range_facts(&mut path.facts, assumptions, value);
+    }
+    Ok(Some(path))
 }
 
 /// Reads an lvalue, filing the type range of each narrow integer value the
