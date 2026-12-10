@@ -69,13 +69,11 @@ fn call_payload_selection_skips_fold_syntax() {
         name: "written_call".into(),
         arguments: vec![PureFunctionArgument::Value(ProgramValue::Void)],
     };
-    let comparison = compare(format, KernelTerm::written_machine_operand(format, &call));
-    let expected = [call, OldMachineTerm::constant(7)].each_ref().map(|word| {
-        crate::kernel::equality_graph::MachineAtom::from_operand(
-            format,
-            MachineOperandView::Old(word),
-        )
-    });
+    let call_root = KernelTerm::written_machine_operand(format, &call);
+    let comparison = compare(format, call_root.clone());
+    let expected = [call_root, KernelTerm::written_machine_literal(format, 7)]
+        .each_ref()
+        .map(|root| ScalarOperandKey::for_format(format, MachineOperandView::Shared(root)));
     assert_eq!(
         call_payload_identity_key(&comparison),
         Some(CallPayloadKey::Machine(

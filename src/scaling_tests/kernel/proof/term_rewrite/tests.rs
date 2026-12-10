@@ -2645,3 +2645,47 @@ fn shared_variable_leaf_work_is_independent_of_unrelated_typed_replacements() {
         "leaf work grows with unrelated replacements: {measured:?}"
     );
 }
+
+#[test]
+fn word_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replacements() {
+    // A comparison of a variable with a literal is admitted to the shared
+    // walker by its node kinds alone: unrelated replacements never add work,
+    // and the result is the comparison of the replaced word.
+    let mut measured = Vec::new();
+    for unrelated in [16, 64, 256] {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let compare = |left: &OldMachineTerm| {
+            StoredConditionTerm::from_written_machine_comparison(
+                format,
+                CompareRelation::LessThan,
+                [left, &OldMachineTerm::constant(7)],
+            )
+        };
+        let input = compare(&OldMachineTerm::var(Variable(972_000)));
+        let replacement = OldMachineTerm::var(Variable(972_001));
+        let mut program_values = BTreeMap::from([(
+            Variable(972_000),
+            TypedProgramValueReplacement::Bitvector(replacement.clone()),
+        )]);
+        for index in 0..unrelated {
+            program_values.insert(
+                Variable(973_000 + index as u64),
+                TypedProgramValueReplacement::Bitvector(OldMachineTerm::constant(index as u32)),
+            );
+        }
+        let integer = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let mut rewrite = TermRewrite::for_typed_variables(&program_values, &integer, &algebraic);
+        let (output, work) = crate::instrumentation::measure_deterministic_work(|| {
+            rewrite.rewrite_written_field(&input)
+        });
+        assert!(rewrite.changed, "the related replacement applies");
+        assert_eq!(output, compare(&replacement));
+        measured.push(work);
+    }
+    assert!(
+        measured.iter().all(|work| *work == measured[0]),
+        "comparison work grows with unrelated replacements: {measured:?}"
+    );
+}

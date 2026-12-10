@@ -25,6 +25,11 @@ pub(in crate::surface::proof) enum SourceContext {
 impl SourceContext {
     /// Whether this context runs `tactic` as one checked leaf step.
     fn admits_leaf(self, tactic: &ProofTactic) -> bool {
+        // Point aliases resolve in the parser. The checked step only
+        // retains the declaration in the written proof.
+        if matches!(tactic, ProofTactic::PointLet { .. }) {
+            return true;
+        }
         // Observations select permissions in the proof's concrete state.
         if matches!(
             tactic,
@@ -32,7 +37,7 @@ impl SourceContext {
         ) {
             return true;
         }
-        if matches!(tactic, ProofTactic::Mark(_) | ProofTactic::PointLet { .. }) {
+        if matches!(tactic, ProofTactic::Mark(_)) {
             return self != Self::PureGoal;
         }
         match self {

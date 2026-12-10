@@ -4294,6 +4294,17 @@ pub fn claim_in_rewritten_source(
     };
     // A clause the grouped proof covers is named by that proof, so the
     // grouped proof's own region, listed before its clauses, is found first.
+    if claim == "program.termination" {
+        // The implicit claim has an identity but no source span until its
+        // proof is written. Its label stays the same across the insertion.
+        return regions(rewritten)?
+            .into_iter()
+            .find(|region| region.label.is_program_termination())
+            .map(|region| region.label)
+            .ok_or_else(|| {
+                ClickError::new("the rewritten source has no program termination proof")
+            });
+    }
     let before = regions(original)?;
     let Some(region) = before.iter().find(|region| region.label == claim) else {
         return Err(ClickError::new(format!(

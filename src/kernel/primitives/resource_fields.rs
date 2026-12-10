@@ -818,6 +818,43 @@ mod pointer_view_tests {
         assert!(borrowed > 0, "no written pointer was borrowed");
     }
 
+    /// A retained shared pointer value is read as the pointer its
+    /// compatibility export gives, and a pointer type accepts it exactly as
+    /// it accepts that export.
+    #[test]
+    fn a_retained_pointer_value_reads_its_exported_pointer() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut borrowed = 0;
+        for pointer in pointers() {
+            let native = ProgramValue::Pointer(pointer.clone());
+            let root =
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(native.clone()));
+            let value = ExecutionValue::Shared(root.clone());
+            let exported = value.clone().into_native();
+            let ProgramValue::Pointer(expected) = &exported else {
+                panic!("pointer export {pointer:?}");
+            };
+            assert_eq!(value.pointer(), Some(expected), "{pointer:?}");
+            borrowed += usize::from(
+                root.pointer_payload()
+                    .and_then(crate::kernel::SharedPointer::written_view)
+                    .is_some(),
+            );
+            for ty in [
+                ProgramType::Int32Pointer,
+                ProgramType::VoidPointer,
+                ProgramType::UInt8Pointer,
+            ] {
+                assert_eq!(
+                    ty.accepts_pointer(value.pointer().unwrap()),
+                    ty.accepts(&exported),
+                    "{ty:?} {pointer:?}"
+                );
+            }
+        }
+        assert!(borrowed > 0, "no retained pointer was borrowed");
+    }
+
     /// A pointer field reads the same pointer as its compatibility output,
     /// for native inputs and retained shared roots alike.
     #[test]

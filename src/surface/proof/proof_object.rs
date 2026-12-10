@@ -2891,8 +2891,15 @@ pub(in crate::surface::proof) struct OutcomeProofPresentation {
 
 /// The arm a deferred `match` took on one outcome path, by the match's
 /// source occurrence: its index among the written arms and its bindings.
-pub(in crate::surface::proof) type OutcomeMatchArms =
-    PersistentMap<usize, (usize, PersistentBinderMap<SyntaxTerm>)>;
+type OutcomeMatchArms = PersistentMap<usize, OutcomeMatchSelection>;
+
+#[derive(Clone)]
+pub(in crate::surface::proof) struct OutcomeMatchSelection {
+    pub(in crate::surface::proof) written: usize,
+    pub(in crate::surface::proof) values: PersistentBinderMap<SyntaxTerm>,
+    pub(in crate::surface::proof) integers:
+        PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+}
 
 pub(in crate::surface::proof) type OutcomeProofData =
     KernelOutcomeProofState<OutcomeProofPresentation>;
@@ -4451,7 +4458,7 @@ pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
 mod fixed_state_steps;
-pub(in crate::surface::proof) use fixed_state_steps::frontier_returned_value;
+pub(in crate::surface::proof) use fixed_state_steps::{OutcomeBindings, frontier_returned_value};
 mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;

@@ -8,16 +8,33 @@ use crate::surface::proof::smart_closures::SelectedTheoremPremises;
 
 const MAX_EXISTENTIAL_PROJECTION_WORK: usize = 4096;
 
-/// A source-sized decision graph. Both arms point to the shared continuation;
-/// walking an arm never visits the syntax or outcomes of its sibling.
-type OutcomeBindings = PersistentBinderMap<SyntaxTerm>;
+/// The typed lexical bindings of a deferred proof node on one outcome.
+pub(in crate::surface::proof) struct OutcomeBindings<'a> {
+    pub(in crate::surface::proof) values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    pub(in crate::surface::proof) integers:
+        Option<&'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>>,
+}
+
+impl OutcomeEvidence {
+    fn bindings_at<'a>(
+        &'a self,
+        scope: Option<usize>,
+        lexical_values: Option<&'a PersistentBinderMap<SyntaxTerm>>,
+    ) -> OutcomeBindings<'a> {
+        let arm = scope.and_then(|scope| self.match_arms.get(&scope));
+        OutcomeBindings {
+            values: lexical_values.or_else(|| arm.map(|arm| &arm.values)),
+            integers: arm.map(|arm| &arm.integers),
+        }
+    }
+}
 
 // Nodes select their lexical match by source occurrence. Shared continuation
 // nodes keep their enclosing scope, so arm bindings cannot escape the arm.
 
 struct OutcomeCase<'a> {
     scope: Option<usize>,
-    lexical_bindings: Option<&'a OutcomeBindings>,
+    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
     fingerprint: u64,
     condition: &'a SyntaxProposition,
@@ -32,7 +49,7 @@ struct OutcomeCase<'a> {
 /// takes the arm written for it.
 struct OutcomeMatch<'a> {
     scope: Option<usize>,
-    lexical_bindings: Option<&'a OutcomeBindings>,
+    lexical_bindings: Option<&'a PersistentBinderMap<SyntaxTerm>>,
     occurrence: usize,
     source: &'a ProofMatch,
     arms: Vec<Option<usize>>,
@@ -141,7 +158,7 @@ type OutcomeMatchPartition<'f> = dyn Fn(
         &ProofMatch,
         &PureFactStore,
         &PureFactStore,
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<super::match_cases::OutcomeMatchCases, ClickError>
     + 'f;
 
@@ -159,7 +176,7 @@ fn partition_outcome_match(
     lower: &impl Fn(
         &SyntaxProposition,
         &[Proposition],
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
     prove: &impl Fn(
@@ -167,22 +184,16 @@ fn partition_outcome_match(
         Option<&DeferredPostExecutionTactic>,
         &PureFactStore,
         &OutcomeEvidence,
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
-    let bindings = node.lexical_bindings.or_else(|| {
-        node.scope.and_then(|scope| {
-            outcome_evidence
-                .match_arms
-                .get(&scope)
-                .map(|(_, bindings)| bindings)
-        })
-    });
+    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
     let cases = match_cases(node.source, query, authority, bindings)?;
     let mut arms = Vec::new();
     for case in cases.partition.live_cases() {
-        let (written, bindings) = cases.arm(case)?;
+        let selection = cases.arm(case)?;
+        let written = selection.written;
         let arm_facts = cases
             .partition
             .facts_for_case(case)
@@ -195,9 +206,7 @@ fn partition_outcome_match(
             .cloned()
             .collect::<Vec<_>>();
         let mut child = outcome_evidence.clone();
-        child.match_arms = child
-            .match_arms
-            .with_inserted(node.occurrence, (written, bindings));
+        child.match_arms = child.match_arms.with_inserted(node.occurrence, selection);
         let arm_query = added.iter().fold(query.clone(), |query, fact| {
             query.with_kernel_checked_fact(fact.clone())
         });
@@ -251,7 +260,7 @@ fn descend_outcome_case(
     lower: &impl Fn(
         &SyntaxProposition,
         &[Proposition],
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
     prove: &impl Fn(
@@ -259,7 +268,7 @@ fn descend_outcome_case(
         Option<&DeferredPostExecutionTactic>,
         &PureFactStore,
         &OutcomeEvidence,
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
@@ -304,7 +313,7 @@ fn partition_outcome_cases(
     lower: &impl Fn(
         &SyntaxProposition,
         &[Proposition],
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<Proposition, ClickError>,
     match_cases: &OutcomeMatchPartition<'_>,
     prove: &impl Fn(
@@ -312,7 +321,7 @@ fn partition_outcome_cases(
         Option<&DeferredPostExecutionTactic>,
         &PureFactStore,
         &OutcomeEvidence,
-        Option<&OutcomeBindings>,
+        OutcomeBindings<'_>,
     ) -> Result<(Proposition, ProofCertificate, Vec<Proposition>), ClickError>,
     emit: &mut impl FnMut(&[Proposition], OutcomeEvidence),
 ) -> Result<OutcomeEvidenceFork, ClickError> {
@@ -346,12 +355,7 @@ fn partition_outcome_cases(
             .tactic
             .have()
             .expect("a have node retains its source have");
-        let bindings = scope.and_then(|scope| {
-            outcome_evidence
-                .match_arms
-                .get(&scope)
-                .map(|(_, bindings)| bindings)
-        });
+        let bindings = outcome_evidence.bindings_at(*scope, source.lexical_bindings.as_ref());
         let (kernel, checked, common) = prove(
             &have.proposition,
             Some(source),
@@ -445,14 +449,7 @@ fn partition_outcome_cases(
             emit,
         );
     }
-    let bindings = node.lexical_bindings.or_else(|| {
-        node.scope.and_then(|scope| {
-            outcome_evidence
-                .match_arms
-                .get(&scope)
-                .map(|(_, bindings)| bindings)
-        })
-    });
+    let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
     let lowered = lower(node.condition, facts, bindings)?;
     // The two cases: an `if` condition and its negation, or the two sides
     // of the `cases` disjunction as it lowered.
@@ -532,14 +529,7 @@ fn partition_outcome_cases(
     let proved_authority;
     let proved_query;
     let (authority, query) = if node.disjunction && existing_partition.is_none() {
-        let bindings = node.lexical_bindings.or_else(|| {
-            node.scope.and_then(|scope| {
-                outcome_evidence
-                    .match_arms
-                    .get(&scope)
-                    .map(|(_, bindings)| bindings)
-            })
-        });
+        let bindings = outcome_evidence.bindings_at(node.scope, node.lexical_bindings);
         let (kernel, have, _) = prove(node.condition, None, query, &outcome_evidence, bindings)?;
         outcome_evidence
             .surface_propositions
@@ -3118,7 +3108,7 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn checked_outcome_match_arm(
         &self,
         occurrence: usize,
-    ) -> Option<(usize, PersistentBinderMap<SyntaxTerm>)> {
+    ) -> Option<OutcomeMatchSelection> {
         self.focused_outcome_data()?
             .match_arms
             .get(&occurrence)

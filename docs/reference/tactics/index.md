@@ -412,7 +412,9 @@ there; the item changes no state and does not advance C.
 
 **Accepts** any point `at(...)` accepts (`statement(i)` chains, `region(N)`,
 `loop(i)`, `call(f, j)`, `function`, and a label's `.entry`, `.exit` or
-`.head`), in a C function's execution script.
+`.head`), in a C function proof or a nested proposition proof with a concrete C state.
+A named point can also be passed to `step_until(name)` if that tactic
+supports the resolved point.
 
 - The name ends with its block, like any proof binder: one written inside a
   `branch` arm, proof `if` arm or `have` body is gone after it. The newest

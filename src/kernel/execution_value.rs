@@ -266,10 +266,20 @@ impl ExecutionValue {
                 .expect("stored program value"),
         }
     }
+    /// The pointer this value holds. A shared handle whose export is itself
+    /// is borrowed as its written pointer ([`SharedPointer::written_view`]).
     pub fn pointer(&self) -> Option<&Pointer> {
         let value = match self {
             Self::Native(value) => value,
-            Self::Shared(root) => root.old_pointer_value()?,
+            Self::Shared(root) => {
+                if let Some(pointer) = root.pointer_payload().and_then(SharedPointer::written_view)
+                {
+                    return Some(pointer);
+                }
+                // Transitional: a handle whose export rebuilds it is read
+                // through its compatibility export; it goes with the export.
+                root.old_pointer_value()?
+            }
         };
         match value {
             ProgramValue::Pointer(pointer) => Some(pointer),
@@ -3047,6 +3057,34 @@ impl RetainedProgramValue {
             }
             _ => self.written_machine_leaf().map(ScalarAtom::written),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pointer_integer_output(&self) -> bool {
+        matches!(
+            &self.0.value,
+            StoredProgramPayload::PointerInteger { output, .. } if output.get().is_some()
+        )
+    }
+
+    /// The native value this producer stores, borrowed without building a
+    /// compatibility value.
+    pub(in crate::kernel) fn stored_native_value(&self) -> Option<&ProgramValue> {
+        match &self.0.value {
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The numeric producer and pointer of a written pointer-sized integer,
+    /// borrowed from its stored parts.
+    pub(in crate::kernel) fn written_pointer_integer_parts(
+        &self,
+    ) -> Option<(&RetainedProgramValue, &Pointer)> {
+        let StoredProgramPayload::PointerInteger { word, .. } = &self.0.value else {
+            return None;
+        };
+        Some((&word.numeric, &word.pointer))
     }
 
     #[cfg(test)]
