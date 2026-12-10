@@ -1660,6 +1660,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::ApplyFactUsing { .. }
         | ProofTactic::Preserve(_)
         | ProofTactic::Rewrite(_)
+        | ProofTactic::LetSatisfy(_)
         | ProofTactic::Deduce(_)) => {
             expand_declared_resource_tactic_with_propositions(tactic, resource_definitions)
         }
@@ -1955,6 +1956,13 @@ fn expand_declared_resource_tactic_with_propositions(
         ProofTactic::Rewrite(proposition) => Ok(ProofTactic::Rewrite(
             expand_declared_resource_proposition(proposition, resource_definitions)?,
         )),
+        ProofTactic::LetSatisfy(binding) => Ok(ProofTactic::LetSatisfy(ProofLetSatisfy {
+            bindings: binding.bindings,
+            proposition: expand_declared_resource_proposition(
+                binding.proposition,
+                resource_definitions,
+            )?,
+        })),
         ProofTactic::Deduce(deduce) => Ok(ProofTactic::Deduce(ProofDeduce {
             premises: deduce
                 .premises
