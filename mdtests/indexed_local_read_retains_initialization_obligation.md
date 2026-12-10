@@ -8,7 +8,7 @@ int32 local(int32 i) {
 }
 ```
 
-```click
+```click checked-only
 verifying "initialized.c";
 int32 local(int32 i) {
     requires i == 0;
@@ -17,6 +17,13 @@ int32 local(int32 i) {
     step();
     step();
     step() { requires defined(a[i]) by close(); }
+    close();
+}
+
+termination by {
+    check_termination_local("local");
+    check_termination_component("local", normal);
+    check_termination_callbacks();
     close();
 }
 ```

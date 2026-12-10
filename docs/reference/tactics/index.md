@@ -1139,12 +1139,17 @@ An explicit step retains the range check for signed `int32` and `int64`
 addition, subtraction, multiplication, division, and remainder even when the
 arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
-expressions over initialized, nonvolatile integer bindings retain these
-arithmetic checks under the source guard. Written proofs also retain the common
-allocation required for pointer subtraction and ordering, and the bounds of an `int32` indexed read or store when its written base names
-one directly held range. Other operation checks can still decide safety before
-emitting an obligation. Adding a fact can discharge those checks inline and
-change which written `by` or `requires` proofs the step accepts.
+expressions over initialized, nonvolatile scalar bindings retain their
+arithmetic checks under the source guard, including nested conditions.
+A directly indexed read in either arm keeps its strict access bounds under the
+same guard, even when the arm is skipped. Written proofs also retain assertion
+truth, the common allocation required for pointer subtraction and ordering,
+and the in-bounds or one-past range for a signed displacement from the base
+of a directly held array. A symbolic read of local storage retains its
+initialization check when the written address still needs evidence.
+Other operation checks can still decide safety before emitting an obligation.
+Adding a fact can discharge those checks inline and change which written
+`by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
 the step then runs with it stated. The body is one tactic call, such as
