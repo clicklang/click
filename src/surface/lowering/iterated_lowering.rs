@@ -136,6 +136,23 @@ fn side_as_c(expression: &SyntaxTerm) -> Result<ProgramExpression, String> {
     })
 }
 
+/// Both sides of a range or guard comparison as C fragments. A comparison
+/// the parser read as an Integer one, because a side has no C value or the
+/// sides' C types differ, has none: the clause compares C values.
+fn c_comparison_sides(
+    proposition: &SyntaxProposition,
+    left: &SyntaxTerm,
+    right: &SyntaxTerm,
+) -> Result<(ProgramExpression, ProgramExpression), String> {
+    match (side_as_c(left), side_as_c(right)) {
+        (Ok(left), Ok(right)) => Ok((left, right)),
+        _ => Err(format!(
+            "`{}` is not a comparison of C values; an iterated clause's range and guard compare C values of one type, with no `to_integer(...)` or mixed widths",
+            crate::surface::diagnostics::describe_click_proposition(proposition)
+        )),
+    }
+}
+
 fn is_index(expression: &ProgramExpression, index: &SurfaceBinder) -> bool {
     matches!(expression, ProgramExpression::Variable(name) if name == &index.kernel_name())
 }
@@ -154,7 +171,7 @@ fn range_bound(
     else {
         return Ok(None);
     };
-    let (left, right) = (side_as_c(left)?, side_as_c(right)?);
+    let (left, right) = c_comparison_sides(proposition, left, right)?;
     Ok(match operator {
         ComparisonOperator::LessEqual if is_index(&right, index) => Some((true, left)),
         ComparisonOperator::GreaterEqual if is_index(&left, index) => Some((true, right)),
@@ -323,7 +340,7 @@ pub(in crate::surface) fn iterated_clause_shape(
                 ComparisonOperator::NotEqual => false,
                 _ => return Err(refusal()),
             };
-            let (left, right) = (side_as_c(left)?, side_as_c(right)?);
+            let (left, right) = c_comparison_sides(guard, left, right)?;
             let (base, value) = match (
                 indexed_load_base(&left, index),
                 indexed_load_base(&right, index),
