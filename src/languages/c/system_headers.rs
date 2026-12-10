@@ -43,6 +43,7 @@ pub(crate) fn modeled_header_names(target: CTarget) -> &'static [&'static str] {
     match target {
         CTarget::X86_64LinuxKernel => &["inttypes.h", "limits.h", "stdbool.h", "stdint.h"],
         CTarget::X86_64LinuxUserspace => &[
+            "assert.h",
             "errno.h",
             "inttypes.h",
             "limits.h",
@@ -57,6 +58,7 @@ pub(crate) fn modeled_header_names(target: CTarget) -> &'static [&'static str] {
             "stdlib.h",
             "string.h",
             "sys/types.h",
+            "unistd.h",
         ],
     }
 }
@@ -73,7 +75,6 @@ const RUNTIME_ONLY: &[&str] = &["pthread.h", "stdatomic.h"];
 const HOSTED_UNMODELED: &[&str] = &[
     "aio.h",
     "arpa/inet.h",
-    "assert.h",
     "complex.h",
     "cpio.h",
     "ctype.h",
@@ -138,7 +139,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "trace.h",
     "uchar.h",
     "ulimit.h",
-    "unistd.h",
     "utime.h",
     "utmpx.h",
     "wchar.h",
@@ -224,6 +224,7 @@ fn refusal(name: &str, reason: &str) -> String {
 
 pub(super) fn declaration_header(name: &str) -> &'static str {
     match name {
+        "assert.h" => include_str!("modeled_assert.h"),
         "errno.h" => include_str!("modeled_errno.h"),
         "math.h" => include_str!("modeled_math.h"),
         "stdio.h" => include_str!("modeled_stdio.h"),
@@ -231,6 +232,7 @@ pub(super) fn declaration_header(name: &str) -> &'static str {
         "stdlib.h" => include_str!("modeled_stdlib.h"),
         "stdarg.h" => include_str!("modeled_stdarg.h"),
         "sys/types.h" => include_str!("modeled_sys_types.h"),
+        "unistd.h" => include_str!("modeled_unistd.h"),
         _ => unreachable!("modeled declaration header `{name}` has no source"),
     }
 }

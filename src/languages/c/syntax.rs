@@ -7814,6 +7814,7 @@ const LIBRARY_PROTOTYPES: &[(&str, &str, LibraryType, &[LibraryType])] = {
             &[VoidPointer, SizeT],
         ),
         ("free", "void free(void *pointer)", Void, &[VoidPointer]),
+        ("__builtin_abort", "void __builtin_abort(void)", Void, &[]),
         (
             "__errno_location",
             "int *__errno_location(void)",
@@ -7844,6 +7845,7 @@ pub(crate) fn library_contract_module_named(name: &str) -> Option<&'static str> 
     match name {
         "memcpy" | "memcmp" | "memset" | "strlen" => Some("library/c/string.interface.click"),
         "__errno_location" => Some("library/c/errno.interface.click"),
+        "__builtin_abort" => Some("library/c/assert.interface.click"),
         "fabs" | "fabsf" | "__builtin_isinf_sign" => Some("library/c/math.interface.click"),
         _ => None,
     }
@@ -10395,6 +10397,7 @@ impl Parser {
                     library_header = match name {
                         "malloc" | "calloc" | "realloc" | "free" => "stdlib.h",
                         "__errno_location" => "errno.h",
+                        "__builtin_abort" => "assert.h",
                         "fabs" | "fabsf" | "__builtin_isinf_sign" => "math.h",
                         _ => "string.h",
                     },
@@ -11350,11 +11353,8 @@ impl Parser {
                 "function-pointer return values must use modeled scalars or struct pointers",
             ));
         }
-        if let Some(struct_name) = &return_type.struct_name
-            && !self.structs.contains_key(struct_name)
-        {
-            return Err(self.error_here(format!("unknown struct declaration `{struct_name}`")));
-        }
+        // A callback signature retains the nominal tag for struct pointers.
+        // Its ABI does not need the pointee's layout.
         self.expect(Token::LParen)?;
         if require_prototype && self.peek() == Some(&Token::RParen) {
             return Err(self.error_here("function-type typedefs require a parameter prototype; use `(void)` for zero parameters"));
@@ -11397,13 +11397,6 @@ impl Parser {
                 {
                     return Err(
                         self.error_here("function-pointer parameters cannot pass structs by value")
-                    );
-                }
-                if let Some(struct_name) = &parsed_type.struct_name
-                    && !self.structs.contains_key(struct_name)
-                {
-                    return Err(
-                        self.error_here(format!("unknown struct declaration `{struct_name}`"))
                     );
                 }
                 parameters.push(CallbackParameter::new(

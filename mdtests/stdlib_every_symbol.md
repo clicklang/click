@@ -13,6 +13,9 @@ The `__errno_location`, `fabs`, `fabsf`, and `__builtin_isinf_sign` contracts
 are exercised by `hosted_errno_and_math_bind_to_their_library_interfaces`
 in `tests/compiler_import.rs`, with both direct C and compiler capture.
 
+The `__builtin_abort` contract is exercised by
+`hosted_assert_and_unistd_work_with_direct_and_captured_sources`.
+
 The transitivity laws `float_order::float32_le_le`,
 `float_order::float32_le_lt`, `float_order::float32_lt_le`,
 `float_order::float64_le_le`, `float_order::float64_le_lt`, and

@@ -1635,6 +1635,78 @@ int32 label_fits(const char* label) {
 "#;
 
 #[test]
+fn hosted_assert_and_unistd_work_with_direct_and_captured_sources() {
+    use click::surface::{
+        ClickModuleSource, ClickProject, ModelFamily, verify_project_with_summary,
+    };
+
+    let source = r#"
+#include <assert.h>
+#include <unistd.h>
+
+typedef struct object object;
+typedef void (release_fn)(struct object *item);
+typedef struct object *(*lookup_fn)(void);
+struct object { release_fn *release; int value; };
+
+int require_positive(struct object *item) {
+    assert(item->value > 0);
+    return item->value;
+}
+
+#define NDEBUG 1
+#include <assert.h>
+
+int disabled_assertion(int x) {
+    assert(++x);
+    return x;
+}
+
+int standard_descriptors(void) {
+    ssize_t in = STDIN_FILENO;
+    off_t out = STDOUT_FILENO;
+    pid_t err = STDERR_FILENO;
+    return in == 0 && out == 1 && err == 2;
+}
+"#;
+    let proof = r#"verifying "main.c";
+int32 require_positive(struct object *item) {
+    views item->value;
+    requires item->value > 0;
+    ensures result == item->value;
+}
+int32 disabled_assertion(int32 x) { ensures result == x; }
+int32 standard_descriptors() { ensures result == 1; }
+"#;
+    let project = userspace_import(&[("main.c", source)], &[]);
+    let config = project.path().join("main.import-description.json");
+    create_lock(&config).expect("preprocess assert.h and unistd.h");
+    let imports = load_imports(&config).expect("load both locked headers offline");
+    let sidecar = ClickProject::new(
+        "main.click",
+        [ClickModuleSource::new("main.click", proof, [])],
+    );
+    for inputs in [
+        ProgramInputs::Bundle(vec![("main.c", source)]),
+        ProgramInputs::Prepared(&imports),
+    ] {
+        let (summary, proofs) = verify_project_with_summary(&sidecar, &inputs).unwrap();
+        assert_eq!(proofs.expect("the three callers verify").len(), 3);
+        assert!(
+            summary.assumptions["require_positive"]
+                .iter()
+                .any(|assumption| {
+                    assumption.family == ModelFamily::CLibrary
+                        && assumption.name == "__builtin_abort"
+                })
+        );
+    }
+    let unchecked = proof.replace("    requires item->value > 0;\n", "");
+    let error = verify_c_prepared_sources(&unchecked, &imports).unwrap_err();
+    assert!(error.message().contains("false"), "{error:?}");
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6s serial; the examples gate locks a modeled-header import"]
 fn compiler_import_supplies_clicks_modeled_headers_beside_project_flags() {
@@ -1737,7 +1809,7 @@ fn compiler_import_refuses_unmodeled_system_headers_by_name() {
     let error = create_lock(&config).unwrap_err();
     assert!(
         error.contains("openssl/ssl.h: No such file or directory")
-            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <errno.h>, <inttypes.h>, <limits.h>, <math.h>"),
+            && error.contains("the system headers Click supplies for x86_64-unknown-linux-gnu (userspace) are <assert.h>, <errno.h>, <inttypes.h>, <limits.h>, <math.h>"),
         "{error}"
     );
 

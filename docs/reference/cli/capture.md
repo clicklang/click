@@ -2261,7 +2261,8 @@ Clang give the C library's headers, so their usual search order applies:
 
 The modeled headers have the same text, and the same meaning, as in direct
 mode: `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, and `<limits.h>` on both
-targets, and `<stddef.h>`, `<string.h>`, `<stdlib.h>`, `<errno.h>`, and `<math.h>` on the user-space
+targets, and `<stddef.h>`, `<string.h>`, `<stdlib.h>`, `<assert.h>`, `<errno.h>`,
+`<math.h>`, and `<unistd.h>` on the user-space
 target. See the [C system headers](../language/c.md#system-headers) table.
 `<pthread.h>` and `<stdatomic.h>` belong to the modeled-pthread runtime,
 which refuses compiler-imported sources, so an import refuses them by name.

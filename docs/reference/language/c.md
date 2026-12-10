@@ -188,16 +188,23 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
+| `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
 | `<math.h>` | user space | `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, `isfinite`, `isinf`, `isnan`, `fabs`, and `fabsf` for binary32 and binary64 |
 | `<stdio.h>` | user space | opaque `FILE` and the hosted `stdout` handle |
 | `<stdarg.h>` | user space | the `va_list` type only, so prototypes that take one parse; `va_start`, `va_arg`, `va_copy` and `va_end` are not provided, since variadic bodies are not modeled. Calls to a variadic function are modeled by its contract; see [variadic calls](#variadic-calls) |
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
+| `<unistd.h>` | user space | `ssize_t`, `off_t`, `pid_t`, and `STDIN_FILENO`, `STDOUT_FILENO`, and `STDERR_FILENO` |
 | `<pthread.h>` | user space | the modeled pthread subset; see [the modeled binding](#conditional-modeled-pthread-binding) |
 | `<stdatomic.h>` | user space | the one-shot publication subset; see [publication](#one-shot-releaseacquire-publication) |
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
+
+An enabled `assert` evaluates its operand once and the verifier requires its
+failure path to be unreachable. A disabled assertion leaves its operand
+unevaluated. Reinclude `<assert.h>` after changing `NDEBUG` to select the
+new behavior. See the [assertion interface](../library/index.md#clickcassert).
 
 The hosted `errno` macro uses the glibc `__errno_location` ABI. The contract
 guarantees a nonnull address. Proofs of reads and writes through that address
@@ -453,9 +460,9 @@ The GNU `__extension__` marker before a file-scope declaration suppresses a
 compiler diagnostic. It does not change the declaration's type, layout, or
 supported semantics.
 
-An incomplete struct tag may appear behind a pointer typedef and in a function
-return prototype. Its nominal identity is retained without inventing a layout;
-field access, `sizeof`, and by-value use still require a complete definition.
+An incomplete struct tag may appear behind a pointer typedef and in ordinary
+and callback signatures. Click retains the tag's identity. Field access,
+`sizeof`, and by-value use still require a complete definition.
 
 Function-pointer typedefs, such as `typedef int (*callback_t)(int);`, retain
 checked signatures through further aliases, parameters, automatic locals, and

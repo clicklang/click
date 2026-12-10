@@ -2383,6 +2383,10 @@ id = "library.extern.__errno_location"
 path = "reference/library/index.md#__errno_location"
 
 [[item]]
+id = "library.extern.__builtin_abort"
+path = "reference/library/index.md#__builtin_abort"
+
+[[item]]
 id = "library.extern.fabs"
 path = "reference/library/index.md#fabs-and-fabsf"
 

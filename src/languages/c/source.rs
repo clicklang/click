@@ -638,8 +638,8 @@ fn expand_source<'a>(
                     }
                     (
                         super::target::CTarget::X86_64LinuxUserspace,
-                        "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h" | "stdarg.h"
-                        | "sys/types.h",
+                        "assert.h" | "errno.h" | "math.h" | "string.h" | "stdlib.h" | "stdio.h"
+                        | "stdarg.h" | "sys/types.h" | "unistd.h",
                     ) => {
                         expand_source(
                             &format!("<{header}>"),
@@ -878,7 +878,10 @@ fn collect_local_include_paths(
                             defined_macros.insert("NULL".into());
                         }
                     }
-                    (super::target::CTarget::X86_64LinuxUserspace, "errno.h" | "math.h") => {
+                    (
+                        super::target::CTarget::X86_64LinuxUserspace,
+                        "assert.h" | "errno.h" | "math.h" | "unistd.h",
+                    ) => {
                         if active == ConditionalTruth::True && !may_have_external_macros {
                             // Discover the same macro definitions that the source expander uses.
                             expand_source(

@@ -6841,6 +6841,22 @@ theorem padded_digit_lower_bound(v: uint64, width: uint64, k: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+## `click::c::assert`
+
+### `__builtin_abort`
+
+```click
+void __builtin_abort() {
+    requires false;
+    ensures true;
+}
+```
+
+An enabled, statement-form `assert` calls this helper only if the operand
+is false. Its impossible precondition makes any reachable failure branch
+a verification error. With `NDEBUG` defined, the assertion skips evaluation
+of the operand.
+
 ## `click::c::errno`
 
 `library/c/errno.interface.click` models the location exposed by the Linux
