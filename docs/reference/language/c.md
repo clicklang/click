@@ -482,8 +482,8 @@ its own private identity within its translation unit; aliasing that typedef
 preserves the identity and does not introduce a `struct pair` tag. Separate
 anonymous declarations are not interchangeable. Anonymous unions in typedefs
 or in named struct members retain their nominal identity and ABI layout. Inline
-tagged definitions in typedefs have the same support. Compound union member operations and whole-union values are not
-supported. Multiple typedef declarators remain unsupported, and Click
+tagged definitions in typedefs have the same support. See [Struct subset](#struct-subset)
+for member expressions. Multiple typedef declarators remain unsupported, and Click
 sidecars read typedef names only in function heads.
 See `mdtests/c_anonymous_struct_typedef.md` and `mdtests/c_inline_union_member_layout.md`.
 
@@ -3088,17 +3088,23 @@ member's pointer or scalar type is retained without inventing a runtime union
 value. Taking the address of a scalar or pointer member preserves that same
 containing allocation and produces the member's typed pointer (`int32*` for an
 `int32` member, or `int32**` for an `int32*` member), so the resulting pointer
-can be used for a read without materializing a whole-union value. The tag check
-remains an ordinary C branch or Click precondition; Click
-does not infer a mapping between arbitrary tag values and member
-names. Union member writes, whole-union expressions, union locals or
-parameters, and access to array members remain unsupported. Array members
-contribute their size and alignment to the union layout.
+can be used for a read without materializing a whole-union value. A fixed
+one-dimensional array member with scalar or pointer elements can decay to a
+pointer to its first element.
+The pointer has the bounds of the array, including when a different member
+occupies more bytes. An ordinary C branch or Click precondition relates the
+program's tag to the member it uses. Direct union member assignments,
+whole-union expressions, union locals
+or parameters, and access to struct, union, or multidimensional array members
+remain unsupported. All declared members contribute their size and alignment
+to the union layout.
 Structs containing supported named unions can be copied by value while
 preserving the overlapping typed member views.
 
 <!-- verified-example: mdtests/struct_union_by_value_copy.md -->
 <!-- verified-example: mdtests/struct_tagged_union_rejects_writes.md -->
+<!-- verified-example: mdtests/c_union_array_decay.md -->
+<!-- verified-example: mdtests/c_union_array_decay_keeps_member_bounds.md -->
 
 Same-type struct fields may be declared in a comma-separated list, such as
 `int32 first, second;`. Each field receives the same ABI layout it would have

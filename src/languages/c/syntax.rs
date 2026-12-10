@@ -17203,6 +17203,19 @@ impl Parser {
                     },
                 ))
             }
+            CExpression::UnionAddress {
+                pointer,
+                union_name,
+            } => {
+                let (prefix, pointer) = self.lower_expression_calls(*pointer)?;
+                Ok((
+                    prefix,
+                    CExpression::UnionAddress {
+                        pointer: Box::new(pointer),
+                        union_name,
+                    },
+                ))
+            }
             CExpression::Field {
                 pointer,
                 field_type,
@@ -20498,26 +20511,23 @@ impl Parser {
             }
             if field.struct_name.is_some()
                 || field.union_name.is_some()
-                || matches!(
-                    field.interface_type,
-                    InterfaceType::Int32Array(_)
-                        | InterfaceType::Int128Array(_)
-                        | InterfaceType::Int64Array(_, _)
-                        | InterfaceType::UInt128Array(_)
-                        | InterfaceType::UInt64Array(_, _)
-                        | InterfaceType::CharArray(_, _)
-                        | InterfaceType::UInt8Array(_)
-                        | InterfaceType::Float32Array(_)
-                        | InterfaceType::Float64Array(_)
-                        | InterfaceType::PointerArray(_, _, _)
-                )
+                || field.array_shape.is_some()
             {
                 return Err(self.error_here(format!(
                     "union `{union_name}` member `{field_name}` has a parsed ABI layout but compound member access is not yet supported"
                 )));
             }
+            let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
+            let pointer = if field.interface_type.array_length().is_some() {
+                CExpression::Subobject {
+                    pointer: Box::new(pointer),
+                    width: field.byte_width,
+                }
+            } else {
+                pointer
+            };
             return Ok((
-                offset_field_pointer(base.clone(), field.offset_bytes),
+                pointer,
                 field.interface_type,
                 None,
                 None,

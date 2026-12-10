@@ -3472,6 +3472,11 @@ impl Elaborator<'_> {
                 )
             }
         {
+            if matches!(operand.as_ref(), SyntaxTerm::Index(..)) {
+                // The C address expression types the place without reading
+                // the indexed element.
+                return SurfaceTerm::Program { expression };
+            }
             return SurfaceTerm::AddressOf {
                 operand: Box::new(self.native_surface_term((**operand).clone(), typing)),
                 expression,
