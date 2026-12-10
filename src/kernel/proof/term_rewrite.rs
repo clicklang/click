@@ -2740,6 +2740,7 @@ pub(crate) struct TermRewrite<'a> {
     comparison_arithmetic: bool,
     algebraic: Option<(&'a AlgebraicTerm, &'a AlgebraicTerm)>,
     bitvector: Option<(MachineOperandView<'a>, MachineOperandView<'a>)>,
+    bitvector_replacement_format: Option<MachineIntegerType>,
     integer_exact: Option<(&'a SharedIntegerTerm, &'a SharedIntegerTerm)>,
     float_exact: Option<(FloatOperandView<'a>, FloatOperandView<'a>)>,
     /// The exact source's variables by carrier, collected once when the
@@ -3117,6 +3118,7 @@ impl<'a> TermRewrite<'a> {
     fn empty() -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3219,6 +3221,7 @@ impl<'a> TermRewrite<'a> {
             .max();
         let mut rewrite = Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3308,6 +3311,24 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
+    pub(super) fn preserve_bit_replacement_format(&mut self, format: Option<MachineIntegerType>) {
+        self.bitvector_replacement_format = format;
+    }
+
+    fn bit_replacement_operand(
+        &self,
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> KernelTerm {
+        if let Some(source) = self.bitvector_replacement_format
+            && crate::kernel::is_sign_cast32(source, format)
+        {
+            return KernelTerm::retained_machine_operand(source, operand)
+                .checking_machine_cast_preserving_sign_pairs(source, format);
+        }
+        KernelTerm::retained_machine_operand(format, operand)
+    }
+
     /// Expose registered read addresses for checked fold substitution or
     /// pointer congruence. Ordinary machine rewrites keep these reads opaque.
     pub(crate) fn enable_registered_load_resolution(&mut self) {
@@ -3393,6 +3414,7 @@ impl<'a> TermRewrite<'a> {
     pub(crate) fn for_conditions(conditions: &'a HashMap<StoredConditionTerm, bool>) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3558,6 +3580,7 @@ impl<'a> TermRewrite<'a> {
     pub(crate) fn for_pointer_variable(from: Variable, to: &'a Address) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3660,6 +3683,7 @@ impl<'a> TermRewrite<'a> {
         let integer_renaming_max = renamings.values().map(|variable| variable.0).max();
         let mut walker = Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,
@@ -3898,6 +3922,7 @@ impl<'a> TermRewrite<'a> {
     ) -> Self {
         Self {
             comparison_arithmetic: false,
+            bitvector_replacement_format: None,
             comparison_reads: None,
             comparison_algebraic_reads: None,
             shared_machine_cache: None,

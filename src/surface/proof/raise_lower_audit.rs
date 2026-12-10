@@ -1887,6 +1887,39 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn rewriting_equal_signed_and_unsigned_observations_keeps_real_casts() {
+        let records = round_trip_records(
+            "mixed_word_rewrite.md",
+            r#"
+```c filename=increment.c
+void increment(uint32 *p, int32 done) { *p = *p + 2u; }
+```
+```click
+verifying "increment.c";
+void increment(uint32* p, int32 done) {
+    owns *p;
+    requires to_integer(*p) == to_integer(done);
+    requires 0 <= done;
+    requires done <= 1;
+    ensures to_integer(*p) == to_integer(done + 1);
+} by {
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        for expected in ["done as uint32 + 2u32", "old(load<uint32>(p)) as int32 + 1"] {
+            assert!(
+                records.iter().any(|row| {
+                    row[0] == "same" && row[4] == "rewrite" && row[7].contains(expected)
+                }),
+                "{expected}: {records:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn discarded_memcpy_result_keeps_the_destination_byte_view() {
         let records = raised_round_trips(
             "memcpy_character_view.md",

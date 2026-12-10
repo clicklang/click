@@ -163,7 +163,7 @@ impl TermRewrite<'_> {
                 if matches {
                     let replacement = replacements
                         .entry(format)
-                        .or_insert_with(|| KernelTerm::retained_machine_operand(format, to))
+                        .or_insert_with(|| self.bit_replacement_operand(format, to))
                         .clone();
                     if crate::instrumentation::deadline_exceeded_with_work(0) {
                         self.integer_work_exhausted = true;
@@ -343,7 +343,7 @@ impl TermRewrite<'_> {
                         && self.matches_machine_source(&view.written_predicate_operand(), from)
                     {
                         self.changed = true;
-                        KernelTerm::retained_machine_operand(format, to)
+                        self.bit_replacement_operand(format, to)
                     } else if view.read_kind().is_some() {
                         self.rewrite_scalar_read(view)
                             .map_or_else(|| term.clone(), |read| read.operand(format))
