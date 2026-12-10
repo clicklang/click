@@ -501,7 +501,7 @@ fn established_callback_frame_rule_ignores_unrelated_owners_and_aliases() {
                     &established.iter().collect::<Vec<_>>(),
                     std::slice::from_ref(&argument),
                     &facts,
-                    &environment,
+                    ExecutionContext::apply_verified_rules(&environment),
                     &mut ExecutionBudget::new(),
                 )
                 .unwrap()

@@ -113,7 +113,7 @@ fn execute_description_contracts_paths(
         &applications,
         arguments,
         assumptions,
-        environment,
+        ExecutionContext::apply_verified_rules(environment),
         budget,
     )
 }
