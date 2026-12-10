@@ -254,6 +254,22 @@ impl<'a> Proof<'a> {
         })
     }
 
+    pub(in crate::surface::proof) fn prepare_bare_switch_step(
+        &self,
+        step: &ProofStep,
+    ) -> (
+        Result<Self, ClickError>,
+        crate::surface::proof::execution_planning::OpenObligationProbe,
+    ) {
+        // A switch executes its selected case in one statement step. Calls in
+        // the case check their prerequisites in their own context, which may
+        // include the case condition or facts from earlier operations. Only
+        // unresolved prerequisites can be debts of the enclosing step.
+        crate::surface::proof::execution_planning::probe_open_obligations(|| {
+            self.apply_primitive_step(step)
+        })
+    }
+
     /// Reports an exhausted callback script at its actual frontier. Error
     /// reporting must not execute later operations or solve their obligations.
     pub(in crate::surface::proof) fn unfinished_callback_script_error(&self) -> Option<ClickError> {

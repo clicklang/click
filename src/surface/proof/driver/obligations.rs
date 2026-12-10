@@ -407,11 +407,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
+        let prepare =
+            if matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()? {
+                Proof::prepare_bare_switch_step
+            } else {
+                Proof::prepare_step
+            };
         let ((probe, recorded), suppliers) =
             if matches!(step, ProofStep::Step) && !implicit_solve_disabled() {
-                crate::kernel::call_supplier_selection::capture(|| driver_proof.prepare_step(&step))
+                crate::kernel::call_supplier_selection::capture(|| prepare(driver_proof, &step))
             } else {
-                (driver_proof.prepare_step(&step), Vec::new())
+                (prepare(driver_proof, &step), Vec::new())
             };
         if let [head] = suppliers.as_slice()
             && probe.is_ok()
@@ -425,9 +431,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // The chosen head is only a hint for the certificate. Check the
             // same step after the written unfold with supplier lookup disabled.
             let (attempt, obligations) =
-                crate::kernel::call_supplier_selection::without_search(|| {
-                    opened.prepare_step(&step)
-                });
+                crate::kernel::call_supplier_selection::without_search(|| prepare(&opened, &step));
             if let Ok(stepped) = attempt
                 && obligations.recorded.is_empty()
             {

@@ -493,6 +493,10 @@ An exact known precondition normally expands to `step() by { close(); }`.
 This solving is smart and may miss; for example, it can prove a callee's
 `requires a > 0` from `requires x == 5 or x == 7`.
 
+A bare `step()` through a `switch` checks calls against the facts available at
+each call, including the case condition. Preconditions established there do
+not require a proof at the entry to the `switch`.
+
 Arithmetic evaluation still decides some safety conditions before generating
 an obligation; migrating those decisions is separate remaining work. Pointer
 subtraction and relational pointer comparison owe C's same-object
