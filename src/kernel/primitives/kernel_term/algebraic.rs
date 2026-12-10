@@ -169,6 +169,7 @@ impl KernelTerm {
             .0
             .argument_leaf
             .get_or_init(|| {
+                let _conversion = crate::omt_census::enter("algebraic_native_value");
                 Box::new(PureFunctionArgument::Value(ProgramValue::Parameter(
                     Box::new(
                         if let (KernelType::Algebraic(ty), KernelTermNode::Variable(variable)) =
@@ -200,7 +201,9 @@ impl KernelTermExport {
         ALGEBRAIC_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn algebraic(&mut self, term: &KernelTerm) -> Result<AlgebraicTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("algebraic");
         #[cfg(test)]
         ALGEBRAIC_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         enum Task<'a> {

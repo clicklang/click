@@ -1293,6 +1293,24 @@ the script over both the examples and the mdtests and record its statistics
 there. Changing a work budget requires corpus measurements and a documented
 reason; it is not a way to make one difficult proof pass.
 
+### Counting old-format conversions
+
+The run-time census of conversions to the old term format is the milestone
+metric for "nothing builds an old-format value at run time":
+
+```text
+scripts/omt-census.sh [REPORT_DIR] [JOBS]
+```
+
+It builds the mdtest and example harnesses in release with the `omt-census`
+cargo feature, runs them on at most `JOBS` CPUs (default 4), and prints the
+total, the total per kind, and the 30 sites with the most conversions. Each
+exporter (`src/omt_census.rs` lists the kinds) counts its outermost
+conversion on a thread once, keyed by the location that requested it.
+Without the feature the counters compile to nothing. Counts drift by a few
+hundredths of a percent between runs, because fixtures in one harness process
+share caches that fill in thread order.
+
 ### Adding a fixture harness
 
 Every integration test file that reaches verification or expansion — the

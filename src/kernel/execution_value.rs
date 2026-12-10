@@ -231,6 +231,7 @@ impl ExecutionValue {
     }
     /// Store a borrowed output that refers to its root on the owning cell or
     /// descriptor. Caching it on the root would create an ownership cycle.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     fn stored_native<'a>(
         &'a self,
         output: &'a std::sync::OnceLock<Box<ProgramValue>>,
@@ -253,9 +254,11 @@ impl ExecutionValue {
                         KernelTermNode::ThreadHandle(_) | KernelTermNode::MachineLiteral(_)
                     ) =>
             {
+                let _conversion = crate::omt_census::enter_if(output.get().is_none(), "old_form");
                 output.get_or_init(|| Box::new(self.clone().into_native()))
             }
             Self::Shared(root) if root.requires_stored_boolean() => {
+                let _conversion = crate::omt_census::enter_if(output.get().is_none(), "old_form");
                 output.get_or_init(|| Box::new(root.boolean_value().expect("logical Bool")))
             }
             Self::Shared(root) => root
@@ -610,16 +613,19 @@ impl ExecutionValue {
         }
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn into_native(self) -> ProgramValue {
         self.try_into_native().expect("machine expression result")
     }
 
     /// [`Self::into_native`], with the export's refusal for a shared term
     /// whose written word has no native carrier.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn try_into_native(self) -> Result<ProgramValue, &'static str> {
         match self {
             Self::Native(value) => Ok(value),
             Self::Shared(term) => {
+                let _conversion = crate::omt_census::enter("into_native");
                 if let Some(value) = term.algebraic_native_term() {
                     return Ok(ProgramValue::Parameter(Box::new(value.clone())));
                 }
@@ -852,6 +858,7 @@ impl StoredMemoryValue {
             _ => None,
         }
     }
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn native(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }
@@ -1346,6 +1353,7 @@ impl StoredExecutionValue {
         self.0.value.written_leaf()
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         if self.0.value.root().is_some_and(|root| {
             root.requires_stored_boolean()
@@ -3137,6 +3145,7 @@ impl RetainedProgramValue {
             .as_deref()
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn old_form(&self) -> &ProgramValue {
         self.value().stored_native(&self.0.word_output)
     }

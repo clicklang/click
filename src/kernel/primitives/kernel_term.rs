@@ -1454,6 +1454,7 @@ impl KernelTerm {
     /// Selected native program-value output for stored argument/state readers.
     /// Reuse the existing root-owned compatibility slot; cloning or retaining
     /// the stored value never requests this reading.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn program_value_native_compat(&self) -> Option<&ProgramValue> {
         if self.is_machine_variable()
             || matches!(
@@ -1484,6 +1485,7 @@ impl KernelTerm {
         let argument = if let Some(argument) = cached.get() {
             argument
         } else {
+            let _conversion = crate::omt_census::enter("program_value_native_compat");
             let value = match self.node() {
                 KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
                     if let KernelType::Program(ty) = self.ty()
@@ -1519,10 +1521,15 @@ impl KernelTerm {
 
     /// Borrow the selected native Integer output from the existing root slot.
     /// Storage and producer handoffs never request this compatibility reading.
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn integer_native_compat(&self) -> Option<&IntegerTerm> {
         if self.ty() != &KernelType::Integer {
             return None;
         }
+        let _conversion = crate::omt_census::enter_if(
+            self.0.integer_output.get().is_none(),
+            "integer_native_compat",
+        );
         Some(self.0.integer_output.get_or_init(|| {
             Box::new(
                 self.shallow_integer_output()
@@ -3468,10 +3475,12 @@ impl KernelTermExport {
         Ok(RetainedWord64::from_exact_root(term))
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn argument(
         &mut self,
         term: &KernelTerm,
     ) -> Result<PureFunctionArgument, &'static str> {
+        let _conversion = crate::omt_census::enter("argument");
         if term.ty() == &KernelType::Program(ProgramType::UInt64) {
             // An already boxed complete pointer word keeps its pointer record
             // at this return boundary. Plain UInt64 admission still refuses it.
@@ -3619,7 +3628,9 @@ impl KernelTermExport {
         INTEGER_EXPORT_COUNT.with(std::cell::Cell::get)
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn integer(&mut self, term: &KernelTerm) -> Result<SharedIntegerTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("integer");
         #[cfg(test)]
         INTEGER_EXPORT_COUNT.with(|count| count.set(count.get() + 1));
         match self.argument(term)? {

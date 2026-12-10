@@ -169,7 +169,9 @@ impl KernelTermImport {
 }
 
 impl KernelTermExport {
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(crate) fn float_to_machine(term: &KernelTerm) -> Result<OldMachineTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("float_to_machine");
         let KernelTermNode::FloatConvert {
             source,
             destination,
