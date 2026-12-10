@@ -856,6 +856,25 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn a_viewable_range_retains_a_pure_pointer_call_as_its_base() {
+        let records = round_trip_records(
+            "resource_child_pure_arguments_write_footprint.md",
+            include_str!("../../../mdtests/resource_child_pure_arguments_write_footprint.md"),
+        );
+        let ranges = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[6].contains("model_pointer("))
+            .collect::<Vec<_>>();
+        assert_eq!(ranges.len(), 3, "{ranges:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("model_pointer(")),
+            "{ranges:#?}"
+        );
+    }
+
     /// A read through a pointer a call returned raises as a read through
     /// that call's result, at the read's own state, whether at the result
     /// or displaced from it.

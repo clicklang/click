@@ -8628,6 +8628,8 @@ impl Parser {
                             match &saved {
                                 ResourceSubject::SavedMemory { base, start, end }
                                     if Self::is_recorded_pointer_source(base)
+                                        || contract_expression_as_program_expression(base)
+                                            .is_none()
                                         || contract_expression_as_program_expression(start)
                                             .is_none()
                                         || end.as_ref().is_some_and(|end| {

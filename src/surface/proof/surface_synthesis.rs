@@ -2746,6 +2746,18 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    if matches!(base.base, AddressBase::PureFunctionApplication(_))
+        && let Some(base) =
+            synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
+    {
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: synthesize_observation_operand(base, element_pointer_type)?,
+                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                end: Some(element_count),
+            },
+        });
+    }
     let element_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
