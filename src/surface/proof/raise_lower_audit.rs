@@ -1940,6 +1940,56 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_recorded_statement_names_an_earlier_proof_resource() {
+        let c = "int user(void) { int x = 0; return x; }";
+        let source = r#"
+import click::separation;
+verifying "proof_resource.c";
+resource account() { field total: Integer; }
+tactic bump() {
+    owns a: account();
+    ensures a.total == old(a.total) + 1;
+} by {
+    unfold(a);
+    let a = fold(account(), { total: old(a.total) + 1 });
+}
+int32 user() {
+    owns m: account();
+    ensures result == 0;
+} by {
+    REBIND
+    step();
+    mark saved;
+    bump({ a: m });
+    apply(click::separation::contains_refl(at(saved, m)));
+    step_until(function.exit);
+    close();
+}
+"#;
+        for rebind in [
+            "bump({ a: m });",
+            "unfold(m); let m = fold(account(), { total: old(m.total) + 1 });",
+        ] {
+            let source = source.replace("REBIND", rebind);
+            let lines = capture(|| {
+                crate::surface::verify_c_sources(&source, &[("proof_resource.c", c)]).unwrap();
+            });
+            let records = lines
+                .iter()
+                .map(|line| line.split('\t').collect::<Vec<_>>())
+                .filter(|fields| fields[2] == "ResourceContains")
+                .collect::<Vec<_>>();
+            assert!(!records.is_empty(), "{lines:#?}");
+            assert!(
+                records
+                    .iter()
+                    .all(|fields| fields[0] == "same" && fields[7].contains("at(")),
+                "{records:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"

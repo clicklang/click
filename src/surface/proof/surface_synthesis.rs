@@ -8604,6 +8604,20 @@ pub(super) fn synthesize_surface_resource_subject(
     // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
+        let recorded_fold = || {
+            SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                let points = slot.borrow();
+                let (selector, name) = points.as_ref()?.unminted_instance_point(instance)?;
+                Some(ResourceSubject::At {
+                    selector: selector.clone(),
+                    resource: Box::new(ResourceSubject::Instance {
+                        name: name.to_owned(),
+                        identity,
+                        at: None,
+                    }),
+                })
+            })
+        };
         let entry_mint = instance.introduction().is_some_and(|introduced| {
             matches!(
                 introduced.minted_by,
@@ -8626,6 +8640,11 @@ pub(super) fn synthesize_surface_resource_subject(
             None
         });
         let Some((name, by_entry_call)) = spelling else {
+            if instance.introduction().is_none()
+                && let Some(subject) = recorded_fold()
+            {
+                return Some(subject);
+            }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: no binder in the proof scope names it".to_string()
             });
@@ -8672,11 +8691,16 @@ pub(super) fn synthesize_surface_resource_subject(
             // An instance the region whose footprint holds it consumed or
             // changed is spelled at that region's entry, by the binder that
             // named it there, when the entry state holds this very instance.
-            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone()) {
-                return spell_instance_at_footprint_entry(instance, selector);
+            if let Some(selector) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
+                && let Some(subject) = spell_instance_at_footprint_entry(instance, selector)
+            {
+                return Some(subject);
+            }
+            if let Some(subject) = recorded_fold() {
+                return Some(subject);
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
-                "resource instance: its binder names another instance here, and no mint recorded a point for this one".to_string()
+                "resource instance: its binder names another instance here, and no recorded point names this one".to_string()
             });
             return None;
         }
@@ -8697,12 +8721,12 @@ pub(super) fn synthesize_surface_resource_subject(
             let points = points.as_ref()?;
             let introduced = instance.introduction()?;
             let Some((selector, at_point)) = points.mint_point(identity, introduced) else {
-                // A proof step's mint is named only by an author's mark
-                // recorded after it that still holds it.
+                // The proof step's value needs a later recorded state where
+                // a binder still holds it.
                 if let Some(callee) = introduced.minted_by.proof_step_callee() {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
-                            "resource instance: minted by a proof step (`{callee}`), which no mark recorded after it names"
+                            "resource instance: minted by a proof step (`{callee}`), with no recorded state naming it"
                         )
                     });
                 } else {
