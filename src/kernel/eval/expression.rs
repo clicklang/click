@@ -3619,6 +3619,22 @@ pub(super) fn indexed_access_bounds(
     target: &ProgramExpression,
     access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
+    Some(indexed_access_plan(state, target, access)?.bounds)
+}
+
+struct IndexedAccessPlan<'a> {
+    bounds: [Proposition; 2],
+    base: &'a Pointer,
+    range: &'a MemoryRange,
+    index: OldMachineTerm,
+    element_type: ProgramType,
+}
+
+fn indexed_access_plan<'a>(
+    state: &'a ExecutionState,
+    target: &ProgramExpression,
+    access: IndexedAccess,
+) -> Option<IndexedAccessPlan<'a>> {
     let implicit = matches!(access, IndexedAccess::ImplicitStore);
     let (base, index) = match target {
         ProgramExpression::Index(base, index) if !implicit => (base.as_ref(), index.as_ref()),
@@ -3698,7 +3714,7 @@ pub(super) fn indexed_access_bounds(
     }
     let index = index.try_written_predicate_operand().ok()?.into_owned();
     let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
-    let upper = StoredConditionTerm::signed_less_than(index, range.end().clone());
+    let upper = StoredConditionTerm::signed_less_than(index.clone(), range.end().clone());
     if !implicit
         && [lower.producer_view(), upper.producer_view()]
             .into_iter()
@@ -3706,10 +3722,63 @@ pub(super) fn indexed_access_bounds(
     {
         return None;
     }
-    Some([
-        Proposition::condition_is(lower, true),
-        Proposition::condition_is(upper, true),
-    ])
+    Some(IndexedAccessPlan {
+        bounds: [
+            Proposition::condition_is(lower, true),
+            Proposition::condition_is(upper, true),
+        ],
+        base,
+        range,
+        index,
+        element_type,
+    })
+}
+
+/// Build a conditional operand's symbolic read under its recorded access
+/// domain. The domain already places the indexed address inside the range.
+pub(super) fn prepare_indexed_scalar_read(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<ExecutionValuePath>> {
+    if !matches!(expression, ProgramExpression::Index(..)) {
+        return Ok(None);
+    }
+    let Some(plan) = indexed_access_plan(state, expression, IndexedAccess::Read) else {
+        return Ok(None);
+    };
+    let [lower, upper] = &plan.bounds;
+    let context = crate::kernel::admitted_memory_range_span_facts(plan.range)
+        .into_iter()
+        .fold(
+            assumptions
+                .clone()
+                .assume_proposition(lower.clone())
+                .assume_proposition(upper.clone()),
+            PureFactContext::assume_proposition,
+        );
+    let address = plan
+        .base
+        .address()
+        .offset_by_elements(plan.index, plan.element_type.byte_width());
+    let lvalue = LValue::memory_with_volatile(address, plan.element_type, false)
+        .with_bounds_of(plan.base)
+        .with_access_class(CAccessClass::of_kernel_type(plan.element_type));
+    budget.consume_expression_step()?;
+    let paths = read_retained_lvalue_paths(
+        state,
+        LValueOutcome::LValue(lvalue),
+        ExecutionFacts::new(),
+        vec![indexed_read_requirement(plan.bounds)],
+        None,
+        &context,
+        budget,
+    )?;
+    let Ok([path]) = <[_; 1]>::try_from(paths) else {
+        return Ok(None);
+    };
+    Ok(matches!(path.outcome, ExpressionOutcome::Value(_)).then_some(path))
 }
 
 /// Reads an lvalue, filing the type range of each narrow integer value the

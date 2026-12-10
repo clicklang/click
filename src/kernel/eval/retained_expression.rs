@@ -1787,7 +1787,11 @@ fn prepare_scalar_conditional_paths(
             )));
         }
         let _boolean = super::ConditionValueScope::enter();
-        let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
+        let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
+            vec![path]
+        } else {
+            evaluate_expression_value_paths(state, arm, &entry, budget)?
+        };
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
         };
