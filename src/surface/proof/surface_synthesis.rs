@@ -8697,12 +8697,12 @@ pub(super) fn synthesize_surface_resource_subject(
             let points = points.as_ref()?;
             let introduced = instance.introduction()?;
             let Some((selector, at_point)) = points.mint_point(identity, introduced) else {
-                // A proof step's mint is named only by an author's mark
-                // recorded after it that still holds it.
+                // The proof step's value needs a later recorded state where
+                // a binder still holds it.
                 if let Some(callee) = introduced.minted_by.proof_step_callee() {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
-                            "resource instance: minted by a proof step (`{callee}`), which no mark recorded after it names"
+                            "resource instance: minted by a proof step (`{callee}`), with no recorded state naming it"
                         )
                     });
                 } else {
