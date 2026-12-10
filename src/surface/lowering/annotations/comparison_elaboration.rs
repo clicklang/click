@@ -6413,7 +6413,7 @@ impl Elaborator<'_> {
     fn binds_nothing(&self, name: &str, typing: &TypingEnvironment<'_>) -> bool {
         typing.binding_click_type(name).is_none()
             && !typing.binds_value(name)
-            && !self.declarations.declares_c_object(name)
+            && (typing.hides_declarations() || !self.declarations.declares_c_object(name))
     }
 
     /// The refusal of `term` as an algebraic value, such as a name with no

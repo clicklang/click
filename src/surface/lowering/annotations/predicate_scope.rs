@@ -93,12 +93,20 @@ impl TypeScope for PredicateScope<'_> {
     fn binds_value(&self, _: &dyn crate::surface::binders::BinderKey) -> bool {
         false
     }
+    /// A C parameter, an array reference's included: a bare read of an
+    /// array parameter is its pointer.
     fn program_binding_click_type(
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ClickType> {
-        self.value_parameter(name)
+        self.parameter(name)
             .map(FunctionParameter::click_type)
+            .filter(|click_type| {
+                matches!(
+                    click_type,
+                    ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                )
+            })
             .cloned()
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
@@ -132,5 +140,8 @@ impl TypeScope for PredicateScope<'_> {
     }
     fn contract_result_in_scope(&self) -> bool {
         false
+    }
+    fn hides_declarations(&self) -> bool {
+        true
     }
 }

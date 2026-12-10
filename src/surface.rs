@@ -7469,6 +7469,24 @@ impl SpecElaborationContext {
         }
     }
 
+    /// The state this context reads at, with none of its names bound: the
+    /// context an unfolded predicate's body lowers in, its parameters bound
+    /// after. A resource count in the body then counts the population this
+    /// context reads, as the predicate applied here would.
+    fn state_only(&self) -> Self {
+        Self {
+            current_point: self.current_point.clone(),
+            current_loop_entry: self.current_loop_entry,
+            function_contract: self.function_contract,
+            at_function_entry: self.at_function_entry,
+            reference_state: self.reference_state.clone(),
+            call_result_point: self.call_result_point.clone(),
+            at_exceptional_exit: self.at_exceptional_exit,
+            checking_definedness: self.checking_definedness,
+            ..Self::default()
+        }
+    }
+
     /// A loop clause's context. `iterations` is the loop's pass count, which
     /// each loop phase binds where it lowers the invariant; a program binding
     /// of that name is `program::iterations`.
