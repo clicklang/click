@@ -43,8 +43,10 @@ pub(crate) fn modeled_header_names(target: CTarget) -> &'static [&'static str] {
     match target {
         CTarget::X86_64LinuxKernel => &["inttypes.h", "limits.h", "stdbool.h", "stdint.h"],
         CTarget::X86_64LinuxUserspace => &[
+            "errno.h",
             "inttypes.h",
             "limits.h",
+            "math.h",
             "pthread.h",
             "stdarg.h",
             "stdatomic.h",
@@ -77,7 +79,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "ctype.h",
     "dirent.h",
     "dlfcn.h",
-    "errno.h",
     "fcntl.h",
     "fenv.h",
     "float.h",
@@ -91,7 +92,6 @@ const HOSTED_UNMODELED: &[&str] = &[
     "langinfo.h",
     "libgen.h",
     "locale.h",
-    "math.h",
     "monetary.h",
     "mqueue.h",
     "ndbm.h",
@@ -222,6 +222,19 @@ fn refusal(name: &str, reason: &str) -> String {
     format!("/* Click refuses <{name}> in a compiler import. */\n#error \"{reason}\"\n")
 }
 
+pub(super) fn declaration_header(name: &str) -> &'static str {
+    match name {
+        "errno.h" => include_str!("modeled_errno.h"),
+        "math.h" => include_str!("modeled_math.h"),
+        "stdio.h" => include_str!("modeled_stdio.h"),
+        "string.h" => include_str!("modeled_string.h"),
+        "stdlib.h" => include_str!("modeled_stdlib.h"),
+        "stdarg.h" => include_str!("modeled_stdarg.h"),
+        "sys/types.h" => include_str!("modeled_sys_types.h"),
+        _ => unreachable!("modeled declaration header `{name}` has no source"),
+    }
+}
+
 fn modeled_text(name: &str, target: CTarget) -> String {
     match name {
         "stdint.h" | "inttypes.h" | "stdbool.h" => format!(
@@ -244,12 +257,7 @@ fn modeled_text(name: &str, target: CTarget) -> String {
             }
             text
         }
-        "stdio.h" => include_str!("modeled_stdio.h").to_string(),
-        "string.h" => include_str!("modeled_string.h").to_string(),
-        "stdlib.h" => include_str!("modeled_stdlib.h").to_string(),
-        "stdarg.h" => include_str!("modeled_stdarg.h").to_string(),
-        "sys/types.h" => include_str!("modeled_sys_types.h").to_string(),
-        _ => unreachable!("modeled header `{name}` has no compiler-import text"),
+        _ => declaration_header(name).to_string(),
     }
 }
 

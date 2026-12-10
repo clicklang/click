@@ -2379,6 +2379,22 @@ id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
 
 [[item]]
+id = "library.extern.__errno_location"
+path = "reference/library/index.md#__errno_location"
+
+[[item]]
+id = "library.extern.fabs"
+path = "reference/library/index.md#fabs-and-fabsf"
+
+[[item]]
+id = "library.extern.fabsf"
+path = "reference/library/index.md#fabs-and-fabsf"
+
+[[item]]
+id = "library.extern.__builtin_isinf_sign"
+path = "reference/library/index.md#__builtin_isinf_sign"
+
+[[item]]
 id = "library.cpp.memcpy"
 path = "reference/library/index.md#c-memcpy"
 

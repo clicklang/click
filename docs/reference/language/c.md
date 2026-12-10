@@ -188,6 +188,8 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
+| `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
+| `<math.h>` | user space | `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, `isfinite`, `isinf`, `isnan`, `fabs`, and `fabsf` for binary32 and binary64 |
 | `<stdio.h>` | user space | opaque `FILE` and the hosted `stdout` handle |
 | `<stdarg.h>` | user space | the `va_list` type only, so prototypes that take one parse; `va_start`, `va_arg`, `va_copy` and `va_end` are not provided, since variadic bodies are not modeled. Calls to a variadic function are modeled by its contract; see [variadic calls](#variadic-calls) |
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
@@ -196,6 +198,11 @@ does. Verifying plain C needs no compiler or system headers; see the
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
+
+The hosted `errno` macro uses the glibc `__errno_location` ABI. The contract
+guarantees a nonnull address. Proofs of reads and writes through that address
+need a model of the calling thread's cell. See the [errno
+interface](../library/index.md#clickcerrno).
 
 A call to one of these library functions is checked against Click's
 specification of the function, which binds by its name. A program may also
@@ -690,6 +697,11 @@ diagnostic. On the selected x86-64 targets, `long double` has a 16-byte,
 operations remain unsupported rather than being silently treated as `double`.
 The source expander likewise rejects
 floating-point environment directives such as `#pragma STDC FENV_ACCESS ON`.
+
+With the modeled `<math.h>`, `INFINITY` and `NAN` are C `float` expressions,
+`HUGE_VAL` is `double`, and `HUGE_VALF` is `float`. Its `isinf` macro preserves
+the glibc result of `1` for positive infinity, `-1` for negative infinity, and
+`0` otherwise. See the [math interface](../library/index.md#clickcmath).
 
 The value model is explicit and target-bound. `float` is IEEE-754 binary32
 with four-byte size and alignment, and `double` is IEEE-754

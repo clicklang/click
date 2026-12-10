@@ -6841,6 +6841,69 @@ theorem padded_digit_lower_bound(v: uint64, width: uint64, k: uint64) {
 
 **Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate.
 
+## `click::c::errno`
+
+`library/c/errno.interface.click` models the location exposed by the Linux
+userspace `<errno.h>` macro. The header also exposes the Linux values of
+`ENOENT`, `EINTR`, `EAGAIN`, `ENOMEM`, `EINVAL`, `EFBIG`, `EDOM`, `ERANGE`,
+`ENOSYS`, and `EILSEQ`.
+
+### `__errno_location`
+
+```click
+int32* __errno_location() {
+    ensures result != 0;
+}
+```
+
+The glibc accessor `int *__errno_location(void)` returns a nonnull address.
+The contract gives no access permission or identity guarantee across calls.
+Verification of reads, writes, and library calls that set `errno` needs a
+model of the calling thread's cell and its effects.
+
+## `click::c::math`
+
+`library/c/math.interface.click` covers the binary32 and binary64 hosted
+math functions below. It uses Click's IEEE classification and comparison
+predicates.
+
+### `fabs` and `fabsf`
+
+```click
+double fabs(double x) {
+    ensures isnan(x) implies isnan(result);
+    ensures ieee_eq(x, float64_from_bits(0u64)) implies result == float64_from_bits(0u64);
+    ensures x < float64_from_bits(0u64) implies result == -x;
+    ensures x > float64_from_bits(0u64) implies result == x;
+}
+
+float fabsf(float x) {
+    ensures isnan(x) implies isnan(result);
+    ensures ieee_eq(x, float32_from_bits(0u32)) implies result == float32_from_bits(0u32);
+    ensures x < float32_from_bits(0u32) implies result == -x;
+    ensures x > float32_from_bits(0u32) implies result == x;
+}
+```
+
+`fabs` takes and returns `double`. `fabsf` takes and returns `float`. Both
+return positive zero for either signed zero, a NaN for a NaN, and the exact
+magnitude for every other argument, including either infinity.
+
+### `__builtin_isinf_sign`
+
+```click
+int32 __builtin_isinf_sign(double x) {
+    ensures ieee_eq(x, float64_from_bits(0x7ff0000000000000u64)) implies result == 1;
+    ensures ieee_eq(x, float64_from_bits(0xfff0000000000000u64)) implies result == -1;
+    ensures not isinf(x) implies result == 0;
+}
+```
+
+The modeled `<math.h>` uses the glibc signed `isinf` convention. This helper
+returns `1` for positive infinity, `-1` for negative infinity, and `0` for
+finite values and NaNs. The projection widens a `float` argument to `double`
+exactly for this classification.
+
 ## `click::c::string`
 
 `library/c/string.interface.click` defines the C library contracts and the proof

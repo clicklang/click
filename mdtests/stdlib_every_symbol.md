@@ -9,6 +9,10 @@ The `authority` resource's restricted empty-population source use is verified
 by `authority_establishes_and_retires_empty_stack_population` in
 `src/surface/tests/execution_tests.rs`.
 
+The `__errno_location`, `fabs`, `fabsf`, and `__builtin_isinf_sign` contracts
+are exercised by `hosted_errno_and_math_bind_to_their_library_interfaces`
+in `tests/compiler_import.rs`, with both direct C and compiler capture.
+
 The transitivity laws `float_order::float32_le_le`,
 `float_order::float32_le_lt`, `float_order::float32_lt_le`,
 `float_order::float64_le_le`, `float_order::float64_le_lt`, and
