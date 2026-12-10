@@ -2597,6 +2597,41 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn viewability_over_a_recorded_call_result_round_trips() {
+        let records = round_trip_records(
+            "result.md",
+            r#"
+```c filename=result.c
+int32* echo(int32 *p) { return p; }
+void caller(int32 *p) {
+    int32 *copy = echo(p);
+}
+```
+```click
+verifying "result.c";
+int32* echo(int32 *p) {
+    views p[0..1];
+    ensures viewable(result[0..1]);
+}
+void caller(int32 *p) {
+    views p[0..1];
+} by {
+    step_until(function.exit);
+    close();
+}
+```
+"#,
+        );
+        let view = records.iter().find(|fields| {
+            fields[1] == "fact" && fields[2] == "MemoryLoadable" && fields[4] == "step"
+        });
+        let view = view.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(view[0], "same", "{view:#?}");
+        assert!(view[7].contains("memory(at("), "{view:#?}");
+        assert!(view[7].contains(".result)[0..1]"), "{view:#?}");
+    }
+
+    #[test]
     fn a_predicate_array_argument_raises_through_its_current_version() {
         let records = round_trip_records(
             "array.md",

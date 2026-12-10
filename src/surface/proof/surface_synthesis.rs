@@ -2711,6 +2711,20 @@ fn synthesize_zero_based_loadable_segment(
             },
         });
     }
+    if let Some(saved_base) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let region = points.call_result_naming_pointer(base)?;
+        recorded_result_range_base(points, &region, base, width)
+    }) {
+        return Some(SyntaxProposition::ResourceViewable {
+            resource: ResourceSubject::SavedMemory {
+                base: saved_base,
+                start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                end: Some(element_count),
+            },
+        });
+    }
     let element_count = native_count?;
     let semantic_base = synthesize_surface_pointer(base, parameter_binding, state, bound_variables)
         .or_else(|| {
@@ -8004,31 +8018,45 @@ fn synthesize_saved_result_range_base(
     if range.element_width() == 1 && range.carrier_has_known_bounds() {
         return None;
     }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let points = slot.borrow();
+        recorded_result_range_base(
+            points.as_ref()?,
+            region,
+            range.base(),
+            range.element_width(),
+        )
+    })
+}
+
+/// Spell the exact scalar pointer a call returned at its exit.
+fn recorded_result_range_base(
+    points: &RecordedStates,
+    region: &CodeRegionRef,
+    address: &Address,
+    width: u32,
+) -> Option<SyntaxTerm> {
     let selector = ProgramPointSelector::ProgramPoint(ProgramPointRef {
         region: region.clone(),
         kind: ProgramPointKind::Exit,
     });
-    SYNTHESIS_RECORDED_POINTS.with(|slot| {
-        let points = slot.borrow();
-        let points = points.as_ref()?;
-        points.get(&selector)?;
-        let value = points
-            .region_result_value_at(region, Some(&selector))
-            .ok()?;
-        let pointer = value.value().pointer()?;
-        if pointer.address() != range.base()
-            || matches!(
-                pointer.object_class(),
-                Some(crate::kernel::effective_type::CAccessClass::Struct(_))
-            )
-            || pointer.program_type().pointee_type()?.byte_width() != range.element_width()
-        {
-            return None;
-        }
-        Some(SyntaxTerm::At {
-            selector,
-            expression: Box::new(base.clone()),
-        })
+    points.get(&selector)?;
+    let value = points
+        .region_result_value_at(region, Some(&selector))
+        .ok()?;
+    let pointer = value.value().pointer()?;
+    if pointer.address() != address
+        || matches!(
+            pointer.object_class(),
+            Some(crate::kernel::effective_type::CAccessClass::Struct(_))
+        )
+        || pointer.program_type().pointee_type()?.byte_width() != width
+    {
+        return None;
+    }
+    Some(SyntaxTerm::At {
+        selector,
+        expression: Box::new(SyntaxTerm::RegionResult(region.clone())),
     })
 }
 
