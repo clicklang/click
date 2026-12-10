@@ -7658,9 +7658,9 @@ fn declared_cell_type(
 /// decided from what the kernel term retains before anything is spelled.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WideOperandSign {
-    /// A read of a cell the source declares `unsigned long`.
+    /// An operand whose source form records `uint64`.
     Unsigned,
-    /// The same word at either signedness: an address, a constant, a call
+    /// The same word at either signedness: an address, an untyped constant, a call
     /// (lowering reads its word at the equality's own format), or a read
     /// no scalar declaration covers.
     Either,
@@ -7691,6 +7691,9 @@ fn wide_operand_sign(
             format: MachineIntegerType::UInt64,
             ..
         } => WideOperandSign::Unsigned,
+        term if let Some((MachineIntegerType::UInt64, _)) = term.written_literal_bits() => {
+            WideOperandSign::Unsigned
+        }
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -7896,6 +7899,11 @@ fn synthesize_unsigned_wide_operand(
             state,
             bound_variables,
         ),
+        term if let Some((MachineIntegerType::UInt64, bits)) = term.written_literal_bits() => {
+            Some(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(bits as u64),
+            ))
+        }
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())?),
         )),
