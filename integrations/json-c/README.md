@@ -50,4 +50,33 @@ function root. Two sidecars cover the cases for the `size_t` index.
   The proof views the length, the backing-array pointer field, and that one
   slot. Ownership of the object the pointer refers to is unnecessary.
 
+## Delete the last entry
+
+```sh
+integrations/json-c/verify.sh json-c array-delete-tail
+```
+
+The [tail-deletion proof](array-delete-tail.click) verifies the unchanged
+`array_list_del_idx()` for `count == 1` and `idx + 1 == length`. It returns
+zero, sets the length to `idx`, and retains the backing pointer. For any
+caller-selected `observed < idx`, the pointer in that earlier slot is unchanged.
+The proof assumes a release callback with no writes to modeled memory and an external
+`memmove` contract for a zero-byte move. It covers any nonempty list that
+meets these preconditions. Deleting an interior range requires a nonzero
+`memmove` contract.
+
+## Reject invalid deletions
+
+```sh
+integrations/json-c/verify.sh json-c array-delete-invalid
+```
+
+The [invalid-range proof](array-delete-invalid.click) verifies that
+`array_list_del_idx()` returns `-1` and preserves the length when the start
+index is at least the current length or the mathematical sum of the start
+and count exceeds that length. The sum is taken over integers, so the claim
+includes a sum that would overflow `size_t`. The proof needs only a view of
+the length field and establishes that execution returns before the release
+callback or `memmove`.
+
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773
