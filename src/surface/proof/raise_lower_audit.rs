@@ -1902,6 +1902,140 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_byte_copy_round_trips_with_its_allocation_views() {
+        let records = round_trip_records(
+            "a_byte_view_holding_supplies_a_read_its_reader_has_bounds_for.md",
+            include_str!(
+                "../../../mdtests/a_byte_view_holding_supplies_a_read_its_reader_has_bounds_for.md"
+            ),
+        );
+        let claims: Vec<_> = records
+            .iter()
+            .filter(|fields| {
+                fields[4] == "step"
+                    && (fields[6].starts_with("click::bytes::equal(")
+                        || fields[6].starts_with("contains(memory(destination"))
+            })
+            .collect();
+        assert_eq!(claims.len(), 2, "{records:#?}");
+        assert!(
+            claims.iter().all(|fields| fields[0] == "same"),
+            "{claims:#?}"
+        );
+    }
+
+    #[test]
+    fn a_returned_record_fields_resource_round_trips_at_call_exit() {
+        let records = round_trip_records(
+            "c_produced_resource_over_returned_struct_field.md",
+            include_str!("../../../mdtests/c_produced_resource_over_returned_struct_field.md"),
+        );
+        let viewability = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "step"
+                && fields[6].contains(".call(wrap, 0).result")
+        });
+        let viewability = viewability.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(viewability[0], "same", "{viewability:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: verifies a resource-bearing loop"]
+    fn fields_reached_through_saved_pointers_round_trip_as_viewable() {
+        let records = round_trip_records(
+            "equal_object_origins_frame_neighbor_fields.md",
+            include_str!("../../../mdtests/equal_object_origins_frame_neighbor_fields.md"),
+        );
+        let ranges: Vec<_> = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[6].contains("byte_offset"))
+            .collect();
+        assert_eq!(ranges.len(), 4, "{records:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("byte_offset")),
+            "{ranges:#?}"
+        );
+    }
+
+    #[test]
+    fn a_saved_pointer_range_round_trips_with_its_symbolic_endpoints() {
+        let records = round_trip_records(
+            "arena_prefix_free_reads_region_arena.md",
+            include_str!("../../../mdtests/arena_prefix_free_reads_region_arena.md"),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "unfold"
+                && fields[6].contains("region->arena->data + s")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].contains("[s..e]"), "{range:#?}");
+    }
+
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: verifies a resource-bearing loop"]
+    fn saved_pointer_ranges_preserve_historical_bounds_and_empty_spans() {
+        let records = round_trip_records(
+            "empty_loop_footprint_preserves_nested_read_transport.md",
+            include_str!(
+                "../../../mdtests/empty_loop_footprint_preserves_nested_read_transport.md"
+            ),
+        );
+        for (original, raised) in [
+            ("old(arena->occupied)", "[0..old(arena->capacity)]"),
+            ("old(arena->data) + i", "[i..i]"),
+        ] {
+            let range = records.iter().find(|fields| {
+                fields[2] == "MemoryLoadable"
+                    && fields[4] == "unfold"
+                    && fields[6].contains(original)
+            });
+            let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+            assert_eq!(range[0], "same", "{range:#?}");
+            assert!(range[7].contains(raised), "{range:#?}");
+        }
+    }
+
+    #[test]
+    fn a_fixed_span_round_trips_through_a_symbolically_shifted_saved_pointer() {
+        let records = round_trip_records(
+            "owned_range_fact_across_a_preserved_pointer_call.md",
+            include_str!("../../../mdtests/owned_range_fact_across_a_preserved_pointer_call.md"),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "unfold"
+                && fields[6].contains("old(box->p) + k")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].contains("+ k))[0..1]"), "{range:#?}");
+    }
+
+    #[test]
+    fn a_range_ending_at_a_call_result_round_trips() {
+        let records = round_trip_records(
+            "a_written_viewable_range_states_its_span_in_the_signed_spelling.md",
+            include_str!(
+                "../../../mdtests/a_written_viewable_range_states_its_span_in_the_signed_spelling.md"
+            ),
+        );
+        let range = records.iter().find(|fields| {
+            fields[2] == "MemoryLoadable"
+                && fields[4] == "step"
+                && fields[6].contains(".call(prefix, 0).result")
+        });
+        let range = range.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(range[0], "same", "{range:#?}");
+        assert!(range[7].starts_with("viewable(memory(a[0.."), "{range:#?}");
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",
@@ -2112,6 +2246,42 @@ int32 lookup() {
             .map(|fields| fields[0].as_str())
             .collect::<Vec<_>>();
         assert_eq!(outcomes, ["same"; 6], "{records:#?}");
+    }
+
+    #[test]
+    fn type_evidence_for_a_null_pointer_round_trips_at_its_carrier_type() {
+        let records = round_trip_records(
+            "nullable.md",
+            r#"
+```c filename=nullable.c
+struct node { int32 value; };
+int32 example(void) { return 0; }
+```
+```click
+verifying "nullable.c";
+
+spec enum NodeRef { Empty, At(struct node*), }
+resource nullable(p: struct node*) {
+    field model: NodeRef;
+    match model {
+        NodeRef::Empty => { fact p == 0; },
+        NodeRef::At(q) => { fact p == q; },
+    }
+}
+int32 example() { ensures result == 0; } by {
+    let cell = fold(nullable(0), { model: NodeRef::Empty });
+    unfold(cell);
+    step();
+}
+```
+"#,
+        );
+        let receipt = records.iter().find(|fields| {
+            fields[2] == "predicate" && fields[4] == "unfold" && fields[6] == "is_a<struct node>(0)"
+        });
+        let receipt = receipt.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(receipt[0], "same", "{receipt:#?}");
+        assert!(receipt[7].contains("0 as (int32 *)"), "{receipt:#?}");
     }
 
     /// A null pointer in a constructor's pointer field raises as the literal
@@ -2424,6 +2594,45 @@ int32 keep(int32* p) {
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
             "{lines:#?}"
         );
+    }
+
+    #[test]
+    fn a_predicate_array_argument_raises_through_its_current_version() {
+        let records = round_trip_records(
+            "array.md",
+            r#"
+```c filename=array.c
+int32 fill(int32 *p) {
+    int32 i = 0;
+    while (i < 2) {
+        if (i == 0) {
+            p[0] = 7;
+        }
+        i = i + 1;
+    }
+    return p[0];
+}
+```
+```click
+verifying "array.c";
+predicate first_is_seven(p: int32[]) { p[0] == 7 }
+int32 fill(int32* p) {
+    owns p[0..1];
+    ensures result == 7;
+} by {
+    step_until(function.exit);
+    have first_is_seven(p) by { reveal(first_is_seven(p)); close(); }
+    close();
+}
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|fields| fields[1] == "fact" && fields[2] == "predicate" && fields[4] == "have");
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert_eq!(fact[7], "first_is_seven(p)", "{fact:#?}");
     }
 
     #[test]

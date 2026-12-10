@@ -7752,6 +7752,17 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::RETAIN_REQUIRED_OBLIGATIONS)
     }
 
+    /// Surface is preparing an explicit proof of this statement's domains.
+    pub(crate) fn retaining_written_statement_domains(self) -> Self {
+        self.retaining_required_obligations()
+            .with_reasoning_policy(ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS)
+    }
+
+    pub(crate) fn retains_written_statement_domains(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::RETAIN_WRITTEN_STATEMENT_DOMAINS)
+    }
+
     /// Argument capture retains its domains for explicit theorem evidence.
     /// This is separate from statement obligation presentation: Integer path
     /// guards must not become extra wrappers on unrelated statement goals.
