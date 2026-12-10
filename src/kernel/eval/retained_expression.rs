@@ -1461,7 +1461,7 @@ fn retained_comparison(
     )
 }
 
-/// These operands only observe initialized scalar bindings and literals.
+/// These operands observe scalar values without a volatile access.
 fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpression) -> bool {
     use ProgramExpression as E;
     let scalar = |ty| {
@@ -1489,6 +1489,24 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         } => scalar(*target_type) && scalar_arithmetic_operand(state, expression),
         E::Not(operand) | E::BitwiseNot(operand) | E::Negate(operand) => {
             scalar_arithmetic_operand(state, operand)
+        }
+        E::TypedLoad {
+            pointer,
+            value_type: ProgramType::Int32,
+            volatile: false,
+            ..
+        } if let E::Add(base, _) = pointer.as_ref()
+            && let E::Variable(name) = base.as_ref()
+            && matches!(
+                state.locals.binding(name),
+                Some(LocalBinding::Object {
+                    volatile: false,
+                    pointee_volatile: false,
+                    ..
+                })
+            ) =>
+        {
+            indexed_owned_access_bounds(state, expression).is_some()
         }
         E::Add(left, right)
         | E::Subtract(left, right)

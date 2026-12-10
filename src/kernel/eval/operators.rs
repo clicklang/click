@@ -1386,14 +1386,30 @@ fn resolve_wide_product_operand(
 fn wide_multiply_paths<V>(
     [left, right]: [IntegerTerm; 2],
     mut facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
 ) -> Vec<ExpressionPath<V>> {
+    let destination = MachineIntegerType::Int128;
+    if retains_written_arithmetic_domains(assumptions) {
+        let product = IntegerTerm::multiply(left, right);
+        let domain = Proposition::arithmetic_result_range(destination, product.clone());
+        let mut requirement = ProofObligation::verification_condition(domain)
+            .with_context("signed multiplication requires a representable result")
+            .with_statement_entry_required(true);
+        requirement.signed_arithmetic_bound = true;
+        obligations.push(requirement);
+        return vec![checked_wide_result_path(
+            destination,
+            product,
+            facts,
+            obligations,
+            finish,
+        )];
+    }
     let left = resolve_wide_product_operand(left, assumptions);
     let right = resolve_wide_product_operand(right, assumptions);
     let product = IntegerTerm::multiply(left, right);
-    let destination = MachineIntegerType::Int128;
     let (min, max) = destination.format().bounds();
     let mut paths = Vec::new();
     for (guard, equivalent) in [
@@ -1442,19 +1458,13 @@ fn wide_multiply_paths<V>(
             }
         }
     }
-    // Both range guards hold, so the typed result preserves the exact product.
-    let (value, observed) = finish(destination, &product);
-    let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, product);
-    if definition.producer_view().constant() != Some(true) {
-        facts.push(ExecutionPureFact::certified(Proposition::condition_is(
-            definition, true,
-        )));
-    }
-    paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::Value(value),
+    paths.push(checked_wide_result_path(
+        destination,
+        product,
         facts,
         obligations,
-    });
+        finish,
+    ));
     paths
 }
 
@@ -1648,14 +1658,42 @@ fn wide_division_paths<V>(
     destination: MachineIntegerType,
     [left, right]: [IntegerTerm; 2],
     mut facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     remainder: bool,
     finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
 ) -> Vec<ExpressionPath<V>> {
+    let finish_division = |left, right, facts, obligations| {
+        let result = if remainder {
+            IntegerTerm::truncating_remainder(left, right)
+        } else {
+            IntegerTerm::truncating_quotient(left, right)
+        };
+        checked_wide_result_path(destination, result, facts, obligations, finish)
+    };
     let mut paths = Vec::new();
     let zero = crate::kernel::IntegerComparisonOperator::Equal
         .condition(right.clone(), IntegerTerm::constant_i64(0));
+    if retains_written_arithmetic_domains(assumptions) {
+        let mut domain = Proposition::condition_is(zero, false);
+        if destination == MachineIntegerType::Int128 {
+            let minimum = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(left.clone(), IntegerTerm::constant(i128::MIN.into()));
+            let minus_one = crate::kernel::IntegerComparisonOperator::Equal
+                .condition(right.clone(), IntegerTerm::constant_i64(-1));
+            let representable = Proposition::Or(
+                Box::new(Proposition::condition_is(minimum, false)),
+                Box::new(Proposition::condition_is(minus_one, false)),
+            );
+            domain = Proposition::And(Box::new(domain), Box::new(representable));
+        }
+        obligations.push(
+            ProofObligation::verification_condition(domain)
+                .with_context("division requires a nonzero divisor and a representable quotient")
+                .with_statement_entry_required(true),
+        );
+        return vec![finish_division(left, right, facts, obligations)];
+    }
     match decide_wide_integer_equality(
         assumptions,
         &facts,
@@ -1796,26 +1834,74 @@ fn wide_division_paths<V>(
             }
         }
     }
-    let result = if remainder {
-        IntegerTerm::truncating_remainder(left, right)
-    } else {
-        IntegerTerm::truncating_quotient(left, right)
-    };
-    // Typed operands bound the quotient/remainder. Nonzero excludes division
-    // failure; excluding MIN/-1 is sufficient for either signed result to fit.
-    let (value, observed) = finish(destination, &result);
-    let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, result);
+    paths.push(finish_division(left, right, facts, obligations));
+    paths
+}
+
+fn checked_wide_result_path<V>(
+    destination: MachineIntegerType,
+    exact: IntegerTerm,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    finish: impl FnOnce(MachineIntegerType, &IntegerTerm) -> (V, IntegerTerm),
+) -> ExpressionPath<V> {
+    let (value, observed) = finish(destination, &exact);
+    let definition = crate::kernel::IntegerComparisonOperator::Equal.condition(observed, exact);
     if definition.producer_view().constant() != Some(true) {
         facts.push(ExecutionPureFact::certified(Proposition::condition_is(
             definition, true,
         )));
     }
-    paths.push(ExpressionPath {
+    ExpressionPath {
         outcome: ExpressionOutcome::Value(value),
         facts,
         obligations,
-    });
-    paths
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn written_wide_domains_are_stable_under_operand_equalities() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let left = IntegerTerm::Variable(Variable(994735));
+    let right = IntegerTerm::Variable(Variable(994736));
+    let entry = PureFactContext::new().retaining_written_statement_domains();
+    let known = entry.clone().assume_proposition(Proposition::condition_is(
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(right.clone(), IntegerTerm::constant_i64(2)),
+        true,
+    ));
+    let multiply = |context: &PureFactContext| {
+        apply_retained_wide_multiply(
+            [left.clone(), right.clone()],
+            ExecutionFacts::new(),
+            Vec::new(),
+            context,
+        )
+    };
+    let divide = |context: &PureFactContext| {
+        apply_retained_wide_division_like(
+            MachineIntegerType::Int128,
+            [left.clone(), right.clone()],
+            ExecutionFacts::new(),
+            Vec::new(),
+            context,
+            false,
+        )
+    };
+    for (before, after) in [
+        (multiply(&entry), multiply(&known)),
+        (divide(&entry), divide(&known)),
+    ] {
+        let (Ok([before]), Ok([after])) = (<[_; 1]>::try_from(before), <[_; 1]>::try_from(after))
+        else {
+            panic!("written wide arithmetic has one prepared value");
+        };
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.obligations.len(), 1);
+        assert_eq!(before.obligations, after.obligations);
+        assert!(!before.obligations[0].is_assumable());
+    }
 }
 
 pub(in crate::kernel) fn apply_program_divide(
@@ -2542,11 +2628,30 @@ fn apply_same_allocation_pointer_operation(
     left: Pointer,
     right: Pointer,
     context: &'static str,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut facts: ExecutionFacts,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     apply: impl FnOnce(Address, Address, ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath>,
 ) -> Vec<ExpressionPath> {
+    if retains_written_arithmetic_domains(assumptions) {
+        // This domain proves both nonnull guards and the common allocation.
+        // An explicit proof is owed at entry, before adding it to the path.
+        let domain = same_allocation_proposition(&left, &right);
+        obligations.push(
+            ProofObligation::verification_condition(domain.clone())
+                .with_context(context)
+                .with_statement_entry_required(true),
+        );
+        if add_path_fact(&mut facts, assumptions, domain).is_none() {
+            return Vec::new();
+        }
+        return apply(
+            left.into_pointer(),
+            right.into_pointer(),
+            facts,
+            obligations,
+        );
+    }
     let left_is_null = pointer_object_is_null_condition(left.address());
     apply_pointer_object_nonnull_guard(
         state,

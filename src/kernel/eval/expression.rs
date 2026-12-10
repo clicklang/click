@@ -3552,6 +3552,16 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         ProgramExpression::TypedLoad { source, .. } => source.as_ref(),
         _ => None,
     };
+    let bounds = retains_written_arithmetic_domains(assumptions)
+        .then(|| indexed_owned_access_bounds(state, expression))
+        .flatten();
+    let conditional_context = bounds.as_ref().map(|[lower, upper]| {
+        assumptions
+            .clone()
+            .assume_proposition(lower.clone())
+            .assume_proposition(upper.clone())
+    });
+    let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
     let mut paths = Vec::new();
     for lvalue_path in evaluate_program_lvalue_paths(state, expression, assumptions, budget)? {
         paths.extend(read_retained_lvalue_paths(
@@ -3564,8 +3574,91 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             budget,
         )?);
     }
+    if let Some([lower, upper]) = bounds {
+        let requirement = ProofObligation::verification_condition(Proposition::And(
+            Box::new(lower),
+            Box::new(upper),
+        ))
+        .with_context("indexed read requires an in-bounds index")
+        .with_statement_entry_required(true);
+        for path in &mut paths {
+            path.obligations.push(requirement.clone());
+        }
+    }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// Bounds for a plain signed index into one directly held external array.
+/// The block bucket supplies at most one owner. The original access check
+/// still validates the chosen storage, provenance, and access permission.
+pub(super) fn indexed_owned_access_bounds(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+) -> Option<[Proposition; 2]> {
+    let (base, index) = match target {
+        ProgramExpression::Load(pointer)
+        | ProgramExpression::TypedLoad {
+            pointer,
+            value_type: ProgramType::Int32,
+            ..
+        } => match pointer.as_ref() {
+            ProgramExpression::Add(base, index) => (base, index),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let (ProgramExpression::Variable(base), ProgramExpression::Variable(index)) =
+        (base.as_ref(), index.as_ref())
+    else {
+        return None;
+    };
+    let binding = |name, expected| match state.locals.binding(name) {
+        Some(LocalBinding::Object {
+            value,
+            program_type,
+            volatile: false,
+            ..
+        }) if *program_type == expected => Some(value.native()),
+        _ => None,
+    };
+    let base = binding(base, ProgramType::Int32Pointer)?;
+    let index = binding(index, ProgramType::Int32)?;
+    let (ProgramValue::Pointer(base), ProgramValue::Int32(index)) = (base.as_ref(), index.as_ref())
+    else {
+        return None;
+    };
+    let index = MachineOperandView::Shared(index.operand_root());
+    let address = base.address();
+    if address.base != AddressBase::ExternalArgument
+        || address != &address.object_base()
+        || base.provenance() != &address.object_identity()
+        || base.bounds().is_some()
+        || index.word32_constant().is_some()
+    {
+        return None;
+    }
+    let mut owners = state.resources().owned_memory_facts_in_block(&address.base);
+    let range = owners.next()?.memory_own_range()?;
+    if owners.next().is_some()
+        || range.base() != address
+        || range.has_wide_bounds()
+        || range.element_width() != ProgramType::Int32.byte_width()
+        || range.start().as_const() != Some(0)
+    {
+        return None;
+    }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
+    Some([
+        Proposition::condition_is(
+            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
+            true,
+        ),
+        Proposition::condition_is(
+            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
+            true,
+        ),
+    ])
 }
 
 /// Reads an lvalue, filing the type range of each narrow integer value the

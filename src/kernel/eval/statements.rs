@@ -142,7 +142,10 @@ fn execute_program_lvalue_assignment_paths_with_source(
     budget: &mut ExecutionBudget,
     store_source: StatementStoreSource,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    let bounds = indexed_store_bounds(state, target, assumptions);
+    let bounds = assumptions
+        .retains_required_obligations()
+        .then(|| indexed_owned_access_bounds(state, target))
+        .flatten();
     // Use the bounds only while preparing this statement. The driver gets the
     // original input context and must prove the condition before publishing
     // the prepared successor.
@@ -253,82 +256,6 @@ fn execute_program_lvalue_assignment_paths_with_source(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
-}
-
-/// Bounds for a plain signed index into one directly held external array.
-/// The block bucket supplies at most one owner. The original access check
-/// still validates the chosen storage, provenance, and write permission.
-fn indexed_store_bounds(
-    state: &ExecutionState,
-    target: &ProgramExpression,
-    assumptions: &PureFactContext,
-) -> Option<[Proposition; 2]> {
-    if !assumptions.retains_required_obligations() {
-        return None;
-    }
-    let (base, index) = match target {
-        ProgramExpression::Load(pointer)
-        | ProgramExpression::TypedLoad {
-            pointer,
-            value_type: ProgramType::Int32,
-            ..
-        } => match pointer.as_ref() {
-            ProgramExpression::Add(base, index) => (base, index),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let (ProgramExpression::Variable(base), ProgramExpression::Variable(index)) =
-        (base.as_ref(), index.as_ref())
-    else {
-        return None;
-    };
-    let binding = |name, expected| match state.locals.binding(name) {
-        Some(LocalBinding::Object {
-            value,
-            program_type,
-            volatile: false,
-            ..
-        }) if *program_type == expected => Some(value.native()),
-        _ => None,
-    };
-    let base = binding(base, ProgramType::Int32Pointer)?;
-    let index = binding(index, ProgramType::Int32)?;
-    let (ProgramValue::Pointer(base), ProgramValue::Int32(index)) = (base.as_ref(), index.as_ref())
-    else {
-        return None;
-    };
-    let index = MachineOperandView::Shared(index.operand_root());
-    let address = base.address();
-    if address.base != AddressBase::ExternalArgument
-        || address != &address.object_base()
-        || base.provenance() != &address.object_identity()
-        || base.bounds().is_some()
-        || index.word32_constant().is_some()
-    {
-        return None;
-    }
-    let mut owners = state.resources().owned_memory_facts_in_block(&address.base);
-    let range = owners.next()?.memory_own_range()?;
-    if owners.next().is_some()
-        || range.base() != address
-        || range.has_wide_bounds()
-        || range.element_width() != ProgramType::Int32.byte_width()
-        || range.start().as_const() != Some(0)
-    {
-        return None;
-    }
-    let index = index.try_written_predicate_operand().ok()?.into_owned();
-    Some([
-        Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
-            true,
-        ),
-        Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
-            true,
-        ),
-    ])
 }
 
 fn execute_program_lvalue_update_paths(
