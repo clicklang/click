@@ -636,6 +636,7 @@ mod tests {
         FunctionBlock {
             body: Default::default(),
             program_object_names: Default::default(),
+            local_object_names: Default::default(),
             recursion_peers: Vec::new(),
             signature: FunctionSignature {
                 c_source: None,

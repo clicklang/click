@@ -724,11 +724,10 @@ pub(crate) fn unelaborated_message(form: &str) -> String {
     format!("{UNELABORATED}{form}")
 }
 
-/// Debug builds: whether `message` is an elaboration's internal-error
-/// refusal of a form it could not type, which a context knowing less than
-/// the declarations may give where they type the form.
-#[cfg(debug_assertions)]
-fn is_unelaborated(message: &str) -> bool {
+/// Whether `message` is an elaboration's internal-error refusal of a form it
+/// could not type, which a context knowing less than the declarations may
+/// give where they type the form.
+pub(crate) fn is_unelaborated(message: &str) -> bool {
     message.starts_with(UNELABORATED)
 }
 

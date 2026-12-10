@@ -4004,13 +4004,28 @@ fn requirement_proposition_and_facts_with_assumptions(
         ClickError::new("a requirement is lowered without its function's global declarations")
             .with_kind(crate::surface::ClickErrorKind::Internal)
     })?;
+    // A clause elaboration refuses is the contract's mistake, refused as a
+    // theorem's clause is; only a form elaboration could not type is the
+    // verifier's.
     let spec = crate::surface::lowering::elaborate_requirement_proposition(
         parameter_binding,
         state,
         proposition,
         spec_definitions,
         globals,
-    )?;
+    )
+    .map_err(|error| {
+        if matches!(
+            error.kind(),
+            crate::surface::ClickErrorKind::Internal | crate::surface::ClickErrorKind::Proof
+        ) && error.proof_refusal().is_none()
+            && !crate::surface::typed_surface::is_unelaborated(error.message())
+        {
+            error.with_proof_refusal(crate::surface::ProofRefusal::Contract)
+        } else {
+            error
+        }
+    })?;
     let (lowered, facts, obligations, _) =
         crate::kernel::program_lower_spec_proposition_with_checked_obligations(
             lowering_state,

@@ -1576,7 +1576,7 @@ fn validate_algebraic_proposition_one(
             Ok(())
         }
         SyntaxProposition::Comparison { left, right, .. } => {
-            validate_algebraic_expression(
+            let left_type = validate_algebraic_expression(
                 left,
                 variables,
                 click_functions,
@@ -1584,15 +1584,38 @@ fn validate_algebraic_proposition_one(
                 definitions,
                 context,
             )?;
-            validate_algebraic_expression(
+            let right_type = validate_algebraic_expression(
                 right,
                 variables,
                 click_functions,
                 predicates,
                 definitions,
                 context,
-            )
-            .map(|_| ())
+            )?;
+            // An algebraic value compares only with one of its own type:
+            // never with a mathematical Integer or a C scalar.
+            let other = match (&left_type, &right_type) {
+                (Some(algebraic), None) => Some((algebraic, right)),
+                (None, Some(algebraic)) => Some((algebraic, left)),
+                _ => None,
+            };
+            if let Some((algebraic, other)) = other {
+                let described = match variables.argument_type(other, click_functions, context)? {
+                    Some(ClickType::Integer) if !is_integer_literal(other) => {
+                        Some("Integer".to_string())
+                    }
+                    Some(ClickType::Program(actual)) => Some(describe_interface_type(actual)),
+                    _ if is_integer_literal(other) => Some("an integer literal".to_string()),
+                    _ => None,
+                };
+                if let Some(described) = described {
+                    return Err(ClickError::new(format!(
+                        "a comparison of algebraic {} with {described} in {context}: an algebraic value compares only with one of its own type",
+                        describe_click_type(&ClickType::Algebraic(algebraic.clone()))
+                    )));
+                }
+            }
+            Ok(())
         }
         SyntaxProposition::FloatClassification { expression, .. }
         | SyntaxProposition::Defined { expression }
