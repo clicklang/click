@@ -2379,6 +2379,19 @@ fn synthesize_viewable_segment(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
+    // A range over a retained pointer read can use that read's own selector.
+    // A current field may store the address but lower through a later read.
+    if !wide
+        && let Some(saved) = synthesize_loaded_base_viewable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(saved);
+    }
     if wide {
         synthesize_wide_zero_based_loadable_segment(
             base,
@@ -2387,6 +2400,24 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+        .or_else(|| {
+            synthesize_loaded_base_viewable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_wide_displaced_loadable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
     } else {
         synthesize_zero_based_loadable_segment(
             base,
@@ -2395,40 +2426,16 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+        .or_else(|| {
+            synthesize_named_range_loadable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
     }
-    .or_else(|| {
-        if wide {
-            return None;
-        }
-        synthesize_named_range_loadable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
-    .or_else(|| {
-        synthesize_loaded_base_viewable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
-    .or_else(|| {
-        if !wide {
-            return None;
-        }
-        synthesize_wide_displaced_loadable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
 }
 
 /// A wide byte count read as the lowering of a 64-bit range writes it: the
@@ -2939,19 +2946,19 @@ fn synthesize_loaded_base_viewable_segment(
             return None;
         }
     };
-    let pointer = raise_pointer(state)?;
-    let pointer = if displacement == 0 {
-        pointer
-    } else {
-        synthesize_byte_offset(pointer, displacement)?
+    let cast_base = |at: &ExecutionState| {
+        let mut pointer = raise_pointer(at)?;
+        if displacement != 0 {
+            pointer = synthesize_byte_offset(pointer, displacement)?;
+        }
+        synthesize_observation_operand(pointer, element_pointer_type)
     };
     // The saved-memory spelling keeps the pointer read's selector inside
-    // the range base. An outer selector names the loadability state.
-    Some(range(
-        synthesize_observation_operand(pointer, element_pointer_type)?,
-        start,
-        end,
-    ))
+    // the range base. Form the whole load and cast at its source point so a
+    // saved address cannot end up inside a cast that expects a current value.
+    let base =
+        synthesize_at_read_origin(&read.point, state, cast_base).or_else(|| cast_base(state))?;
+    Some(range(base, start, end))
 }
 
 /// `loadable(bytes[0..n])` for one exact external byte-pointer parameter.
