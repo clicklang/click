@@ -1498,24 +1498,6 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         E::Not(operand) | E::BitwiseNot(operand) | E::Negate(operand) => {
             scalar_arithmetic_operand(state, operand)
         }
-        E::TypedLoad {
-            pointer,
-            value_type: ProgramType::Int32,
-            volatile: false,
-            ..
-        } if let E::Add(base, _) = pointer.as_ref()
-            && let E::Variable(name) = base.as_ref()
-            && matches!(
-                state.locals.binding(name),
-                Some(LocalBinding::Object {
-                    volatile: false,
-                    pointee_volatile: false,
-                    ..
-                })
-            ) =>
-        {
-            indexed_access_bounds(state, expression, IndexedAccess::Read).is_some()
-        }
         E::Equal(left, right)
         | E::NotEqual(left, right)
         | E::LessThan(left, right)

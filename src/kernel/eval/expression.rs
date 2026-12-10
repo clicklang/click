@@ -3613,19 +3613,23 @@ pub(super) fn indexed_access_bounds(
     access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
     let (base, index) = match target {
+        ProgramExpression::Index(base, index)
+            if !matches!(access, IndexedAccess::ImplicitStore) =>
+        {
+            (base.as_ref(), index.as_ref())
+        }
         ProgramExpression::Load(pointer)
         | ProgramExpression::TypedLoad {
             pointer,
             value_type: ProgramType::Int32,
             ..
         } => match pointer.as_ref() {
-            ProgramExpression::Add(base, index) => (base, index),
+            ProgramExpression::Add(base, index) => (base.as_ref(), index.as_ref()),
             _ => return None,
         },
         _ => return None,
     };
-    let (ProgramExpression::Variable(base), ProgramExpression::Variable(index)) =
-        (base.as_ref(), index.as_ref())
+    let (ProgramExpression::Variable(base), ProgramExpression::Variable(index)) = (base, index)
     else {
         return None;
     };
