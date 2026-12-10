@@ -1224,8 +1224,8 @@ fn entry_observation_of_other_storage(
 /// Whether a cell was seeded with a read of its own address. The retained
 /// descriptor supplies its version; a legacy pointer carrier may still name it.
 fn holds_its_own_read(stored: &ProgramValue, pointer: &Address) -> bool {
-    crate::kernel::spec::program_value_bitvector_term(stored)
-        .and_then(|term| viewed_as_written_read(&term))
+    crate::kernel::spec::program_value_bitvector_input(stored.numeric_value())
+        .and_then(written_read_operand)
         .is_some_and(|read| read.written_read_parts().1 == pointer)
 }
 
@@ -1328,9 +1328,9 @@ fn retain_indexed_scalar_cell_value(
     let ExpressionOutcome::Value(value) = &path.outcome else {
         return;
     };
-    let Some(read) = crate::kernel::spec::program_value_bitvector_term(value) else {
+    if crate::kernel::spec::program_value_bitvector_input(value.numeric_value()).is_none() {
         return;
-    };
+    }
     let address = logical_memory_load_address(memory, pointer.clone(), value_type, assumptions);
     if address == *pointer {
         return;
@@ -1340,6 +1340,11 @@ fn retain_indexed_scalar_cell_value(
         .and_then(|value| value_type.read_cell(&value))
         .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
     else {
+        return;
+    };
+    // The read's written word is exported only once another cell is known
+    // to hold it.
+    let Some(read) = crate::kernel::spec::program_value_bitvector_term(value) else {
         return;
     };
     if read != stored {

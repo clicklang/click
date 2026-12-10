@@ -23,7 +23,7 @@
 //! name. No kernel rule or premise depends on it.
 
 use crate::kernel::primitives::{
-    AlgebraicTerm, AlgebraicTermNode, InstanceId, IntegerTerm, OldMachineTerm, Variable,
+    AlgebraicTerm, AlgebraicTermNode, InstanceId, IntegerTerm, Variable,
 };
 use std::sync::Arc;
 
@@ -42,10 +42,9 @@ pub(crate) fn algebraic_value_variable<'a>(
             ..
         }) => Some(*variable),
         crate::kernel::ResourceFieldValue::Program(value) => {
-            match crate::kernel::spec::program_value_bitvector_term(value) {
-                Some(OldMachineTerm::RetainedVariable(variable)) => Some(*variable.variable()),
-                _ => None,
-            }
+            crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
+                .and_then(crate::kernel::MachineOperandView::variable)
+                .copied()
         }
         _ => None,
     }
