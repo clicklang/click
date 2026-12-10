@@ -1135,22 +1135,32 @@ fn evaluate_program_expression_with_binding_policy(
             }
         }
     }
-    let spec = crate::surface::lowering::elaborate_fixed_state_expression(
-        elaborated,
-        states.element_types,
-        &states.entry_state,
-        None,
-        states.entry_values,
-        states.current_values,
-        result,
-        &RecordedStates::new(),
-        SpecDefinitions::without_structs(
-            &PredicateEnvironment::new(&[]),
-            &ClickFunctionEnvironment::new(&[]),
+    let spec = match original {
+        Some(original) => crate::surface::lowering::elaborate_fixed_state_expression(
+            original,
+            states.element_types,
+            &states.entry_state,
+            None,
+            states.entry_values,
+            states.current_values,
+            result,
+            &RecordedStates::new(),
+            SpecDefinitions::without_structs(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(&[]),
+            ),
+            std::collections::BTreeSet::new(),
+            BTreeMap::new(),
         ),
-        std::collections::BTreeSet::new(),
-        BTreeMap::new(),
-    )
+        None => crate::surface::lowering::lower_fixed_state_program_fragment(
+            expression,
+            states.element_types,
+            &states.entry_state,
+            states.entry_values,
+            states.current_values,
+            result,
+        ),
+    }
     .map_err(ClickError::new)?;
     let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
         &states.lowering_state,
