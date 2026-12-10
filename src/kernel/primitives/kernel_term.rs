@@ -681,7 +681,6 @@ struct TermData {
     machine_leaf: MachineLeafCache,
     integer_output: OnceLock<Box<IntegerTerm>>,
     argument_leaf: std::sync::OnceLock<Box<PureFunctionArgument>>,
-    erased_root: OnceLock<Option<ErasedRoot>>,
 }
 
 thread_local! {
@@ -1536,7 +1535,6 @@ impl Interner {
             machine_leaf: Default::default(),
             argument_leaf: Default::default(),
             integer_output: Default::default(),
-            erased_root: Default::default(),
         });
         let weak = Arc::downgrade(&value);
         self.cleanup
@@ -2136,46 +2134,43 @@ impl KernelTerm {
         )
     }
 
-    /// This root's [`ErasedRoot`], computed once per term. `None` for a
-    /// non-machine-integer root, a conditional or match (whose readings
-    /// retype their arms), and an address observation (whose key carries
-    /// the arena its reading is interned in).
-    pub(crate) fn erased_root(&self) -> Option<&ErasedRoot> {
-        self.0
-            .erased_root
-            .get_or_init(|| {
-                let KernelType::Program(program) = self.ty() else {
-                    return None;
-                };
-                let format = MachineIntegerType::from_program_type(*program)?;
-                if matches!(
-                    self.node(),
-                    KernelTermNode::MachineIf { .. }
-                        | KernelTermNode::Match(_)
-                        | KernelTermNode::IntegerAddress { .. }
-                ) {
-                    return None;
-                }
-                let canonical = KernelType::Program(format.signed_of_width().program_type());
-                let key = if self.ty() == &canonical {
-                    self.0.key.clone()
-                } else {
-                    NodeKey::new_declared(
-                        canonical,
-                        self.node().clone(),
-                        self.declared_result().clone(),
-                    )
-                };
-                static ROOTS: OnceLock<Mutex<ErasedRootInterner>> = OnceLock::new();
-                Some(
-                    ROOTS
-                        .get_or_init(Default::default)
-                        .lock()
-                        .expect("erased root interner poisoned")
-                        .intern(key),
-                )
-            })
-            .as_ref()
+    /// This root's [`ErasedRoot`]: its node at the signed format of its width,
+    /// looked up in the erased-root interner by one shallow key. Nothing is
+    /// stored on the term; a holder of the result keeps its id alive. `None`
+    /// for a non-machine-integer root, a conditional or match (whose readings
+    /// retype their arms), and an address observation (whose key carries the
+    /// arena its reading is interned in).
+    pub(crate) fn erased_root(&self) -> Option<ErasedRoot> {
+        let KernelType::Program(program) = self.ty() else {
+            return None;
+        };
+        let format = MachineIntegerType::from_program_type(*program)?;
+        if matches!(
+            self.node(),
+            KernelTermNode::MachineIf { .. }
+                | KernelTermNode::Match(_)
+                | KernelTermNode::IntegerAddress { .. }
+        ) {
+            return None;
+        }
+        let canonical = KernelType::Program(format.signed_of_width().program_type());
+        let key = if self.ty() == &canonical {
+            self.0.key.clone()
+        } else {
+            NodeKey::new_declared(
+                canonical,
+                self.node().clone(),
+                self.declared_result().clone(),
+            )
+        };
+        static ROOTS: OnceLock<Mutex<ErasedRootInterner>> = OnceLock::new();
+        Some(
+            ROOTS
+                .get_or_init(Default::default)
+                .lock()
+                .expect("erased root interner poisoned")
+                .intern(key),
+        )
     }
 
     pub fn ty(&self) -> &KernelType {

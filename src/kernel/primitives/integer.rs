@@ -1253,13 +1253,17 @@ struct SharedMachineIntegerNode {
 struct TypedRoot {
     source: KernelTerm,
     typed: OnceLock<KernelTerm>,
+    /// The erased root this observation is keyed by, held so that its id
+    /// stays assigned while the observation lives.
+    _erased: Option<crate::kernel::ErasedRoot>,
 }
 
 impl TypedRoot {
-    fn new(source: KernelTerm) -> Self {
+    fn new(source: KernelTerm, erased: Option<crate::kernel::ErasedRoot>) -> Self {
         Self {
             source,
             typed: OnceLock::new(),
+            _erased: erased,
         }
     }
 
@@ -1276,8 +1280,8 @@ impl TypedRoot {
             );
             let typed = self.source.with_machine_observation_type(ty);
             debug_assert_eq!(
-                typed.erased_root().map(crate::kernel::ErasedRoot::id),
-                self.source.erased_root().map(crate::kernel::ErasedRoot::id),
+                typed.erased_root().map(|root| root.id()),
+                self.source.erased_root().map(|root| root.id()),
                 "a lazy reading has its source's erased root"
             );
             typed
@@ -2013,24 +2017,19 @@ impl SharedMachineIntegerTerm {
             return None;
         };
         let source = MachineIntegerType::from_program_type(*program)?;
-        if source.format().width() != ty.format().width()
-            || !root.is_shared_machine_operand()
-            || root.erased_root().is_none()
-        {
+        if source.format().width() != ty.format().width() || !root.is_shared_machine_operand() {
             return None;
         }
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, root);
+        erased.as_ref()?;
         crate::instrumentation::record_deterministic_work(1);
-        Some(Self::intern_key(
-            MachineIntegerKey {
-                ty,
-                source: MachineIntegerSourceKey::shared(ty, root),
-            },
-            || MachineIntegerOperand::Shared {
-                root: TypedRoot::new(root.clone()),
+        Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(root.clone(), erased),
                 native_source: OnceLock::new(),
                 structural: OnceLock::new(),
-            },
-        ))
+            }
+        }))
     }
 
     /// [`Self::observe_shared`] of `root`'s same-width reading at `ty`, without
@@ -2053,17 +2052,14 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         crate::instrumentation::record_deterministic_work(1);
-        Some(Self::intern_key(
-            MachineIntegerKey {
-                ty,
-                source: MachineIntegerSourceKey::shared(ty, &term),
-            },
-            || MachineIntegerOperand::Shared {
-                root: TypedRoot::new(term),
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
+        Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(term, erased),
                 native_source: OnceLock::new(),
                 structural: OnceLock::new(),
-            },
-        ))
+            }
+        }))
     }
 
     fn intern_native_identity(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
@@ -2527,15 +2523,30 @@ impl MachineIntegerSourceKey {
     /// The key of a shared root observed at `ty`: its erased root when it has
     /// one, so a same-width reading built or not shares it.
     fn shared(ty: MachineIntegerType, term: &KernelTerm) -> Self {
+        Self::shared_with_root(ty, term).0
+    }
+
+    /// [`Self::shared`], with the erased root its key names: an observation
+    /// interned under the key holds it.
+    fn shared_with_root(
+        ty: MachineIntegerType,
+        term: &KernelTerm,
+    ) -> (Self, Option<crate::kernel::ErasedRoot>) {
         match term.erased_root() {
-            Some(erased) => Self::Erased {
-                id: erased.id(),
-                fingerprint: term.fingerprint_at(ty),
-            },
-            None => Self::Shared {
-                id: term.id(),
-                fingerprint: term.fingerprint(),
-            },
+            Some(erased) => (
+                Self::Erased {
+                    id: erased.id(),
+                    fingerprint: term.fingerprint_at(ty),
+                },
+                Some(erased),
+            ),
+            None => (
+                Self::Shared {
+                    id: term.id(),
+                    fingerprint: term.fingerprint(),
+                },
+                None,
+            ),
         }
     }
 }
