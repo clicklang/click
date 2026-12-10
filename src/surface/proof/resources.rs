@@ -1819,7 +1819,6 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             available_pure_facts,
             surface_propositions,
             spec_definitions,
-            &prepared,
         )
         .map_err(|message| {
             ClickError::new(format!(
@@ -1890,7 +1889,6 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     available_pure_facts: &F,
     surface_propositions: &mut SurfacePropositionMap,
     spec_definitions: SpecDefinitions<'_>,
-    observation: &crate::kernel::proof::PreparedResourceObservation,
 ) -> Result<(), String> {
     let composite_body = definition
         .composite_body()
@@ -1944,8 +1942,14 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         .map_err(|error| error.raw_summary().to_string())?;
         if let Some(child) = lowered.owned_resource() {
             let child_subject = resource_clause_subject(&contained);
-            let containment = observation.containment(parent.resource(), child);
-            if matches!(&containment, Proposition::ResourceContains { .. }) {
+            let containment = Proposition::ResourceContains {
+                parent: Box::new(parent.resource().clone()),
+                child: Box::new(child.clone()),
+            };
+            if available_pure_facts
+                .assumptions()
+                .contains_assumed_exact(&containment)
+            {
                 surface_propositions
                     .record_lowering(
                         &SyntaxProposition::Contains {
@@ -2535,15 +2539,17 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
         .filter_map(ResourceFact::owned_resource)
         .cloned()
         .collect::<Vec<_>>();
-    for child in &owned_children {
-        let proposition = match observation {
-            Some(observation) => observation.containment(parent_resource, child),
-            None => Proposition::ResourceContains {
+    if let Some(observation) = observation {
+        for containment in observation.containment_facts() {
+            propositions.insert(containment.clone());
+        }
+    } else {
+        for child in &owned_children {
+            propositions.insert(Proposition::ResourceContains {
                 parent: Box::new(parent_resource.clone()),
                 child: Box::new(child.clone()),
-            },
-        };
-        propositions.insert(proposition);
+            });
+        }
     }
     if owned_children.len() >= 2 {
         // Keep ownership-derived separation lazy. The compact carrier is
