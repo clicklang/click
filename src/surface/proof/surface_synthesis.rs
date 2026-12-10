@@ -2831,12 +2831,15 @@ fn synthesize_loaded_base_viewable_segment(
         });
         return None;
     }
-    if !matches!(read.displacement.view(), OffsetView::Constant(0)) {
+    let Some(displacement) = (match read.displacement.view() {
+        OffsetView::Constant(bytes) => u32::try_from(bytes).ok(),
+        _ => None,
+    }) else {
         crate::surface::proof::raise_lower_audit::note_reason(|| {
-            "loadability: its loaded base is displaced from the pointer read".to_string()
+            "loadability: its loaded base has no constant byte displacement spelling".to_string()
         });
         return None;
-    }
+    };
     let (element_count, element_pointer_type) =
         loadable_element_count(bytes, parameter_binding, state, bound_variables)?;
     let Some((pointer, _)) = synthesize_spelled_point_read(
@@ -2851,6 +2854,11 @@ fn synthesize_loaded_base_viewable_segment(
             "loadability: its loaded base's pointer read has no spelling".to_string()
         });
         return None;
+    };
+    let pointer = if displacement == 0 {
+        pointer
+    } else {
+        synthesize_byte_offset(pointer, displacement)?
     };
     // The saved-memory spelling keeps the pointer read's selector inside
     // the range base. An outer selector names the loadability state.

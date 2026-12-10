@@ -1940,6 +1940,27 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: verifies a resource-bearing loop"]
+    fn fields_reached_through_saved_pointers_round_trip_as_viewable() {
+        let records = round_trip_records(
+            "equal_object_origins_frame_neighbor_fields.md",
+            include_str!("../../../mdtests/equal_object_origins_frame_neighbor_fields.md"),
+        );
+        let ranges: Vec<_> = records
+            .iter()
+            .filter(|fields| fields[2] == "MemoryLoadable" && fields[6].contains("byte_offset"))
+            .collect();
+        assert_eq!(ranges.len(), 4, "{records:#?}");
+        assert!(
+            ranges
+                .iter()
+                .all(|fields| fields[0] == "same" && fields[7].contains("byte_offset")),
+            "{ranges:#?}"
+        );
+    }
+
+    #[test]
     fn bytes_of_a_static_struct_array_round_trip() {
         let records = raised_round_trips(
             "static_struct_array_byte_reads.md",
