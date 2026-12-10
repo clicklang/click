@@ -1904,6 +1904,15 @@ pub(in crate::surface) fn synthesize_surface_value(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
+    synthesize_surface_value_in_scope(value, parameter_binding, state, &BTreeMap::new())
+}
+
+fn synthesize_surface_value_in_scope(
+    value: &ProgramValue,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     if let ProgramValue::Pointer(pointer) = value
         && is_materialized_address(pointer.address())
     {
@@ -1933,7 +1942,7 @@ pub(in crate::surface) fn synthesize_surface_value(
             pointer.address(),
             parameter_binding,
             state,
-            &BTreeMap::new(),
+            bound_variables,
         )?;
         return Some(SyntaxTerm::ProgramExpression(
             crate::kernel::program_expression::cast(element, pointer.program_type()),
@@ -1965,7 +1974,7 @@ pub(in crate::surface) fn synthesize_surface_value(
     if let Some(MachineOperandView::Shared(root)) = operand
         && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
     {
-        return raise_kernel_term(root, parameter_binding, state, &BTreeMap::new());
+        return raise_kernel_term(root, parameter_binding, state, bound_variables);
     }
     if let Some(MachineOperandView::Old(word @ OldMachineTerm::AlgebraicMatch { .. })) = operand {
         let mut import = crate::kernel::KernelTermImport::for_exact_field_inputs();
@@ -1975,18 +1984,18 @@ pub(in crate::surface) fn synthesize_surface_value(
         } else {
             import.boolean_word_match(word)
         };
-        return raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new());
+        return raise_kernel_term(&root, parameter_binding, state, bound_variables);
     }
     match value {
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
-            slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
+            slices::raise_slice(pointer, parameter_binding, state, bound_variables)
         }
         ProgramValue::Pointer(pointer) => {
-            raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
+            raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
         }
 
         ProgramValue::Int32(_) | ProgramValue::UInt32(_) => {
-            raise_written_word(operand?, parameter_binding, state, &BTreeMap::new())
+            raise_written_word(operand?, parameter_binding, state, bound_variables)
         }
         _ => None,
     }
@@ -7268,7 +7277,12 @@ fn raise_kernel_term_dispatch(
             if let Some(name) = pointer_names::shared_name(value) {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
             } else {
-                synthesize_surface_value(term.old_pointer_value()?, parameter_binding, state)?
+                synthesize_surface_value_in_scope(
+                    term.old_pointer_value()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             }
         }
         node if node.written_word_slots().is_some()
@@ -11517,7 +11531,7 @@ fn synthesize_legacy_call_argument(
             } else if pointer.address() == &Address::null() {
                 SyntaxTerm::IntegerLiteral("0".into())
             } else {
-                synthesize_surface_value(value, parameter_binding, state)?
+                synthesize_surface_value_in_scope(value, parameter_binding, state, bound_variables)?
             }
         }
         crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(word)) => {
