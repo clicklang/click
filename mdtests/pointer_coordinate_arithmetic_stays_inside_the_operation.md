@@ -12,7 +12,10 @@ int64 distance_plus_one(int32* left, int32* right) {
     requires defined((right - left) + 1i64);
     ensures result == (right - left) + 1i64;
 } by {
-    step() by { close(); }
+    step() {
+        requires same_allocation(right, left) by close();
+        requires defined((right - left) + 1i64) by close();
+    }
     close();
 }
 ```

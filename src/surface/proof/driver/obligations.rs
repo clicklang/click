@@ -334,13 +334,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         proof: retained_have_body(&current.certificate_since(&checkpoint)?)?,
                     });
                 }
-                // The obligations no entry writes go to the implicit closer;
-                // expansion prints each one it proves as an entry.
+                // Exact facts discharge their slots before implicit closing,
+                // in checked-only replay as well as in ordinary verification.
+                // Expansion prints an entry for every remaining proof it finds.
                 let unwritten = open
                     .iter()
                     .zip(&claimed)
                     .filter(|(_, claimed)| claimed.is_none())
                     .map(|(requirement, _)| requirement)
+                    .filter(|requirement| !current.facts().contains(&requirement.proposition))
                     .collect::<Vec<_>>();
                 if !unwritten.is_empty() {
                     let result = if implicit_solve_disabled() {

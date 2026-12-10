@@ -1140,10 +1140,11 @@ addition, subtraction, multiplication, division, and remainder even when the
 arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
 expressions over initialized, nonvolatile integer bindings retain these
-arithmetic checks under the source guard. Other arithmetic checks can still
-decide safety before emitting an obligation.
-Adding a fact can discharge such a check inline and change which written
-`by` or `requires` proofs the step accepts.
+arithmetic checks under the source guard. Written proofs also retain the common
+allocation required for pointer subtraction and ordering, and the bounds of an `int32` indexed read or store when its written base names
+one directly held range. Other operation checks can still decide safety before
+emitting an obligation. Adding a fact can discharge those checks inline and
+change which written `by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
 the step then runs with it stated. The body is one tactic call, such as
@@ -1172,8 +1173,9 @@ written at the step's pre-state over the caller's locals and the call's
 arguments, must state exactly one generated obligation, and is
 proved there as a `have`.
 
-Entries may appear in any order. An obligation no entry writes is checked as a
-bare `step()` checks it.
+Entries may appear in any order. An exact fact in scope discharges an omitted
+entry, including during checked-only replay. Other omitted obligations use
+the ordinary implicit closer during verification.
 
 **Failure, checking, and tools:**
 

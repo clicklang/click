@@ -36,7 +36,7 @@ fn evaluate_arithmetic_operand(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    if !retains_written_arithmetic_domains(assumptions) {
+    if !retains_written_statement_domains(assumptions) {
         return evaluate_expression_value_paths(state, expression, assumptions, budget);
     }
     let reading = match operation {
@@ -318,7 +318,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         );
     }
     if let ProgramExpression::And(left, right) | ProgramExpression::Or(left, right) = expression
-        && retains_written_arithmetic_domains(assumptions)
+        && retains_written_statement_domains(assumptions)
     {
         let short_circuit = matches!(expression, ProgramExpression::Or(..));
         let literal = ProgramExpression::value(int32(u32::from(short_circuit)));
@@ -702,13 +702,21 @@ fn evaluate_binary_paths(
                 if let Some((root, required)) =
                     crate::kernel::spec::execution_rust_shift(op, &left_value, &right_value)
                 {
-                    let context = assumptions_with_path_context(assumptions, &facts, &[]);
                     let mut obligations = obligations;
-                    obligations.extend(required.into_iter().filter(|obligation| {
-                        !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
-                            &context, obligation.proposition(),
-                        )
-                    }));
+                    if retains_written_statement_domains(assumptions) {
+                        obligations.extend(
+                            required
+                                .into_iter()
+                                .map(|obligation| obligation.with_statement_entry_required(true)),
+                        );
+                    } else {
+                        let context = assumptions_with_path_context(assumptions, &facts, &[]);
+                        obligations.extend(required.into_iter().filter(|obligation| {
+                            !crate::kernel::reasoning::path_facts::required_obligation_is_exactly_discharged(
+                                &context, obligation.proposition(),
+                            )
+                        }));
+                    }
                     paths.push(ExecutionValuePath {
                         outcome: ExpressionOutcome::Value(root.into()),
                         facts,
@@ -1644,7 +1652,7 @@ fn conditional_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
-    if retains_written_arithmetic_domains(assumptions)
+    if retains_written_statement_domains(assumptions)
         && let Some(paths) = prepare_scalar_conditional_paths(
             state,
             condition,
@@ -1794,7 +1802,7 @@ pub(super) fn c_shift_paths(
     use super::operators::{
         signed_shift_fits_from_bounds, signed_shift_result_path, split_on_undefined_behavior,
     };
-    if retains_written_arithmetic_domains(assumptions) {
+    if retains_written_statement_domains(assumptions) {
         if let Some(domain) = operands.logical_domain(op, None) {
             let mut requirement =
                 ProofObligation::verification_condition(domain.proposition().clone())
@@ -4543,6 +4551,26 @@ mod tests {
             roots.push(paths[0].outcome.clone());
         }
         assert!(roots.windows(2).all(|pair| pair[0] == pair[1]));
+
+        let written = |context: PureFactContext| {
+            evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &context.retaining_written_statement_domains(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+        };
+        let (Ok([before]), Ok([after])) = (
+            <[_; 1]>::try_from(written(empty)),
+            <[_; 1]>::try_from(written(valid)),
+        ) else {
+            panic!("written shifts have one prepared value path");
+        };
+        assert_eq!(before.outcome, after.outcome);
+        assert_eq!(before.obligations.len(), 1);
+        assert_eq!(before.obligations, after.obligations);
+        assert!(after.obligations[0].requires_statement_entry());
     }
 
     fn machine_handoff_caller(rust: bool) -> ExecutionState {
