@@ -4122,9 +4122,9 @@ struct RecordedStates {
     /// The first recorded state after a proof-step mint that still holds
     /// its instance. A program point also needs the proof binder in scope.
     proof_mint_points: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
-    /// Recorded states that hold exact folded instances with no mint of their
-    /// own. A later recorded state can name the same value under its binder.
-    unminted_instance_points: imbl::HashMap<crate::kernel::ResourceInstance, ProgramPointSelector>,
+    /// Recorded states that hold exact resources made in proof steps. A
+    /// later recorded state can name the same value under its binder.
+    proof_resource_points: imbl::HashMap<crate::kernel::ResourceInstance, ProgramPointSelector>,
     /// The instance each recorded reference binding of a named parameter
     /// produced, by the binding's acquisition region: what
     /// `R.parameter(name)` names for a reference parameter. Written where
@@ -4438,7 +4438,7 @@ impl Default for RecordedStates {
             region_points: imbl::HashMap::new(),
             mint_transitions: imbl::HashMap::new(),
             proof_mint_points: imbl::HashMap::new(),
-            unminted_instance_points: imbl::HashMap::new(),
+            proof_resource_points: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
@@ -6044,13 +6044,13 @@ impl RecordedStates {
         self.minted_point(mint)
     }
 
-    /// The recorded spelling of a folded instance with no mint. A selector
+    /// The recorded spelling of a resource made in a proof. A selector
     /// can be recorded again, so confirm that it still reads this value.
-    pub(in crate::surface) fn unminted_instance_point(
+    pub(in crate::surface) fn proof_resource_point(
         &self,
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<(&ProgramPointSelector, &str)> {
-        let selector = self.unminted_instance_points.get(instance)?;
+        let selector = self.proof_resource_points.get(instance)?;
         let identity = instance.identity();
         let held = self
             .get(selector)?
@@ -6282,9 +6282,9 @@ impl RecordedStates {
         }
     }
 
-    /// Index newly held folded instances from the resource changes between
+    /// Index newly held proof resources from the resource changes between
     /// this recording and the preceding one on the path.
-    fn name_recorded_unminted_instances(
+    fn name_recorded_proof_resources(
         &mut self,
         selector: &ProgramPointSelector,
         state: &ExecutionState,
@@ -6310,13 +6310,15 @@ impl RecordedStates {
                 continue;
             };
             let identity = instance.identity();
-            if instance.introduction().is_none()
+            if instance
+                .introduction()
+                .is_none_or(|origin| origin.minted_by.proof_step_callee().is_some())
                 && self.scope_names.name_of(identity).is_some()
                 && state
                     .resource_instance_at_path(identity, &[])
                     .is_some_and(|held| held.is_same_value(&instance) || held == &instance)
             {
-                self.unminted_instance_points
+                self.proof_resource_points
                     .insert(instance, selector.clone());
             }
         }
@@ -6891,7 +6893,7 @@ impl RecordedStates {
         self.name_mints(&selector, &state);
         self.name_loop_mints_from_entry(&selector, &state);
         self.name_recorded_proof_mints(&selector, &state);
-        self.name_recorded_unminted_instances(&selector, &state);
+        self.name_recorded_proof_resources(&selector, &state);
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
                 .insert(memory.read_identity(), selector.clone());

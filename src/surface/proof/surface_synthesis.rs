@@ -8654,10 +8654,10 @@ pub(super) fn synthesize_surface_resource_subject(
     // recorded on it, when the state named there holds this very instance.
     if let Resource::Instance(instance) = resource {
         let identity = instance.identity();
-        let recorded_fold = || {
+        let recorded_proof_resource = || {
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
-                let (selector, name) = points.as_ref()?.unminted_instance_point(instance)?;
+                let (selector, name) = points.as_ref()?.proof_resource_point(instance)?;
                 Some(ResourceSubject::At {
                     selector: selector.clone(),
                     resource: Box::new(ResourceSubject::Instance {
@@ -8690,9 +8690,7 @@ pub(super) fn synthesize_surface_resource_subject(
             None
         });
         let Some((name, by_entry_call)) = spelling else {
-            if instance.introduction().is_none()
-                && let Some(subject) = recorded_fold()
-            {
+            if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -8746,7 +8744,7 @@ pub(super) fn synthesize_surface_resource_subject(
             {
                 return Some(subject);
             }
-            if let Some(subject) = recorded_fold() {
+            if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -8764,6 +8762,9 @@ pub(super) fn synthesize_surface_resource_subject(
             && let Some(entry) = SYNTHESIS_FOOTPRINT_ENTRY.with(|slot| slot.borrow().clone())
             && let Some(subject) = spell_instance_at_footprint_entry(instance, entry)
         {
+            return Some(subject);
+        }
+        if let Some(subject) = recorded_proof_resource() {
             return Some(subject);
         }
         let selector = SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -14561,10 +14562,8 @@ fn spell_minted_model_field(
     // does: held or opened, else the value the path retired it with (a
     // binder keeps naming its value after the path stops holding it).
     // `field_at` confirms its field still holds this value; there a bare
-    // `o.f` reads it.
-    // A proof step can mint after the state recorded at its point, so no
-    // point names such a value while it stays held. A field assigned since
-    // is spelled where its mint is named, below.
+    // `o.f` reads it. A field that has changed can be named where an
+    // earlier recorded state holds it, or through its binder history.
     let recorded = origin.current_holder();
     let held = current
         .projected_resource_field(
@@ -14595,8 +14594,7 @@ fn spell_minted_model_field(
     // A value its binder named before a later binding replaced it is spelled
     // `shadowed(k, binder)`: one keyed lookup of its mint in the proof scope's
     // history, then `field_at` confirms the kept instance holds it. Used
-    // where no other spelling names the value: a proof step's mint, which no
-    // program point names, or a mint whose point or entry no longer reads it.
+    // for a proof step's mint or a mint whose point no longer reads it.
     let shadowed = || {
         let mint = origin.mint_id?;
         SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -14618,11 +14616,13 @@ fn spell_minted_model_field(
         })
     };
     if let Some(callee) = origin.minted_by.proof_step_callee() {
-        return shadowed().or_else(|| {
-            refuse(format!(
-                "model field: minted by a proof step (`{callee}`), and no binder or binder history names it here"
-            ))
-        });
+        return shadowed()
+            .or_else(|| spell_model_field_at_mint(origin, current, &field_at))
+            .or_else(|| {
+                refuse(format!(
+                    "model field: minted by a proof step (`{callee}`), with no recorded state or binder history naming it"
+                ))
+            });
     }
     spell_model_field_at_mint(origin, current, &field_at).or_else(shadowed)
 }
