@@ -1143,12 +1143,17 @@ arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
 expressions over initialized, nonvolatile scalar bindings retain their
 arithmetic checks under the source guard, including nested conditions.
-A directly indexed read in either arm keeps its strict access bounds under the
-same guard, even when the arm is skipped. Written proofs also retain assertion
-truth, the common allocation required for pointer subtraction and ordering,
-and the in-bounds or one-past range for a signed displacement from the base
-of a directly held array. A symbolic read of local storage retains its
-initialization check when the written address still needs evidence.
+A directly indexed read of a held range or a local array keeps its strict
+access bounds. A wide held range uses its original `uint64` index and bounds.
+A compound update keeps one access condition and the domain of its arithmetic.
+Within either arm of a conditional, the written guard covers the indexed read's
+bounds and any initialization condition. The same conditions are available
+when that arm is skipped. Written proofs also retain assertion truth, the
+common allocation required for pointer subtraction and ordering, and the
+in-bounds or one-past range for a signed displacement from the base of a
+directly held array, including `&data[i]`. A checked reference keeps the
+obligation that its entire referent is live when the memory layout alone
+does not establish it.
 Other operation checks can still decide safety before emitting an obligation.
 Adding a fact can discharge those checks inline and change which written
 `by` or `requires` proofs the step accepts.

@@ -649,6 +649,27 @@ pub(super) fn evaluate_access_address_paths(
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
+pub(super) fn evaluate_index_address_value_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operands: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath>> {
+    Ok(evaluate_binary_paths(
+        state,
+        expression,
+        Binary::Machine(Op::Add),
+        operands,
+        PointerResultUse::Value,
+        assumptions,
+        budget,
+    )?
+    .into_iter()
+    .map(ExecutionValuePath::into_native)
+    .collect())
+}
+
 fn evaluate_binary_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -1620,14 +1641,16 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
         if let E::Variable(name) = base
             && matches!(
                 state.locals.binding(name),
-                Some(LocalBinding::Object {
-                    volatile: false,
-                    pointee_volatile: false,
-                    ..
-                })
+                Some(
+                    LocalBinding::Object {
+                        volatile: false,
+                        pointee_volatile: false,
+                        ..
+                    } | LocalBinding::ArrayObject { .. }
+                )
             )
         {
-            indexed_access_bounds(state, expression, IndexedAccess::Read).is_some()
+            has_written_indexed_read_plan(state, expression)
         } else {
             false
         }
@@ -1738,14 +1761,14 @@ fn conditional_guard_proposition(condition: BooleanOperandView<'_>, holds: bool)
 
 enum PreparedConditionalArm {
     Scalar(ExecutionValuePath),
-    IndexedRead(ProofObligation),
+    IndexedRead(Vec<ProofObligation>),
 }
 
 impl PreparedConditionalArm {
     fn obligations(&self) -> &[ProofObligation] {
         match self {
             Self::Scalar(path) => &path.obligations,
-            Self::IndexedRead(requirement) => std::slice::from_ref(requirement),
+            Self::IndexedRead(requirements) => requirements,
         }
     }
 }
@@ -1779,15 +1802,15 @@ fn prepare_scalar_conditional_paths(
     });
     let entry = assumptions.without_facts();
     let mut prepare = |arm| -> ExecutionResult<Option<PreparedConditionalArm>> {
-        if !retain_value
-            && let Some(bounds) = indexed_access_bounds(state, arm, IndexedAccess::Read)
-        {
-            return Ok(Some(PreparedConditionalArm::IndexedRead(
-                indexed_read_requirement(bounds),
-            )));
+        if !retain_value && let Some(requirements) = prepare_indexed_read_requirements(state, arm) {
+            return Ok(Some(PreparedConditionalArm::IndexedRead(requirements)));
         }
         let _boolean = super::ConditionValueScope::enter();
-        let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
+        let paths = if let Some(path) = prepare_indexed_scalar_read(state, arm, &entry, budget)? {
+            vec![path]
+        } else {
+            evaluate_expression_value_paths(state, arm, &entry, budget)?
+        };
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
         };
@@ -1902,7 +1925,7 @@ fn prepare_scalar_conditional_paths(
                 let mut deferred;
                 let (selected, use_selected_obligations) = match &prepared[index] {
                     PreparedConditionalArm::Scalar(arm) => (std::slice::from_ref(arm), false),
-                    PreparedConditionalArm::IndexedRead(requirement) => {
+                    PreparedConditionalArm::IndexedRead(requirements) => {
                         let context = assumptions_with_path_context(
                             assumptions,
                             &truthiness.facts,
@@ -1910,10 +1933,12 @@ fn prepare_scalar_conditional_paths(
                         );
                         deferred =
                             evaluate_expression_value_paths(state, arms[index], &context, budget)?;
-                        // The read's bounds are already in the guarded list.
+                        // The written access conditions are already guarded.
                         for arm in &mut deferred {
                             arm.obligations.retain(|obligation| {
-                                obligation.proposition() != requirement.proposition()
+                                !requirements.iter().any(|requirement| {
+                                    requirement.proposition() == obligation.proposition()
+                                })
                             });
                         }
                         (deferred.as_slice(), true)
