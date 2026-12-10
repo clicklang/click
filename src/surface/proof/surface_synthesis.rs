@@ -4731,7 +4731,8 @@ fn synthesize_surface_atomic_proposition(
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
+            let root = crate::kernel::KernelTermImport::default().machine(format, term);
+            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
         };
         let mut expression = expression;
         if signed_word {
