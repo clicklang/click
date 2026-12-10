@@ -3090,11 +3090,12 @@ See [the checked thrown-outcome example](https://github.com/clicklang/click/blob
 **Failure, checking, and tools:**
 
 A direct function-proof arm can use `finish()` to prove the function's
-own claims and leave the join, including after C execution returns. In a proposition proof,
-`finish()` switches the arm to the enclosing proposition at that point.
-Earlier tactics work on the arm’s interface goal if it has one. At the
-switch, facts established for the whole arm remain available. An explicit
-interface still applies to the arms that rejoin. Expansion retains the
+own claims and leave the join, including after C execution returns.
+In a proposition proof or a returned arm proving a fact interface,
+`finish()` switches the arm to the enclosing goal at that point.
+Earlier proposition tactics such as `rewrite` work on the arm's
+interface goal. Facts established for the whole arm remain available.
+The interface still applies to the arms that rejoin. Expansion retains the
 routing, and profiling reports smart descendants.
 
 **Checked examples:** [`proof_if_cases.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_cases.md), [`proof_if_arms_rejoin.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin.md), [`proof_if_arms_rejoin_after_c_steps.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_arms_rejoin_after_c_steps.md), [`proof_if_ensuring_rejoins.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_rejoins.md), [`proof_if_ensuring_named_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource.md), [`proof_if_ensuring_named_resource_needs_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/proof_if_ensuring_named_resource_needs_fact.md)
