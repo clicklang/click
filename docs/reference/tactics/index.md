@@ -1145,10 +1145,13 @@ expressions over initialized, nonvolatile scalar bindings retain their
 arithmetic checks under the source guard, including nested conditions.
 A directly indexed read of a held range or a local array keeps its strict
 access bounds. A wide held range uses its original `uint64` index and bounds.
-A compound update keeps one access condition and the domain of its arithmetic.
-Within either arm of a conditional, the written guard covers the indexed read's
-bounds and any initialization condition. The same conditions are available
-when that arm is skipped. Recorded allocations and uninitialized input
+A computed subscript retains both its own arithmetic conditions and the
+access bounds on its resulting machine value. A compound update keeps one
+access condition and the domain of its arithmetic. A conditional pointer
+formation keeps its bounds under the arm's written guard.
+For an indexed read whose subscript is a variable or literal, its bounds
+and any initialization condition keep the arm's written guard. Those
+conditions are available when the arm is skipped. Recorded allocations and uninitialized input
 ranges keep an initialization condition if the written address still needs
 evidence. Written proofs also retain assertion truth, the common allocation
 required for pointer subtraction and ordering, and the in-bounds or one-past
