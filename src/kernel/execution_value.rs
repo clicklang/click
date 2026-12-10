@@ -635,7 +635,11 @@ impl ExecutionValue {
         match self {
             Self::Native(value) => Ok(value),
             Self::Shared(term) => {
-                let _conversion = crate::omt_census::enter("into_native");
+                // The algebraic, boolean, pointer and 32-bit branches hand
+                // back a retained value or wrap the root; their first builds
+                // count under their own kinds. The call and export branches
+                // below count as `into_native`, except a float root, whose
+                // export only wraps the root.
                 if let Some(value) = term.algebraic_native_term() {
                     return Ok(ProgramValue::Parameter(Box::new(value.clone())));
                 }
@@ -648,6 +652,10 @@ impl ExecutionValue {
                 if let Some(value) = ProgramValue::from_word32_root(&term) {
                     return Ok(value);
                 }
+                let _conversion = crate::omt_census::enter_if(
+                    FloatOperandView::from_shared(&term).is_none(),
+                    "into_native",
+                );
                 if term.ty() != &KernelType::Program(ProgramType::UInt64)
                     && matches!(term.node(), KernelTermNode::Call { .. })
                 {
