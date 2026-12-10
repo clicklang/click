@@ -144,10 +144,14 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                         have to_integer(sized_value(right_model)) == rb_subtree_size(sized_shape(right_model)) by { rewrite(right_model, right.model); close(); }
                         have to_integer(value) == rb_subtree_size(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right))) by {
                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
+                            rewrite(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)), RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right)));
                             reveal(rb_subtree_size(RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right))));
+                            rewrite(rb_subtree_size(RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right))), rb_subtree_size(sized_shape(promoted_left)) + rb_subtree_size(sized_shape(promoted_right)) + 1);
                             rewrite(promoted_left, SizedTree::Node(identity, parent, color, value, left_model, right_model));
                             reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
+                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                             deduce(
                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_right)),
                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -289,8 +293,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), 1);
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -312,12 +319,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1, left_model, right_model), promoted_right)));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_left);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model))) + to_integer(sized_value(promoted_right)) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), 1);
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_right)),
                                                 to_integer(1) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -513,8 +519,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), ((1 + rv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -536,12 +545,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model), promoted_right)));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_left);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model))) + to_integer(sized_value(promoted_right)) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), ((1 + rv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_right)),
                                                 to_integer(1 + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -748,8 +756,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), ((1 + lv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + lv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -771,12 +782,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model), promoted_right)));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_left);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model))) + to_integer(sized_value(promoted_right)) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), ((1 + lv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_right)),
                                                 to_integer(1 + lv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -1021,8 +1031,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), ((1 + lv + rv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -1044,12 +1057,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model), promoted_right)));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_left);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model))) + to_integer(sized_value(promoted_right)) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), ((1 + lv + rv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_right)),
                                                 to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -1207,10 +1219,14 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                         have to_integer(sized_value(right_model)) == rb_subtree_size(sized_shape(right_model)) by { rewrite(right_model, right.model); close(); }
                         have to_integer(value) == rb_subtree_size(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right))) by {
                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
+                            rewrite(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)), RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right)));
                             reveal(rb_subtree_size(RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right))));
+                            rewrite(rb_subtree_size(RbTree::Node(promoted, above, promoted_color, sized_shape(promoted_left), sized_shape(promoted_right))), rb_subtree_size(sized_shape(promoted_left)) + rb_subtree_size(sized_shape(promoted_right)) + 1);
                             rewrite(promoted_right, SizedTree::Node(identity, parent, color, value, left_model, right_model));
                             reveal(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
+                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                             deduce(
                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_left)),
                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -1352,8 +1368,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), 1);
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -1375,12 +1394,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1, left_model, right_model))));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_right);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(promoted_left)) + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model))) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1, left_model, right_model)), 1);
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_left)),
                                                 to_integer(1) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -1576,8 +1594,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), ((1 + rv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -1599,12 +1620,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model))));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_right);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(promoted_left)) + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model))) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + rv, left_model, right_model)), ((1 + rv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_left)),
                                                 to_integer(1 + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -1811,8 +1831,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), ((1 + lv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + lv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -1834,12 +1857,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model))));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_right);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(promoted_left)) + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model))) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv, left_model, right_model)), ((1 + lv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_left)),
                                                 to_integer(1 + lv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))
@@ -2084,8 +2106,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have to_integer(sized_value(demoted_checked.model)) == rb_subtree_size(sized_shape(demoted_checked.model)) by {
                                             rewrite(demoted_checked.model, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model));
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), ((1 + lv + rv) as int32));
                                             reveal(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model)));
                                             reveal(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))));
+                                            rewrite(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left_model), sized_shape(right_model))), rb_subtree_size(sized_shape(left_model)) + rb_subtree_size(sized_shape(right_model)) + 1);
                                             deduce(
                                                 to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)),
                                                 to_integer(sized_value(left_model)) == rb_subtree_size(sized_shape(left_model)),
@@ -2107,12 +2132,11 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                             rewrite(old(tree.model), SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, value, promoted_left, SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model))));
                                             reveal(sized_shape(SizedTree::Node(promoted, above, promoted_color, stale, promoted_left, promoted_right)));
-                                            rewrite(sized_shape(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), sized_shape(SizedTree::Node(identity, parent, color, value, left_model, right_model)));
-                                            rewrite(SizedTree::Node(identity, parent, color, value, left_model, right_model), promoted_right);
                                             close();
                                         }
                                         have to_integer(value) == 1 + to_integer(sized_value(promoted_left)) + to_integer(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model))) by {
                                             reveal(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)));
+                                            rewrite(sized_value(SizedTree::Node(identity, parent, color, 1 + lv + rv, left_model, right_model)), ((1 + lv + rv) as int32));
                                             deduce(
                                                 to_integer(value) == 2 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model)) + to_integer(sized_value(promoted_left)),
                                                 to_integer(1 + lv + rv) == 1 + to_integer(sized_value(left_model)) + to_integer(sized_value(right_model))

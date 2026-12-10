@@ -297,10 +297,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have to_integer(sized_value(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty))) == 2 + to_integer(sized_value(sized_left(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(sized_right(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)))) + to_integer(sized_value(SizedTree::Node(node, p, Color::Red, nv, left, right))) by {
                         reveal(sized_value(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                        rewrite(sized_value(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), gv);
                         reveal(sized_right(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                        rewrite(sized_right(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
                         reveal(sized_left(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
+                        rewrite(sized_left(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
                         reveal(sized_value(SizedTree::Empty));
+                        rewrite(sized_value(SizedTree::Empty), 0);
                         reveal(sized_value(SizedTree::Node(node, p, Color::Red, nv, left, right)));
+                        rewrite(sized_value(SizedTree::Node(node, p, Color::Red, nv, left, right)), nv);
                         deduce(to_integer(gv) == 2 + to_integer(nv));
                     }
                     let rotated = fold(sized_rotation_left_at(g, p), {
@@ -343,10 +348,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have rb_subtree_size(sized_mirrored_context_focus_after(g, p, node, above, left, right)) == to_integer(gv) by {
                         reveal(sized_mirrored_context_focus_after(g, p, node, above, left, right));
+                        rewrite(sized_mirrored_context_focus_after(g, p, node, above, left, right), RbTree::Node(p, above, Color::Black, RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))));
                         reveal(rb_subtree_size(RbTree::Node(p, above, Color::Black, RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right)))));
+                        rewrite(rb_subtree_size(RbTree::Node(p, above, Color::Black, RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right)))), rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)) + rb_subtree_size(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))) + 1);
                         reveal(rb_subtree_size(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))));
+                        rewrite(rb_subtree_size(RbTree::Node(node, p, Color::Red, sized_shape(left), sized_shape(right))), rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1);
                         reveal(rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)));
+                        rewrite(rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)), rb_subtree_size(RbTree::Empty) + rb_subtree_size(RbTree::Empty) + 1);
                         reveal(rb_subtree_size(RbTree::Empty));
+                        rewrite(rb_subtree_size(RbTree::Empty), 0);
                         deduce(
                             to_integer(gv) == 2 + to_integer(nv),
                             rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv)

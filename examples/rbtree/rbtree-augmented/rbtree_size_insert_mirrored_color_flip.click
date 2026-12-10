@@ -274,8 +274,12 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(state.context, SizedContext::Top);
                                 rewrite(at(iteration,state.context), SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)));
                                 reveal(sized_context_depth(SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top))));
+                                rewrite(sized_context_depth(SizedContext::Right(y, x, Color::Red, 2, SizedTree::Empty, SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top))), sized_context_depth(SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)) + 1);
                                 reveal(sized_context_depth(SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)));
-                                reveal(sized_context_depth(SizedContext::Top)); close();
+                                rewrite(sized_context_depth(SizedContext::Right(x, 0, Color::Black, 4, SizedTree::Node(z, x, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedContext::Top)), sized_context_depth(SizedContext::Top) + 1);
+                                reveal(sized_context_depth(SizedContext::Top));
+                                rewrite(sized_context_depth(SizedContext::Top), 0);
+                                close();
                             }
                             reveal(sized_mirrored_flip_focus(SizedMirroredFlipPhase::After(x, y, z),old(node)));
                             reveal(sized_mirrored_flip_parent(SizedMirroredFlipPhase::After(x, y, z)));
@@ -283,6 +287,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             have sized_mirrored_flip_finish(state.phase) == sized_mirrored_flip_finish(old(state.phase)) by {
                                 rewrite(state.phase, SizedMirroredFlipPhase::After(x, y, z));
                                 reveal(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)));
+                                rewrite(sized_mirrored_flip_finish(SizedMirroredFlipPhase::After(x, y, z)), SizedMirroredFlipPhase::Done(x, y, z));
                                 rewrite(SizedMirroredFlipPhase::Done(x, y, z), sized_mirrored_flip_finish(SizedMirroredFlipPhase::Before(x, y, z)));
                                 rewrite(SizedMirroredFlipPhase::Before(x, y, z), at(iteration,state.phase)); close();
                             }

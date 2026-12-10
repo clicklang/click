@@ -93,12 +93,16 @@ theorem sized_insert_fix_recolor_observations(tree: SizedTree) {
                 apply(sized_recolor_observations(right, Color::Black));
                 rewrite(tree, SizedTree::Node(node, parent, before, value, left, right));
                 reveal(sized_insert_fix_recolor(SizedTree::Node(node, parent, before, value, left, right)));
+                rewrite(sized_insert_fix_recolor(SizedTree::Node(node, parent, before, value, left, right)), SizedTree::Node(node, parent, Color::Red, value, sized_recolor(left, Color::Black), sized_recolor(right, Color::Black)));
                 reveal(sized_counts_valid(SizedTree::Node(node, parent, Color::Red, value, sized_recolor(left, Color::Black), sized_recolor(right, Color::Black))));
+                rewrite(sized_counts_valid(SizedTree::Node(node, parent, Color::Red, value, sized_recolor(left, Color::Black), sized_recolor(right, Color::Black))), if to_integer(value) == 1 + to_integer(sized_value(sized_recolor(left, Color::Black))) + to_integer(sized_value(sized_recolor(right, Color::Black))) { if sized_counts_valid(sized_recolor(left, Color::Black)) == 1 { if sized_counts_valid(sized_recolor(right, Color::Black)) == 1 { 1 } else { 0 } } else { 0 } } else { 0 });
                 reveal(sized_counts_valid(SizedTree::Node(node, parent, before, value, left, right)));
+                rewrite(sized_counts_valid(SizedTree::Node(node, parent, before, value, left, right)), if to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)) { if sized_counts_valid(left) == 1 { if sized_counts_valid(right) == 1 { 1 } else { 0 } } else { 0 } } else { 0 });
                 rewrite(sized_value(sized_recolor(left, Color::Black)), sized_value(left));
                 rewrite(sized_value(sized_recolor(right, Color::Black)), sized_value(right));
                 rewrite(sized_counts_valid(sized_recolor(left, Color::Black)), sized_counts_valid(left));
-                rewrite(sized_counts_valid(sized_recolor(right, Color::Black)), sized_counts_valid(right)); close();
+                rewrite(sized_counts_valid(sized_recolor(right, Color::Black)), sized_counts_valid(right));
+                close();
             },
         }
     }
@@ -123,8 +127,7 @@ theorem sized_insert_fix_recolor_observations(tree: SizedTree) {
                 reveal(rb_recolor_right(RbTree::Node(node, parent, before, sized_shape(left), sized_shape(right)), Color::Black));
                 reveal(rb_recolor_left(RbTree::Node(node, parent, before, sized_shape(left), rb_recolor(sized_shape(right), Color::Black)), Color::Black));
                 reveal(rb_recolor(RbTree::Node(node, parent, before, rb_recolor(sized_shape(left), Color::Black), rb_recolor(sized_shape(right), Color::Black)), Color::Red));
-                rewrite(sized_shape(sized_recolor(left, Color::Black)), rb_recolor(sized_shape(left), Color::Black));
-                rewrite(sized_shape(sized_recolor(right, Color::Black)), rb_recolor(sized_shape(right), Color::Black)); close();
+                close();
             },
         }
     }
