@@ -1403,6 +1403,11 @@ that lifetime boundary.
 <!-- verified-example: mdtests/aggregate_expression_result_field.md -->
 <!-- verified-example: mdtests/aggregate_expression_results_are_named_by_their_source_steps.md -->
 
+If `get_object` is declared to return `struct T *`, the direct call in
+`get_object()->field` selects the member using the layout of `struct T`.
+
+<!-- verified-example: mdtests/c_struct_pointer_return_member.md -->
+
 Comparisons return C-style `int32` values: `0` or `1`. They are not Click
 propositions by themselves. `int8`, `int16`, `uint8`, and `uint16` rvalues, and
 a `bool`'s integer value `b as int32`, promote to `int32` for arithmetic, ordered comparisons, shifts, bitwise operators,
