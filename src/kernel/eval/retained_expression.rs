@@ -576,6 +576,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         expression,
         operation,
         [left, right],
+        PointerResultUse::Value,
         assumptions,
         budget,
     )
@@ -618,11 +619,42 @@ pub(super) fn inline_array_address_paths(
     Ok(paths)
 }
 
+#[derive(Clone, Copy)]
+enum PointerResultUse {
+    Value,
+    Access,
+}
+
+/// A dereference consumes the address produced by its outer addition. Its
+/// own access domain already requires that address to designate an element.
+pub(super) fn evaluate_access_address_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    if retains_written_statement_domains(assumptions)
+        && let ProgramExpression::Add(left, right) = expression
+    {
+        return evaluate_binary_paths(
+            state,
+            expression,
+            Binary::Machine(Op::Add),
+            [left, right],
+            PointerResultUse::Access,
+            assumptions,
+            budget,
+        );
+    }
+    evaluate_expression_value_paths(state, expression, assumptions, budget)
+}
+
 fn evaluate_binary_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
     operation: Binary,
     [left, right]: [&ProgramExpression; 2],
+    pointer_result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
@@ -1139,6 +1171,31 @@ fn evaluate_binary_paths(
                 });
                 continue;
             }
+            let mut obligations = obligations;
+            let formation_context = if op == Op::Add
+                && matches!(pointer_result_use, PointerResultUse::Value)
+                && retains_written_statement_domains(assumptions)
+                && let Some((width, _)) = &pointer_arithmetic
+                && let Some([lower, upper]) =
+                    written_pointer_formation_bounds(state, &left_value, &right_value, *width)
+            {
+                let context = assumptions
+                    .clone()
+                    .assume_proposition(lower.clone())
+                    .assume_proposition(upper.clone());
+                obligations.push(
+                    ProofObligation::verification_condition(Proposition::And(
+                        Box::new(lower),
+                        Box::new(upper),
+                    ))
+                    .with_context("pointer formation requires an in-bounds offset or the endpoint")
+                    .with_statement_entry_required(true),
+                );
+                Some(context)
+            } else {
+                None
+            };
+            let assumptions = formation_context.as_ref().unwrap_or(assumptions);
             // Full ProgramValue payloads cross this boundary, including pointer
             // provenance and qualifications. No numeric projection is used.
             let left_value = left_value.clone().into_native();
@@ -1386,6 +1443,53 @@ fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
         .or_else(|| ProgramValue::from_word32_root(root))
         .or_else(|| crate::kernel::RetainedInt64::from_exact_root(root).map(ProgramValue::Int64))
         .or_else(|| RetainedUInt64::from_exact_root(root).map(ProgramValue::UInt64))
+}
+
+fn written_pointer_formation_bounds(
+    state: &ExecutionState,
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+    byte_width: u32,
+) -> Option<[Proposition; 2]> {
+    let (pointer, index) =
+        [(left, right), (right, left)]
+            .into_iter()
+            .find_map(|(pointer, index)| {
+                let (MachineIntegerType::Int32, index) = index.written_machine()? else {
+                    return None;
+                };
+                Some((pointer.pointer()?, index))
+            })?;
+    let address = pointer.address();
+    if address.base != AddressBase::ExternalArgument
+        || address != &address.object_base()
+        || pointer.provenance() != &address.object_identity()
+        || pointer.bounds().is_some()
+    {
+        return None;
+    }
+    let range = state
+        .resources()
+        .unique_memory_member_with_base(address, true)?;
+    if range.has_wide_bounds()
+        || range.element_width() != byte_width
+        || range.start().as_const() != Some(0)
+    {
+        return None;
+    }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
+    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
+    let upper = StoredConditionTerm::signed_less_equal(index, range.end().clone());
+    if [lower.producer_view(), upper.producer_view()]
+        .into_iter()
+        .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
+    {
+        return None;
+    }
+    Some([
+        Proposition::condition_is(lower, true),
+        Proposition::condition_is(upper, true),
+    ])
 }
 
 fn retain_pointer_arithmetic_path(

@@ -3327,9 +3327,12 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 }]);
             };
             let mut paths = Vec::new();
-            for pointer_path in
-                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
-            {
+            for pointer_path in retained_expression::evaluate_access_address_paths(
+                state,
+                pointer_expression,
+                assumptions,
+                budget,
+            )? {
                 let outcome = pointer_path
                     .outcome
                     .map_value(|value| value.pointer().cloned());
@@ -3387,9 +3390,12 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 .clone()
                 .or_else(|| CAccessClass::of_kernel_type(*value_type));
             let mut paths = Vec::new();
-            for pointer_path in
-                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
-            {
+            for pointer_path in retained_expression::evaluate_access_address_paths(
+                state,
+                pointer_expression,
+                assumptions,
+                budget,
+            )? {
                 let outcome = pointer_path
                     .outcome
                     .map_value(|value| value.pointer().cloned());
