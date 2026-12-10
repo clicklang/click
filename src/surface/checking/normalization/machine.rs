@@ -154,6 +154,12 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     if let Some(leaf) = int32_identity_leaf(root) {
         return Some(leaf.clone());
     }
+    // A written word continues as the producers it retains, as it does below the root.
+    if let Some(opened) = root.opened_written_machine()
+        && opened != *root
+    {
+        return Some(normalize(&opened).unwrap_or(opened));
+    }
     if !matches!(
         root.node(),
         N::MachineIf { .. }
