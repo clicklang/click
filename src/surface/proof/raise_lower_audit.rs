@@ -2103,6 +2103,45 @@ theorem preserve_empty(tree: Part) {
     }
 
     #[test]
+    fn an_open_resource_witness_raises_through_its_resource() {
+        let c = "void named(int32 *p) {} void by_call(int32 *p) {}";
+        let source = r#"
+verifying "witness.c";
+resource cell() { field tag: int32; }
+resource envelope(p: int32*) {
+    owns child: cell();
+    let base: int32* where base == p;
+}
+void named(int32* p) {
+    consumes r: envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(r);
+    have r.base == p by close();
+}
+void by_call(int32* p) {
+    consumes envelope(p);
+    produces out: cell();
+} by {
+    let { child: out } = unfold(envelope(p));
+    have envelope(p).base == p by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("witness.c", c)]).unwrap();
+        });
+        for expected in ["r.base == p", "envelope(p).base == p"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same" && fields[4] == "unfold" && fields[7] == expected
+                }),
+                "{expected}: {lines:#?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_numeric_pointer_address_raises_from_the_masked_word() {
         let c = include_str!("../../../examples/marked-linked-list/list_next.c");
         let source = r#"
