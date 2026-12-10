@@ -9743,9 +9743,7 @@ fn synthesize_population_entry_count(
         ))));
     }
     let population = state.population_with_entry_count(*variable)?;
-    let Some(anchor) = population.arguments().only_pointer() else {
-        return None;
-    };
+    let anchor = population.arguments().only_pointer()?;
     let anchor = synthesize_surface_pointer_expression(
         anchor.address(),
         parameter_binding,
