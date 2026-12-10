@@ -1819,6 +1819,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             available_pure_facts,
             surface_propositions,
             spec_definitions,
+            &prepared,
         )
         .map_err(|message| {
             ClickError::new(format!(
@@ -1889,6 +1890,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
     available_pure_facts: &F,
     surface_propositions: &mut SurfacePropositionMap,
     spec_definitions: SpecDefinitions<'_>,
+    observation: &crate::kernel::proof::PreparedResourceObservation,
 ) -> Result<(), String> {
     let composite_body = definition
         .composite_body()
@@ -1942,18 +1944,18 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         .map_err(|error| error.raw_summary().to_string())?;
         if let Some(child) = lowered.owned_resource() {
             let child_subject = resource_clause_subject(&contained);
-            surface_propositions
-                .record_lowering(
-                    &SyntaxProposition::Contains {
-                        parent: parent_subject.clone(),
-                        child: child_subject.clone(),
-                    },
-                    &Proposition::ResourceContains {
-                        parent: Box::new(parent.resource().clone()),
-                        child: Box::new(child.clone()),
-                    },
-                )
-                .map_err(|error| error.raw_summary().to_string())?;
+            let containment = observation.containment(parent.resource(), child);
+            if matches!(&containment, Proposition::ResourceContains { .. }) {
+                surface_propositions
+                    .record_lowering(
+                        &SyntaxProposition::Contains {
+                            parent: parent_subject.clone(),
+                            child: child_subject.clone(),
+                        },
+                        &containment,
+                    )
+                    .map_err(|error| error.raw_summary().to_string())?;
+            }
             owned_children.push((child.clone(), child_subject));
         }
         let (ResourceClause::ViewMemory(segment) | ResourceClause::OwnMemory(segment)) = &contained
@@ -2464,7 +2466,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         result,
         available_pure_facts,
         spec_definitions,
-        matches!(observation, CompositeObservation::Implicit),
+        observation,
     )?;
     Ok((memory, contained_resources, true))
 }
@@ -2481,7 +2483,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
     result: FixedStateResult<'_>,
     propositions: &mut F,
     spec_definitions: SpecDefinitions<'_>,
-    lower_declared_source_facts: bool,
+    observation: CompositeObservation<'_>,
 ) -> Result<(), String> {
     append_resource_context_observable_facts_with_store(contained_resources, propositions);
 
@@ -2489,6 +2491,10 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
         parent_resource,
         contained_resources,
         propositions,
+        match observation {
+            CompositeObservation::Explicit(_, prepared) => Some(prepared),
+            CompositeObservation::Implicit => None,
+        },
     );
 
     append_composite_resource_loadable_facts(
@@ -2500,7 +2506,7 @@ fn append_composite_definition_observable_facts<F: ResourcePureFacts>(
         propositions,
     )?;
 
-    if lower_declared_source_facts {
+    if matches!(observation, CompositeObservation::Implicit) {
         append_composite_resource_declared_facts(
             definition,
             composite_body,
@@ -2521,6 +2527,7 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
     parent_resource: &Resource,
     contained_resources: &ResourceContext,
     propositions: &mut F,
+    observation: Option<&crate::kernel::proof::PreparedResourceObservation>,
 ) {
     let owned_children = contained_resources
         .facts()
@@ -2529,9 +2536,12 @@ fn append_composite_resource_relation_facts_with_store<F: ResourcePureFacts>(
         .cloned()
         .collect::<Vec<_>>();
     for child in &owned_children {
-        let proposition = Proposition::ResourceContains {
-            parent: Box::new(parent_resource.clone()),
-            child: Box::new(child.clone()),
+        let proposition = match observation {
+            Some(observation) => observation.containment(parent_resource, child),
+            None => Proposition::ResourceContains {
+                parent: Box::new(parent_resource.clone()),
+                child: Box::new(child.clone()),
+            },
         };
         propositions.insert(proposition);
     }
@@ -3818,6 +3828,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         abstract_resource.resource(),
         &unfolded_resources,
         available_pure_facts,
+        None,
     );
 
     append_state_resource_context_observable_facts_with_store(&state, available_pure_facts);

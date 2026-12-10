@@ -1985,6 +1985,49 @@ void advance(struct holder* list) {
     }
 
     #[test]
+    fn observing_a_private_child_publishes_an_existential_containment_fact() {
+        let c = r#"
+struct node { unsigned long word; };
+void inspect(struct node *p) { }
+"#;
+        let source = r#"verifying "node.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns allocation(p, sizeof(struct node));
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1)
+            and ((p->word & ~1) as (struct node *)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    views chain(p);
+    ensures 1 == 1;
+} by {
+    observe(chain(p));
+    have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("node.c", c)]).unwrap();
+        });
+        for tactic in ["observe", "have"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same"
+                        && fields[2] == "exists/ResourceContains"
+                        && fields[4] == tactic
+                        && fields[7].contains("contains(chain(p), chain(")
+                }),
+                "{lines:#?}"
+            );
+        }
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: verifies a resource-bearing loop"]
     fn fields_reached_through_saved_pointers_round_trip_as_viewable() {

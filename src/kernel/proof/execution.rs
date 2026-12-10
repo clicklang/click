@@ -1351,7 +1351,7 @@ fn private_member_body(
             definitions,
             assumptions,
         )
-        .map(|(expanded, _, _)| expanded)
+        .map(|body| body.expanded)
         .map_err(|_| "member body access cannot instantiate its private body")
     } else {
         crate::kernel::functions::expand_composite_resource_fact(
@@ -2726,6 +2726,39 @@ struct ObservedResourceBody {
     // spans coalesce into a single entry of the checked composition.
     declared: ResourceContext,
     composition: ResourceContext,
+    anonymous_witnesses: Vec<crate::kernel::functions::AnonymousResourceWitness>,
+}
+
+fn observed_containment(
+    parent: &Resource,
+    child: &Resource,
+    anonymous_witnesses: &[crate::kernel::functions::AnonymousResourceWitness],
+) -> Proposition {
+    let mut containment = Proposition::ResourceContains {
+        parent: Box::new(parent.clone()),
+        child: Box::new(child.clone()),
+    };
+    if anonymous_witnesses.is_empty() {
+        return containment;
+    }
+    let mut parent_variables = std::collections::BTreeSet::new();
+    let mut child_variables = std::collections::BTreeSet::new();
+    crate::kernel::reasoning::collect_resource_bitvector_variables(parent, &mut parent_variables);
+    crate::kernel::reasoning::collect_resource_bitvector_variables(child, &mut child_variables);
+    for witness in anonymous_witnesses.iter().rev() {
+        if child_variables.contains(&witness.variable)
+            && !parent_variables.contains(&witness.variable)
+            && let Some(closed) = crate::kernel::quantifiers::close_exists(
+                witness.name.clone(),
+                witness.variable,
+                crate::kernel::Sort::ProgramPointer(witness.program_type),
+                &containment,
+            )
+        {
+            containment = closed;
+        }
+    }
+    containment
 }
 
 impl PreparedResourceObservation {
@@ -2734,6 +2767,14 @@ impl PreparedResourceObservation {
     }
     pub(crate) fn children(&self) -> Option<&ResourceContext> {
         self.body.as_ref().map(|body| &body.declared)
+    }
+
+    pub(crate) fn containment(&self, parent: &Resource, child: &Resource) -> Proposition {
+        let witnesses = self
+            .body
+            .as_ref()
+            .map_or(&[][..], |body| body.anonymous_witnesses.as_slice());
+        observed_containment(parent, child, witnesses)
     }
 
     pub(crate) fn finish(
@@ -2880,22 +2921,21 @@ impl CheckedResourceObservation {
         let projects_body =
             observed.is_view() || observed.has_proven_positive_quantity(assumptions);
         let mut after_state = before_state.clone();
-        let (children, raw_children) = if !projects_body {
-            (Vec::new(), Vec::new())
+        let (children, raw_children, anonymous_witnesses) = if !projects_body {
+            (Vec::new(), Vec::new(), Vec::new())
         } else {
             let definition_authority = ResourceFact::own(observed.resource().clone());
             let temporary = ResourceContext::new_with_equalities(assumptions)
                 .unchecked_with_fact(definition_authority.clone());
-            let (_, children, raw_children) =
-                crate::kernel::functions::expand_composite_resource_naming_cells(
-                    &mut after_state,
-                    &temporary,
-                    &definition_authority,
-                    function.composite_resource_definitions(),
-                    assumptions,
-                )
-                .map_err(|_| "the observed composite body could not be instantiated")?;
-            (children, raw_children)
+            let body = crate::kernel::functions::expand_composite_resource_naming_cells(
+                &mut after_state,
+                &temporary,
+                &definition_authority,
+                function.composite_resource_definitions(),
+                assumptions,
+            )
+            .map_err(|_| "the observed composite body could not be instantiated")?;
+            (body.children, body.raw_children, body.anonymous_witnesses)
         };
         let observed_at = after_state.program_point();
         let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
@@ -3010,9 +3050,8 @@ impl CheckedResourceObservation {
             raw_children
                 .iter()
                 .filter_map(ResourceFact::owned_resource)
-                .map(|child| Proposition::ResourceContains {
-                    parent: Box::new(observed.resource().clone()),
-                    child: Box::new(child.clone()),
+                .map(|child| {
+                    observed_containment(observed.resource(), child, &anonymous_witnesses)
                 }),
         );
         if projects_body
@@ -3051,6 +3090,7 @@ impl CheckedResourceObservation {
                 declared: ResourceContext::new_with_equalities(assumptions)
                     .unchecked_with_facts(raw_children),
                 composition: child_context,
+                anonymous_witnesses,
             }),
         })
     }
