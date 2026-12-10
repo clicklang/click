@@ -36,6 +36,7 @@ pub mod instrumentation;
 pub mod kernel;
 pub mod languages;
 pub mod nightly_report;
+mod omt_census;
 mod persistent;
 pub mod project;
 mod source;

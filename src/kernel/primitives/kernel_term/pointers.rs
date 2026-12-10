@@ -381,6 +381,7 @@ impl KernelTerm {
         } = self.node()
         {
             return Some(self.0.argument_leaf.get_or_init(|| {
+                let _conversion = crate::omt_census::enter("old_array_reference");
                 Box::new(PureFunctionArgument::ArrayRef {
                     point: point.clone(),
                     pointer: pointer.old_pointer_value().expect("array pointer").clone(),
@@ -390,6 +391,7 @@ impl KernelTerm {
         }
         let value = self.pointer_payload()?;
         Some(self.0.argument_leaf.get_or_init(|| {
+            let _conversion = crate::omt_census::enter("old_pointer_value");
             Box::new(PureFunctionArgument::Value(ProgramValue::Pointer(
                 value.export().expect("retained pointer result"),
             )))

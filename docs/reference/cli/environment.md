@@ -101,6 +101,14 @@ fixture, into `DIR`. `scripts/measure-tactic-work.sh` sets it together with
 `CLICK_DISABLE_TACTIC_BUDGETS=1` to calibrate the tactic work budgets; see
 [Testing Click](../../internals/testing.md).
 
+### `CLICK_OMT_CENSUS`
+
+In a build with the `omt-census` cargo feature, set `CLICK_OMT_CENSUS=DIR` to
+have each process write its count of conversions to the old term format, one
+`count<TAB>kind<TAB>file:line` row per site, to `DIR/omt-<pid>.tsv` at exit.
+`scripts/omt-census.sh` sets it; see
+[Testing Click](../../internals/testing.md#counting-old-format-conversions).
+
 `scripts/check.sh` and the fixture harnesses also read `CLICK_NIGHTLY`,
 `MDTEST_PARTITION`, `EXAMPLE_PARTITION`, `CLICK_REQUIRE_FRONTENDS`, and
 `CLICK_CPP_EXPORTER`. [Testing Click](../../internals/testing.md) documents

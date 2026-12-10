@@ -900,9 +900,11 @@ impl KernelTermExport {
         StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
 
+    #[cfg_attr(feature = "omt-census", track_caller)]
     pub(in crate::kernel) fn condition_machine_operand(
         mut term: &KernelTerm,
     ) -> Result<OldMachineTerm, &'static str> {
+        let _conversion = crate::omt_census::enter("condition_machine_operand");
         while let Some(argument) = term.captured_machine_argument() {
             let Some(producer) = argument.written_root() else {
                 return argument
