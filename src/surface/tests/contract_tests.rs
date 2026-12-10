@@ -4852,6 +4852,42 @@ fn fork_join_worker_facts_round_trip() {
     }
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies and audits the byte-representation example"]
+fn byte_representation_copy_facts_round_trip() {
+    let source = include_str!("../../../examples/byte-representation/byte_representation.click");
+    let programs = [
+        (
+            "rep_copy.c",
+            include_str!("../../../examples/byte-representation/rep_copy.c"),
+        ),
+        (
+            "rep_copy_symbolic.c",
+            include_str!("../../../examples/byte-representation/rep_copy_symbolic.c"),
+        ),
+        (
+            "use_copy.c",
+            include_str!("../../../examples/byte-representation/use_copy.c"),
+        ),
+    ];
+    let records = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &programs).unwrap();
+    });
+    let copy_facts: Vec<_> = records
+        .iter()
+        .map(|record| record.split('\t').collect::<Vec<_>>())
+        .filter(|fields| {
+            fields[2] == "forall/implies/condition:Compare(uint8 ==)" && fields[4] == "step"
+        })
+        .collect();
+    assert_eq!(copy_facts.len(), 4, "{copy_facts:#?}");
+    assert!(
+        copy_facts.iter().all(|fields| fields[0] == "same"),
+        "{copy_facts:#?}"
+    );
+}
+
 /// A byte read of a string literal raises as the read it is. Unfolding
 /// `format_output` over `printf("hello, world\n")` states that the first
 /// output byte is `*("hello.c"::main.string_literal(0))`; the kernel keeps

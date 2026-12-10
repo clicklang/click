@@ -11923,16 +11923,7 @@ fn synthesis_element_index(
     if let Some(index) = pointer.shared_element_index_from_base_with_width(base, element_width) {
         return Some(pointer_indices::SourceIndex::Shared(index));
     }
-    if pointer.base != base.base {
-        return None;
-    }
-    let displacement = match pointer.offset.view() {
-        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => &pointer.offset,
-        OffsetView::Add(left, right) if left == &base.offset => right,
-        OffsetView::Add(left, right) if right == &base.offset => left,
-        _ => return None,
-    };
-    match displacement.view() {
+    match direct_element_displacement(pointer, base)?.view() {
         OffsetView::Int64Scaled {
             index,
             byte_width,
@@ -11940,6 +11931,21 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        _ => None,
+    }
+}
+
+fn direct_element_displacement<'a>(
+    pointer: &'a Address,
+    base: &Address,
+) -> Option<&'a AddressOffset> {
+    if pointer.base != base.base {
+        return None;
+    }
+    match pointer.offset.view() {
+        _ if matches!(base.offset.view(), OffsetView::Constant(0)) => Some(&pointer.offset),
+        OffsetView::Add(left, right) if left == &base.offset => Some(right),
+        OffsetView::Add(left, right) if right == &base.offset => Some(left),
         _ => None,
     }
 }
@@ -12293,9 +12299,9 @@ fn local_element_name(
     } else {
         surface
     };
-    Some(match size {
-        None => (surface, Ok(element_width)),
-        Some(crate::kernel::LayoutSize::Bytes(size)) => (surface, Ok(size)),
+    let element_width = match size {
+        None => element_width,
+        Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
         // spelled only at its own address.
         Some(crate::kernel::LayoutSize::Of(_)) => {
@@ -12304,9 +12310,24 @@ fn local_element_name(
                 .operand_view()
                 .word32_constant()
                 == Some(0);
-            (surface.clone(), Err(at_base.then_some(surface)))
+            return Some((surface.clone(), Err(at_base.then_some(surface))));
         }
-    })
+    };
+    // A retained byte index steps the representation of the object. Cast
+    // the named base before raising the addition so it uses that stride.
+    if element_width != 1
+        && matches!(
+            direct_element_displacement(pointer, base.address()).map(|offset| offset.view()),
+            Some(
+                OffsetView::Int32Scaled { byte_width: 1, .. }
+                    | OffsetView::Int64Scaled { byte_width: 1, .. }
+            )
+        )
+    {
+        let surface = crate::kernel::program_expression::cast(surface, ProgramType::UInt8Pointer);
+        return Some((surface, Ok(1)));
+    }
+    Some((surface, Ok(element_width)))
 }
 
 fn synthesize_surface_pointer(
