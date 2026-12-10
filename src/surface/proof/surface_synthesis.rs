@@ -12997,6 +12997,20 @@ fn synthesize_pointer_equality_address(
 ) -> Option<SyntaxTerm> {
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // An address can name a parameter whose declaration uses another byte
+    // view. Write the comparison's retained view explicitly on that name.
+    if program_type.is_character_pointer()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, _)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+    {
+        let declared = parameter.interface_type().to_kernel_type();
+        if declared.is_character_pointer() && declared != program_type {
+            return synthesize_observation_operand(expression, program_type);
+        }
+    }
     let mut inner = &expression;
     while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
         inner = expression;
