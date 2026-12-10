@@ -10020,7 +10020,9 @@ impl ExecutionProofCore {
         self.evidence_state = Some(joined_state);
         // The checked join already holds bound arguments at function entry.
         // The first C operation must use this successor as its input.
-        if self.frontier.is_at_function_entry() && let Some(entry) = &self.function_entry {
+        if self.frontier.is_at_function_entry()
+            && let Some(entry) = &self.function_entry
+        {
             self.frontier.execution_start_state = Some(entry.caller_state.clone());
             self.frontier.entry_member_prefix = true;
         }
