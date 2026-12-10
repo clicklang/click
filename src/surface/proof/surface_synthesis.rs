@@ -8367,9 +8367,8 @@ impl Drop for SynthesisFootprintEntryScope {
     }
 }
 
-/// `at(R.entry, b)` for an instance in region `R`'s footprint: one state
-/// lookup confirms the entry holds this very instance, and one scope lookup
-/// reads the binder that named it there. Otherwise refused with the reason.
+/// `at(R.entry, b)` for an instance in region `R`'s footprint. The recorded
+/// entry names the same value even if call preparation rebuilt its storage.
 fn spell_instance_at_footprint_entry(
     instance: &crate::kernel::ResourceInstance,
     selector: ProgramPointSelector,
@@ -8381,7 +8380,7 @@ fn spell_instance_at_footprint_entry(
         let held = points.get(&selector).is_some_and(|entry| {
             entry
                 .resource_instance_at_path(identity, &[])
-                .is_some_and(|held| held.is_same_value(instance))
+                .is_some_and(|held| held.is_same_value(instance) || held == instance)
         });
         if !held {
             crate::surface::proof::raise_lower_audit::note_reason(|| {
@@ -10461,23 +10460,42 @@ fn raise_integer_address(
         pointee_constant: false,
         explicit_qualification: false,
     };
-    Some(
-        match synthesize_surface_pointer_expression(
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        )? {
-            SyntaxTerm::ProgramExpression(pointer) => SyntaxTerm::ProgramExpression(cast(pointer)),
-            operand => SyntaxTerm::CUnary {
-                operand: Box::new(operand),
-                op: CUnaryOp::Cast(CastShape::new(
-                    ProgramType::UInt64,
-                    crate::kernel::IntegerCastMode::Standard,
-                )),
-            },
+    let expression = if let Some(operand) = pointer.shared().integer_address_operand() {
+        let (MachineIntegerType::UInt64, word) = operand.old_form().written_integer_operand()?
+        else {
+            return None;
+        };
+        // Keep a literal mask and its pointer cast at the recorded word read.
+        let mask_on_left = match word.binary() {
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if left.written_literal_bits().is_some()
+                    && right.written_read_point().is_some() =>
+            {
+                Some(true)
+            }
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if right.written_literal_bits().is_some()
+                    && left.written_read_point().is_some() =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        let word = raise_written_word(word, parameter_binding, state, bound_variables)?;
+        synthesize_integer_pointer_cast(word, ProgramType::Pointer, None, mask_on_left, None)?
+    } else {
+        synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?
+    };
+    Some(match expression {
+        SyntaxTerm::ProgramExpression(pointer) => SyntaxTerm::ProgramExpression(cast(pointer)),
+        operand => SyntaxTerm::CUnary {
+            operand: Box::new(operand),
+            op: CUnaryOp::Cast(CastShape::new(
+                ProgramType::UInt64,
+                crate::kernel::IntegerCastMode::Standard,
+            )),
         },
-    )
+    })
 }
 
 fn synthesize_surface_bitvector(
