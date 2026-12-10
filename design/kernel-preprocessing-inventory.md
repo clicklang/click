@@ -11,8 +11,8 @@ The artifact `integrations/linux-rbtree/.click/captures/linux/lib/rbtree.c.i`
 has 2,575 file-scope declarations from 138 files. The projection keeps 32,
 which parse and lower as one unit (26 functions). Without projection the
 frontend stops at `FIRST_REJECTION` in `linux_rbtree_tests.rs`:
-`././include/linux/compiler_types.h:172: expected union name`, the anonymous
-union member of the artifact's first declaration.
+`././include/linux/compiler_types.h:176: expected union field name`, the
+anonymous struct inside the union member of the artifact's first declaration.
 
 Per-declaration inventory, measured with `CLICK_LINUX_RBTREE_INVENTORY` (see
 the integration README) at the commit that accepted the kernel's `inline`
@@ -37,7 +37,7 @@ cascades and are lower bounds. 1,244 accepted, 1,331 rejected:
 | 45 | declarator tail | attribute between type and declarator, bitfields, array bounds with arithmetic or `sizeof` |
 | 42 | field access through an incomplete struct | cascades |
 | 12 | function-pointer typedef name | |
-| 11 | anonymous `union` or `struct` member | the gate's pin |
+| 11 | anonymous `union` or `struct` member | the current pin is on an unnamed struct field inside a union |
 | 96 | further forms, at most nine each | call sequencing, casts, enum parameters and returns, `packed`, empty structs, const forms, conditional typing |
 
 When a frontend change moves the pin, update `FIRST_REJECTION` and this

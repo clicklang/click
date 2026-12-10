@@ -16,7 +16,7 @@ use crate::kernel::{
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
     KernelTerm, KernelTermNode, MachineIntegerType, ProgramType, ProgramValue,
-    PureFunctionArgument, SharedIntegerTerm, SharedMemory, Sort, Term,
+    PureFunctionArgument, Resource, SharedIntegerTerm, SharedMemory, Sort, Term,
 };
 #[cfg(test)]
 use crate::kernel::{CompareRelation, FloatCondition, Pointer};
@@ -812,6 +812,7 @@ enum AlphaPropositionKey {
         bytes: AlphaBitvectorKey,
         wide: bool,
     },
+    ResourceContains(Box<Resource>, Box<Resource>),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
     Not(Box<Self>),
@@ -4400,6 +4401,11 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
             })();
             bindings.state_aware = prior_state_aware;
             key?
+        }
+        // Quantifier binders are already numbered by height. Keep the
+        // resource values exact, including their pointer representations.
+        Proposition::ResourceContains { parent, child } => {
+            AlphaPropositionKey::ResourceContains(parent.clone(), child.clone())
         }
         Proposition::And(left, right) => {
             let (left, right) = binary(left, right, bindings, next_binder)?;

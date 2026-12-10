@@ -1394,10 +1394,21 @@ impl<'a> MachineOperandView<'a> {
     pub(crate) fn try_retain(self, ty: MachineIntegerType) -> Option<SharedMachineIntegerTerm> {
         match self {
             Self::Old(value) => Some(SharedMachineIntegerTerm::intern(ty, value.clone())),
-            Self::Shared(term) => SharedMachineIntegerTerm::arithmetic_observation(
-                ty,
-                term.with_machine_observation_type(ty),
-            ),
+            Self::Shared(term) => {
+                let same_width = if term.has_machine_reads()
+                    || (term.has_opaque_observation_boundary() && term.has_machine_control_terms())
+                {
+                    SharedMachineIntegerTerm::observe_shared_same_width(ty, term)
+                } else {
+                    SharedMachineIntegerTerm::from_shared_same_width(ty, term)
+                };
+                same_width.or_else(|| {
+                    SharedMachineIntegerTerm::arithmetic_observation(
+                        ty,
+                        term.with_machine_observation_type(ty),
+                    )
+                })
+            }
         }
     }
 

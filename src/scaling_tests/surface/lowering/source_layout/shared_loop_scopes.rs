@@ -31,12 +31,11 @@ fn continue_exit_metadata_grows_with_the_locals_it_retires() {
         let (layout, work) = crate::instrumentation::measure_deterministic_work(|| {
             SourceExecutionLayout::for_function(&function).unwrap()
         });
-        assert!(
-            layout
-                .data
-                .automatic_continue_exits
-                .values()
-                .any(|names| names.len() == size),
+        let switch = *layout.data.switch_cases.first_key_value().unwrap().0;
+        let continue_statement = layout.switch_case_entry(switch, 0).unwrap();
+        assert_eq!(
+            layout.automatic_continue_exits(continue_statement).len(),
+            size,
             "the switch continue retires all {size} body locals"
         );
         assert!(work <= 80 * size + 300, "{size} locals: {work}");

@@ -81,7 +81,7 @@ fn add_float_to_integer_obligations(
         )
     };
 
-    let retain = retains_written_arithmetic_domains(assumptions);
+    let retain = retains_written_statement_domains(assumptions);
     let mut require = |goal| {
         if retain {
             let mut obligation = ProofObligation::verification_condition(goal)
@@ -938,6 +938,14 @@ fn add_narrowing_bound_obligation(
     condition: StoredConditionTerm,
     context: &'static str,
 ) -> Option<()> {
+    if retains_written_statement_domains(assumptions) {
+        obligations.push(
+            ProofObligation::verification_condition(Proposition::condition_is(condition, true))
+                .with_context(context)
+                .with_statement_entry_required(true),
+        );
+        return Some(());
+    }
     if add_proof_obligation_with_context(
         obligations,
         assumptions,
@@ -3319,9 +3327,12 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 }]);
             };
             let mut paths = Vec::new();
-            for pointer_path in
-                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
-            {
+            for pointer_path in retained_expression::evaluate_access_address_paths(
+                state,
+                pointer_expression,
+                assumptions,
+                budget,
+            )? {
                 let outcome = pointer_path
                     .outcome
                     .map_value(|value| value.pointer().cloned());
@@ -3379,9 +3390,12 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 .clone()
                 .or_else(|| CAccessClass::of_kernel_type(*value_type));
             let mut paths = Vec::new();
-            for pointer_path in
-                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
-            {
+            for pointer_path in retained_expression::evaluate_access_address_paths(
+                state,
+                pointer_expression,
+                assumptions,
+                budget,
+            )? {
                 let outcome = pointer_path
                     .outcome
                     .map_value(|value| value.pointer().cloned());
@@ -3552,6 +3566,16 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         ProgramExpression::TypedLoad { source, .. } => source.as_ref(),
         _ => None,
     };
+    let bounds = retains_written_statement_domains(assumptions)
+        .then(|| indexed_access_bounds(state, expression, IndexedAccess::Read))
+        .flatten();
+    let conditional_context = bounds.as_ref().map(|[lower, upper]| {
+        assumptions
+            .clone()
+            .assume_proposition(lower.clone())
+            .assume_proposition(upper.clone())
+    });
+    let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
     let mut paths = Vec::new();
     for lvalue_path in evaluate_program_lvalue_paths(state, expression, assumptions, budget)? {
         paths.extend(read_retained_lvalue_paths(
@@ -3564,8 +3588,128 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             budget,
         )?);
     }
+    if let Some(bounds) = bounds {
+        let requirement = indexed_read_requirement(bounds);
+        for path in &mut paths {
+            path.obligations.push(requirement.clone());
+        }
+    }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+pub(super) fn indexed_read_requirement([lower, upper]: [Proposition; 2]) -> ProofObligation {
+    ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
+        .with_context("indexed read requires an in-bounds index")
+        .with_statement_entry_required(true)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum IndexedAccess {
+    Read,
+    WrittenStore,
+    ImplicitStore,
+}
+
+/// Bounds for a signed index into a directly held array. The written base
+/// identifies its range before any facts are consulted. Execution separately
+/// checks the chosen storage, provenance, and access permission.
+pub(super) fn indexed_access_bounds(
+    state: &ExecutionState,
+    target: &ProgramExpression,
+    access: IndexedAccess,
+) -> Option<[Proposition; 2]> {
+    let implicit = matches!(access, IndexedAccess::ImplicitStore);
+    let (base, index) = match target {
+        ProgramExpression::Index(base, index) if !implicit => (base.as_ref(), index.as_ref()),
+        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+            let ProgramExpression::Add(base, index) = pointer.as_ref() else {
+                return None;
+            };
+            (base.as_ref(), index.as_ref())
+        }
+        _ => return None,
+    };
+    let ProgramExpression::Variable(name) = base else {
+        return None;
+    };
+    let Some(LocalBinding::Object {
+        value,
+        program_type,
+        volatile: false,
+        ..
+    }) = state.locals.binding(name)
+    else {
+        return None;
+    };
+    let element_type = program_type.pointee_type()?;
+    if (implicit && element_type != ProgramType::Int32)
+        || program_expression_lvalue_type(state, target)? != element_type
+    {
+        return None;
+    }
+    let base = value.pointer()?;
+    let index = match index {
+        ProgramExpression::Variable(name) => {
+            let Some(LocalBinding::Object {
+                value,
+                program_type: ProgramType::Int32,
+                volatile: false,
+                ..
+            }) = state.locals.binding(name)
+            else {
+                return None;
+            };
+            let (MachineIntegerType::Int32, index) = value.written_machine()? else {
+                return None;
+            };
+            index
+        }
+        ProgramExpression::Value(value) if !implicit => value.int32_word()?,
+        _ => return None,
+    };
+    let address = base.address();
+    if address.base != AddressBase::ExternalArgument
+        || address != &address.object_base()
+        || base.provenance() != &address.object_identity()
+        || base.bounds().is_some()
+        || implicit && index.word32_constant().is_some()
+    {
+        return None;
+    }
+    let resources = state.resources();
+    let range = match access {
+        IndexedAccess::Read => resources.unique_memory_member_with_base(address, true)?,
+        IndexedAccess::WrittenStore => resources.unique_memory_member_with_base(address, false)?,
+        IndexedAccess::ImplicitStore => {
+            let mut owners = resources.owned_memory_facts_in_block(&address.base);
+            let range = owners.next()?.memory_own_range()?;
+            if owners.next().is_some()
+                || range.base() != address
+                || range.start().as_const() != Some(0)
+            {
+                return None;
+            }
+            range
+        }
+    };
+    if range.has_wide_bounds() || range.element_width() != element_type.byte_width() {
+        return None;
+    }
+    let index = index.try_written_predicate_operand().ok()?.into_owned();
+    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
+    let upper = StoredConditionTerm::signed_less_than(index, range.end().clone());
+    if !implicit
+        && [lower.producer_view(), upper.producer_view()]
+            .into_iter()
+            .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
+    {
+        return None;
+    }
+    Some([
+        Proposition::condition_is(lower, true),
+        Proposition::condition_is(upper, true),
+    ])
 }
 
 /// Reads an lvalue, filing the type range of each narrow integer value the
@@ -4837,42 +4981,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             else {
                 unreachable!("a truth claim is a condition claim");
             };
-            let decision = decide_program_guard(assumptions, &facts, &condition);
-            match decision {
-                Some(value) => vec![TruthinessPath {
-                    is_true: value == holds,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_path_fact(
-                        &mut true_facts,
-                        assumptions,
-                        Proposition::condition_is(condition.clone(), holds),
-                    )
-                    .expect("unknown bool truthiness fact should be consistent");
-                    let mut false_facts = facts;
-                    add_path_fact(
-                        &mut false_facts,
-                        assumptions,
-                        Proposition::condition_is(condition, !holds),
-                    )
-                    .expect("unknown bool truthiness fact should be consistent");
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
         ProgramValue::Int8(bits) => {
             let is_zero = StoredConditionTerm::int32_equal(
@@ -5100,6 +5209,50 @@ pub(in crate::kernel) fn program_truthiness_paths(
                     ]
                 }
             }
+        }
+    }
+}
+
+pub(super) fn truthiness_from_condition(
+    condition: StoredConditionTerm,
+    holds: bool,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<TruthinessPath> {
+    match decide_program_guard(assumptions, &facts, &condition) {
+        Some(value) => vec![TruthinessPath {
+            is_true: value == holds,
+            facts,
+            obligations,
+        }],
+        None => {
+            let mut true_facts = facts.clone();
+            add_path_fact(
+                &mut true_facts,
+                assumptions,
+                Proposition::condition_is(condition.clone(), holds),
+            )
+            .expect("unknown bool truthiness fact should be consistent");
+            let mut false_facts = facts;
+            add_path_fact(
+                &mut false_facts,
+                assumptions,
+                Proposition::condition_is(condition, !holds),
+            )
+            .expect("unknown bool truthiness fact should be consistent");
+            vec![
+                TruthinessPath {
+                    is_true: true,
+                    facts: true_facts,
+                    obligations: obligations.clone(),
+                },
+                TruthinessPath {
+                    is_true: false,
+                    facts: false_facts,
+                    obligations,
+                },
+            ]
         }
     }
 }

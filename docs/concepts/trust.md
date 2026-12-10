@@ -335,6 +335,8 @@ proved. Each family is an assumption in the same sense:
 | Your `extern` contracts | `extern` | Each `extern` block a sidecar declares | Your sidecars |
 | Interface theorem exports | `loaded interface theorems` | The conclusions of each proofless pure theorem whenever its premises hold | A loaded `*.interface.click` file |
 | C library | `C library` | `memcpy`, `memcmp`, `memset` and `strlen` meet their contracts | `library/c/string.interface.click` |
+| C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
+| C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |
 | C library objects | `C library` | A linked library-provided scalar or pointer object has a stable value of its declared type | The C object's declaration in an imported `*.interface.click` |
 | Allocator | `allocator` | `malloc`, `calloc`, `realloc` and `free` behave as the kernel's allocation model: a fresh block or null, released once | Built in, as a language primitive: the C front end and the kernel (`allocation` resource), documented in [heap allocation](../reference/language/c.md#heap-allocation) |
 | Formatted output | `snprintf` | One contract per `snprintf` format a program uses, written from the format ([formatted output](../reference/language/c.md#formatted-output)) | `src/languages/c/formatted_output.rs` |

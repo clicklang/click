@@ -97,6 +97,83 @@ fn comparison_read(operand: MachineOperandView<'_>) -> Option<ComparisonRead> {
     })
 }
 
+/// The goal's equality spelled at both ends of one region, selected from the
+/// reads' retained points. One side reads a field at `region(N).entry` or
+/// `region(N).exit`. The recorded state at that point must select that side's
+/// read, and the recorded state at the region's other end must select the
+/// other side's read version, so spelling the other side there lowers back to
+/// the same read. The pair then names the region whose footprint can preserve
+/// the cell. `None` when the sides are not such a pair.
+fn region_anchored_transport_goal(
+    search_input: &Proof<'_>,
+    goal: &SyntaxProposition,
+    reads: [&ComparisonRead; 2],
+) -> Option<SyntaxProposition> {
+    let SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    } = goal
+    else {
+        return None;
+    };
+    let sides = [left, right];
+    let (anchored, (point, field)) = sides.iter().enumerate().find_map(|(index, side)| {
+        let SyntaxTerm::At {
+            selector: ProgramPointSelector::ProgramPoint(point),
+            expression,
+        } = side
+        else {
+            return None;
+        };
+        (matches!(point.kind, ProgramPointKind::Entry | ProgramPointKind::Exit)
+            && matches!(expression.as_ref(), SyntaxTerm::Field { .. }))
+        .then_some((index, (point, expression)))
+    })?;
+    let free = 1 - anchored;
+    let other = ProgramPointRef {
+        region: point.region.clone(),
+        kind: match point.kind {
+            ProgramPointKind::Entry => ProgramPointKind::Exit,
+            _ => ProgramPointKind::Entry,
+        },
+    };
+    let view = search_input.premise_fixed_state_view()?;
+    // A read's key is its version point; the view a recorded state selects
+    // it in is not part of which read it is.
+    let selects = |at: &ProgramPointRef, read: &ComparisonRead| {
+        view.fixed_state
+            .recorded_states
+            .get(at)
+            .and_then(|state| {
+                state
+                    .program_point()
+                    .point_for_read(&read.address, read.kind)
+            })
+            .is_some_and(|selected| {
+                selected.read_version_id().is_some()
+                    && selected.read_version_id() == read.point.read_version_id()
+            })
+    };
+    if !selects(point, reads[anchored]) || !selects(&other, reads[free]) {
+        return None;
+    }
+    let respelled = SyntaxTerm::At {
+        selector: ProgramPointSelector::ProgramPoint(other),
+        expression: field.clone(),
+    };
+    let (left, right) = if free == 0 {
+        (respelled, sides[1].clone())
+    } else {
+        (sides[0].clone(), respelled)
+    };
+    Some(SyntaxProposition::Comparison {
+        left,
+        operator: ComparisonOperator::Equal,
+        right,
+    })
+}
+
 #[test]
 fn proof_search_inspects_selected_reads_without_exporting_the_word() {
     use crate::kernel::{KernelTerm, KernelTermExport, Variable, VerificationSession};
@@ -9117,10 +9194,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if left.address != right.address || left.kind != right.kind || left.point == right.point {
             return Ok(None);
         }
-        if matches!(left.kind, LoadKind::Int32 | LoadKind::UInt32)
-            && let Some(proof) =
-                Self::try_anchored_field_preservation(search_input, surface_goal, &left.address)?
-            && proof.is_complete()
+        if !matches!(left.kind, LoadKind::Int32 | LoadKind::UInt32) {
+            return Ok(None);
+        }
+        // A goal re-anchored at its region's ends selects the region whose
+        // footprint preserves the cell; the goal as written, which lowers to
+        // the same reads, closes by the preserved equality.
+        let anchored = region_anchored_transport_goal(search_input, surface_goal, [&left, &right]);
+        if let Some(proof) = Self::try_anchored_field_preservation(
+            search_input,
+            anchored.as_ref().unwrap_or(surface_goal),
+            surface_goal,
+            &left.address,
+        )? && proof.is_complete()
         {
             return Ok(Some(proof));
         }

@@ -412,24 +412,55 @@ pub(in crate::surface) fn resolve_resource_field_schema(
 pub(in crate::surface) fn check_resource_field_schemas(
     file: &mut ClickFile,
 ) -> Result<(), ClickError> {
-    let library_resources = super::super::validation::file_library(file)?.resource_definitions();
-    if library_resources
+    let library = super::super::validation::file_library(file)?;
+    if library
+        .resource_definitions()
         .iter()
         .chain(&file.resource_definitions)
         .all(|definition| !definition.supports_named_instances())
     {
         return Ok(());
     }
-    let environment = ClickFunctionEnvironment::with_algebraic_types(
-        &[],
-        &super::super::validation::combined_algebraic_type_definitions(file)?,
-    );
+    let algebraic_types = super::super::validation::combined_algebraic_type_definitions(file)?;
+    annotate_resource_field_schemas(
+        file,
+        library.resource_definitions(),
+        &algebraic_types,
+        library.next_resource_field_variable(),
+    )?;
+    Ok(())
+}
+
+// Keep these variables separate from C/spec variables and composite witnesses.
+pub(in crate::surface) const FIRST_RESOURCE_FIELD_VARIABLE: u64 = 9_000_000_000;
+
+/// Annotate contracts from an already assembled set of declarations. Library
+/// selections use this directly, before they are available to client files.
+pub(in crate::surface) fn annotate_resource_field_schemas(
+    file: &mut ClickFile,
+    library_resources: &[ResourceDefinition],
+    algebraic_types: &[AlgebraicTypeDefinition],
+    mut next_field_variable: u64,
+) -> Result<u64, ClickError> {
+    if library_resources
+        .iter()
+        .chain(&file.resource_definitions)
+        .all(|definition| !definition.supports_named_instances())
+    {
+        return Ok(next_field_variable);
+    }
+    let environment = ClickFunctionEnvironment::with_algebraic_types(&[], algebraic_types);
     let mut schemas = BTreeMap::new();
     for definition in library_resources
         .iter()
         .filter(|definition| definition.supports_named_instances())
     {
-        let schema = resolve_resource_field_schema(definition, &environment)?;
+        let schema = definition.field_schema.clone().ok_or_else(|| {
+            ClickError::new(format!(
+                "library resource `{}` has no checked schema",
+                definition.name()
+            ))
+        })?;
         schemas.insert(definition.name().to_string(), schema);
     }
     for definition in &mut file.resource_definitions {
@@ -440,10 +471,6 @@ pub(in crate::surface) fn check_resource_field_schemas(
         schemas.insert(definition.name().to_string(), schema.clone());
         definition.field_schema = Some(schema);
     }
-    // Separate from the existing C/spec and composite-witness ranges. These
-    // variables are collected from the entry resource state by the kernel's
-    // fresh-variable allocator, so later execution cannot reuse their IDs.
-    let mut next_field_variable = 9_000_000_000u64;
     for definition in &mut file.resource_definitions {
         for parameter in &mut definition.resource_parameters {
             let ResourceClause::Named { binding, resource } = parameter else {
@@ -596,7 +623,7 @@ pub(in crate::surface) fn check_resource_field_schemas(
             }
         }
     }
-    Ok(())
+    Ok(next_field_variable)
 }
 
 /// Registers one verified function's entry model fields, so a refusal can

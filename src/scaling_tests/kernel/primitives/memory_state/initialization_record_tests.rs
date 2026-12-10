@@ -113,6 +113,9 @@ fn a_covering_query_scales_with_the_cells_it_crosses() {
     // a cached cell costs those two cells, whatever the array's size.
     let mut works = Vec::new();
     for count in [64i64, 512, 4096] {
+        // Measure each size cold, not against observations a smaller size
+        // interned earlier in the same session.
+        let _session = crate::kernel::VerificationSession::enter();
         // One name length: admitting a block charges its name's bytes.
         let block = format!("local:record-cells-{count:06}");
         let mut memory =

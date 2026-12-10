@@ -1159,6 +1159,14 @@ impl<'a> Proof<'a> {
             return Ok(false);
         };
         let statement_index = execution.core.frontier.next_statement_index;
+        if execution.core.frontier.in_switch_case()
+            && context
+                .constants
+                .source_layout
+                .branch_may_exit_switch(statement_index)
+        {
+            return Ok(false);
+        }
         let source_region = context
             .constants
             .source_layout

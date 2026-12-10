@@ -520,6 +520,17 @@ pub(in crate::kernel) fn coerce_retained_function_return_value(
     {
         return Some(value);
     }
+    // C short-circuit expressions carry a Boolean conversion to int. When
+    // the function returns a wider integer, the same Boolean gives the two
+    // representable return values without deciding the condition.
+    if let Some(MachineIntegerType::Int64) =
+        MachineIntegerType::from_program_type(function.return_type())
+        && let Some((MachineIntegerType::Int32, word)) = value.written_machine()
+        && let Some((_, truth)) = word.boolean_conversion()
+    {
+        let root = KernelTerm::boolean_cast(MachineIntegerType::Int64, truth.kernel_operand());
+        return Some(ExecutionValue::from(root).into());
+    }
     let converted = coerce_function_return_value(
         value.native().into_owned(),
         function,

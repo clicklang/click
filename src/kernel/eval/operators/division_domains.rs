@@ -170,7 +170,7 @@ pub(super) fn retained_signed_requirement(
     zero_divisor: &StoredConditionTerm,
     assumptions: &PureFactContext,
 ) -> Option<ProofObligation> {
-    if !retains_written_arithmetic_domains(assumptions) {
+    if !retains_written_statement_domains(assumptions) {
         return None;
     }
     let nonzero = Proposition::condition_is(zero_divisor.clone(), false);
@@ -249,7 +249,7 @@ pub(super) fn unsigned_requirement(
     let present = |condition| {
         facts.contains_indexed_proposition(&Proposition::condition_is(condition, false))
     };
-    let retain = retains_written_arithmetic_domains(assumptions);
+    let retain = retains_written_statement_domains(assumptions);
     if retain || facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
         obligations.push(
             ProofObligation::nonzero_unsigned_divisor(zero).with_statement_entry_required(retain),

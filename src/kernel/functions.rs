@@ -15330,7 +15330,21 @@ pub(super) fn bind_composite_witnesses_with_held(
     held: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
-    bind_composite_witness_values(definition, arguments, state, Some(held), assumptions, None)
+    bind_composite_witness_values(
+        definition,
+        arguments,
+        state,
+        Some(held),
+        assumptions,
+        None,
+        None,
+    )
+}
+
+pub(super) struct AnonymousResourceWitness {
+    pub(super) name: String,
+    pub(super) variable: Variable,
+    pub(super) program_type: ProgramType,
 }
 
 /// Shared witness producer. Returned bodies pass no held context: their
@@ -15343,6 +15357,7 @@ fn bind_composite_witness_values(
     held: Option<&ResourceContext>,
     assumptions: &PureFactContext,
     instance_scope: Option<(&ResourceInstance, Option<ResourceOccurrenceId>)>,
+    mut anonymous: Option<&mut Vec<AnonymousResourceWitness>>,
 ) -> Option<Vec<ProgramValue>> {
     if definition.witnesses().is_empty() {
         return Some(Vec::new());
@@ -15422,8 +15437,20 @@ fn bind_composite_witness_values(
             word.as_ref()
                 .map(super::eval::canonical_term)
                 .hash(&mut hasher);
-            Address::symbolic(Variable(4_000_000_000 + hasher.finish() % 4_000_000_000))
+            let variable =
+                Variable::produced(crate::kernel::Producer::ResourceWitness, hasher.finish());
+            Address::symbolic(variable)
         });
+        if let Some(anonymous) = anonymous.as_deref_mut()
+            && let AddressBase::Symbolic(variable) = &pointer.base
+            && variable.producer() == Some(crate::kernel::Producer::ResourceWitness)
+        {
+            anonymous.push(AnonymousResourceWitness {
+                name: witness.name().to_owned(),
+                variable: *variable,
+                program_type: witness.program_type(),
+            });
+        }
         let value = ProgramValue::typed_pointer(pointer, witness.program_type());
         state.locals.bind_logical_typed(
             witness.name().to_string(),
@@ -16435,6 +16462,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             None,
             &witness_assumptions,
             Some((instance, occurrence)),
+            None,
         )
         .ok_or("could not bind the instance body's witnesses")?
     } else {
@@ -17475,12 +17503,13 @@ pub(super) fn checked_expand_composite_resource_fact_with_children(
 
 /// Occurrences recorded while evaluating the body, before normalization.
 /// Normalization certifies their composition but never supplies their identity.
-struct CompositeBodyConstruction {
+pub(super) struct CompositeBodyConstruction {
     // Values chosen by this producer, retained by returned-body construction.
     witnesses: Vec<ProgramValue>,
-    expanded: ResourceContext,
-    children: Vec<ResourceFact>,
-    raw_children: Vec<ResourceFact>,
+    pub(super) expanded: ResourceContext,
+    pub(super) children: Vec<ResourceFact>,
+    pub(super) raw_children: Vec<ResourceFact>,
+    pub(super) anonymous_witnesses: Vec<AnonymousResourceWitness>,
     occurrences: Vec<(ResourceFact, ResourceOccurrenceId)>,
     transferred: Vec<Option<mixed_return_resources::ConsumedCellReturn>>,
     opened: bool,
@@ -17493,6 +17522,7 @@ impl CompositeBodyConstruction {
             expanded: context.clone(),
             children: Vec::new(),
             raw_children: Vec::new(),
+            anonymous_witnesses: Vec::new(),
             occurrences: Vec::new(),
             transferred: Vec::new(),
             opened: false,
@@ -17545,10 +17575,7 @@ pub(super) fn expand_composite_resource_naming_cells(
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Result<
-    (ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>),
-    crate::kernel::ContractEntryRefusal,
-> {
+) -> Result<CompositeBodyConstruction, crate::kernel::ContractEntryRefusal> {
     let point = state.program_point();
     construct_composite_resource_body_with_source(
         context,
@@ -17563,7 +17590,6 @@ pub(super) fn expand_composite_resource_naming_cells(
             point: &point,
         },
     )
-    .map(|body| (body.expanded, body.children, body.raw_children))
 }
 
 enum CompositeBodySource<'a> {
@@ -17652,25 +17678,19 @@ fn construct_composite_resource_body_with_source(
             parameter.program_type(),
         );
     }
-    let witnesses = if selected.is_some() {
-        bind_composite_witness_values(
-            definition,
-            &(arguments).native_values(),
-            &mut state,
-            None,
-            assumptions,
-            None,
-        )
-        .ok_or_else(|| internal("could not bind the resource witnesses"))?
-    } else {
-        bind_composite_witnesses(
-            definition,
-            &(arguments).native_values(),
-            &mut state,
-            assumptions,
-        )
-        .ok_or_else(|| internal("could not bind the resource witnesses"))?
-    };
+    let held = selected.is_none().then(|| state.resources.clone());
+    let mut anonymous_witnesses = Vec::new();
+    let witnesses = bind_composite_witness_values(
+        definition,
+        &(arguments).native_values(),
+        &mut state,
+        held.as_ref(),
+        assumptions,
+        None,
+        matches!(&source_kind, CompositeBodySource::Opening { .. })
+            .then_some(&mut anonymous_witnesses),
+    )
+    .ok_or_else(|| internal("could not bind the resource witnesses"))?;
     let mut budget = ExecutionBudget::beside_live_state();
     // Opening a held composite assumes the body its fold established
     // (`assume_entry_clause_spans`).
@@ -17806,6 +17826,7 @@ fn construct_composite_resource_body_with_source(
         expanded,
         children,
         raw_children,
+        anonymous_witnesses,
         occurrences: inserted,
         transferred,
         opened: true,

@@ -29,7 +29,7 @@ thread_local! {
 
 /// Prefer explicit domains for written statement proofs. Legacy conditional
 /// operands and specification evaluation retain their own definedness paths.
-fn retains_written_arithmetic_domains(assumptions: &PureFactContext) -> bool {
+fn retains_written_statement_domains(assumptions: &PureFactContext) -> bool {
     assumptions.retains_written_statement_domains()
         && !assumptions.retains_argument_obligations()
         && !SpecificationAccessScope::is_active()

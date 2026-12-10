@@ -334,13 +334,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         proof: retained_have_body(&current.certificate_since(&checkpoint)?)?,
                     });
                 }
-                // The obligations no entry writes go to the implicit closer;
-                // expansion prints each one it proves as an entry.
+                // Exact facts discharge their slots before implicit closing,
+                // in checked-only replay as well as in ordinary verification.
+                // Expansion prints an entry for every remaining proof it finds.
                 let unwritten = open
                     .iter()
                     .zip(&claimed)
                     .filter(|(_, claimed)| claimed.is_none())
                     .map(|(requirement, _)| requirement)
+                    .filter(|requirement| !current.facts().contains(&requirement.proposition))
                     .collect::<Vec<_>>();
                 if !unwritten.is_empty() {
                     let result = if implicit_solve_disabled() {
@@ -407,11 +409,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let driver_proof = self.proof;
         // An obligation the implicit closer cannot spell or prove refuses the
         // step with the fast path's own diagnostic, naming that obligation.
+        let prepare =
+            if matches!(step, ProofStep::Step) && driver_proof.execution_frontier_is_switch()? {
+                Proof::prepare_bare_switch_step
+            } else {
+                Proof::prepare_step
+            };
         let ((probe, recorded), suppliers) =
             if matches!(step, ProofStep::Step) && !implicit_solve_disabled() {
-                crate::kernel::call_supplier_selection::capture(|| driver_proof.prepare_step(&step))
+                crate::kernel::call_supplier_selection::capture(|| prepare(driver_proof, &step))
             } else {
-                (driver_proof.prepare_step(&step), Vec::new())
+                (prepare(driver_proof, &step), Vec::new())
             };
         if let [head] = suppliers.as_slice()
             && probe.is_ok()
@@ -425,9 +433,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // The chosen head is only a hint for the certificate. Check the
             // same step after the written unfold with supplier lookup disabled.
             let (attempt, obligations) =
-                crate::kernel::call_supplier_selection::without_search(|| {
-                    opened.prepare_step(&step)
-                });
+                crate::kernel::call_supplier_selection::without_search(|| prepare(&opened, &step));
             if let Ok(stepped) = attempt
                 && obligations.recorded.is_empty()
             {

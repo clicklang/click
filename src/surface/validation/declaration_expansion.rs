@@ -320,6 +320,7 @@ pub(in crate::surface) fn implicit_library_modules() -> impl Iterator<Item = &'s
 struct LibraryModule {
     file: ClickFile,
     closure: u64,
+    next_resource_field_variable: u64,
 }
 
 /// The declarations of a set of Click library modules in library order, with
@@ -329,9 +330,14 @@ pub(in crate::surface) struct LibrarySelection {
     file: ClickFile,
     theorem_index: BTreeMap<String, usize>,
     theorem_conclusions: planning::theorems::TheoremConclusionIndex,
+    next_resource_field_variable: u64,
 }
 
 impl LibrarySelection {
+    pub(in crate::surface) fn next_resource_field_variable(&self) -> u64 {
+        self.next_resource_field_variable
+    }
+
     /// The library's function blocks, which lead
     /// [`combined_external_function_blocks`].
     pub(in crate::surface) fn function_blocks(&'static self) -> &'static [FunctionBlock] {
@@ -470,6 +476,10 @@ fn library_selection(mask: u64) -> Result<&'static LibrarySelection, ClickError>
             },
             file,
             theorem_index,
+            next_resource_field_variable: modules.last().map_or(
+                crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE,
+                |module| module.next_resource_field_variable,
+            ),
         }))
     }))
 }
@@ -712,6 +722,7 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
     }
     let mut loaded: Vec<LibraryModule> = Vec::new();
     let mut context = empty_library_file()?;
+    let mut next_resource_field_variable = crate::surface::lowering::FIRST_RESOURCE_FIELD_VARIABLE;
     for (position, (identity, source)) in modules.iter().enumerate() {
         let callees = context
             .function_blocks()
@@ -780,10 +791,22 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
                 predicate.name = format!("{path}::{}", predicate.name);
             }
         }
+        let mut algebraic_types = crate::surface::tuples::definitions();
+        algebraic_types.extend(context.algebraic_type_definitions.iter().cloned());
+        algebraic_types.extend(module.algebraic_type_definitions.iter().cloned());
+        // Assign field variables in module order so a contract is identical
+        // in every cached selection that includes it.
+        next_resource_field_variable = crate::surface::lowering::annotate_resource_field_schemas(
+            &mut module,
+            context.resource_definitions(),
+            &algebraic_types,
+            next_resource_field_variable,
+        )?;
         append_library_module(&mut context, module.clone());
         loaded.push(LibraryModule {
             file: module,
             closure,
+            next_resource_field_variable,
         });
     }
     Ok(loaded)
@@ -791,13 +814,7 @@ fn load_library_modules(modules: &[(&str, &str)]) -> Result<Vec<LibraryModule>, 
 
 #[cfg(test)]
 fn load_standard_library(modules: &[(&str, &str)]) -> Result<ClickFile, ClickError> {
-    let mut file = empty_library_file()?;
-    file.algebraic_type_definitions
-        .extend(crate::surface::tuples::definitions());
-    for module in load_library_modules(modules)? {
-        append_library_module(&mut file, module.file);
-    }
-    expand_declared_resource_clauses(file)
+    build_library_selection(&load_library_modules(modules)?, u64::MAX).map(|(file, _)| file)
 }
 
 /// Appends one library module's declarations after the earlier modules', so
@@ -1660,6 +1677,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::ApplyFactUsing { .. }
         | ProofTactic::Preserve(_)
         | ProofTactic::Rewrite(_)
+        | ProofTactic::LetSatisfy(_)
         | ProofTactic::Deduce(_)) => {
             expand_declared_resource_tactic_with_propositions(tactic, resource_definitions)
         }
@@ -1955,6 +1973,13 @@ fn expand_declared_resource_tactic_with_propositions(
         ProofTactic::Rewrite(proposition) => Ok(ProofTactic::Rewrite(
             expand_declared_resource_proposition(proposition, resource_definitions)?,
         )),
+        ProofTactic::LetSatisfy(binding) => Ok(ProofTactic::LetSatisfy(ProofLetSatisfy {
+            bindings: binding.bindings,
+            proposition: expand_declared_resource_proposition(
+                binding.proposition,
+                resource_definitions,
+            )?,
+        })),
         ProofTactic::Deduce(deduce) => Ok(ProofTactic::Deduce(ProofDeduce {
             premises: deduce
                 .premises

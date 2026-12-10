@@ -1940,6 +1940,96 @@ void copy(char *dst, const char *src) {
     }
 
     #[test]
+    fn a_viewable_range_uses_the_link_read_that_supplied_its_base() {
+        let c = r#"
+struct node { int value; struct node *next; };
+struct holder { struct node *head; };
+void advance(struct holder *list) { list->head = list->head->next; }
+"#;
+        let source = r#"verifying "next.c";
+resource leaf(p: struct node*) {
+    field value: int32;
+    owns allocation(p, sizeof(struct node));
+    owns *p;
+    fact p->value == value;
+}
+resource link(p: struct node*) {
+    field value: int32;
+    owns *p;
+    owns tail: leaf(p->next);
+    fact tail.value == value;
+}
+void advance(struct holder* list) {
+    owns list->head;
+    consumes previous: link(list->head);
+    produces next: leaf(list->head);
+    ensures next.value == old(previous.value);
+    ensures 1 == 1;
+} by {
+    let { tail: next } = unfold(previous);
+    step_until(function.exit);
+    unfold(next);
+    let next = fold(leaf(list->head), {value: old(previous.value)});
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("next.c", c)]).unwrap();
+        });
+        let range = lines.iter().find(|line| {
+            line.contains("\tMemoryLoadable\t") && line.contains("old(list->head->next)")
+        });
+        let range = range.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert!(range.starts_with("same\t"), "{range}");
+        assert!(range.contains("\tviewable(memory(old("), "{range}");
+    }
+
+    #[test]
+    fn observing_a_private_child_publishes_an_existential_containment_fact() {
+        let c = r#"
+struct node { unsigned long word; };
+void inspect(struct node *p) { }
+"#;
+        let source = r#"verifying "node.c";
+resource chain(p: struct node*) {
+    if p != 0 {
+        owns allocation(p, sizeof(struct node));
+        owns *p;
+        let next: struct node* where aligned(next, 8)
+            and p->word == address(next) + (p->word & 1)
+            and ((p->word & ~1) as (struct node *)) == next;
+        owns chain(next);
+    }
+}
+void inspect(struct node* p) {
+    requires p != 0;
+    views chain(p);
+    ensures 1 == 1;
+} by {
+    observe(chain(p));
+    have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
+    let child = obtain(exists (link: struct node*) { contains(chain(p), chain(link)) });
+    have contains(chain(p), chain(child)) by close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("node.c", c)]).unwrap();
+        });
+        for tactic in ["observe", "have"] {
+            assert!(
+                lines.iter().any(|line| {
+                    let fields = line.split('\t').collect::<Vec<_>>();
+                    fields[0] == "same"
+                        && fields[2] == "exists/ResourceContains"
+                        && fields[4] == tactic
+                        && fields[7].contains("contains(chain(p), chain(")
+                }),
+                "{lines:#?}"
+            );
+        }
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: verifies a resource-bearing loop"]
     fn fields_reached_through_saved_pointers_round_trip_as_viewable() {
@@ -3429,6 +3519,21 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
                 .iter()
                 .any(|(outcome, original)| outcome == "same" && original.starts_with(fact)),
             "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_wide_literal_keeps_the_adjacent_read_unsigned() {
+        let records = round_trip_records(
+            "private_state_wide_return.md",
+            include_str!("../../../mdtests/private_state_wide_return.md"),
+        );
+        let fact = "at(statement(1).call(right, 0).effect, state[0]) == 41u64";
+        assert!(
+            records.iter().any(|fields| {
+                fields[0] == "same" && fields[6] == fact && fields[7].starts_with("load<uint64>(")
+            }),
+            "{records:#?}"
         );
     }
 

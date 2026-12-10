@@ -473,8 +473,10 @@ context. One `step()` executes exactly one of these:
   advances past the loop. A `for` initializer and increment are one step each,
   the first entry into a `do` body is one step, and the back edge is not a
   step.
-- A `switch` whose selector the context decides runs as one step through the
-  selected case to its `break`.
+- A C `switch` whose selector the context decides enters the selected case
+  in one step. The statements in the case step individually, including calls,
+  and fallthrough continues into the following case. A `break` leaves the switch.
+  If the switch has no matching label and no default, the step advances past it.
 
 The diagnostic `the frontier is at statement N, ...` names the next statement,
 and `click expand` on the implicit tail prints one `step` per statement,
@@ -1139,10 +1141,16 @@ An explicit step retains the range check for signed `int32` and `int64`
 addition, subtraction, multiplication, division, and remainder even when the
 arithmetic domain is known. Shift counts and float-to-integer conversion
 bounds also remain available to a written proof. Ternary and short-circuit
-expressions over initialized, nonvolatile integer bindings retain these
-arithmetic checks under the source guard. Other arithmetic checks can still
-decide safety before emitting an obligation.
-Adding a fact can discharge such a check inline and change which written
+expressions over initialized, nonvolatile scalar bindings retain their
+arithmetic checks under the source guard, including nested conditions.
+A directly indexed read in either arm keeps its strict access bounds under the
+same guard, even when the arm is skipped. Written proofs also retain assertion
+truth, the common allocation required for pointer subtraction and ordering,
+and the in-bounds or one-past range for a signed displacement from the base
+of a directly held array. A symbolic read of local storage retains its
+initialization check when the written address still needs evidence.
+Other operation checks can still decide safety before emitting an obligation.
+Adding a fact can discharge those checks inline and change which written
 `by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
@@ -1172,8 +1180,9 @@ written at the step's pre-state over the caller's locals and the call's
 arguments, must state exactly one generated obligation, and is
 proved there as a `have`.
 
-Entries may appear in any order. An obligation no entry writes is checked as a
-bare `step()` checks it.
+Entries may appear in any order. An exact fact in scope discharges an omitted
+entry, including during checked-only replay. Other omitted obligations use
+the ordinary implicit closer during verification.
 
 **Failure, checking, and tools:**
 
@@ -3781,6 +3790,8 @@ requires the guard or arm to be decided.
   contained clause: views of owned memory, so C may read but not write it,
   and a viewed child resource, which a further `observe` reads one layer
   down.
+- A containment fact about a private `let ... where` witness binds that
+  witness with `exists`.
 - The resource stays held and folded; repeating `observe` is harmless.
 
 Write `observe(c)` for a named folded instance you own. Its own fields supply the

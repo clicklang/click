@@ -7857,7 +7857,7 @@ impl<'a> TermRewrite<'a> {
             return None;
         };
         let roots = [left, right];
-        if renaming() || roots.iter().any(|root| !root.is_shared_machine_operand()) {
+        if roots.iter().any(|root| !root.is_shared_machine_operand()) {
             return None;
         }
         if !roots
@@ -7884,6 +7884,10 @@ impl<'a> TermRewrite<'a> {
             return (roots.iter().all(|root| word_leaf(root))
                 || self.can_replay_retained_read_operands(roots))
             .then_some([(left, false), (right, false)]);
+        }
+        // A rename keeps a Match root as written, as the native rewrite does.
+        if renaming() {
+            return None;
         }
         let preserve = if format.format().bits() == 32 && self.preserves_algebraic_matches() {
             if format != MachineIntegerType::Int32 {

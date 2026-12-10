@@ -599,6 +599,42 @@ fn adjacent_range_separation(
         )
 }
 
+/// An exact signed index equality identifies one local cell in the
+/// proposition's own memory state.
+pub(in crate::kernel) fn known_initialized_local_index(
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Proposition::MemoryReadDefined {
+        memory,
+        pointer,
+        value_type,
+        ..
+    } = goal
+    else {
+        return false;
+    };
+    if !pointer.base.is_local_block() {
+        return false;
+    }
+    let (terms, displacement) =
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(&pointer.offset);
+    let [term] = terms.as_slice() else {
+        return false;
+    };
+    let OffsetView::Int32Scaled { index, byte_width } = term.view() else {
+        return false;
+    };
+    let offset =
+        crate::kernel::assumptions::exact_signed_constant_view(index.operand_view(), assumptions)
+            .and_then(|index| index.checked_mul(byte_width))
+            .and_then(|scaled| displacement.checked_add(scaled));
+    offset.is_some_and(|offset| {
+        let cell = Address::new(pointer.base.clone(), AddressOffset::constant(offset));
+        memory.indexed_read_is_defined(&cell, *value_type)
+    })
+}
+
 /// A declared uint32 has no invalid bit patterns. Its four initialized
 /// representation bytes suffice, even when a call reports them as facts.
 pub(in crate::kernel) fn known_uint32_from_defined_bytes(

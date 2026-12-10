@@ -122,6 +122,7 @@ fn nested_loop(
                 loop_control: None,
                 remaining: Some(after_function.clone()),
                 next_statement_index: 100 + index,
+                switch_exit: None,
                 exceptional: None,
             });
     }
@@ -157,6 +158,7 @@ fn nested_loop(
                 loop_control: None,
                 remaining: None,
                 next_statement_index: 4,
+                switch_exit: None,
                 exceptional: Some(ExceptionalContinuation {
                     entry: ExceptionalEntry::Catch("caught".into()),
                     handler: Arc::new(ProgramStatement::Skip),

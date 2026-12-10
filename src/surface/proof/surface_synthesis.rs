@@ -2243,8 +2243,7 @@ fn synthesize_surface_quantified_proposition(
         | Proposition::Exists {
             var, sort, body, ..
         } => {
-            // A machine integer binder, or a slice binder, which names its
-            // slice, its data pointer and its count
+            // A slice binder names its slice, its data pointer and its count
             // (`design/rust-slice-values.md`, step 2b-iii-b-i).
             let slice_element = match sort.pointer_type() {
                 Some(ProgramType::SlicePointer(element)) => Some(element),
@@ -2259,9 +2258,10 @@ fn synthesize_surface_quantified_proposition(
                     folds::BinderCarrier::Algebraic,
                 ),
                 _ => {
-                    let binder_type = match slice_element {
-                        Some(element) => ProgramType::SlicePointer(element),
-                        None => sort.machine_integer_type()?.program_type(),
+                    let binder_type = match (sort, slice_element) {
+                        (_, Some(element)) => ProgramType::SlicePointer(element),
+                        (Sort::ProgramPointer(pointer_type), None) => *pointer_type,
+                        _ => sort.machine_integer_type()?.program_type(),
                     };
                     (
                         ClickType::Program(
@@ -2379,6 +2379,19 @@ fn synthesize_viewable_segment(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
+    // A range over a retained pointer read can use that read's own selector.
+    // A current field may store the address but lower through a later read.
+    if !wide
+        && let Some(saved) = synthesize_loaded_base_viewable_segment(
+            base,
+            bytes,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
+    {
+        return Some(saved);
+    }
     if wide {
         synthesize_wide_zero_based_loadable_segment(
             base,
@@ -2387,6 +2400,24 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+        .or_else(|| {
+            synthesize_loaded_base_viewable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+        .or_else(|| {
+            synthesize_wide_displaced_loadable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
     } else {
         synthesize_zero_based_loadable_segment(
             base,
@@ -2395,40 +2426,16 @@ fn synthesize_viewable_segment(
             state,
             bound_variables,
         )
+        .or_else(|| {
+            synthesize_named_range_loadable_segment(
+                base,
+                bytes,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
     }
-    .or_else(|| {
-        if wide {
-            return None;
-        }
-        synthesize_named_range_loadable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
-    .or_else(|| {
-        synthesize_loaded_base_viewable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
-    .or_else(|| {
-        if !wide {
-            return None;
-        }
-        synthesize_wide_displaced_loadable_segment(
-            base,
-            bytes,
-            parameter_binding,
-            state,
-            bound_variables,
-        )
-    })
 }
 
 /// A wide byte count read as the lowering of a 64-bit range writes it: the
@@ -2939,19 +2946,19 @@ fn synthesize_loaded_base_viewable_segment(
             return None;
         }
     };
-    let pointer = raise_pointer(state)?;
-    let pointer = if displacement == 0 {
-        pointer
-    } else {
-        synthesize_byte_offset(pointer, displacement)?
+    let cast_base = |at: &ExecutionState| {
+        let mut pointer = raise_pointer(at)?;
+        if displacement != 0 {
+            pointer = synthesize_byte_offset(pointer, displacement)?;
+        }
+        synthesize_observation_operand(pointer, element_pointer_type)
     };
     // The saved-memory spelling keeps the pointer read's selector inside
-    // the range base. An outer selector names the loadability state.
-    Some(range(
-        synthesize_observation_operand(pointer, element_pointer_type)?,
-        start,
-        end,
-    ))
+    // the range base. Form the whole load and cast at its source point so a
+    // saved address cannot end up inside a cast that expects a current value.
+    let base =
+        synthesize_at_read_origin(&read.point, state, cast_base).or_else(|| cast_base(state))?;
+    Some(range(base, start, end))
 }
 
 /// `loadable(bytes[0..n])` for one exact external byte-pointer parameter.
@@ -4750,6 +4757,21 @@ fn synthesize_surface_atomic_proposition(
                 |(_, sign)| *sign,
             )
         }));
+    // The comparison's own operand roots, where the condition retains them:
+    // each keeps what its export drops (a literal's written carrier, a
+    // read's place), so an operand is raised from its root, not from an
+    // import of its export.
+    let retained_roots = condition
+        .producer_view()
+        .comparison()
+        .filter(|(retained, order, _)| *retained == format && *order == relation)
+        .and_then(|(_, _, operands)| match operands {
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] => Some([left.clone(), right.clone()]),
+            _ => None,
+        });
     let observed = std::cell::Cell::new(false);
     let operand = |term: &OldMachineTerm| {
         if signed_word
@@ -4860,7 +4882,17 @@ fn synthesize_surface_atomic_proposition(
                 _ => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             }
         } else {
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
+            let root = match &retained_roots {
+                Some([left_root, right_root]) => {
+                    if std::ptr::eq(term, left) {
+                        left_root.clone()
+                    } else {
+                        right_root.clone()
+                    }
+                }
+                None => crate::kernel::KernelTermImport::default().machine(format, term),
+            };
+            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
         };
         let mut expression = expression;
         if signed_word {
@@ -6951,6 +6983,23 @@ fn raise_kernel_term_dispatch(
                     .iter()
                     .copied()
                     .all(|operand| unsigned_cast(operand) || operand.variable().is_some());
+            // A `uint32` equality spells its literal operands as `uint32`
+            // literals, as the condition raiser does: a high word, or one
+            // beside another literal, is `4294967295u32`, not a cast of
+            // its `int32` spelling.
+            let unsigned_word_equality =
+                *relation == CompareRelation::Equal && *format == MachineIntegerType::UInt32;
+            let words = arguments
+                .each_ref()
+                .map(|term| V::Shared(term).written_word32());
+            let literals = [0, 1].map(|index| {
+                let bits = words[index].filter(|_| unsigned_word_equality)?;
+                (bits >= 1 << 31 || words[1 - index].is_some()).then(|| {
+                    SyntaxTerm::ProgramExpression(
+                        crate::kernel::program_expression::uint32_literal(bits),
+                    )
+                })
+            });
             let operand = |term| {
                 let expression = spell_bounded_wide_arithmetic_operand(term, recurse(term)?)?;
                 if unsigned_literal || (unsigned_word && unsigned_cast(V::Shared(term))) {
@@ -7000,8 +7049,12 @@ fn raise_kernel_term_dispatch(
                 })
                 .ok();
             }
+            let [left_literal, right_literal] = literals;
             noted_bool_value(SyntaxProposition::Comparison {
-                left: operand(&arguments[0])?,
+                left: match left_literal {
+                    Some(literal) => literal,
+                    None => operand(&arguments[0])?,
+                },
                 operator: match relation {
                     CompareRelation::Equal => ComparisonOperator::Equal,
                     CompareRelation::LessThan => ComparisonOperator::LessThan,
@@ -7009,7 +7062,10 @@ fn raise_kernel_term_dispatch(
                     CompareRelation::GreaterThan => ComparisonOperator::GreaterThan,
                     CompareRelation::GreaterEqual => ComparisonOperator::GreaterEqual,
                 },
-                right: operand(&arguments[1])?,
+                right: match right_literal {
+                    Some(literal) => literal,
+                    None => operand(&arguments[1])?,
+                },
             })
             .ok()?
         }
@@ -7658,9 +7714,9 @@ fn declared_cell_type(
 /// decided from what the kernel term retains before anything is spelled.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WideOperandSign {
-    /// A read of a cell the source declares `unsigned long`.
+    /// An operand whose source form records `uint64`.
     Unsigned,
-    /// The same word at either signedness: an address, a constant, a call
+    /// The same word at either signedness: an address, an untyped constant, a call
     /// (lowering reads its word at the equality's own format), or a read
     /// no scalar declaration covers.
     Either,
@@ -7691,6 +7747,9 @@ fn wide_operand_sign(
             format: MachineIntegerType::UInt64,
             ..
         } => WideOperandSign::Unsigned,
+        term if let Some((MachineIntegerType::UInt64, _)) = term.written_literal_bits() => {
+            WideOperandSign::Unsigned
+        }
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
         term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
             WideOperandSign::Unsigned
@@ -7896,6 +7955,11 @@ fn synthesize_unsigned_wide_operand(
             state,
             bound_variables,
         ),
+        term if let Some((MachineIntegerType::UInt64, bits)) = term.written_literal_bits() => {
+            Some(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(bits as u64),
+            ))
+        }
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())?),
         )),
