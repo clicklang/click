@@ -13621,14 +13621,14 @@ fn native_wide_normalization_key(
                 wide_normalization_endpoint_key(MachineOperandView::Old(end)),
             ));
         }
-        let constant = |bound: &OldMachineTerm| {
-            let value = bound.as_const()?;
+        let constant = |value: Option<u32>| {
+            let value = value?;
             (value as i32 >= 0).then_some(WideNormalizationEndpointKey::Constant(u64::from(value)))
         };
         return Some((
             range.base().clone(),
-            constant(range.start())?,
-            constant(range.end())?,
+            constant(range.constant_start())?,
+            constant(range.constant_end())?,
         ));
     }
     let (base, start, end) = wide_normalization_form(range)?;
