@@ -4120,7 +4120,7 @@ struct RecordedStates {
     /// points that share an id cannot take each other's mints.
     mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
     /// The first recorded state after a proof-step mint that still holds
-    /// its instance under a proof binder.
+    /// its instance. A program point also needs the proof binder in scope.
     proof_mint_points: imbl::HashMap<crate::kernel::model_fields::MintId, ProgramPointSelector>,
     /// Recorded states that hold exact folded instances with no mint of their
     /// own. A later recorded state can name the same value under its binder.
@@ -6268,7 +6268,8 @@ impl RecordedStates {
             let Some(identity) = log.instance(mint) else {
                 continue;
             };
-            if self.scope_names.name_of(identity).is_some()
+            if (matches!(selector, ProgramPointSelector::Mark(_))
+                || self.scope_names.name_of(identity).is_some())
                 && state
                     .resource_instance_at_path(identity, &[])
                     .and_then(crate::kernel::ResourceInstance::introduction)
@@ -6288,6 +6289,9 @@ impl RecordedStates {
         selector: &ProgramPointSelector,
         state: &ExecutionState,
     ) {
+        if self.scope_names.binders.is_empty() {
+            return;
+        }
         let Some(before) = self
             .version
             .history
