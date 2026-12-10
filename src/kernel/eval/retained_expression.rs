@@ -620,9 +620,10 @@ pub(super) fn inline_array_address_paths(
 }
 
 #[derive(Clone, Copy)]
-enum PointerResultUse {
+pub(super) enum PointerResultUse {
     Value,
     Access,
+    IndexedRead,
 }
 
 /// A dereference consumes the address produced by its outer addition. Its
@@ -649,10 +650,11 @@ pub(super) fn evaluate_access_address_paths(
     evaluate_expression_value_paths(state, expression, assumptions, budget)
 }
 
-pub(super) fn evaluate_index_address_value_paths(
+pub(super) fn evaluate_index_address_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
     operands: [&ProgramExpression; 2],
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
@@ -661,7 +663,7 @@ pub(super) fn evaluate_index_address_value_paths(
         expression,
         Binary::Machine(Op::Add),
         operands,
-        PointerResultUse::Value,
+        result_use,
         assumptions,
         budget,
     )?
@@ -1167,7 +1169,7 @@ fn apply_retained_machine_operator(
     };
     let mut obligations = obligations;
     let formation_context = if op == Op::Add
-        && matches!(pointer_result_use, PointerResultUse::Value)
+        && !matches!(pointer_result_use, PointerResultUse::Access)
         && retains_written_statement_domains(assumptions)
         && let Some((width, _)) = &pointer_arithmetic
     {
@@ -1175,6 +1177,7 @@ fn apply_retained_machine_operator(
             state,
             [left_value, &right_value],
             *width,
+            pointer_result_use,
             assumptions,
             &mut obligations,
         )
@@ -1475,27 +1478,33 @@ fn retain_written_pointer_formation(
     state: &ExecutionState,
     [left, right]: [&ExecutionValue; 2],
     byte_width: u32,
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<Box<PureFactContext>> {
-    let [lower, upper] = written_pointer_formation_bounds(state, left, right, byte_width)?;
+    let inclusive = matches!(result_use, PointerResultUse::Value);
+    let [lower, upper] = written_pointer_index_bounds(state, left, right, byte_width, inclusive)?;
     let context = assumptions
         .clone()
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
-    obligations.push(
+    let requirement = if inclusive {
         ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
             .with_context("pointer formation requires an in-bounds offset or the endpoint")
-            .with_statement_entry_required(true),
-    );
+            .with_statement_entry_required(true)
+    } else {
+        indexed_read_requirement([lower, upper])
+    };
+    obligations.push(requirement);
     Some(Box::new(context))
 }
 
-fn written_pointer_formation_bounds(
+fn written_pointer_index_bounds(
     state: &ExecutionState,
     left: &ExecutionValue,
     right: &ExecutionValue,
     byte_width: u32,
+    inclusive: bool,
 ) -> Option<[Proposition; 2]> {
     let (pointer, index) = [(left, right), (right, left)]
         .into_iter()
@@ -1516,12 +1525,19 @@ fn written_pointer_formation_bounds(
     } else {
         index.written_machine()?
     };
+    let upper_relation = if inclusive {
+        CompareRelation::LessEqual
+    } else {
+        CompareRelation::LessThan
+    };
     let signed_bounds = |start, end| {
         let index = index.try_written_predicate_operand().ok()?.into_owned();
-        Some((
-            StoredConditionTerm::signed_less_equal(start, index.clone()),
-            StoredConditionTerm::signed_less_equal(index, end),
-        ))
+        let upper = if inclusive {
+            StoredConditionTerm::signed_less_equal(index.clone(), end)
+        } else {
+            StoredConditionTerm::signed_less_than(index.clone(), end)
+        };
+        Some((StoredConditionTerm::signed_less_equal(start, index), upper))
     };
     let (lower, upper) = if address.base.is_local_block() && format == MachineIntegerType::Int32 {
         let bytes = state.memory().block_size(&address.base)?.as_const()?;
@@ -1551,7 +1567,7 @@ fn written_pointer_formation_bounds(
                     index,
                 ),
                 StoredConditionTerm::unsigned_word64_order_views(
-                    CompareRelation::LessEqual,
+                    upper_relation,
                     index,
                     MachineOperandView::Old(end),
                 ),

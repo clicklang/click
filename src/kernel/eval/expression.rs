@@ -1651,10 +1651,11 @@ pub(super) fn evaluate_native_expression_paths(
             if retains_written_statement_domains(assumptions)
                 && let ProgramExpression::Index(base, index) = target.as_ref() =>
         {
-            retained_expression::evaluate_index_address_value_paths(
+            retained_expression::evaluate_index_address_paths(
                 state,
                 target,
                 [base, index],
+                retained_expression::PointerResultUse::Value,
                 assumptions,
                 budget,
             )?
@@ -3268,6 +3269,16 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<LValuePath>> {
+    evaluate_program_lvalue_paths_with_read_bounds(state, expression, assumptions, budget, false)
+}
+
+fn evaluate_program_lvalue_paths_with_read_bounds(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    retain_index_bounds: bool,
+) -> ExecutionResult<Vec<LValuePath>> {
     budget.consume_expression_step()?;
     let paths = match expression {
         ProgramExpression::Variable(name) => vec![LValuePath {
@@ -3478,8 +3489,19 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 }]);
             };
             let mut paths = Vec::new();
-            for pointer_path in evaluate_program_add_paths(state, base, index, assumptions, budget)?
-            {
+            let pointer_paths = if retain_index_bounds {
+                retained_expression::evaluate_index_address_paths(
+                    state,
+                    expression,
+                    [base, index],
+                    retained_expression::PointerResultUse::IndexedRead,
+                    assumptions,
+                    budget,
+                )?
+            } else {
+                evaluate_program_add_paths(state, base, index, assumptions, budget)?
+            };
+            for pointer_path in pointer_paths {
                 paths.push(match pointer_path.outcome {
                     ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => LValuePath {
                         outcome: LValueOutcome::LValue(
@@ -3603,8 +3625,18 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             .assume_proposition(upper.clone())
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
+    let retain_computed_bounds = bounds.is_none()
+        && retains_written_statement_domains(assumptions)
+        && matches!(expression, ProgramExpression::Index(_, index)
+            if !matches!(index.as_ref(), ProgramExpression::Variable(_) | ProgramExpression::Value(_)));
     let mut paths = Vec::new();
-    for lvalue_path in evaluate_program_lvalue_paths(state, expression, assumptions, budget)? {
+    for lvalue_path in evaluate_program_lvalue_paths_with_read_bounds(
+        state,
+        expression,
+        assumptions,
+        budget,
+        retain_computed_bounds,
+    )? {
         paths.extend(read_retained_lvalue_paths(
             state,
             lvalue_path.outcome,
