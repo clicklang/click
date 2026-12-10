@@ -3564,10 +3564,23 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
         .then(|| indexed_access_bounds(state, expression, IndexedAccess::Read))
         .flatten();
     let conditional_context = bounds.as_ref().map(|[lower, upper]| {
-        assumptions
+        let mut context = assumptions
             .clone()
             .assume_proposition(lower.clone())
-            .assume_proposition(upper.clone())
+            .assume_proposition(upper.clone());
+        // The strictly in-bounds read also permits forming its address.
+        if let Proposition::ConditionIs(condition, true) = upper
+            && let Some((MachineIntegerType::Int32, CompareRelation::LessThan, operands)) =
+                condition.producer_view().comparison()
+        {
+            let formation = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                operands,
+            );
+            context = context.assume_condition(formation, true);
+        }
+        context
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
     let mut paths = Vec::new();
@@ -3612,49 +3625,61 @@ pub(super) fn indexed_access_bounds(
     target: &ProgramExpression,
     access: IndexedAccess,
 ) -> Option<[Proposition; 2]> {
+    let implicit = matches!(access, IndexedAccess::ImplicitStore);
     let (base, index) = match target {
-        ProgramExpression::Index(base, index)
-            if !matches!(access, IndexedAccess::ImplicitStore) =>
-        {
+        ProgramExpression::Index(base, index) if !implicit => (base.as_ref(), index.as_ref()),
+        ProgramExpression::Load(pointer) | ProgramExpression::TypedLoad { pointer, .. } => {
+            let ProgramExpression::Add(base, index) = pointer.as_ref() else {
+                return None;
+            };
             (base.as_ref(), index.as_ref())
         }
-        ProgramExpression::Load(pointer)
-        | ProgramExpression::TypedLoad {
-            pointer,
-            value_type: ProgramType::Int32,
-            ..
-        } => match pointer.as_ref() {
-            ProgramExpression::Add(base, index) => (base.as_ref(), index.as_ref()),
-            _ => return None,
-        },
         _ => return None,
     };
-    let (ProgramExpression::Variable(base), ProgramExpression::Variable(index)) = (base, index)
+    let ProgramExpression::Variable(name) = base else {
+        return None;
+    };
+    let Some(LocalBinding::Object {
+        value,
+        program_type,
+        volatile: false,
+        ..
+    }) = state.locals.binding(name)
     else {
         return None;
     };
-    let binding = |name, expected| match state.locals.binding(name) {
-        Some(LocalBinding::Object {
-            value,
-            program_type,
-            volatile: false,
-            ..
-        }) if *program_type == expected => Some(value.native()),
-        _ => None,
-    };
-    let base = binding(base, ProgramType::Int32Pointer)?;
-    let index = binding(index, ProgramType::Int32)?;
-    let (ProgramValue::Pointer(base), ProgramValue::Int32(index)) = (base.as_ref(), index.as_ref())
-    else {
+    let element_type = program_type.pointee_type()?;
+    if (implicit && element_type != ProgramType::Int32)
+        || program_expression_lvalue_type(state, target)? != element_type
+    {
         return None;
+    }
+    let base = value.pointer()?;
+    let index = match index {
+        ProgramExpression::Variable(name) => {
+            let Some(LocalBinding::Object {
+                value,
+                program_type: ProgramType::Int32,
+                volatile: false,
+                ..
+            }) = state.locals.binding(name)
+            else {
+                return None;
+            };
+            let (MachineIntegerType::Int32, index) = value.written_machine()? else {
+                return None;
+            };
+            index
+        }
+        ProgramExpression::Value(value) if !implicit => value.int32_word()?,
+        _ => return None,
     };
-    let index = MachineOperandView::Shared(index.operand_root());
     let address = base.address();
     if address.base != AddressBase::ExternalArgument
         || address != &address.object_base()
         || base.provenance() != &address.object_identity()
         || base.bounds().is_some()
-        || index.word32_constant().is_some()
+        || implicit && index.word32_constant().is_some()
     {
         return None;
     }
@@ -3674,19 +3699,22 @@ pub(super) fn indexed_access_bounds(
             range
         }
     };
-    if range.has_wide_bounds() || range.element_width() != ProgramType::Int32.byte_width() {
+    if range.has_wide_bounds() || range.element_width() != element_type.byte_width() {
         return None;
     }
     let index = index.try_written_predicate_operand().ok()?.into_owned();
+    let lower = StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone());
+    let upper = StoredConditionTerm::signed_less_than(index, range.end().clone());
+    if !implicit
+        && [lower.producer_view(), upper.producer_view()]
+            .into_iter()
+            .all(|bound| PureFactContext::decide_intrinsic_operand(bound) == Some(true))
+    {
+        return None;
+    }
     Some([
-        Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(range.start().clone(), index.clone()),
-            true,
-        ),
-        Proposition::condition_is(
-            StoredConditionTerm::signed_less_than(index.clone(), range.end().clone()),
-            true,
-        ),
+        Proposition::condition_is(lower, true),
+        Proposition::condition_is(upper, true),
     ])
 }
 
@@ -4959,42 +4987,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
             else {
                 unreachable!("a truth claim is a condition claim");
             };
-            let decision = decide_program_guard(assumptions, &facts, &condition);
-            match decision {
-                Some(value) => vec![TruthinessPath {
-                    is_true: value == holds,
-                    facts,
-                    obligations,
-                }],
-                None => {
-                    let mut true_facts = facts.clone();
-                    add_path_fact(
-                        &mut true_facts,
-                        assumptions,
-                        Proposition::condition_is(condition.clone(), holds),
-                    )
-                    .expect("unknown bool truthiness fact should be consistent");
-                    let mut false_facts = facts;
-                    add_path_fact(
-                        &mut false_facts,
-                        assumptions,
-                        Proposition::condition_is(condition, !holds),
-                    )
-                    .expect("unknown bool truthiness fact should be consistent");
-                    vec![
-                        TruthinessPath {
-                            is_true: true,
-                            facts: true_facts,
-                            obligations: obligations.clone(),
-                        },
-                        TruthinessPath {
-                            is_true: false,
-                            facts: false_facts,
-                            obligations,
-                        },
-                    ]
-                }
-            }
+            truthiness_from_condition(condition, holds, facts, obligations, assumptions)
         }
         ProgramValue::Int8(bits) => {
             let is_zero = StoredConditionTerm::int32_equal(
@@ -5222,6 +5215,50 @@ pub(in crate::kernel) fn program_truthiness_paths(
                     ]
                 }
             }
+        }
+    }
+}
+
+pub(super) fn truthiness_from_condition(
+    condition: StoredConditionTerm,
+    holds: bool,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<TruthinessPath> {
+    match decide_program_guard(assumptions, &facts, &condition) {
+        Some(value) => vec![TruthinessPath {
+            is_true: value == holds,
+            facts,
+            obligations,
+        }],
+        None => {
+            let mut true_facts = facts.clone();
+            add_path_fact(
+                &mut true_facts,
+                assumptions,
+                Proposition::condition_is(condition.clone(), holds),
+            )
+            .expect("unknown bool truthiness fact should be consistent");
+            let mut false_facts = facts;
+            add_path_fact(
+                &mut false_facts,
+                assumptions,
+                Proposition::condition_is(condition, !holds),
+            )
+            .expect("unknown bool truthiness fact should be consistent");
+            vec![
+                TruthinessPath {
+                    is_true: true,
+                    facts: true_facts,
+                    obligations: obligations.clone(),
+                },
+                TruthinessPath {
+                    is_true: false,
+                    facts: false_facts,
+                    obligations,
+                },
+            ]
         }
     }
 }
