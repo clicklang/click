@@ -178,10 +178,21 @@ impl TermRewrite<'_> {
                 let original = crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?;
                 let preserve = self.preserves_machine_conditional(&original);
                 let condition = self.rewrite_conditional_guard(&original, preserve);
-                let guard = if condition
+                let unchanged = condition
                     .producer_view()
-                    .syntax_equal(original.operand_view())
-                {
+                    .syntax_equal(original.operand_view());
+                // A changed guard selects its arm as lowering does for the
+                // written conditional, as `bits` does for the old tree.
+                let truth = if preserve {
+                    None
+                } else {
+                    condition.operand_view().constant().or_else(|| {
+                        (!unchanged)
+                            .then(|| crate::kernel::spec::logical_spec_if_arm(&condition))
+                            .flatten()
+                    })
+                };
+                let guard = if unchanged {
                     arguments[0].clone()
                 } else {
                     KernelTermImport::default().stored_condition(&condition)
@@ -211,10 +222,7 @@ impl TermRewrite<'_> {
                 } else {
                     guard
                 };
-                guards.insert(
-                    term.id(),
-                    (condition.operand_view().constant(), guard, preserve),
-                );
+                guards.insert(term.id(), (truth, guard, preserve));
             }
             let children: Vec<_> = match term.node() {
                 KernelTermNode::MachineIf { arguments } => match guards.get(&term.id()) {
@@ -486,8 +494,10 @@ impl TermRewrite<'_> {
                         && let Some(folded) =
                             selected_literal_binary(*operation_format, *operator, &left, &right)
                     {
-                        // The comparison may read an unsigned operation as a signed word.
-                        folded.checking_machine_cast(*operation_format, format)
+                        // The comparison may read an unsigned operation as a
+                        // signed word. The folded word keeps the operation's
+                        // spelling, as a written literal does, read at `format`.
+                        folded.with_machine_observation_type(format)
                     } else if let Some(folded) = KernelTerm::literal_machine_binary(
                         *operation_format,
                         *operator,
