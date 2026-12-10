@@ -256,7 +256,8 @@ fn execute_program_lvalue_assignment_paths_with_source(
             Box::new(lower),
             Box::new(upper),
         ))
-        .with_context("indexed store requires an in-bounds index");
+        .with_context("indexed store requires an in-bounds index")
+        .with_statement_entry_required(retains_written_arithmetic_domains(assumptions));
         for path in &mut paths {
             path.obligations.push(requirement.clone());
         }
