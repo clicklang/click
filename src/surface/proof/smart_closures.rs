@@ -37,6 +37,47 @@ use proof_object::{collect_surface_conjunct_leaves, frontier_premise_anchor};
 
 const MAX_SOLVE_SOURCE_PREMISES: usize = 64;
 
+/// Lowered declared bundle-member surfaces cached across one bundle closure
+/// pass so binary conjunction descent does not re-lower every invariant at
+/// every node.
+pub(in crate::surface::proof) struct BundleWrittenForms {
+    includes_ranking: bool,
+    surfaces: Vec<SyntaxProposition>,
+    lowered: Vec<WrittenBundleForm>,
+}
+
+struct WrittenBundleForm {
+    index: usize,
+    lowered: Proposition,
+    guards: usize,
+    key: Option<PropositionIdentityKey>,
+}
+
+impl BundleWrittenForms {
+    pub(in crate::surface::proof) fn contains_implication_member(
+        &self,
+        goal: &Proposition,
+    ) -> bool {
+        let mut depth = 0usize;
+        let mut current = goal;
+        while let Proposition::Implies(_, body) = current {
+            depth += 1;
+            current = body;
+        }
+        if depth == 0 || !self.lowered.iter().any(|form| form.guards == depth) {
+            return false;
+        }
+        let goal_key = proposition_identity_key(goal);
+        self.lowered
+            .iter()
+            .filter(|form| form.guards == depth)
+            .any(|form| match (&form.key, &goal_key) {
+                (Some(form_key), Some(goal_key)) if form_key != goal_key => false,
+                _ => propositions_are_alpha_equal(&form.lowered, goal),
+            })
+    }
+}
+
 /// Constant bounds on the goal's own variables, without relational bounds
 /// such as earlier postconditions that also mention those variables.
 fn indexed_constant_arithmetic_premises(
@@ -2522,6 +2563,41 @@ impl<'a> Proof<'a> {
         self.conjunction_leaf_surfaces(9)
     }
 
+    pub(in crate::surface::proof) fn bundle_written_forms(
+        &self,
+        need_ranking: bool,
+    ) -> BundleWrittenForms {
+        let surfaces = self
+            .written_bundle_member_surfaces(need_ranking)
+            .unwrap_or_default();
+        let lowered = surfaces
+            .iter()
+            .enumerate()
+            .filter_map(|(index, surface)| {
+                let lowered = self
+                    .lower_surface_goal(surface, "loop invariant bundle member")
+                    .ok()?;
+                let mut depth = 0usize;
+                let mut current = &lowered;
+                while let Proposition::Implies(_, body) = current {
+                    depth += 1;
+                    current = body;
+                }
+                Some(WrittenBundleForm {
+                    index,
+                    guards: depth,
+                    key: crate::kernel::proof::proposition_identity_key(&lowered),
+                    lowered,
+                })
+            })
+            .collect();
+        BundleWrittenForms {
+            includes_ranking: need_ranking,
+            surfaces,
+            lowered,
+        }
+    }
+
     /// The spelling of each leaf of the focused conjunction, when it has at
     /// least `min_leaves` leaves and every leaf is spelled so that it lowers
     /// back to that leaf. A loop's invariant bundle is closed member by
@@ -2529,6 +2605,14 @@ impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn conjunction_leaf_surfaces(
         &self,
         min_leaves: usize,
+    ) -> Option<Vec<SyntaxProposition>> {
+        self.conjunction_leaf_surfaces_with_written(min_leaves, &mut None)
+    }
+
+    pub(in crate::surface::proof) fn conjunction_leaf_surfaces_with_written(
+        &self,
+        min_leaves: usize,
+        cached_written: &mut Option<BundleWrittenForms>,
     ) -> Option<Vec<SyntaxProposition>> {
         let mut pending = vec![self.goal()?];
         let mut leaves = Vec::new();
@@ -2579,22 +2663,7 @@ impl<'a> Proof<'a> {
         }
         // A goal that carries its own spelling keeps it for the ranking
         // members, which are compared with the iteration's entry value.
-        let written = self
-            .written_bundle_member_surfaces(goal_surfaces.is_none())
-            .unwrap_or_default();
-        // Each written form is lowered once, and it and each distinct part of
-        // a member are keyed once: every later member repeats the guards of
-        // the earlier ones, so matching is one key lookup per part.
-        struct Written<'w> {
-            surfaces: &'w [SyntaxProposition],
-            lowered: Option<Vec<WrittenForm>>,
-        }
-        struct WrittenForm {
-            index: usize,
-            lowered: Proposition,
-            guards: usize,
-            key: Option<crate::kernel::proof::PropositionIdentityKey>,
-        }
+        let need_ranking = goal_surfaces.is_none();
         fn guards(proposition: &Proposition) -> usize {
             let mut depth = 0;
             let mut current = proposition;
@@ -2607,55 +2676,50 @@ impl<'a> Proof<'a> {
         fn written_form<'g>(
             proof: &Proof<'_>,
             goal: &'g Proposition,
-            written: &mut Written<'_>,
+            need_ranking: bool,
+            cached_written: &mut Option<BundleWrittenForms>,
             matched: &mut BTreeMap<&'g Proposition, Option<SyntaxProposition>>,
         ) -> Option<SyntaxProposition> {
             if let Some(known) = matched.get(goal) {
                 return known.clone();
             }
-            let surfaces = written.surfaces;
-            let forms = written.lowered.get_or_insert_with(|| {
-                surfaces
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, surface)| {
-                        let lowered = proof
-                            .lower_surface_goal(surface, "loop invariant bundle member")
-                            .ok()?;
-                        Some(WrittenForm {
-                            index,
-                            guards: guards(&lowered),
-                            key: crate::kernel::proof::proposition_identity_key(&lowered),
-                            lowered,
-                        })
-                    })
-                    .collect()
-            });
+            let needs_init = match cached_written.as_ref() {
+                Some(existing) => need_ranking && !existing.includes_ranking,
+                None => true,
+            };
+            if needs_init {
+                *cached_written = Some(proof.bundle_written_forms(need_ranking));
+            }
             // A form can only be a goal with as many guards as it has, so a
             // member's chain of guards is not keyed at every suffix.
             let depth = guards(goal);
             let mut goal_key = None;
-            let direct = forms
-                .iter()
-                .filter(|form| form.guards == depth)
-                .find(|form| {
-                    let goal_key = goal_key.get_or_insert_with(|| {
-                        crate::kernel::proof::proposition_identity_key(goal)
-                    });
-                    match (&form.key, &*goal_key) {
-                        (Some(form_key), Some(goal_key)) if form_key != goal_key => false,
-                        _ => {
-                            crate::kernel::proof::propositions_are_alpha_equal(&form.lowered, goal)
+            let direct = {
+                let written = cached_written.as_ref().expect("initialized above");
+                written
+                    .lowered
+                    .iter()
+                    .filter(|form| form.guards == depth)
+                    .find(|form| {
+                        let goal_key = goal_key.get_or_insert_with(|| {
+                            crate::kernel::proof::proposition_identity_key(goal)
+                        });
+                        match (&form.key, &*goal_key) {
+                            (Some(form_key), Some(goal_key)) if form_key != goal_key => false,
+                            _ => crate::kernel::proof::propositions_are_alpha_equal(
+                                &form.lowered,
+                                goal,
+                            ),
                         }
-                    }
-                })
-                .map(|form| surfaces[form.index].clone());
+                    })
+                    .map(|form| written.surfaces[form.index].clone())
+            };
             let form = match (direct, goal) {
                 (Some(surface), _) => Some(surface),
                 (None, Proposition::Implies(guard, body)) => {
                     match (
-                        written_form(proof, guard, written, matched),
-                        written_form(proof, body, written, matched),
+                        written_form(proof, guard, need_ranking, cached_written, matched),
+                        written_form(proof, body, need_ranking, cached_written, matched),
                     ) {
                         (Some(guard), Some(body)) => {
                             Some(SyntaxProposition::Implies(Box::new(guard), Box::new(body)))
@@ -2668,14 +2732,10 @@ impl<'a> Proof<'a> {
             matched.insert(goal, form.clone());
             form
         }
-        let mut written = Written {
-            surfaces: &written,
-            lowered: None,
-        };
         let mut matched = BTreeMap::new();
         let mut surfaces = vec![None; leaves.len()];
         for (position, goal) in leaves.iter().enumerate().rev() {
-            let member = written_form(self, goal, &mut written, &mut matched);
+            let member = written_form(self, goal, need_ranking, cached_written, &mut matched);
             surfaces[position] = Some(match (member, &goal_surfaces) {
                 (Some(surface), _) => surface,
                 (None, Some(goal_surfaces)) => {

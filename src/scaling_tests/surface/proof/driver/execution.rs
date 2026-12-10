@@ -67,3 +67,66 @@ fn a_loop_body_match_charges_its_own_budget_not_the_loops() {
         "the match's partition work is charged to the match: {match_work:?}"
     );
 }
+
+/// A terminal `if` in `maintain` whose arms reach separate loop boundaries
+/// (back-edge vs `break`) must run each arm once rather than speculatively
+/// running both arms for a join, declining at the boundary, and re-running
+/// them in the terminal preservation driver.
+#[test]
+fn a_terminal_maintenance_if_runs_each_arm_once() {
+    const C: &str = "int count_down(int n) {\n    while (1) {\n        if (n > 0) {\n            n--;\n        } else {\n            break;\n        }\n    }\n    return n;\n}\n";
+    let click = "\
+verifying \"count.c\";
+int32 count_down(int32 n) {
+    requires n >= 0;
+    ensures result == 0;
+} by {
+    loop {
+        invariant n >= 0;
+        decreases n;
+        maintain by {
+            if n > 0 {
+                mark then_entry;
+                branch {
+                    true => {
+                        step();
+                    }
+                    false => {
+                        close();
+                    }
+                }
+            } else {
+                mark else_entry;
+                branch {
+                    true => {
+                        close();
+                    }
+                    false => {
+                        step();
+                    }
+                }
+            }
+        }
+    }
+    step();
+    close();
+}
+";
+    let (result, events) = crate::instrumentation::collect(|| {
+        crate::surface::verify_c_sources(click, &[("count.c", C)])
+    });
+    result.unwrap_or_else(|error| panic!("terminal maintenance if failed: {}", error.report()));
+    let mark_count = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                VerificationEvent::TacticFinished { tactic, .. } if tactic.tactic_name == "mark"
+            )
+        })
+        .count();
+    assert_eq!(
+        mark_count, 2,
+        "expected each terminal `if` arm to execute its `mark` exactly once, got {mark_count}"
+    );
+}

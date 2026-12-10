@@ -8603,8 +8603,25 @@ impl Parser {
                 Err(error) => {
                     self.position = start;
                     match self.parse_contract_primary() {
-                        Ok(base) if Self::is_recorded_pointer_source(&base) => {
-                            self.parse_saved_memory_range(base)?
+                        Ok(base)
+                            if Self::is_recorded_pointer_source(&base)
+                                || (self.peek() == Some(&Token::LBracket)
+                                    && self.contract_bracket_is_range()) =>
+                        {
+                            let saved = self.parse_saved_memory_range(base)?;
+                            match &saved {
+                                ResourceSubject::SavedMemory { base, start, end }
+                                    if Self::is_recorded_pointer_source(base)
+                                        || contract_expression_as_program_expression(start)
+                                            .is_none()
+                                        || end.as_ref().is_some_and(|end| {
+                                            contract_expression_as_program_expression(end).is_none()
+                                        }) =>
+                                {
+                                    saved
+                                }
+                                _ => return Err(error),
+                            }
                         }
                         _ => {
                             self.position = start;

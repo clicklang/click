@@ -15453,6 +15453,140 @@ impl ResourceSpec {
         &self.resource_arguments
     }
 
+    /// Resolve plain variable names inside loop resource clauses against the
+    /// lexical bindings in scope at the loop head, so a shadowed local (such
+    /// as a Rust slice split binding) refers to that local rather than an
+    /// outer parameter of the same spelling.
+    pub(crate) fn with_resolved_bindings(
+        mut self,
+        resolve: &impl Fn(&str) -> Option<BindingName>,
+    ) -> Self {
+        fn resolve_expr(
+            expression: &mut ProgramExpression,
+            resolve: &impl Fn(&str) -> Option<BindingName>,
+        ) {
+            match expression {
+                ProgramExpression::StringLiteral(_)
+                | ProgramExpression::Value(_)
+                | ProgramExpression::FunctionAddress(_)
+                | ProgramExpression::StepResult { .. } => {}
+                ProgramExpression::Variable(name) => {
+                    if let BindingName::Named(spelling) = name
+                        && let Some(bound) = resolve(spelling)
+                    {
+                        *name = bound;
+                    }
+                }
+                ProgramExpression::Cast { expression, .. }
+                | ProgramExpression::Negate(expression)
+                | ProgramExpression::FloatNegate(expression)
+                | ProgramExpression::FloatClassification { expression, .. }
+                | ProgramExpression::AddressOf(expression)
+                | ProgramExpression::CheckedObjectAddress(expression)
+                | ProgramExpression::PointerOffsetBytes {
+                    pointer: expression,
+                    ..
+                }
+                | ProgramExpression::Subobject {
+                    pointer: expression,
+                    ..
+                }
+                | ProgramExpression::Not(expression)
+                | ProgramExpression::BitwiseNot(expression)
+                | ProgramExpression::Load(expression)
+                | ProgramExpression::TypedLoad {
+                    pointer: expression,
+                    ..
+                }
+                | ProgramExpression::EnumField {
+                    value: expression, ..
+                }
+                | ProgramExpression::EnumIs {
+                    value: expression, ..
+                }
+                | ProgramExpression::SliceLength(expression)
+                | ProgramExpression::SliceData(expression) => resolve_expr(expression, resolve),
+                ProgramExpression::Ternary {
+                    condition,
+                    then_branch,
+                    else_branch,
+                } => {
+                    resolve_expr(condition, resolve);
+                    resolve_expr(then_branch, resolve);
+                    resolve_expr(else_branch, resolve);
+                }
+                ProgramExpression::LessThan(left, right)
+                | ProgramExpression::LessEqual(left, right)
+                | ProgramExpression::GreaterThan(left, right)
+                | ProgramExpression::GreaterEqual(left, right)
+                | ProgramExpression::Equal(left, right)
+                | ProgramExpression::NotEqual(left, right)
+                | ProgramExpression::And(left, right)
+                | ProgramExpression::Or(left, right)
+                | ProgramExpression::Add(left, right)
+                | ProgramExpression::Subtract(left, right)
+                | ProgramExpression::Multiply(left, right)
+                | ProgramExpression::Divide(left, right)
+                | ProgramExpression::Remainder(left, right)
+                | ProgramExpression::ShiftLeft(left, right)
+                | ProgramExpression::RustShiftLeft(left, right)
+                | ProgramExpression::RustShiftRight(left, right)
+                | ProgramExpression::ShiftRight(left, right)
+                | ProgramExpression::BitwiseAnd(left, right)
+                | ProgramExpression::BitwiseOr(left, right)
+                | ProgramExpression::BitwiseXor(left, right)
+                | ProgramExpression::Index(left, right)
+                | ProgramExpression::SliceFromRawParts {
+                    data: left,
+                    count: right,
+                } => {
+                    resolve_expr(left, resolve);
+                    resolve_expr(right, resolve);
+                }
+                ProgramExpression::EnumConstruct { fields, .. } => {
+                    for field in fields {
+                        resolve_expr(field, resolve);
+                    }
+                }
+            }
+        }
+        fn resolve_segment(
+            segment: &mut MemorySegment,
+            resolve: &impl Fn(&str) -> Option<BindingName>,
+        ) {
+            resolve_expr(&mut segment.base, resolve);
+            resolve_expr(&mut segment.start, resolve);
+            resolve_expr(&mut segment.end, resolve);
+        }
+        fn resolve_term(term: &mut ResourceTerm, resolve: &impl Fn(&str) -> Option<BindingName>) {
+            match term {
+                ResourceTerm::Memory(segment) => resolve_segment(segment, resolve),
+                ResourceTerm::PopulationAuthority { .. } => {}
+                ResourceTerm::MutexGuard { mutex, .. }
+                | ResourceTerm::MutexLive { mutex, .. }
+                | ResourceTerm::MutexUse { mutex, .. } => resolve_expr(mutex, resolve),
+                ResourceTerm::Publication { flag, .. } => resolve_expr(flag, resolve),
+                ResourceTerm::Composite { arguments, .. }
+                | ResourceTerm::Token { arguments, .. } => {
+                    for argument in arguments {
+                        resolve_expr(argument, resolve);
+                    }
+                }
+                ResourceTerm::Instance { resource, .. } => resolve_term(resource, resolve),
+                ResourceTerm::Iterated(iterated) => {
+                    resolve_segment(&mut iterated.element, resolve);
+                    resolve_expr(&mut iterated.guard_base, resolve);
+                    resolve_expr(&mut iterated.guard_value, resolve);
+                }
+            }
+        }
+        resolve_term(&mut self.term, resolve);
+        if let ResourceQuantity::Count(expression) = &mut self.quantity {
+            resolve_expr(expression, resolve);
+        }
+        self
+    }
+
     /// Capture entry-bound scalar parameters before loop cursor havoc or rebinding.
     /// Current arguments remain state-dependent; source spellings remain intact.
     pub(crate) fn with_captured_entry_parameters(

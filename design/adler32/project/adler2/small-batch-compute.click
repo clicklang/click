@@ -226,6 +226,26 @@ theorem adler_chunk_bytes_step(count: uint64) {
   close();
  }
 }
+theorem adler_multiple_of_4_step(n: uint64) {
+ requires 4u64 <= n;
+ requires n % 4u64 == 0u64;
+ ensures (n - 4u64) % 4u64 == 0u64 by {
+  apply(integer::uint64_subtract_to_integer(n, 4u64));
+  apply(integer::uint64_remainder_to_integer(n, 4u64));
+  apply(integer::uint64_remainder_to_integer(n - 4u64, 4u64));
+  apply(integer::truncation_identity(to_integer(n), 4));
+  have to_integer(n - 4u64) == (truncating_quotient(to_integer(n), 4) - 1) * 4 + 0 by deduce(
+   to_integer(n - 4u64) == to_integer(n) - 4,
+   to_integer(n) == truncating_quotient(to_integer(n), 4) * 4 + truncating_remainder(to_integer(n), 4),
+   to_integer(n % 4u64) == truncating_remainder(to_integer(n), 4),
+   n % 4u64 == 0u64
+  );
+  apply(integer::nonnegative_remainder_from_reconstruction(to_integer(n - 4u64), 4, truncating_quotient(to_integer(n), 4) - 1, 0));
+  rewrite(to_integer((n - 4u64) % 4u64), truncating_remainder(to_integer(n - 4u64), 4));
+  close();
+ }
+}
+
 theorem adler_chunk_bytes_zero() {
  ensures adler_chunk_bytes(0u64) == 0u64 by { reveal(adler_chunk_bytes(0u64)); close(); }
 }
@@ -948,6 +968,7 @@ impl adler2::Adler32 {
       invariant to_integer(a_vec.0[3]) <= adler_lane_a_ceiling(adler_lane_vectors_consumed(old((((bytes.len() - bytes.len() % 4u64) as uint32) as int32)), ((adler_chunk_bytes(iter.len()) as uint32) as int32)));
       invariant to_integer(b_vec.0[3]) <= adler_lane_b_ceiling(adler_lane_vectors_consumed(old((((bytes.len() - bytes.len() % 4u64) as uint32) as int32)), ((adler_chunk_bytes(iter.len()) as uint32) as int32)));
       maintain by {
+       mark lane_entry;
        step(); step(); step(); step();
        have 4u64 <= loop(2).iter.v.len() by close();
        have 4 <= to_integer(loop(2).iter.v.len()) by close();
@@ -1062,16 +1083,16 @@ impl adler2::Adler32 {
        have load<uint32>(byte_offset(loaded_lanes, 8)) == (byte_vec[2] as u32) by close();
        have load<uint32>(byte_offset(loaded_lanes, 12)) == (byte_vec[3] as u32) by close();
        have byte_vec[0] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[0] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 0));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 0));
        }
        have byte_vec[1] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[1] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 1));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 1));
        }
        have byte_vec[2] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[2] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 2));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 2));
        }
        have byte_vec[3] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[3] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 3));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 3));
        }
        step_until(loop(2).statement(1).entry);
        mark vector_a;
@@ -1088,16 +1109,16 @@ impl adler2::Adler32 {
        have val.0[2] == at(from_call, (byte_vec[2] as u32)) by close();
        have val.0[3] == at(from_call, (byte_vec[3] as u32)) by close();
        have byte_vec[0] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[0] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 0));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 0));
        }
        have byte_vec[1] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[1] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 1));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 1));
        }
        have byte_vec[2] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[2] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 2));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 2));
        }
        have byte_vec[3] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[3] by {
-        apply(adler_equal_byte_read(byte_vec, bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 3));
+        apply(adler_equal_byte_read(byte_vec.as_ptr(), bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64), 3));
        }
        have at(vector_a, val.0[0]) == at(vector_a, (byte_vec[0] as u32)) by deduce(val.0[0] == at(from_call, (byte_vec[0] as u32)), at(from_call, byte_vec[0]) == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[0], byte_vec[0] == (bytes.as_ptr() + ((bytes.len() - bytes.len() % 4u64) - adler_chunk_bytes(iter.len()) - 4u64))[0]);
        apply(adler_helper_byte_observation(at(vector_a, byte_vec[0])));
@@ -1371,110 +1392,7 @@ impl adler2::Adler32 {
        have to_integer(a) == at(lane_head, to_integer(a)) by close();
        have (((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32)) - 4) == prefix_model_count by close();
        have 0 <= prefix_model_count by close();
-       have forall (k: int32) { 0 <= k and k < prefix_model_count implies bytes[k] == at(lane_head, bytes[k]) } by {
-        intro() {
-         intro() {
-          have at(region(292).entry, bytes[k]) == at(lane_head, bytes[k]) by close();
-          have separate(region(292).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(292).exit, bytes[k]) == at(region(292).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(292)); }
-          have at(region(292).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(292).exit, bytes[k]) == at(region(292).entry, bytes[k]),
-           at(region(292).entry, bytes[k]) == at(lane_head, bytes[k]),
-           at(lane_head, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(293).entry, bytes[k]) == at(region(292).exit, bytes[k]) by close();
-          have separate(region(293).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(293).exit, bytes[k]) == at(region(293).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(293)); }
-          have at(region(293).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(293).exit, bytes[k]) == at(region(293).entry, bytes[k]),
-           at(region(293).entry, bytes[k]) == at(region(292).exit, bytes[k]),
-           at(region(292).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(301).entry, bytes[k]) == at(region(293).exit, bytes[k]) by close();
-          have separate(region(301).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(301).exit, bytes[k]) == at(region(301).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(301)); }
-          have at(region(301).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(301).exit, bytes[k]) == at(region(301).entry, bytes[k]),
-           at(region(301).entry, bytes[k]) == at(region(293).exit, bytes[k]),
-           at(region(293).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(307).entry, bytes[k]) == at(region(301).exit, bytes[k]) by close();
-          have separate(region(307).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(307).exit, bytes[k]) == at(region(307).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(307)); }
-          have at(region(307).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(307).exit, bytes[k]) == at(region(307).entry, bytes[k]),
-           at(region(307).entry, bytes[k]) == at(region(301).exit, bytes[k]),
-           at(region(301).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(316).entry, bytes[k]) == at(region(307).exit, bytes[k]) by close();
-          have separate(region(316).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(316).exit, bytes[k]) == at(region(316).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(316)); }
-          have at(region(316).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(316).exit, bytes[k]) == at(region(316).entry, bytes[k]),
-           at(region(316).entry, bytes[k]) == at(region(307).exit, bytes[k]),
-           at(region(307).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(318).entry, bytes[k]) == at(region(316).exit, bytes[k]) by close();
-          have separate(region(318).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(318).exit, bytes[k]) == at(region(318).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(318)); }
-          have at(region(318).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(318).exit, bytes[k]) == at(region(318).entry, bytes[k]),
-           at(region(318).entry, bytes[k]) == at(region(316).exit, bytes[k]),
-           at(region(316).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(319).entry, bytes[k]) == at(region(318).exit, bytes[k]) by close();
-          have separate(region(319).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(319).exit, bytes[k]) == at(region(319).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(319)); }
-          have at(region(319).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(319).exit, bytes[k]) == at(region(319).entry, bytes[k]),
-           at(region(319).entry, bytes[k]) == at(region(318).exit, bytes[k]),
-           at(region(318).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(327).entry, bytes[k]) == at(region(319).exit, bytes[k]) by close();
-          have separate(region(327).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(327).exit, bytes[k]) == at(region(327).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(327)); }
-          have at(region(327).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(327).exit, bytes[k]) == at(region(327).entry, bytes[k]),
-           at(region(327).entry, bytes[k]) == at(region(319).exit, bytes[k]),
-           at(region(319).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(329).entry, bytes[k]) == at(region(327).exit, bytes[k]) by close();
-          have separate(region(329).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(329).exit, bytes[k]) == at(region(329).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(329)); }
-          have at(region(329).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(329).exit, bytes[k]) == at(region(329).entry, bytes[k]),
-           at(region(329).entry, bytes[k]) == at(region(327).exit, bytes[k]),
-           at(region(327).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(330).entry, bytes[k]) == at(region(329).exit, bytes[k]) by close();
-          have separate(region(330).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(330).exit, bytes[k]) == at(region(330).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(330)); }
-          have at(region(330).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(330).exit, bytes[k]) == at(region(330).entry, bytes[k]),
-           at(region(330).entry, bytes[k]) == at(region(329).exit, bytes[k]),
-           at(region(329).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(334).entry, bytes[k]) == at(region(330).exit, bytes[k]) by close();
-          have separate(region(334).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(334).exit, bytes[k]) == at(region(334).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(334)); }
-          have at(region(334).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(334).exit, bytes[k]) == at(region(334).entry, bytes[k]),
-           at(region(334).entry, bytes[k]) == at(region(330).exit, bytes[k]),
-           at(region(330).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have at(region(335).entry, bytes[k]) == at(region(334).exit, bytes[k]) by close();
-          have separate(region(335).footprint, at(lane_head, memory(bytes[k]))) by close();
-          have at(region(335).exit, bytes[k]) == at(region(335).entry, bytes[k]) by { preserve(at(lane_head, memory(bytes[k])), region(335)); }
-          have at(region(335).exit, bytes[k]) == at(lane_head, bytes[k]) by deduce(
-           at(region(335).exit, bytes[k]) == at(region(335).entry, bytes[k]),
-           at(region(335).entry, bytes[k]) == at(region(334).exit, bytes[k]),
-           at(region(334).exit, bytes[k]) == at(lane_head, bytes[k])
-          );
-          have bytes[k] == at(region(335).exit, bytes[k]) by close();
-          deduce(bytes[k] == at(region(335).exit, bytes[k]), at(region(335).exit, bytes[k]) == at(lane_head, bytes[k]));
-         }
-        }
-       }
+       have forall (k: int32) { 0 <= k and k < prefix_model_count implies bytes[k] == at(lane_head, bytes[k]) } by close();
        have to_integer(b) == at(lane_head, to_integer(b)) by close();
        apply(adler_spec_extensional(bytes.as_ptr(), at(lane_head, bytes.as_ptr()), prefix_model_count, at(lane_head, to_integer(a)), at(lane_head, to_integer(b))));
        have adler_spec_a(bytes.as_ptr(), (((((bytes.len() - bytes.len() % 4u64) as uint32) as int32) - ((adler_chunk_bytes(iter.len()) as uint32) as int32)) - 4), at(lane_head, to_integer(a))) == at(lane_head, adler_spec_a(bytes.as_ptr(), prefix_model_count, to_integer(a))) by {
@@ -1643,7 +1561,31 @@ impl adler2::Adler32 {
         close();
        }
        have iter.chunk_size == 4u64 by close();
+       apply(adler_multiple_of_4_step(at(lane_head, adler_chunk_bytes(iter.len()))));
+       have adler_chunk_bytes(iter.len()) % 4u64 == 0u64 by {
+        rewrite(adler_chunk_bytes(iter.len()), at(lane_head, adler_chunk_bytes(iter.len())) - 4u64);
+        close();
+       }
+       have ((adler_chunk_bytes(iter.len()) as uint32) as int32) % 4 == 0 by {
+        apply(integer::int32_remainder_to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32), 4));
+        apply(integer::uint64_remainder_to_integer(adler_chunk_bytes(iter.len()), 4u64));
+        have to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32) % 4) == 0 by {
+         rewrite(to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32) % 4), truncating_remainder(to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32)), 4));
+         rewrite(to_integer(((adler_chunk_bytes(iter.len()) as uint32) as int32)), to_integer(adler_chunk_bytes(iter.len())));
+         rewrite(truncating_remainder(to_integer(adler_chunk_bytes(iter.len())), 4), to_integer(adler_chunk_bytes(iter.len()) % 4u64));
+         close();
+        }
+        close();
+       }
        have to_integer(iter.len()) + (iterations + 1) == to_integer((bytes.len() - bytes.len() % 4u64) / 4u64) by deduce(to_integer(iter.len()) == to_integer(at(lane_head, iter.len())) - 1, at(lane_head, to_integer(iter.len())) + iterations == to_integer((bytes.len() - bytes.len() % 4u64) / 4u64));
+       have forall (k: int32) { 0 <= k and k < ((backing_length as u32) as i32) implies bytes[k] == old(bytes[k]) } by close();
+       have adler_chunk_bytes(iter.len()) <= bytes.len() - bytes.len() % 4u64 by close();
+       have 0u64 <= iter.len() by close();
+       have at(lane_entry, iter.len()) == at(lane_head, iter.len()) by close();
+       have iter.len() < at(lane_entry, iter.len()) by {
+        rewrite(at(lane_entry, iter.len()), at(lane_head, iter.len()));
+        close();
+       }
       }
      }
      have loop(2).iter.len() == 0u64;
@@ -2206,13 +2148,13 @@ impl adler2::Adler32 {
       have remainder.len() <= backing_length by { rewrite(remainder.len(), backing_length % 4u64); close(); }
       have loop(5).iter.len() <= remainder.len() by { rewrite(loop(5).iter.len(), remainder.len()); close(); }
      have 0 <= ((loop(5).iter.len() as u32) as i32) and ((loop(5).iter.len() as u32) as i32) <= ((remainder.len() as u32) as i32) by { rewrite(((loop(5).iter.len() as u32) as i32), ((remainder.len() as u32) as i32)); all { 0 <= ((remainder.len() as u32) as i32) => { close(); } ((remainder.len() as u32) as i32) <= ((remainder.len() as u32) as i32) => { deduce(); } } }
-      have (loop(5).iter.as_slice().as_ptr() as Pointer) == (remainder as Pointer) by close();
-      have loop(5).iter.as_slice().as_ptr() == remainder by deduce(
-       (loop(5).iter.as_slice().as_ptr() as Pointer) == (remainder as Pointer)
+      have (loop(5).iter.as_slice().as_ptr() as Pointer) == (remainder.as_ptr() as Pointer) by close();
+      have loop(5).iter.as_slice().as_ptr() == remainder.as_ptr() by deduce(
+       (loop(5).iter.as_slice().as_ptr() as Pointer) == (remainder.as_ptr() as Pointer)
       );
-      have remainder == bytes.as_ptr() + (backing_length - backing_length % 4u64) by close();
+      have remainder.as_ptr() == bytes.as_ptr() + (backing_length - backing_length % 4u64) by close();
       have backing_length - loop(5).iter.len() == backing_length - backing_length % 4u64 by { rewrite(loop(5).iter.len(), remainder.len()); rewrite(remainder.len(), backing_length % 4u64); close(); }
-      have loop(5).iter.as_slice().as_ptr() == bytes.as_ptr() + (backing_length - backing_length % 4u64) by { rewrite(loop(5).iter.as_slice().as_ptr(), remainder); close(); }
+      have loop(5).iter.as_slice().as_ptr() == bytes.as_ptr() + (backing_length - backing_length % 4u64) by { rewrite(loop(5).iter.as_slice().as_ptr(), remainder.as_ptr()); close(); }
      have adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32)) == 0 by { reveal(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32))); rewrite(adler_tail_consumed(((remainder.len() as u32) as i32), ((loop(5).iter.len() as u32) as i32)), to_integer(((remainder.len() as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32))); rewrite(((loop(5).iter.len() as u32) as i32), ((remainder.len() as u32) as i32)); deduce(); }
      have adler_tail_a_ceiling(0) == 327600 by { reveal(adler_tail_a_ceiling(0)); rewrite(adler_tail_a_ceiling(0), 327600 + 255 * 0); deduce(); }
      have adler_tail_b_ceiling(0) == 1506966 by { reveal(adler_tail_b_ceiling(0)); rewrite(adler_tail_b_ceiling(0), 1506966 + 328365 * 0); deduce(); }
@@ -2239,116 +2181,8 @@ impl adler2::Adler32 {
      have (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == tail_prefix_count by close();
      have tail_prefix_count == at(vector_prefix, (((bytes.len() - bytes.len() % 4u64) as u32) as i32)) by close();
      have 0 <= tail_prefix_count by close();
-     have forall (k: int32) { 0 <= k and k < tail_prefix_count implies bytes[k] == at(vector_prefix, bytes[k]) } by {
-      intro() {
-       intro() {
-        have at(region(366).entry, bytes[k]) == at(vector_prefix, bytes[k]) by close();
-        have separate(region(366).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(366).exit, bytes[k]) == at(region(366).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(366)); }
-        have at(region(366).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(366).exit, bytes[k]) == at(region(366).entry, bytes[k]),
-         at(region(366).entry, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(376).entry, bytes[k]) == at(region(366).exit, bytes[k]) by close();
-        have separate(region(376).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(376).exit, bytes[k]) == at(region(376).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(376)); }
-        have at(region(376).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(376).exit, bytes[k]) == at(region(376).entry, bytes[k]),
-         at(region(376).entry, bytes[k]) == at(region(366).exit, bytes[k]),
-         at(region(366).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(391).entry, bytes[k]) == at(region(376).exit, bytes[k]) by close();
-        have separate(region(391).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(391).exit, bytes[k]) == at(region(391).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(391)); }
-        have at(region(391).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(391).exit, bytes[k]) == at(region(391).entry, bytes[k]),
-         at(region(391).entry, bytes[k]) == at(region(376).exit, bytes[k]),
-         at(region(376).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(414).entry, bytes[k]) == at(region(391).exit, bytes[k]) by close();
-        have separate(region(414).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(414).exit, bytes[k]) == at(region(414).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(414)); }
-        have at(region(414).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(414).exit, bytes[k]) == at(region(414).entry, bytes[k]),
-         at(region(414).entry, bytes[k]) == at(region(391).exit, bytes[k]),
-         at(region(391).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(439).entry, bytes[k]) == at(region(414).exit, bytes[k]) by close();
-        have separate(region(439).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(439).exit, bytes[k]) == at(region(439).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(439)); }
-        have at(region(439).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(439).exit, bytes[k]) == at(region(439).entry, bytes[k]),
-         at(region(439).entry, bytes[k]) == at(region(414).exit, bytes[k]),
-         at(region(414).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(464).entry, bytes[k]) == at(region(439).exit, bytes[k]) by close();
-        have separate(region(464).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(464).exit, bytes[k]) == at(region(464).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(464)); }
-        have at(region(464).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(464).exit, bytes[k]) == at(region(464).entry, bytes[k]),
-         at(region(464).entry, bytes[k]) == at(region(439).exit, bytes[k]),
-         at(region(439).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have bytes[k] == at(region(464).exit, bytes[k]) by close();
-        deduce(bytes[k] == at(region(464).exit, bytes[k]), at(region(464).exit, bytes[k]) == at(vector_prefix, bytes[k]));
-       }
-      }
-     }
-     have forall (k: int32) { 0 <= k and k < ((backing_length as u32) as i32) implies bytes[k] == at(vector_prefix, bytes[k]) } by {
-      intro() {
-       intro() {
-        have at(region(366).entry, bytes[k]) == at(vector_prefix, bytes[k]) by close();
-        have separate(region(366).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(366).exit, bytes[k]) == at(region(366).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(366)); }
-        have at(region(366).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(366).exit, bytes[k]) == at(region(366).entry, bytes[k]),
-         at(region(366).entry, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(376).entry, bytes[k]) == at(region(366).exit, bytes[k]) by close();
-        have separate(region(376).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(376).exit, bytes[k]) == at(region(376).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(376)); }
-        have at(region(376).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(376).exit, bytes[k]) == at(region(376).entry, bytes[k]),
-         at(region(376).entry, bytes[k]) == at(region(366).exit, bytes[k]),
-         at(region(366).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(391).entry, bytes[k]) == at(region(376).exit, bytes[k]) by close();
-        have separate(region(391).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(391).exit, bytes[k]) == at(region(391).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(391)); }
-        have at(region(391).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(391).exit, bytes[k]) == at(region(391).entry, bytes[k]),
-         at(region(391).entry, bytes[k]) == at(region(376).exit, bytes[k]),
-         at(region(376).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(414).entry, bytes[k]) == at(region(391).exit, bytes[k]) by close();
-        have separate(region(414).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(414).exit, bytes[k]) == at(region(414).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(414)); }
-        have at(region(414).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(414).exit, bytes[k]) == at(region(414).entry, bytes[k]),
-         at(region(414).entry, bytes[k]) == at(region(391).exit, bytes[k]),
-         at(region(391).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(439).entry, bytes[k]) == at(region(414).exit, bytes[k]) by close();
-        have separate(region(439).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(439).exit, bytes[k]) == at(region(439).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(439)); }
-        have at(region(439).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(439).exit, bytes[k]) == at(region(439).entry, bytes[k]),
-         at(region(439).entry, bytes[k]) == at(region(414).exit, bytes[k]),
-         at(region(414).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have at(region(464).entry, bytes[k]) == at(region(439).exit, bytes[k]) by close();
-        have separate(region(464).footprint, at(vector_prefix, memory(bytes[k]))) by close();
-        have at(region(464).exit, bytes[k]) == at(region(464).entry, bytes[k]) by { preserve(at(vector_prefix, memory(bytes[k])), region(464)); }
-        have at(region(464).exit, bytes[k]) == at(vector_prefix, bytes[k]) by deduce(
-         at(region(464).exit, bytes[k]) == at(region(464).entry, bytes[k]),
-         at(region(464).entry, bytes[k]) == at(region(439).exit, bytes[k]),
-         at(region(439).exit, bytes[k]) == at(vector_prefix, bytes[k])
-        );
-        have bytes[k] == at(region(464).exit, bytes[k]) by close();
-        deduce(bytes[k] == at(region(464).exit, bytes[k]), at(region(464).exit, bytes[k]) == at(vector_prefix, bytes[k]));
-       }
-      }
-     }
+     have forall (k: int32) { 0 <= k and k < tail_prefix_count implies bytes[k] == at(vector_prefix, bytes[k]) } by close();
+     have forall (k: int32) { 0 <= k and k < ((backing_length as u32) as i32) implies bytes[k] == at(vector_prefix, bytes[k]) } by close();
      have forall (k: int32) { 0 <= k and k < ((backing_length as u32) as i32) implies bytes[k] == old(bytes[k]) } by {
       intro() {
        intro() {
@@ -2378,9 +2212,12 @@ impl adler2::Adler32 {
       rewrite(tail_prefix_count, at(vector_prefix, (((bytes.len() - bytes.len() % 4u64) as u32) as i32)));
       close();
      }
+     have bytes.len() + remainder.len() <= old(bytes.len()) by deduce(bytes.len() + remainder.len() == backing_length, backing_length == old(bytes.len()));
      loop {
       decreases loop(5).iter.len();
       views bytes[0u64..(bytes.len() + remainder.len())];
+      invariant backing_length == old(bytes.len());
+      invariant bytes.len() + remainder.len() <= old(bytes.len());
       invariant backing_length <= 22207u64;
       invariant bytes.len() == backing_length - backing_length % 4u64;
       invariant bytes.len() + remainder.len() == backing_length;
@@ -2443,12 +2280,28 @@ impl adler2::Adler32 {
        have 0 <= ((loop(5).iter.len() as u32) as i32) by deduce(((loop(5).iter.len() as u32) as i32) == at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1, 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32));
        have at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1 <= ((backing_length as u32) as i32) by deduce(1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32));
        have ((loop(5).iter.len() as u32) as i32) <= ((backing_length as u32) as i32) by { rewrite(((loop(5).iter.len() as u32) as i32), at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1); close(); }
-       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32)));
+       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))) by deduce(
+        0 <= ((backing_length as u32) as i32),
+        ((backing_length as u32) as i32) <= 22207,
+        0 <= ((loop(5).iter.len() as u32) as i32),
+        ((loop(5).iter.len() as u32) as i32) <= ((backing_length as u32) as i32)
+       );
        have 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) by deduce(((loop(5).iter.len() as u32) as i32) == at(tail_head, ((loop(5).iter.len() as u32) as i32)) - 1, 1 <= at(tail_head, ((loop(5).iter.len() as u32) as i32)), at(tail_head, ((loop(5).iter.len() as u32) as i32)) <= ((backing_length as u32) as i32), ((backing_length as u32) as i32) <= 22207);
        apply(integer::int32_subtract_to_integer(((backing_length as u32) as i32), ((loop(5).iter.len() as u32) as i32)));
        have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 by deduce(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), ((backing_length as u32) as i32) <= 22207, 0 <= ((loop(5).iter.len() as u32) as i32));
        have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 by deduce(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)));
-       have defined(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32))) - 1);
+       have 0 <= 1 by close();
+       have to_integer(1) <= to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) by {
+        rewrite(to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)));
+        deduce(
+         1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)),
+         defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))),
+         to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32))
+        );
+       }
+       have defined(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32))) - 1) by {
+        apply(integer::int32_nonnegative_subtract_within_value_is_defined((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), 1));
+       }
        have to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 and to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 by { all { to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 <= 2147483647 => { close(); } to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1 >= -2147483648 => { close(); } } }
        apply(integer::int32_subtract_to_integer((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)), 1));
        have 0 <= to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) by deduce(to_integer(((((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1)) == to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) - 1, to_integer(((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)) == to_integer(((backing_length as u32) as i32)) - to_integer(((loop(5).iter.len() as u32) as i32)), 1 <= (((backing_length as u32) as i32) - ((loop(5).iter.len() as u32) as i32)));
@@ -2586,7 +2439,7 @@ impl adler2::Adler32 {
         rewrite(to_integer((backing_length - loop(5).iter.len())), to_integer((backing_length - at(tail_head, loop(5).iter.len())) + 1u64));
         close();
        }
-       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32)));
+       have defined((((backing_length as u32) as i32)) - (((loop(5).iter.len() as u32) as i32))) by close();
       }
      }
 

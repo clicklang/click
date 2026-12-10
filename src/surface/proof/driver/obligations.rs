@@ -49,6 +49,54 @@ impl MissedObligation {
     }
 }
 
+thread_local! {
+    static IN_BUNDLE_AND_DESCENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BUNDLE_WRITTEN_FORMS: std::cell::RefCell<
+        Option<Option<super::super::smart_closures::BundleWrittenForms>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+struct BundleAndDescentGuard(bool);
+
+impl BundleAndDescentGuard {
+    fn set(value: bool) -> Self {
+        Self(IN_BUNDLE_AND_DESCENT.with(|flag| flag.replace(value)))
+    }
+}
+
+impl Drop for BundleAndDescentGuard {
+    fn drop(&mut self) {
+        IN_BUNDLE_AND_DESCENT.with(|flag| flag.set(self.0));
+    }
+}
+
+struct BundleWrittenFormsGuard(bool);
+
+impl BundleWrittenFormsGuard {
+    fn enter() -> Self {
+        let owned = BUNDLE_WRITTEN_FORMS.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(None);
+                true
+            } else {
+                false
+            }
+        });
+        Self(owned)
+    }
+}
+
+impl Drop for BundleWrittenFormsGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            BUNDLE_WRITTEN_FORMS.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+        }
+    }
+}
+
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Closes the back-edge bundle as `close_invariants() by { ... }` with
     /// `close()` on each member. The bundle conjoins its members, balanced for
@@ -61,6 +109,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     pub(in crate::surface::proof) fn plan_invariant_bundle_closure(
         &self,
     ) -> Result<Option<Proof<'a>>, ClickError> {
+        let _written_guard = BundleWrittenFormsGuard::enter();
         let proof = self.proof;
         let result = self.plan_invariant_bundle_member_closure();
         // A search refusal must retain the member it was checking, too. Keep
@@ -912,15 +961,25 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let Some(goal) = driver_proof.goal() else {
             return Ok(None);
         };
+        let in_and_descent = IN_BUNDLE_AND_DESCENT.with(std::cell::Cell::get);
+        let is_and = matches!(goal, Proposition::And(_, _));
         // Expanded preservation proofs already publish their invariant facts.
         // Check exact availability, including conjunction leaves, before
         // opening the planner's search scope or spelling individual members.
-        if let Some(closed) = crate::instrumentation::measure_operation(
-            "surface",
-            "close invariants",
-            "close invariants: exact facts",
-            || attempt::candidate_outcome(driver_proof.driver().apply_step(ProofStep::CloseByFact)),
-        )? {
+        // Skip intermediate `And` nodes once binary descent has started so a
+        // right-nested bundle does not re-scan every remaining leaf per level.
+        if !(in_and_descent && is_and)
+            && let Some(closed) = crate::instrumentation::measure_operation(
+                "surface",
+                "close invariants",
+                "close invariants: exact facts",
+                || {
+                    attempt::candidate_outcome(
+                        driver_proof.driver().apply_step(ProofStep::CloseByFact),
+                    )
+                },
+            )?
+        {
             return Ok(Some(closed));
         }
         let checked_only = crate::surface::proof::implicit_solve_scope::checked_only();
@@ -930,6 +989,82 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             "close invariants: member planning",
         );
         let mut scope = attempt::search_scope("loop invariant bundle closure");
+        // A member is its own clause guarded by the clauses declared before
+        // it. Only that guard prefix is introduced: a clause that is itself
+        // an implication is the member's goal, closed whole, so the `have`
+        // expansion writes keeps its antecedent. The bundle's record of its
+        // declared clauses says where the prefix ends; the right-nested
+        // implication alone cannot.
+        //
+        // Introduce the guard prefix before spelling a leaf's `have` so a
+        // guarded member does not re-lower all earlier invariants inside
+        // `open_have(g1 implies ... implies body)` only to strip them again.
+        let declared = || {
+            driver_proof
+                .written_bundle_member_surfaces(false)
+                .unwrap_or_default()
+        };
+        let mut declared_members = None;
+        let mut is_declared_member = |proof: &Proof<'a>| {
+            if let Some(surface) = proof.surface_goal() {
+                let declared = declared_members.get_or_insert_with(declared);
+                return declared.contains(surface);
+            }
+            let Some(goal) = proof.goal() else {
+                return false;
+            };
+            BUNDLE_WRITTEN_FORMS.with(|cell| {
+                let mut slot = cell.borrow_mut();
+                if let Some(cached) = slot.as_mut() {
+                    let written = cached.get_or_insert_with(|| proof.bundle_written_forms(false));
+                    written.contains_implication_member(goal)
+                } else {
+                    false
+                }
+            })
+        };
+        if matches!(goal, Proposition::Implies(_, _)) && !is_declared_member(driver_proof) {
+            // Later invariant declarations can have a long prefix of guards
+            // from earlier declarations. Introduce that spine iteratively;
+            // one native planner frame per guard overflows before a bounded
+            // tactic can return.
+            let mut introduced = driver_proof.clone();
+            let mut openings = Vec::new();
+            while matches!(introduced.goal(), Some(Proposition::Implies(_, _)))
+                && !is_declared_member(&introduced)
+            {
+                let Some(next) =
+                    attempt::candidate_outcome(introduced.driver().apply_step(ProofStep::Intro))?
+                else {
+                    return Ok(None);
+                };
+                openings.push((introduced, next.clone()));
+                introduced = next;
+            }
+            let introduced_closed = {
+                let _and_guard = BundleAndDescentGuard::set(false);
+                introduced.driver().plan_invariant_bundle_closure()?
+            };
+            if let Some(mut closed) = introduced_closed {
+                for (parent, introduced) in openings.into_iter().rev() {
+                    closed = parent.finish_generated_intro(&introduced, closed)?;
+                }
+                scope.succeed();
+                return Ok(Some(closed));
+            }
+            // A leaf the introduced premises contradict, as a guarded member
+            // `done implies ...` is on a path whose test said `!done`: the
+            // contradiction is between a premise and the context, so the
+            // member closes whole, as `have` would close it.
+            if checked_only {
+                return Ok(None);
+            }
+            let whole = self.close_bundle_member_by_solve()?;
+            if whole.is_some() {
+                scope.succeed();
+            }
+            return Ok(whole);
+        }
         // The generated invariant bundle can have no Surface form. Its
         // conjunction and implication structure is nevertheless checked by
         // the kernel, so descend that structure directly and retain the
@@ -938,13 +1073,53 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // each and then `close()`, as a function's exit closes its
         // `ensures`; expansion writes those `have`s at the back edge. A
         // member's own proof does not take this path again.
-        if !checked_only
+        // When a conjunction contains guarded implication leaves (`g1 implies ...
+        // implies inv_k`), spelling every leaf at the root `And` would open
+        // `have (g1 implies ... implies inv_k)` for all `k`, re-lowering the
+        // earlier invariants quadratically. Descend the `And` tree first so
+        // already-available leaves close directly via `CloseByFact`, and any
+        // remaining leaf introduces its guard spine before spelling only its
+        // unguarded body.
+        let has_guarded_conjunct = is_and && {
+            let mut pending = vec![goal];
+            let mut found = false;
+            while let Some(current) = pending.pop() {
+                match current {
+                    Proposition::And(left, right) => {
+                        pending.push(right);
+                        pending.push(left);
+                    }
+                    Proposition::Implies(_, _) => {
+                        found = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            found
+        };
+        let leaf_surfaces = if !checked_only
+            && !(in_and_descent && is_and)
+            && !has_guarded_conjunct
             && !IN_BUNDLE_MEMBER_HAVE.with(std::cell::Cell::get)
-            && let Some(surfaces) = driver_proof.conjunction_leaf_surfaces(1)
         {
+            let mut cached =
+                BUNDLE_WRITTEN_FORMS.with(|cell| cell.borrow_mut().as_mut().and_then(Option::take));
+            let surfaces = driver_proof.conjunction_leaf_surfaces_with_written(1, &mut cached);
+            BUNDLE_WRITTEN_FORMS.with(|cell| {
+                if let Some(slot) = cell.borrow_mut().as_mut() {
+                    *slot = cached;
+                }
+            });
+            surfaces
+        } else {
+            None
+        };
+        if let Some(surfaces) = leaf_surfaces {
             let mut proof = driver_proof.clone();
             for surface in surfaces {
                 let nested = proof.driver().open_have(surface)?;
+                let _and_guard = BundleAndDescentGuard::set(false);
                 let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
                 let closed = nested.driver().plan_invariant_bundle_closure();
                 IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.set(previous));
@@ -962,12 +1137,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // which can differ from the kernel member in form, as a
             // quantified read projected at the back edge does. The bundle
             // then closes member by member from those facts.
+            let _and_guard = BundleAndDescentGuard::set(false);
             let previous = IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.replace(true));
             let closed = proof.driver().plan_invariant_bundle_closure();
             IN_BUNDLE_MEMBER_HAVE.with(|flag| flag.set(previous));
             return closed;
         }
-        if matches!(goal, Proposition::And(_, _)) {
+        if is_and {
+            let _and_guard = BundleAndDescentGuard::set(true);
             let (split_proof, split, ids) = driver_proof.split_focused_both()?;
             let marker = split_proof.conjunction_checkpoint(ids)?;
             let Some(left) = split_proof
@@ -989,62 +1166,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 scope.succeed();
             }
             return result;
-        }
-        // A member is its own clause guarded by the clauses declared before
-        // it. Only that guard prefix is introduced: a clause that is itself
-        // an implication is the member's goal, closed whole, so the `have`
-        // expansion writes keeps its antecedent. The bundle's record of its
-        // declared clauses says where the prefix ends; the right-nested
-        // implication alone cannot.
-        let declared = || {
-            driver_proof
-                .written_bundle_member_surfaces(false)
-                .unwrap_or_default()
-        };
-        let mut declared_members = None;
-        let mut is_declared_member = |proof: &Proof<'a>| {
-            let declared = declared_members.get_or_insert_with(declared);
-            proof
-                .surface_goal()
-                .is_some_and(|surface| declared.contains(surface))
-        };
-        if matches!(goal, Proposition::Implies(_, _)) && !is_declared_member(driver_proof) {
-            // Later invariant declarations can have a long prefix of guards
-            // from earlier declarations. Introduce that spine iteratively;
-            // one native planner frame per guard overflows before a bounded
-            // tactic can return.
-            let mut introduced = driver_proof.clone();
-            let mut openings = Vec::new();
-            while matches!(introduced.goal(), Some(Proposition::Implies(_, _)))
-                && !is_declared_member(&introduced)
-            {
-                let Some(next) =
-                    attempt::candidate_outcome(introduced.driver().apply_step(ProofStep::Intro))?
-                else {
-                    return Ok(None);
-                };
-                openings.push((introduced, next.clone()));
-                introduced = next;
-            }
-            if let Some(mut closed) = introduced.driver().plan_invariant_bundle_closure()? {
-                for (parent, introduced) in openings.into_iter().rev() {
-                    closed = parent.finish_generated_intro(&introduced, closed)?;
-                }
-                scope.succeed();
-                return Ok(Some(closed));
-            }
-            // A leaf the introduced premises contradict, as a guarded member
-            // `done implies ...` is on a path whose test said `!done`: the
-            // contradiction is between a premise and the context, so the
-            // member closes whole, as `have` would close it.
-            if checked_only {
-                return Ok(None);
-            }
-            let whole = self.close_bundle_member_by_solve()?;
-            if whole.is_some() {
-                scope.succeed();
-            }
-            return Ok(whole);
         }
         if checked_only {
             return Ok(None);
