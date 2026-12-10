@@ -1037,11 +1037,14 @@ impl SharedIntegerRangeEndpoint {
         if let Some(node) = root.retained_range_endpoint() {
             return Some(Self { node });
         }
-        SharedMachineIntegerTerm::from_shared(
-            MachineIntegerType::Int32,
-            root.with_machine_observation_type(MachineIntegerType::Int32),
-        )
-        .map(|node| Self { node })
+        SharedMachineIntegerTerm::from_shared_same_width(MachineIntegerType::Int32, &root)
+            .or_else(|| {
+                SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    root.with_machine_observation_type(MachineIntegerType::Int32),
+                )
+            })
+            .map(|node| Self { node })
     }
 
     pub(crate) fn machine_operand(&self) -> &SharedMachineIntegerTerm {
@@ -1132,6 +1135,18 @@ pub enum MachineIntegerType {
 }
 
 impl MachineIntegerType {
+    /// The signed format of this format's width: the one format a width's
+    /// erased roots ([`crate::kernel::ErasedRoot`]) are keyed at.
+    pub(crate) fn signed_of_width(self) -> Self {
+        match self {
+            Self::Int8 | Self::UInt8 => Self::Int8,
+            Self::Int16 | Self::UInt16 => Self::Int16,
+            Self::Int32 | Self::UInt32 => Self::Int32,
+            Self::Int64 | Self::UInt64 => Self::Int64,
+            Self::Int128 | Self::UInt128 => Self::Int128,
+        }
+    }
+
     /// Make a symbolic value for a fresh declaration or proof binder.
     pub fn symbolic_value(self, variable: Variable) -> ProgramValue {
         match self {
@@ -1232,9 +1247,51 @@ struct SharedMachineIntegerNode {
     reading: OnceLock<Option<IntegerTerm>>,
 }
 
+/// A shared observation's root at the observation's format. A same-width
+/// observation may be interned from its source root of the other signedness;
+/// the typed reading is then built on first request.
+struct TypedRoot {
+    source: KernelTerm,
+    typed: OnceLock<KernelTerm>,
+    /// The erased root this observation is keyed by, held so that its id
+    /// stays assigned while the observation lives.
+    _erased: Option<crate::kernel::ErasedRoot>,
+}
+
+impl TypedRoot {
+    fn new(source: KernelTerm, erased: Option<crate::kernel::ErasedRoot>) -> Self {
+        Self {
+            source,
+            typed: OnceLock::new(),
+            _erased: erased,
+        }
+    }
+
+    fn get(&self, ty: MachineIntegerType) -> &KernelTerm {
+        if self.source.ty() == &KernelType::Program(ty.program_type()) {
+            return &self.source;
+        }
+        self.typed.get_or_init(|| {
+            debug_assert!(
+                matches!(self.source.ty(), KernelType::Program(program)
+                    if MachineIntegerType::from_program_type(*program)
+                        .is_some_and(|source| source.format().width() == ty.format().width())),
+                "only a same-width reading is built lazily"
+            );
+            let typed = self.source.with_machine_observation_type(ty);
+            debug_assert_eq!(
+                typed.erased_root().map(|root| root.id()),
+                self.source.erased_root().map(|root| root.id()),
+                "a lazy reading has its source's erased root"
+            );
+            typed
+        })
+    }
+}
+
 enum MachineIntegerOperand {
     Shared {
-        term: KernelTerm,
+        root: TypedRoot,
         native_source: OnceLock<MachineIntegerNativeSource>,
         structural: OnceLock<MachineWordSpelling>,
     },
@@ -1662,10 +1719,7 @@ impl SharedMachineIntegerTerm {
         }
         let key = MachineIntegerKey {
             ty,
-            source: MachineIntegerSourceKey::Shared {
-                id: root.id(),
-                fingerprint: root.fingerprint(),
-            },
+            source: MachineIntegerSourceKey::shared(ty, &root),
         };
         Some(Self::find_existing(&key))
     }
@@ -1950,6 +2004,47 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    /// [`Self::from_shared`] of `root`'s same-width reading at `ty`, without
+    /// building that reading: the observation is keyed by `root`'s erased
+    /// root, and builds the reading only when a consumer asks for its root.
+    /// `None` when `root` is of another width or has no erased root; the
+    /// caller then builds the reading as before.
+    pub(crate) fn from_shared_same_width(
+        ty: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<Self> {
+        let KernelType::Program(program) = root.ty() else {
+            return None;
+        };
+        let source = MachineIntegerType::from_program_type(*program)?;
+        if source.format().width() != ty.format().width() || !root.is_shared_machine_operand() {
+            return None;
+        }
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, root);
+        erased.as_ref()?;
+        crate::instrumentation::record_deterministic_work(1);
+        Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(root.clone(), erased),
+                native_source: OnceLock::new(),
+                structural: OnceLock::new(),
+            }
+        }))
+    }
+
+    /// [`Self::observe_shared`] of `root`'s same-width reading at `ty`, without
+    /// building it. Normalization leaves a root without an opaque boundary
+    /// unchanged, at either signedness, so this is `from_shared_same_width`.
+    pub(crate) fn observe_shared_same_width(
+        ty: MachineIntegerType,
+        root: &KernelTerm,
+    ) -> Option<Self> {
+        if root.has_opaque_observation_boundary() {
+            return None;
+        }
+        Self::from_shared_same_width(ty, root)
+    }
+
     /// Retain exact operand identity, including producer and read metadata.
     pub(crate) fn from_shared(ty: MachineIntegerType, term: KernelTerm) -> Option<Self> {
         if term.ty() != &KernelType::Program(ty.program_type()) || !term.is_shared_machine_operand()
@@ -1957,20 +2052,14 @@ impl SharedMachineIntegerTerm {
             return None;
         }
         crate::instrumentation::record_deterministic_work(1);
-        Some(Self::intern_key(
-            MachineIntegerKey {
-                ty,
-                source: MachineIntegerSourceKey::Shared {
-                    id: term.id(),
-                    fingerprint: term.fingerprint(),
-                },
-            },
-            || MachineIntegerOperand::Shared {
-                term,
+        let (source, erased) = MachineIntegerSourceKey::shared_with_root(ty, &term);
+        Some(Self::intern_key(MachineIntegerKey { ty, source }, || {
+            MachineIntegerOperand::Shared {
+                root: TypedRoot::new(term, erased),
                 native_source: OnceLock::new(),
                 structural: OnceLock::new(),
-            },
-        ))
+            }
+        }))
     }
 
     fn intern_native_identity(ty: MachineIntegerType, value: &OldMachineTerm) -> Self {
@@ -2073,8 +2162,8 @@ impl SharedMachineIntegerTerm {
             | MachineIntegerOperand::ExactWritten { value: slot, .. } => {
                 Some(slot.match_scrutinee()?.old_form())
             }
-            MachineIntegerOperand::Shared { term, .. } => {
-                MachineOperandView::Shared(term).match_scrutinee()
+            MachineIntegerOperand::Shared { root, .. } => {
+                MachineOperandView::Shared(root.get(self.ty())).match_scrutinee()
             }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.match_scrutinee(),
             MachineIntegerOperand::Selected {
@@ -2104,7 +2193,7 @@ impl SharedMachineIntegerTerm {
                 identity.as_ref().and_then(Self::shared_operand)
             }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
-            MachineIntegerOperand::Shared { term, .. } => Some(term),
+            MachineIntegerOperand::Shared { root, .. } => Some(root.get(self.ty())),
             MachineIntegerOperand::Application { .. }
             | MachineIntegerOperand::Written(_)
             | MachineIntegerOperand::ExactWritten { .. } => None,
@@ -2132,6 +2221,13 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::Written(value)
             | MachineIntegerOperand::ExactWritten { value, .. } => Some(value.written()),
         }
+    }
+
+    /// Whether this observation, interned from a root of the other
+    /// signedness, has built its typed reading.
+    #[cfg(test)]
+    pub(crate) fn built_same_width_reading(&self) -> bool {
+        matches!(&self.0.operand, MachineIntegerOperand::Shared { root, .. } if root.typed.get().is_some())
     }
 
     #[cfg(test)]
@@ -2171,11 +2267,11 @@ impl SharedMachineIntegerTerm {
     pub(in crate::kernel) fn unexported_read_leaf(&self) -> Option<&OldMachineTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Shared {
-                term,
+                root,
                 native_source,
                 structural,
             } if native_source.get().is_none() && structural.get().is_none() => {
-                term.machine_read_leaf()
+                root.get(self.ty()).machine_read_leaf()
             }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.unexported_read_leaf(),
             _ => None,
@@ -2192,11 +2288,12 @@ impl SharedMachineIntegerTerm {
             }
             MachineIntegerOperand::ExactShared { producer, .. } => producer.structural_value(),
             MachineIntegerOperand::Shared {
-                term, structural, ..
+                root, structural, ..
             } => structural
                 .get_or_init(|| {
                     MachineWordSpelling::Output(
-                        KernelTermExport::machine(term).expect("shared machine operand"),
+                        KernelTermExport::machine(root.get(self.ty()))
+                            .expect("shared machine operand"),
                     )
                 })
                 .written(),
@@ -2211,7 +2308,7 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::Selected { .. } => self.structural_value(),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.value(),
             MachineIntegerOperand::Shared {
-                term,
+                root,
                 native_source,
                 structural,
             } => {
@@ -2220,7 +2317,8 @@ impl SharedMachineIntegerTerm {
                         MachineIntegerNativeSource::Structural
                     } else {
                         MachineIntegerNativeSource::Written(MachineWordSpelling::Output(
-                            KernelTermExport::machine(term).expect("shared machine operand"),
+                            KernelTermExport::machine(root.get(self.ty()))
+                                .expect("shared machine operand"),
                         ))
                     }
                 }) {
@@ -2373,6 +2471,13 @@ enum MachineIntegerSourceKey {
         id: u64,
         fingerprint: u64,
     },
+    // A root that is not a conditional, match or address, by its erased
+    // root's id: every same-width reading of the root has this key. The
+    // fingerprint is the typed reading's, so hashes match a typed twin's.
+    Erased {
+        id: u64,
+        fingerprint: u64,
+    },
     Address {
         arena: u32,
         value: AddressKey,
@@ -2393,13 +2498,55 @@ enum MachineIntegerSourceKey {
 }
 impl Hash for MachineIntegerSourceKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        std::mem::discriminant(self).hash(state);
+        // An erased key hashes as the typed twin's `Shared` key would.
         match self {
-            Self::Shared { fingerprint, .. } => fingerprint.hash(state),
+            Self::Erased { .. } => std::mem::discriminant(&Self::Shared {
+                id: 0,
+                fingerprint: 0,
+            })
+            .hash(state),
+            _ => std::mem::discriminant(self).hash(state),
+        }
+        match self {
+            Self::Shared { fingerprint, .. } | Self::Erased { fingerprint, .. } => {
+                fingerprint.hash(state)
+            }
             Self::Address { value, .. } => value.hash(state),
             Self::Scalar { value, .. } => value.hash(state),
             Self::Compound { fingerprint, .. } => fingerprint.hash(state),
             Self::Application { application, .. } => application.hash(state),
+        }
+    }
+}
+
+impl MachineIntegerSourceKey {
+    /// The key of a shared root observed at `ty`: its erased root when it has
+    /// one, so a same-width reading built or not shares it.
+    fn shared(ty: MachineIntegerType, term: &KernelTerm) -> Self {
+        Self::shared_with_root(ty, term).0
+    }
+
+    /// [`Self::shared`], with the erased root its key names: an observation
+    /// interned under the key holds it.
+    fn shared_with_root(
+        ty: MachineIntegerType,
+        term: &KernelTerm,
+    ) -> (Self, Option<crate::kernel::ErasedRoot>) {
+        match term.erased_root() {
+            Some(erased) => (
+                Self::Erased {
+                    id: erased.id(),
+                    fingerprint: term.fingerprint_at(ty),
+                },
+                Some(erased),
+            ),
+            None => (
+                Self::Shared {
+                    id: term.id(),
+                    fingerprint: term.fingerprint(),
+                },
+                None,
+            ),
         }
     }
 }

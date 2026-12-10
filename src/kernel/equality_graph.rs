@@ -206,11 +206,14 @@ impl MachineAtom {
         match value {
             crate::kernel::MachineOperandView::Old(value) => Self::new(ty, value.clone()),
             crate::kernel::MachineOperandView::Shared(root) => Self(
-                crate::kernel::SharedMachineIntegerTerm::observe_shared(
-                    ty,
-                    root.with_machine_observation_type(ty),
-                )
-                .expect("typed numeric endpoint"),
+                crate::kernel::SharedMachineIntegerTerm::observe_shared_same_width(ty, root)
+                    .or_else(|| {
+                        crate::kernel::SharedMachineIntegerTerm::observe_shared(
+                            ty,
+                            root.with_machine_observation_type(ty),
+                        )
+                    })
+                    .expect("typed numeric endpoint"),
             ),
         }
     }
