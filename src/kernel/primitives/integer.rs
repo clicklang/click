@@ -2589,6 +2589,18 @@ impl SharedIntegerTerm {
         self.0.is_literal_integer_arithmetic()
     }
 
+    /// The value reading of this term's machine observation (rule W), when
+    /// it reads as something other than itself: the observation's own
+    /// memoized [`SharedMachineIntegerTerm::value_reading`]. The Integer's
+    /// compatibility output is not built.
+    pub(crate) fn observation_value_reading(&self) -> Option<SharedIntegerTerm> {
+        self.0
+            .exact_shared_integer_observation()?
+            .value_reading()
+            .cloned()
+            .map(Into::into)
+    }
+
     pub(super) fn mathematical_id(root: &KernelTerm) -> u64 {
         (1 << 63) | root.id()
     }
