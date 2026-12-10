@@ -94,11 +94,14 @@ impl KernelTerm {
                 }
                 (KernelTermNode::AlgebraicCall(a), KernelTermNode::AlgebraicCall(b))
                     if a.name == b.name
-                        && a.shared_machine_arguments == b.shared_machine_arguments
-                        && a.arguments.len() == b.arguments.len() =>
+                        && a.arguments.len() == b.arguments.len()
+                        && same_carriers(
+                            &a.shared_machine_arguments,
+                            &b.shared_machine_arguments,
+                        ) =>
                 {
-                    // SharedMachine arguments compare their original carrier IDs,
-                    // not their exported machine syntax or pointer annotations.
+                    // SharedMachine arguments compare as native arguments do
+                    // ([`same_carriers`]); the others compare structurally.
                     pending.extend(
                         a.arguments
                             .iter()
@@ -178,6 +181,25 @@ impl KernelTerm {
         }
         Some(true)
     }
+}
+
+/// Whether two calls' SharedMachine carriers are the same native arguments:
+/// by the word's storage key ([`ArgumentKey::shared_machine`]), so pointer
+/// declaration metadata is payload, not identity, as in native equality.
+/// Transitional with that key; see `roadmap/kernel-term-split.md`.
+fn same_carriers(
+    left: &[Option<SharedMachineIntegerTerm>],
+    right: &[Option<SharedMachineIntegerTerm>],
+) -> bool {
+    use crate::kernel::execution_value::storage_keys::ArgumentKey;
+    left.len() == right.len()
+        && left.iter().zip(right).all(|pair| match pair {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a == b || ArgumentKey::shared_machine(a) == ArgumentKey::shared_machine(b)
+            }
+            _ => false,
+        })
 }
 
 #[cfg(test)]

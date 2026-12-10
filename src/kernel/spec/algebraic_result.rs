@@ -172,8 +172,10 @@ mod storage_tests {
     use super::*;
     use crate::kernel::VerificationSession;
 
+    /// Program fields holding calls over the two forms of one word argument
+    /// are one field, and each keeps its exact payload on the way back out.
     #[test]
-    fn imported_program_fields_preserve_native_call_argument_carriers() {
+    fn imported_program_fields_over_the_two_word_argument_forms_are_one_field() {
         let _session = VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(1012150));
         let call = |argument| {
@@ -190,10 +192,10 @@ mod storage_tests {
         let b = AlgebraicValue::Program(call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         )));
-        assert_ne!(a, b);
+        assert_eq!(a, b);
         let stored_a = AlgebraicFieldResult::from_native(a.clone());
         let stored_b = AlgebraicFieldResult::from_native(b.clone());
-        assert_ne!(stored_a, stored_b);
+        assert_eq!(stored_a, stored_b);
         assert_eq!(stored_a.into_native(), a);
         assert_eq!(stored_b.into_native(), b);
     }

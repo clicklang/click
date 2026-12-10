@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn native_call_argument_carrier_identity_survives_storage() {
+    fn calls_over_either_word_argument_form_are_one_stored_value() {
         use crate::kernel::{PureFunctionArgument, SharedMachineIntegerTerm};
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(996939));
@@ -225,10 +225,10 @@ mod tests {
         let b = call(PureFunctionArgument::SharedMachine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
         ));
-        assert_ne!(a, b);
+        assert_eq!(a, b);
         let stored_a = RetainedProgramValue::from(a.clone());
         let stored_b = RetainedProgramValue::from(b.clone());
-        assert_ne!(stored_a, stored_b);
+        assert_eq!(stored_a, stored_b);
         assert_eq!(stored_a.old_form(), &a);
         assert_eq!(stored_b.old_form(), &b);
     }

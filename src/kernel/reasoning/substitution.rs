@@ -3385,8 +3385,9 @@ fn collect_sequence_bound_variables(sequence: &SequenceTerm, variables: &mut BTr
 }
 
 /// Resource fields read a retained machine word through its operand, as
-/// [`ExecutionValue::machine`] gives it, without exporting the field; other
-/// fields walk their stored value.
+/// [`ExecutionValue::machine`] gives it, and a pointer through
+/// [`crate::kernel::ResourceFieldValues::pointer`], without exporting the
+/// field; other fields walk their stored value.
 fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
@@ -3397,10 +3398,13 @@ fn collect_resource_field_bound_variables(
             .and_then(ExecutionValue::machine)
         {
             Some((_, operand)) => collect_machine_bound_variables(operand, variables),
-            None => collect_algebraic_value_bound_variables(
-                fields.get(index).expect("field index"),
-                variables,
-            ),
+            None => match fields.pointer(index) {
+                Some(pointer) => collect_written_pointer_bound_variables(pointer, variables),
+                None => collect_algebraic_value_bound_variables(
+                    fields.get(index).expect("field index"),
+                    variables,
+                ),
+            },
         }
     }
 }
@@ -3413,6 +3417,16 @@ fn collect_expression_value_bound_variables(
         collect_machine_bound_variables(operand, variables);
     } else {
         collect_program_value_bound_variables(&value.native(), variables);
+    }
+}
+
+/// The addresses and wide-pointer metadata a pointer mentions.
+fn collect_written_pointer_bound_variables(pointer: &Pointer, variables: &mut BTreeSet<Variable>) {
+    for address in pointer.pointers() {
+        collect_pointer_bound_variables(address, variables);
+    }
+    for count in pointer.metadata_operands() {
+        collect_machine_bound_variables(count, variables);
     }
 }
 
@@ -3448,12 +3462,7 @@ fn collect_program_value_bound_variables(value: &ProgramValue, variables: &mut B
             collect_machine_bound_variables(operand, variables);
         }
         ProgramValue::Pointer(pointer) => {
-            for address in pointer.pointers() {
-                collect_pointer_bound_variables(address, variables);
-            }
-            for count in pointer.metadata_operands() {
-                collect_machine_bound_variables(count, variables);
-            }
+            collect_written_pointer_bound_variables(pointer, variables)
         }
         ProgramValue::Parameter(term) => collect_algebraic_bound_variables(term, variables),
         ProgramValue::Void => {}
@@ -12365,6 +12374,50 @@ mod scalar_producer_bound_variable_tests {
             collect_algebraic_value_bound_variables(fields.get(index).unwrap(), &mut exported);
         }
         assert!(words > 0, "no retained word field was built");
+        assert!(!exported.is_empty(), "the exports carry no bound variables");
+        assert_eq!(retained, exported);
+    }
+
+    /// A retained pointer field, borrowed as its written pointer, binds
+    /// exactly the variables its compatibility export binds.
+    #[test]
+    fn a_retained_pointer_field_keeps_its_exported_bound_variables() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = |variable| Address::symbolic(Variable(variable));
+        let plain = Pointer::new(address(1_099_500), ProgramType::Int32Pointer);
+        let pointers = vec![
+            plain.clone(),
+            plain.clone().with_test_provenance(address(1_099_501)),
+            plain.clone().with_address(Address::new(
+                AddressBase::Symbolic(Variable(1_099_502)),
+                AddressOffset::constant(8),
+            )),
+            plain.with_element_count(OldMachineTerm::var(Variable(1_099_503))),
+        ];
+        let fields = crate::kernel::ResourceFieldValues::from_minted(
+            pointers
+                .into_iter()
+                .map(|pointer| AlgebraicValue::Program(ProgramValue::Pointer(pointer)))
+                .collect(),
+        );
+        let mut borrowed = 0;
+        let mut retained = BTreeSet::new();
+        collect_resource_field_bound_variables(&fields, &mut retained);
+        let mut exported = BTreeSet::new();
+        for index in 0..fields.len() {
+            borrowed += usize::from(
+                fields
+                    .retained_program(index)
+                    .and_then(|value| match value {
+                        ExecutionValue::Shared(root) => root.pointer_payload(),
+                        ExecutionValue::Native(_) => None,
+                    })
+                    .and_then(crate::kernel::SharedPointer::written_view)
+                    .is_some(),
+            );
+            collect_algebraic_value_bound_variables(fields.get(index).unwrap(), &mut exported);
+        }
+        assert!(borrowed > 0, "no retained pointer field was borrowed");
         assert!(!exported.is_empty(), "the exports carry no bound variables");
         assert_eq!(retained, exported);
     }

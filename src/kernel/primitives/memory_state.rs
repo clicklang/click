@@ -2504,7 +2504,9 @@ fn recorded_integer_operand(value: &ProgramValue) -> Option<MachineOperandView<'
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RecordedInteger<'a> {
     Leaf(WrittenMachineLeaf),
-    ApplicationCount(usize),
+    /// The counted application's payload (equality) and its creation number
+    /// (the fingerprint, which must not change between runs).
+    ApplicationCount(usize, u64),
     Read(u64, LoadKind),
     Compound(&'a OldMachineTerm),
 }
@@ -2518,7 +2520,10 @@ impl<'a> From<&'a OldMachineTerm> for RecordedInteger<'a> {
 impl<'a> RecordedInteger<'a> {
     fn from_operand(operand: MachineOperandView<'a>) -> Option<Self> {
         if let Some(application) = operand.counted_application() {
-            return Some(Self::ApplicationCount(application.payload_id()));
+            return Some(Self::ApplicationCount(
+                application.payload_id(),
+                application.payload_creation(),
+            ));
         }
         if let Some(leaf) = operand.written_leaf() {
             return Some(Self::Leaf(leaf));
@@ -2548,7 +2553,7 @@ impl<'a> RecordedInteger<'a> {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         match self {
             Self::Compound(term) => return held_term_fingerprint(term),
-            Self::ApplicationCount(payload) => hash_held_count(payload, &mut hash),
+            Self::ApplicationCount(_, creation) => hash_held_count(creation, &mut hash),
             Self::Leaf(leaf) => leaf.hash(&mut hash),
             Self::Read(..) => return held_read_fingerprint(),
         }
@@ -2620,8 +2625,9 @@ fn recorded_operand_fingerprint(operand: MachineOperandView<'_>) -> Option<u64> 
     }
 }
 
-fn hash_held_count(payload: usize, hash: &mut impl std::hash::Hasher) {
-    ("application count", payload).hash(hash);
+/// A counted application's bucket: its creation number, never its address.
+fn hash_held_count(creation: u64, hash: &mut impl std::hash::Hasher) {
+    ("application count", creation).hash(hash);
 }
 
 /// The part of an operator's written shape used to select a local-name
@@ -2687,7 +2693,7 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     if let Some(application) = MachineOperandView::Old(term).counted_application() {
-        hash_held_count(application.payload_id(), &mut hasher);
+        hash_held_count(application.payload_creation(), &mut hasher);
         return hasher.finish();
     }
     held_term_atom(term, &mut hasher);
@@ -2806,7 +2812,7 @@ pub(in crate::kernel) fn held_kernel_term_fingerprint(term: &KernelTerm) -> Opti
     }
     let producer = term.retained_observation_producer();
     if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
-        hash_held_count(application.payload_id(), &mut hash);
+        hash_held_count(application.payload_creation(), &mut hash);
         return Some(hash.finish());
     }
     held_kernel_term_atom(term, &mut hash)?;

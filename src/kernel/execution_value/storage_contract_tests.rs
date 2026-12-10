@@ -1787,8 +1787,10 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     memory_matrix(&values);
 }
 
+/// A machine word is the same call argument as a `Value` and as a
+/// `SharedMachine`: the two float calls are one value in every layer.
 #[test]
-fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
+fn float_calls_over_the_two_word_argument_forms_are_one_value() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(998610));
     let arguments = [
@@ -1806,7 +1808,8 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
             arguments: vec![argument],
         })
     });
-    assert_ne!(values[0], values[1]);
+    assert_eq!(values[0], values[1]);
+    assert_eq!(hash(&values[0]), hash(&values[1]));
     for a in &values {
         for b in &values {
             let left = retained(a);
@@ -2356,6 +2359,8 @@ fn algebraic_storage_keys_preserve_native_order_and_carrier_classes() {
         .iter()
         .map(|value| ProgramValue::Parameter(Box::new(value.clone())))
         .collect();
+    // The two forms of one word argument are one call.
+    assert_eq!(natives[11], natives[12]);
     let shared: Vec<_> = values
         .iter()
         .map(|value| {
@@ -2580,8 +2585,10 @@ fn deep_pointer_storage_keys_use_a_small_stack() {
         .unwrap();
 }
 
+/// Memory cells holding calls over the two forms of one word argument,
+/// `Value` and `SharedMachine`, are one cell.
 #[test]
-fn memory_numeric_keys_keep_native_syntax_instead_of_local_observations() {
+fn memory_cells_over_the_two_word_argument_forms_are_one_cell() {
     let _session = VerificationSession::enter();
     let word = OldMachineTerm::var(Variable(998795));
     let call = |arg| {
@@ -2598,7 +2605,7 @@ fn memory_numeric_keys_keep_native_syntax_instead_of_local_observations() {
     let b = call(PureFunctionArgument::SharedMachine(
         SharedMachineIntegerTerm::intern(MachineIntegerType::UInt32, word),
     ));
-    assert_ne!(a, b);
+    assert_eq!(a, b);
     assert_eq!(
         StoredExecutionValue::from(a.clone()),
         StoredExecutionValue::from(b.clone())
@@ -2607,7 +2614,8 @@ fn memory_numeric_keys_keep_native_syntax_instead_of_local_observations() {
         StoredMemoryValue::from(a.clone()),
         StoredMemoryValue::from(b.clone()),
     ];
-    assert_ne!(cells[0], cells[1]);
+    assert_eq!(cells[0], cells[1]);
+    assert_eq!(hash(&cells[0]), hash(&cells[1]));
     assert_eq!(cells[0].cmp(&cells[1]), a.cmp(&b));
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(b));
     let retained = StoredMemoryValue::from(ExecutionValue::Shared(root));
@@ -3022,5 +3030,63 @@ fn narrow_store_comparison_keeps_distinct_versions_and_held_reads() {
             touch_load_equality(&first, &second, &cell, kind),
             Some(AtomicMemoryLoadEqualityEvidence::ShownValue)
         ));
+    }
+}
+
+/// At every machine format, a word is one argument whether written as a
+/// `Value` or as a `SharedMachine`: equal, hashed alike, and placed alike
+/// among the other arguments, so the order stays total. A call over either
+/// form is one value.
+#[test]
+fn word_arguments_are_one_argument_in_both_forms_at_every_format() {
+    use std::cmp::Ordering;
+    let _session = VerificationSession::enter();
+    let formats = [
+        MachineIntegerType::Int8,
+        MachineIntegerType::Int16,
+        MachineIntegerType::Int32,
+        MachineIntegerType::UInt8,
+        MachineIntegerType::UInt16,
+        MachineIntegerType::UInt32,
+        MachineIntegerType::Int64,
+        MachineIntegerType::UInt64,
+        MachineIntegerType::Int128,
+        MachineIntegerType::UInt128,
+    ];
+    let mut pairs = Vec::new();
+    for (index, format) in formats.into_iter().enumerate() {
+        for variable in [998_960 + 2 * index as u64, 998_961 + 2 * index as u64] {
+            let value = PureFunctionArgument::Value(format.symbolic_value(Variable(variable)));
+            let shared = PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::var(Variable(variable)),
+            ));
+            assert_eq!(value, shared, "{format:?}");
+            assert_eq!(value.cmp(&shared), Ordering::Equal, "{format:?}");
+            assert_eq!(hash(&value), hash(&shared), "{format:?}");
+            let call = |argument| {
+                crate::kernel::float32(OldMachineTerm::ClickFunctionApplication {
+                    name: "word_argument_forms".into(),
+                    arguments: vec![argument],
+                })
+            };
+            let calls = [call(value.clone()), call(shared.clone())];
+            assert_eq!(calls[0], calls[1], "{format:?}");
+            assert_eq!(hash(&calls[0]), hash(&calls[1]), "{format:?}");
+            assert_eq!(
+                StoredMemoryValue::from(calls[0].clone()),
+                StoredMemoryValue::from(calls[1].clone()),
+                "{format:?}"
+            );
+            pairs.push((value, shared));
+        }
+    }
+    for (left_value, left_shared) in &pairs {
+        for (right_value, right_shared) in &pairs {
+            let order = left_value.cmp(right_value);
+            assert_eq!(left_shared.cmp(right_shared), order);
+            assert_eq!(left_value.cmp(right_shared), order);
+            assert_eq!(left_shared.cmp(right_value), order);
+        }
     }
 }

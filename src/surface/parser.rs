@@ -23,7 +23,7 @@ pub(in crate::surface) use spec_arithmetic::mixed_narrow_arithmetic_message;
 pub(super) use spec_arithmetic::written_integer_parameters;
 pub(super) mod tokenizer;
 use cpp_model::rewrite_model_accessors;
-use name_table::{NameKind, NameScope, NameTable, ShadowRestore};
+use name_table::{NameKind, NameScope, NameTable, ResourceTargets, ShadowRestore};
 use rust_syntax::rust_signature_hint;
 
 use crate::languages::SourceLanguage;
@@ -1338,6 +1338,8 @@ struct Parser {
     /// contract bindings, Integer parameters and lets, theorem parameters
     /// and proof binders (see [`NameKind`]).
     names: NameTable,
+    /// The hidden-record calls declared as inputs of the current function.
+    entry_resource_targets: ResourceTargets,
     /// Pure functions declared `-> Integer`, whose calls are Integer
     /// operands.
     integer_function_names: BTreeSet<String>,
@@ -2445,6 +2447,7 @@ impl Parser {
             current_aggregate_result: false,
             current_local_pointers: BTreeSet::new(),
             names: NameTable::default(),
+            entry_resource_targets: ResourceTargets::default(),
             integer_function_names: BTreeSet::new(),
             proposition_function_names: BTreeSet::new(),
             pointer_result_functions: BTreeSet::new(),
@@ -5462,8 +5465,10 @@ impl Parser {
         // A generic Rust function's abstract type parameters, which its
         // signature declares, are in scope for its contract too.
         let previous_abstract = self.rust_abstract_type_parameters.clone();
+        let previous_entry_targets = std::mem::take(&mut self.entry_resource_targets);
         let block = self.parse_function_block_in_scope(external);
         self.rust_abstract_type_parameters = previous_abstract;
+        self.entry_resource_targets = previous_entry_targets;
         block
     }
 
@@ -6025,6 +6030,7 @@ impl Parser {
                         return Err(self.value_binder_refusal(false));
                     }
                     let resource = self.parse_function_contract_memory_binding()?;
+                    self.record_entry_resource_target(&resource);
                     let proof = self.parse_proof_clause_or_default()?;
                     let binder_resource =
                         apply_contract_lets_to_resource_clause(resource.clone(), &contract_lets)
@@ -6108,6 +6114,7 @@ impl Parser {
                         return Err(self.value_binder_refusal(false));
                     }
                     let resource = self.parse_function_contract_memory_binding()?;
+                    self.record_entry_resource_target(&resource);
                     if self.peek_ident() == Some("as") {
                         self.position += 1;
                         if !matches!(resource, ResourceClause::Declared { .. }) {
@@ -6629,6 +6636,10 @@ impl Parser {
             one_call_proof: false,
             tactic_procedure: false,
             requires,
+            unnamed_entry_resource_calls: {
+                let calls = self.entry_resource_targets.unnamed_call_spellings();
+                (!calls.is_empty()).then(|| std::sync::Arc::new(calls))
+            },
             requirement_source_clauses,
             decreases,
             structural_clauses: StructuralClauses::default(),
@@ -8456,7 +8467,14 @@ impl Parser {
     }
 
     fn parse_resource_subject(&mut self) -> Result<ResourceSubject, ClickError> {
-        let mut left = self.parse_resource_subject_atom()?;
+        self.parse_resource_subject_in_state(false)
+    }
+
+    fn parse_resource_subject_in_state(
+        &mut self,
+        at_function_entry: bool,
+    ) -> Result<ResourceSubject, ClickError> {
+        let mut left = self.parse_resource_subject_atom(at_function_entry)?;
         let mut operands = 1;
         while self.peek() == Some(&Token::Star) {
             self.check_expression_chain_limit(operands)?;
@@ -8464,7 +8482,7 @@ impl Parser {
             self.position += 1;
             left = ResourceSubject::Star(
                 Box::new(left),
-                Box::new(self.parse_resource_subject_atom()?),
+                Box::new(self.parse_resource_subject_atom(at_function_entry)?),
             );
         }
         Ok(left)
@@ -8483,10 +8501,13 @@ impl Parser {
         .then_some(start + 3 - position)
     }
 
-    fn parse_resource_subject_atom(&mut self) -> Result<ResourceSubject, ClickError> {
+    fn parse_resource_subject_atom(
+        &mut self,
+        at_function_entry: bool,
+    ) -> Result<ResourceSubject, ClickError> {
         if self.peek() == Some(&Token::LParen) {
             self.position += 1;
-            let resource = self.parse_resource_subject()?;
+            let resource = self.parse_resource_subject_in_state(at_function_entry)?;
             self.expect(Token::RParen)?;
             return Ok(resource);
         }
@@ -8530,7 +8551,14 @@ impl Parser {
             self.position += 2;
             let selector = self.parse_program_point_selector()?;
             self.expect(Token::Comma)?;
-            let resource = self.parse_resource_subject()?;
+            let at_function_entry = matches!(
+                selector,
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Function,
+                    kind: ProgramPointKind::Entry,
+                })
+            );
+            let resource = self.parse_resource_subject_in_state(at_function_entry)?;
             self.expect(Token::RParen)?;
             let mut names = BTreeSet::new();
             collect_current_resource_subject_variables(&resource, &mut names);
@@ -8631,6 +8659,31 @@ impl Parser {
             self.expect(Token::DotDot)?;
             self.expect(Token::RBracket)?;
         }
+        let hidden_record_call = !whole_iterated && self.is_hidden_record(&name);
+        let call = SyntaxTerm::Call { name, arguments };
+        if hidden_record_call {
+            let targets = if at_function_entry {
+                &self.entry_resource_targets
+            } else {
+                &self.names.resource_targets
+            };
+            let target = targets.select(&call).map_err(|()| {
+                self.error(format!(
+                    "resource selector `{}` is ambiguous; use an instance name",
+                    crate::surface::diagnostics::describe_contract_expression(&call)
+                ))
+            })?;
+            if let Some(ResourceClause::Named { binding, .. }) = target {
+                return Ok(ResourceSubject::Instance {
+                    name: crate::surface::diagnostics::describe_contract_expression(&call),
+                    identity: binding.instance()?,
+                    at: None,
+                });
+            }
+        }
+        let SyntaxTerm::Call { name, arguments } = call else {
+            unreachable!();
+        };
         Ok(ResourceSubject::Declared {
             kind: ResourceKind::Token,
             name,
@@ -9598,6 +9651,15 @@ impl Parser {
             .is_some_and(|fields| {
                 !fields.is_empty() && fields.iter().all(|field| field.name.contains('.'))
             })
+    }
+
+    fn record_entry_resource_target(&mut self, target: &ResourceClause) {
+        if let ResourceClause::Named { resource, .. } = target
+            && let ResourceClause::Declared { name, .. } = resource.as_ref()
+            && self.is_hidden_record(name)
+        {
+            self.entry_resource_targets.insert_contract_input(target);
+        }
     }
 
     /// The binder an unnamed hidden-record resource is held under, if this
@@ -21376,6 +21438,29 @@ mod preserve_syntax_tests {
             .declared_resource_fields
             .insert("Node".into(), Vec::new());
         parser
+    }
+
+    #[test]
+    fn whole_hidden_resource_calls_require_one_instance() {
+        let fixture = crate::cli::parse_mdtest(
+            std::path::Path::new("nested_resource_selector_requires_one_instance.md"),
+            include_str!("../../mdtests/nested_resource_selector_requires_one_instance.md"),
+        )
+        .unwrap();
+        let source = fixture.click_source.unwrap();
+        for subject in ["pair(p)", "at(function.entry, pair(p))"] {
+            let source = source.replace(
+                "have pair(p).first.v == old(pair(p).first.v);",
+                &format!("have contains({subject}, statement(0).footprint);"),
+            );
+            let error = parse(&source).unwrap_err();
+            assert!(
+                error
+                    .message()
+                    .contains("resource selector `pair(p)` is ambiguous"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
