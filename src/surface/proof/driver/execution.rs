@@ -4127,7 +4127,16 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     && arms
                         .iter()
                         .any(|arm| matches!(arm, InternalProofNode::Done));
-                if explicit || (!empty_final_arm && arms.iter().all(preservation_join_prefix)) {
+                let has_continuation = !ends_after_split(continuation)
+                    || pending.iter().any(|tail| !ends_after_split(tail));
+                // Only rejoin bare `match` arms when a continuation follows; a
+                // terminal `match` drives each arm directly to its boundary
+                // without speculatively running every arm twice.
+                if explicit
+                    || (!empty_final_arm
+                        && has_continuation
+                        && arms.iter().all(preservation_join_prefix))
+                {
                     let mut captured = expansion_capture.as_deref().cloned();
                     let joined = advance_execution_match(
                         proof.clone(),
@@ -4635,7 +4644,10 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     last_tactic = Some((*index, tactic));
                     continue;
                 }
+                let has_continuation = !ends_after_split(continuation)
+                    || pending.iter().any(|tail| !ends_after_split(tail));
                 if finishes == [false, false]
+                    && has_continuation
                     && preservation_join_prefix(then_branch)
                     && preservation_join_prefix(else_branch)
                 {

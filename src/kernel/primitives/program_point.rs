@@ -2970,7 +2970,7 @@ impl ProgramPoint {
     /// only: integer reads still ask [`Self::read_version`] and
     /// [`Self::point_for_read`] (`design/point-named-reads.md`).
     pub(crate) fn place_read_version(&self, cell: &Address, ty: ProgramType) -> Option<Self> {
-        if !ty.is_pointer() {
+        if !ty.is_pointer() && !ty.is_slice_pointer() {
             return None;
         }
         self.materialized_self_read(cell)

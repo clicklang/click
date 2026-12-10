@@ -2345,7 +2345,8 @@ fn annotate_function(
     lowerer.loop_resources = loop_resources;
     let prelowered = parsed_function.prelowered_kernel_function().is_some();
     let body = if prelowered {
-        lowerer.lower_kernel_statement(parsed_kernel_function.body())?
+        let typed_loop_bindings = typed_loop_source_bindings(parsed_kernel_function.body());
+        lowerer.lower_kernel_statement(parsed_kernel_function.body(), &typed_loop_bindings)?
     } else {
         lowerer.lower_statement(parsed_function.body(), parsed_function.control_targets())?
     };
@@ -4629,6 +4630,9 @@ fn loop_resource_declarations(
     shared_layout: Option<&SourceExecutionLayout>,
 ) -> Result<BTreeMap<usize, LoopResourceDeclaration>, ClickError> {
     let mut declarations: BTreeMap<usize, LoopResourceDeclaration> = BTreeMap::new();
+    let typed_bindings = parsed_function
+        .prelowered_kernel_function()
+        .map(|function| typed_loop_source_bindings(function.body()));
     let mut source_layout = shared_layout.cloned();
     for clause in function_block.structural_clauses() {
         let CodeRegion::Loop(loop_index) = clause.region() else {
@@ -4640,13 +4644,18 @@ fn loop_resource_declarations(
         if source_layout.is_none() && parsed_function.prelowered_kernel_function().is_none() {
             source_layout = Some(SourceExecutionLayout::for_function(parsed_function)?);
         }
-        let bindings = source_layout.as_ref().and_then(|layout| {
-            let head = layout
-                .execution_region_entry(CodeRegion::Loop(*loop_index))
-                .ok()?;
-            layout.site(head)?.source_bindings()
-        });
+        let bindings = typed_bindings
+            .as_ref()
+            .and_then(|bindings| bindings.get(loop_index))
+            .or_else(|| {
+                let layout = source_layout.as_ref()?;
+                let head = layout
+                    .execution_region_entry(CodeRegion::Loop(*loop_index))
+                    .ok()?;
+                layout.site(head)?.source_bindings()
+            });
         let declaration = declarations.entry(*loop_index).or_default();
+        let loop_start = declaration.specs.len();
         for resource in clause.resources() {
             if let ResourceClause::Conditional {
                 condition,
@@ -4689,6 +4698,16 @@ fn loop_resource_declarations(
                 resource_environment,
                 &mut declaration.specs,
             )?;
+        }
+        if let Some(loop_bindings) = bindings {
+            for spec in &mut declaration.specs[loop_start..] {
+                *spec = spec.clone().with_resolved_bindings(&|name| {
+                    loop_bindings
+                        .get(name)
+                        .map(|(_, binding)| binding.clone())
+                        .filter(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()))
+                });
+            }
         }
     }
     for declaration in declarations.values_mut() {
@@ -5288,11 +5307,12 @@ impl AnnotationLowerer<'_> {
     fn lower_kernel_statement(
         &mut self,
         statement: &ProgramStatement,
+        typed_loop_bindings: &BTreeMap<usize, syntax::CSourceBindings>,
     ) -> Result<ProgramStatement, ClickError> {
         Ok(match statement {
             ProgramStatement::Seq(statements) => {
                 ProgramStatement::Seq(statements.try_map(|statement| {
-                    self.lower_kernel_statement(statement)
+                    self.lower_kernel_statement(statement, typed_loop_bindings)
                         .map(std::sync::Arc::new)
                 })?)
             }
@@ -5304,8 +5324,8 @@ impl AnnotationLowerer<'_> {
                 self.next_statement_index();
                 program_if(
                     condition.clone(),
-                    self.lower_kernel_statement(then_branch)?,
-                    self.lower_kernel_statement(else_branch)?,
+                    self.lower_kernel_statement(then_branch, typed_loop_bindings)?,
+                    self.lower_kernel_statement(else_branch, typed_loop_bindings)?,
                 )
             }
             ProgramStatement::Loop {
@@ -5331,15 +5351,18 @@ impl AnnotationLowerer<'_> {
                 {
                     lowered_test = Some(crate::kernel::LoopTestRegion {
                         statement: std::sync::Arc::new(
-                            self.lower_kernel_statement(&test.statement)?,
+                            self.lower_kernel_statement(&test.statement, typed_loop_bindings)?,
                         ),
                         position: test.position,
                     });
                 }
-                let body = self.lower_kernel_statement(body)?;
+                let body = self.lower_kernel_statement(body, typed_loop_bindings)?;
                 let update = update
                     .as_ref()
-                    .map(|step| self.lower_kernel_statement(step).map(std::sync::Arc::new))
+                    .map(|step| {
+                        self.lower_kernel_statement(step, typed_loop_bindings)
+                            .map(std::sync::Arc::new)
+                    })
                     .transpose()?;
                 if let Some(test) = test
                     .as_ref()
@@ -5347,23 +5370,33 @@ impl AnnotationLowerer<'_> {
                 {
                     lowered_test = Some(crate::kernel::LoopTestRegion {
                         statement: std::sync::Arc::new(
-                            self.lower_kernel_statement(&test.statement)?,
+                            self.lower_kernel_statement(&test.statement, typed_loop_bindings)?,
                         ),
                         position: test.position,
                     });
                 }
-                let (measures, structural) = self.loop_measure_clauses(index, None)?;
-                if (!ranking_measures.is_empty() || structural_measure.is_some())
-                    && (!measures.is_empty() || structural.is_some())
-                {
-                    return Err(ClickError::new("duplicate typed-frontend loop measures"));
+                let loop_bindings = typed_loop_bindings.get(&index);
+                let previous_bindings = self.source_bindings.clone();
+                if let Some(bindings) = loop_bindings {
+                    self.source_bindings = Some(bindings.clone());
                 }
-                let mut checks = invariant_checks.clone();
-                checks.extend(self.loop_invariant_checks(index)?);
-                let mut effects = effect_checks.clone();
-                effects.extend(self.loop_frame_checks(index)?);
-                let mut resources = resource_specs.clone();
-                resources.extend(self.loop_resource_specs(index));
+                let lowered_clauses = (|| {
+                    let (measures, structural) = self.loop_measure_clauses(index, loop_bindings)?;
+                    if (!ranking_measures.is_empty() || structural_measure.is_some())
+                        && (!measures.is_empty() || structural.is_some())
+                    {
+                        return Err(ClickError::new("duplicate typed-frontend loop measures"));
+                    }
+                    let mut checks = invariant_checks.clone();
+                    checks.extend(self.loop_invariant_checks(index)?);
+                    let mut effects = effect_checks.clone();
+                    effects.extend(self.loop_frame_checks(index)?);
+                    let mut resources = resource_specs.clone();
+                    resources.extend(self.loop_resource_specs(index));
+                    Ok((measures, structural, checks, effects, resources))
+                })();
+                self.source_bindings = previous_bindings;
+                let (measures, structural, checks, effects, resources) = lowered_clauses?;
                 ProgramStatement::Loop {
                     test: lowered_test.unwrap_or_else(|| loop_test.clone()),
                     update,
@@ -5389,15 +5422,15 @@ impl AnnotationLowerer<'_> {
             } => {
                 self.next_statement_index();
                 crate::kernel::program_try_catch_int32(
-                    self.lower_kernel_statement(try_body)?,
+                    self.lower_kernel_statement(try_body, typed_loop_bindings)?,
                     binding.clone(),
-                    self.lower_kernel_statement(handler)?,
+                    self.lower_kernel_statement(handler, typed_loop_bindings)?,
                 )
             }
             ProgramStatement::UnwindCleanup { body, cleanup } => {
                 self.next_statement_index();
-                let body = self.lower_kernel_statement(body)?;
-                let cleanup = self.lower_kernel_statement(cleanup)?;
+                let body = self.lower_kernel_statement(body, typed_loop_bindings)?;
+                let cleanup = self.lower_kernel_statement(cleanup, typed_loop_bindings)?;
                 // The point where the exception continues after the cleanup
                 // is numbered as the layout numbers it.
                 self.next_statement_index();
@@ -10000,22 +10033,31 @@ impl AnnotationLowerer<'_> {
         // name: it names the application's argument.
         if let crate::kernel::BindingName::Named(source) = &name
             && !self.click_parameter_types.contains_key(source.as_str())
-            && let Some(state) = environment.reference_state.as_ref().or(
+        {
+            if let Some(state) = environment.reference_state.as_ref().or(
                 if matches!(environment.current_point, SpecPoint::Current) {
                     self.local_type_state
                 } else {
                     None
                 },
-            )
-            && let Some(id) = state.locals().visible_local_declaration(source)
-            && state
-                .local_object_type(crate::kernel::BindingName::Local(id.clone()))
-                .is_some_and(|ty| ty.is_slice_pointer())
-        {
-            return self.lower_program_binding_to_spec(
-                crate::kernel::BindingName::Local(id.clone()),
-                environment,
-            );
+            ) && let Some(id) = state.locals().visible_local_declaration(source)
+                && state
+                    .local_object_type(crate::kernel::BindingName::Local(id.clone()))
+                    .is_some_and(|ty| ty.is_slice_pointer())
+            {
+                return self.lower_program_binding_to_spec(
+                    crate::kernel::BindingName::Local(id.clone()),
+                    environment,
+                );
+            }
+            if matches!(environment.current_point, SpecPoint::Current)
+                && environment.reference_state.is_none()
+                && let Some((_, binding @ crate::kernel::BindingName::Local(id))) =
+                    self.source_bindings.as_ref().and_then(|b| b.get(source))
+                && id.program_type().is_some_and(|ty| ty.is_slice_pointer())
+            {
+                return self.lower_program_binding_to_spec(binding.clone(), environment);
+            }
         }
         match name.named_in(&environment.values) {
             Some(value) => Ok(value.clone()),
@@ -10545,12 +10587,16 @@ impl AnnotationLowerer<'_> {
             // lowered there, as a scalar local's read is, since the program
             // expression would read the current state's locals
             // (`design/rust-slice-values.md`, step 3c-i).
-            ProgramExpression::SliceLength(slice) if environment.reference_state.is_some() => {
+            ProgramExpression::SliceLength(slice)
+                if environment.reference_state.is_some() || environment.at_function_entry =>
+            {
                 Ok(SpecExpression::SliceLength(Box::new(
                     self.lower_program_expression_to_spec(slice, environment)?,
                 )))
             }
-            ProgramExpression::SliceData(slice) if environment.reference_state.is_some() => {
+            ProgramExpression::SliceData(slice)
+                if environment.reference_state.is_some() || environment.at_function_entry =>
+            {
                 Ok(SpecExpression::SliceData(Box::new(
                     self.lower_program_expression_to_spec(slice, environment)?,
                 )))

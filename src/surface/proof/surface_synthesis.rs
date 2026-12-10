@@ -8979,6 +8979,7 @@ fn synthesize_point_read(
 fn place_names_read_at(value_type: ProgramType, declared: ProgramType) -> bool {
     if value_type == ProgramType::Pointer {
         crate::kernel::PointerLoadCategory::of_type(declared).is_some()
+            || declared.is_slice_pointer()
     } else {
         declared == value_type
     }
@@ -11435,7 +11436,10 @@ fn synthesize_parameter_field_load_matching(
             continue;
         };
         let declared_type = field.interface_type().to_kernel_type();
-        if !value_type.map_or_else(|| declared_type.is_pointer(), |ty| ty == declared_type) {
+        if !value_type.map_or_else(
+            || declared_type.is_pointer() || declared_type.is_slice_pointer(),
+            |ty| ty == declared_type,
+        ) {
             continue;
         }
         let value_type = declared_type;
@@ -11495,7 +11499,10 @@ fn synthesize_local_field_load_matching(
             continue;
         };
         let declared_type = field.interface_type().to_kernel_type();
-        if !value_type.map_or_else(|| declared_type.is_pointer(), |ty| ty == declared_type) {
+        if !value_type.map_or_else(
+            || declared_type.is_pointer() || declared_type.is_slice_pointer(),
+            |ty| ty == declared_type,
+        ) {
             continue;
         }
         let value_type = declared_type;
@@ -12167,7 +12174,7 @@ fn local_element_name(
     // pointer, `local.as_ptr() + k`, never as the slice itself
     // (`design/rust-slice-values.md`, step 4b).
     let slice_element = match base.program_type() {
-        ProgramType::SlicePointer(element) if base.is_wide() => Some(element),
+        ProgramType::SlicePointer(element) => Some(element),
         _ => None,
     };
     let element_width = match slice_element {

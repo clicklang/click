@@ -549,7 +549,7 @@ impl BorrowBindings {
             return None;
         }
         if let Some(exact) = self.state.by_view.get(required) {
-            return exact.iter().next().copied();
+            return (exact.len() == 1).then(|| *exact.iter().next().unwrap());
         }
         if let Some(bucket) = self.state.by_key.get(&BoundViewKey::of(required)) {
             return (bucket.len() == 1).then(|| *bucket.iter().next().unwrap());
