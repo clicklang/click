@@ -158,15 +158,15 @@ impl Hash for SlotKey<'_> {
             Self::Count(call) => call.hash(state),
             Self::Read(read) => {
                 let (point, address, kind) = read.written_read_parts();
-                read.load_payload_id().hash(state);
+                read.load_id().hash(state);
                 point.written_read_key().hash(state);
                 address.shared().hash(state);
-                address.base.block_payload().hash(state);
+                address.base.hash_block_payload(state);
                 kind.hash(state);
             }
             Self::Address(address, class) => {
                 address.shared().hash(state);
-                address.base.block_payload().hash(state);
+                address.base.hash_block_payload(state);
                 class.class().hash(state);
             }
             Self::IntegerConversion(value, format) => {

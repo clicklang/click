@@ -32,7 +32,7 @@ impl Hash for KernelMemoryRead {
         } else {
             self.point.written_read_key().hash(state);
             self.address.hash(state);
-            self.address.atom().block_payload().hash(state);
+            self.address.atom().hash_block_payload(state);
         }
     }
 }
