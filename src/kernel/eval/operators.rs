@@ -4981,7 +4981,7 @@ fn apply_program_int32_division_like(
     left: OldMachineTerm,
     right: OldMachineTerm,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
@@ -4992,6 +4992,19 @@ fn apply_program_int32_division_like(
         right.clone(),
         OldMachineTerm::constant(0),
     );
+    if let Some(requirement) = division_domains::retained_signed_requirement(
+        format,
+        [(&left).into(), (&right).into()],
+        &zero,
+        assumptions,
+    ) {
+        obligations.push(requirement);
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(int32(result(left, right))),
+            facts,
+            obligations,
+        }];
+    }
     let decision = division_domains::decide_zero((&right).into(), &zero, assumptions, &facts);
     division_domains::split_zero(
         decision,
@@ -5257,7 +5270,8 @@ pub(in crate::kernel) fn apply_program_shift_left(
             assumptions,
         );
     }
-    if left.numeric_value().program_type() == ProgramType::Int64
+    if retains_written_arithmetic_domains(assumptions)
+        || left.numeric_value().program_type() == ProgramType::Int64
         || right.numeric_value().program_type() == ProgramType::Int64
     {
         let Some(operands) = shift_operands_with_signed_word(&left, &right) else {
@@ -5357,7 +5371,8 @@ pub(in crate::kernel) fn apply_program_shift_right(
             assumptions,
         );
     }
-    if left.numeric_value().program_type() == ProgramType::Int64
+    if retains_written_arithmetic_domains(assumptions)
+        || left.numeric_value().program_type() == ProgramType::Int64
         || right.numeric_value().program_type() == ProgramType::Int64
     {
         let Some(operands) = shift_operands_with_signed_word(&left, &right) else {
@@ -5770,7 +5785,7 @@ fn apply_retained_uint64_shift(
     right: ProgramValue,
     operation: MachineBinaryOp,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let Some((count, negative, too_large)) = retained_uint64_shift_count(right, 64) else {
@@ -5779,6 +5794,20 @@ fn apply_retained_uint64_shift(
     let finish = move |facts, obligations| {
         retained_uint64_operator_path(left.operator_binary(operation, count), facts, obligations)
     };
+    if retains_written_arithmetic_domains(assumptions) {
+        let bounds = negative
+            .into_iter()
+            .chain([too_large])
+            .map(|condition| Proposition::condition_is(condition, false));
+        if let Some(domain) = Proposition::arithmetic_domain(bounds) {
+            obligations.push(
+                ProofObligation::verification_condition(domain)
+                    .with_context("shift requires a valid count")
+                    .with_statement_entry_required(true),
+            );
+        }
+        return finish(facts, obligations);
+    }
     let Some(negative) = negative else {
         return split_on_undefined_behavior(
             too_large,

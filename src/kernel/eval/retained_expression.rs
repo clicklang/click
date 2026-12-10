@@ -1457,7 +1457,13 @@ fn scalar_arithmetic_operand(state: &ExecutionState, expression: &ProgramExpress
             }) if scalar(*program_type)
                 && (!storage_declared || !state.memory().requires_explicit_scalar_ownership(slot))
         ),
-        E::Add(left, right) | E::Subtract(left, right) | E::Multiply(left, right) => {
+        E::Add(left, right)
+        | E::Subtract(left, right)
+        | E::Multiply(left, right)
+        | E::Divide(left, right)
+        | E::Remainder(left, right)
+        | E::ShiftLeft(left, right)
+        | E::ShiftRight(left, right) => {
             scalar_arithmetic_operand(state, left) && scalar_arithmetic_operand(state, right)
         }
         _ => false,
@@ -1707,12 +1713,27 @@ pub(super) fn c_shift_paths(
     op: Op,
     operands: crate::kernel::spec::ShiftOperands,
     facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
+    mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath<KernelTerm>> {
     use super::operators::{
         signed_shift_fits_from_bounds, signed_shift_result_path, split_on_undefined_behavior,
     };
+    if retains_written_arithmetic_domains(assumptions) {
+        if let Some(domain) = operands.logical_domain(op, None) {
+            let mut requirement =
+                ProofObligation::verification_condition(domain.proposition().clone())
+                    .with_context("shift requires a valid count and representable result")
+                    .with_statement_entry_required(true);
+            requirement.signed_arithmetic_bound = true;
+            obligations.push(requirement);
+        }
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(operands.execution_result(op)),
+            facts,
+            obligations,
+        }];
+    }
     let (negative_count, too_large) = operands.program_count_bounds();
     let upper_bound = |facts, obligations| {
         split_on_undefined_behavior(
