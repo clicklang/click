@@ -1133,8 +1133,11 @@ an obligation a different proof than the implicit closer. Any `step` form,
 including `let` and call forms, followed by the proof of the one obligation its
 primitive generates. Emitted verification conditions and call preconditions
 remain obligations even when known: their ordinary `close()` proof is usually
-`close()`. Arithmetic evaluation still has safety decisions that precede
-obligation generation; those are not yet migrated.
+`close()`. See the architecture rule for
+[fact-stable obligation generation](../../internals/architecture.md#fact-stable-obligation-generation).
+Some arithmetic checks still decide safety before emitting an obligation.
+Adding a fact can discharge such a check inline and change which written
+`by` or `requires` proofs the step accepts.
 
 The body proves that obligation at the step's pre-state, as a `have` would, and
 the step then runs with it stated. The body is one tactic call, such as
