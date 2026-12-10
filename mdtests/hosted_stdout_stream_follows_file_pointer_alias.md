@@ -5,19 +5,21 @@
 
 static int initialized;
 
-FILE *keep_stream(FILE *file)
+FILE *keep_stream(FILE *file, int *count)
 {
+    *count = 1;
     return file;
 }
 
 int main(void)
 {
     FILE *file = stdout;
+    int count = 0;
     initialized = 1;
     if (initialized != 1) {
         return 0;
     }
-    return keep_stream(file) == stdout;
+    return keep_stream(file, &count) == stdout && count == 1;
 }
 ```
 
@@ -25,8 +27,10 @@ int main(void)
 verifying "stream.c";
 import click::c::stdio::{stream};
 
-FILE* keep_stream(FILE* file) {
+FILE* keep_stream(FILE* file, int32 *count) {
     owns out: stream(file);
+    owns *count;
+    ensures *count == 1;
     ensures result == file;
     ensures out.write_history == old(out.write_history);
 }
