@@ -3432,6 +3432,21 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    #[test]
+    fn an_unsigned_wide_literal_keeps_the_adjacent_read_unsigned() {
+        let records = round_trip_records(
+            "private_state_wide_return.md",
+            include_str!("../../../mdtests/private_state_wide_return.md"),
+        );
+        let fact = "at(statement(1).call(right, 0).effect, state[0]) == 41u64";
+        assert!(
+            records.iter().any(|fields| {
+                fields[0] == "same" && fields[6] == fact && fields[7].starts_with("load<uint64>(")
+            }),
+            "{records:#?}"
+        );
+    }
+
     /// A read of a file-static struct's field raises as the field,
     /// `"left.c"::static(0).value`, not as a typed read of the object's
     /// storage, `load<int64>("left.c"::static(0).storage() as (uint8 *))`,
