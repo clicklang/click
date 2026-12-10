@@ -2597,6 +2597,45 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn a_predicate_array_argument_raises_through_its_current_version() {
+        let records = round_trip_records(
+            "array.md",
+            r#"
+```c filename=array.c
+int32 fill(int32 *p) {
+    int32 i = 0;
+    while (i < 2) {
+        if (i == 0) {
+            p[0] = 7;
+        }
+        i = i + 1;
+    }
+    return p[0];
+}
+```
+```click
+verifying "array.c";
+predicate first_is_seven(p: int32[]) { p[0] == 7 }
+int32 fill(int32* p) {
+    owns p[0..1];
+    ensures result == 7;
+} by {
+    step_until(function.exit);
+    have first_is_seven(p) by { reveal(first_is_seven(p)); close(); }
+    close();
+}
+```
+"#,
+        );
+        let fact = records
+            .iter()
+            .find(|fields| fields[1] == "fact" && fields[2] == "predicate" && fields[4] == "have");
+        let fact = fact.unwrap_or_else(|| panic!("{records:#?}"));
+        assert_eq!(fact[0], "same", "{fact:#?}");
+        assert_eq!(fact[7], "first_is_seven(p)", "{fact:#?}");
+    }
+
+    #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
             "a_packed_pointer_cast_keeps_its_complete_word_point.md",

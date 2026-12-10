@@ -4088,22 +4088,31 @@ fn synthesize_surface_atomic_proposition(
                     let pointer = value.pointer().or_declined(|| {
                         format!("predicate {name}: argument {index}'s value is not a pointer")
                     })?;
-                    call_arguments.push(
-                        synthesize_at_read_origin(point, state, |selected| {
-                            raise_predicate_pointer_argument(
-                                pointer,
-                                parameter_binding,
-                                selected,
-                                bound_variables,
-                            )
-                        })
-                        .or_declined(|| {
-                            format!(
-                                "predicate {name}: argument {index}'s pointer is unspelled \
-                                 at its read point"
-                            )
-                        })?,
-                    );
+                    let raise_argument = |selected: &ExecutionState| {
+                        raise_predicate_pointer_argument(
+                            pointer,
+                            parameter_binding,
+                            selected,
+                            bound_variables,
+                        )
+                    };
+                    // The current state's array read can select the retained
+                    // version even if the point that introduced it has no name.
+                    let argument = if crate::kernel::predicate_array_read_point(
+                        state.program_point(),
+                        Some(pointer),
+                    ) == *point
+                    {
+                        raise_argument(state)
+                    } else {
+                        synthesize_at_read_origin(point, state, raise_argument)
+                    };
+                    call_arguments.push(argument.or_declined(|| {
+                        format!(
+                            "predicate {name}: argument {index}'s pointer is unspelled \
+                             at its read point"
+                        )
+                    })?);
                     index += 2;
                 }
                 Term::ProgramValue(value) => {
