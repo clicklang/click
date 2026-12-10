@@ -7140,12 +7140,23 @@ fn substitute_structural_read(
     {
         return None;
     }
-    // A certified exact read fixes its program point. Substitute in
-    // the address expression at that point.
+    // An exact read fixes its program point. An inferred cell version
+    // names the last change for the old address, so select the version
+    // for the substituted address at that same point.
     if memory.is_exact_read() && memory.has_certified_read_view() {
         let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, kind)
             .unwrap_or_else(|| kind.byte_width());
-        return Some(exact(memory, &rewritten_pointer, kind, bytes));
+        let selected = if memory.is_cell_version() && rewritten_pointer != *pointer {
+            if bytes == kind.byte_width() {
+                memory.point_for_read(&rewritten_pointer, kind)
+            } else {
+                memory.unchanged_since(&rewritten_pointer, bytes)
+            }
+        } else {
+            None
+        };
+        let point = selected.as_ref().unwrap_or(memory);
+        return Some(exact(point, &rewritten_pointer, kind, bytes));
     }
     if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, kind) {
         // The selected entry is empty, so only the address changes.
