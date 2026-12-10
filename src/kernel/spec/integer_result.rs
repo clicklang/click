@@ -205,10 +205,12 @@ mod tests {
     fn integer_evaluation_paths_retain_common_arithmetic_results() {
         let _session = VerificationSession::enter();
         let expression = SpecIntegerExpression::Add(
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::var(Variable(
-                1009702,
-            )))),
-            Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(3))),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::var(Variable(1009702)).into(),
+            )),
+            Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant_i64(3).into(),
+            )),
         );
         let paths = evaluate_spec_integer_expression_paths_in(
             SpecScope::unbound(&ExecutionState::new(), None),

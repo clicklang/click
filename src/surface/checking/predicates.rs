@@ -264,7 +264,7 @@ mod tests {
         let state = ExecutionState::new();
         let point = state.program_point();
         let frame = Term::ExecutionState(Box::new(state));
-        let root = KernelTerm::checked_call(
+        let root = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt32),
             "predicate_operand".into(),
             vec![],

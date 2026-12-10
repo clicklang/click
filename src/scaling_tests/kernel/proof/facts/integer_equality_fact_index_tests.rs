@@ -559,6 +559,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
         let opaque = OldMachineTerm::ClickFunctionApplication {
             name: "opaque_argument".into(),
             arguments: Vec::new(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let root = KernelTerm::retained_native_machine_operand(format, &opaque);
         let argument = PureFunctionArgument::SharedMachine(
@@ -567,6 +568,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
         let term = OldMachineTerm::ClickFunctionApplication {
             name: "outer_call".into(),
             arguments: vec![argument],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let original = bitvector_equality_atom_key(&term).unwrap();
         let _noise: Vec<_> = (0..count)
@@ -606,6 +608,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
             arguments: vec![PureFunctionArgument::SharedMachine(
                 SharedMachineIntegerTerm::from_shared(format, root).unwrap(),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let retained = SharedMachineIntegerTerm::from_shared(
             format,
@@ -615,6 +618,7 @@ fn exact_call_lookup_retains_shared_argument_prefixes() {
         let call = |argument| OldMachineTerm::ClickFunctionApplication {
             name: "outer_retained_call".into(),
             arguments: vec![argument],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let fact = |term| {
             Proposition::condition_is(

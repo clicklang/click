@@ -2089,7 +2089,9 @@ impl Printer<'_> {
             B::RangeFold { .. } => {
                 self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
-            B::ClickFunctionApplication { name, arguments } => self.call(name, arguments, depth),
+            B::ClickFunctionApplication {
+                name, arguments, ..
+            } => self.call(name, arguments, depth),
             _ => self.placeholder(|_| "<value>".into()),
         }
     }

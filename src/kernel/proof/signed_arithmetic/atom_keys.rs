@@ -96,11 +96,7 @@ pub(super) fn from_tokens(tokens: Vec<Token>) -> Option<SignedArithmeticAtom> {
                 let arguments = (0..arity)
                     .map(|_| pending.pop())
                     .collect::<Option<Vec<_>>>()?;
-                KernelTerm::checked_call(
-                    KernelType::Program(T::Int32.program_type()),
-                    name,
-                    arguments,
-                )
+                KernelTerm::signed_atom_key_call(name, arguments)
             }
         };
         pending.push(key);

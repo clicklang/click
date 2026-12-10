@@ -156,7 +156,7 @@ mod tests {
         let integer = SpecProposition::IntegerComparison {
             left: SpecIntegerExpression::FromMachine(Box::new(count())),
             operator: IntegerComparisonOperator::Equal,
-            right: SpecIntegerExpression::Term(IntegerTerm::constant(0.into())),
+            right: SpecIntegerExpression::Term(IntegerTerm::constant(0.into()).into()),
         };
         assert!(observes_resource_state(&integer));
     }
@@ -171,7 +171,7 @@ mod tests {
                     } else {
                         literal()
                     }));
-                    let constant = SpecIntegerExpression::Term(IntegerTerm::constant_i64(3));
+                    let constant = SpecIntegerExpression::Term(IntegerTerm::constant_i64(3).into());
                     let (left, right) = if count_on_left {
                         (observed, constant)
                     } else {
@@ -185,7 +185,7 @@ mod tests {
                     let body = SpecProposition::IntegerComparison {
                         left: expression,
                         operator: IntegerComparisonOperator::Equal,
-                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0)),
+                        right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                     };
                     let registered =
                         PredicateUnfolding::new(predicate(false), body, PredicateClause::Ensure(0));

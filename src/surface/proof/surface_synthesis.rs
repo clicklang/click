@@ -10812,6 +10812,7 @@ fn synthesize_surface_bitvector_unaudited(
         OldMachineTerm::ClickFunctionApplication {
             name,
             arguments: values,
+            ..
         } => synthesize_surface_call(name, values, parameter_binding, state, bound_variables),
         OldMachineTerm::IntegerToMachine { value, destination } => {
             let operand = crate::kernel::KernelTermImport::default().integer(value);

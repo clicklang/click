@@ -5679,6 +5679,7 @@ mod comparison_operand_order_tests {
                     ))
                 })
                 .collect(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         }
     }
 

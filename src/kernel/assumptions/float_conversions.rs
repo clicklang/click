@@ -132,7 +132,9 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
             match value {
                 FloatOperandView::Native(
                     _,
-                    OldMachineTerm::ClickFunctionApplication { name, arguments },
+                    OldMachineTerm::ClickFunctionApplication {
+                        name, arguments, ..
+                    },
                 ) => {
                     name.hash(&mut hash);
                     arguments.len().hash(&mut hash);
@@ -397,12 +399,14 @@ mod tests {
             PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
             PureFunctionArgument::Value(crate::kernel::float64(read(opaque, LoadKind::Float64))),
         ];
-        let application = SharedPureApplication::intern(mixed_name.into(), mixed_arguments.clone());
+        let application =
+            SharedPureApplication::intern_fixture(mixed_name.into(), mixed_arguments.clone());
         let captured = SharedMachineIntegerTerm::intern(
             format,
             OldMachineTerm::ClickFunctionApplication {
                 name: mixed_name.into(),
                 arguments: mixed_arguments,
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let captured_application = captured.captured_machine_application().unwrap().clone();
@@ -561,7 +565,7 @@ mod tests {
     #[test]
     fn float_conversion_of_a_slice_count_preserves_its_lookup_keys() {
         let _session = crate::kernel::VerificationSession::enter();
-        let call = SharedPureApplication::intern(
+        let call = SharedPureApplication::intern_fixture(
             "slice".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
                 OldMachineTerm::var(Variable(999985)),
@@ -723,6 +727,7 @@ mod float_call_tests {
                 arguments: vec![PureFunctionArgument::Value(crate::kernel::float32(
                     OldMachineTerm::var(Variable(1008209)),
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         let root =
@@ -764,6 +769,7 @@ mod float_call_identity_tests {
                             ],
                         ),
                     ))],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             )
         };

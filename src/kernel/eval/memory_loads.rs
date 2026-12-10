@@ -9994,7 +9994,7 @@ mod tests {
     fn indexed_boolean_read_resolves_the_stored_call_without_exporting_its_equality() {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::new("local:stored-boolean".into(), AddressOffset::constant(0));
-        let call = KernelTerm::checked_call(KernelType::Bool, "stored_guard".into(), vec![]);
+        let call = KernelTerm::fixture_call(KernelType::Bool, "stored_guard".into(), vec![]);
         let entry = ExecutionState::new().begin_function_entry_memory();
         let memory = entry
             .memory()
@@ -10027,8 +10027,8 @@ mod tests {
     fn exact_boolean_read_uses_the_selected_typed_store() {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::new("local:exact-boolean".into(), AddressOffset::constant(0));
-        let first = KernelTerm::checked_call(KernelType::Bool, "first_guard".into(), vec![]);
-        let second = KernelTerm::checked_call(KernelType::Bool, "second_guard".into(), vec![]);
+        let first = KernelTerm::fixture_call(KernelType::Bool, "first_guard".into(), vec![]);
+        let second = KernelTerm::fixture_call(KernelType::Bool, "second_guard".into(), vec![]);
         let entry = ExecutionState::new().begin_function_entry_memory();
         let first_memory = entry
             .memory()
@@ -13404,7 +13404,7 @@ mod pointer_comparison_tests {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
         let slot = Address::symbolic(Variable(989_561));
-        let stored = KernelTerm::checked_call(
+        let stored = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::UInt32),
             "stored_outcome".into(),
             vec![],
@@ -14001,7 +14001,7 @@ mod structural_read_connective_tests {
             "canonical_word_call".into(),
             vec![read.clone(), sibling.clone()],
         );
-        let mixed_call = KernelTerm::checked_call(
+        let mixed_call = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "canonical_mixed_call".into(),
             vec![
@@ -14009,7 +14009,7 @@ mod structural_read_connective_tests {
                 KernelTerm::variable(KernelType::Integer, Variable(989_045)),
             ],
         );
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "canonical_captured_call".into(),
             vec![
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
@@ -14137,12 +14137,13 @@ mod structural_read_connective_tests {
                 PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
                 PureFunctionArgument::Value(crate::kernel::test_terms::int32_literal_value(3)),
             ],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         assert!(term_mentions_a_memory_load(&word));
         let observation = SharedMachineIntegerTerm::intern(format, word);
         let application = observation.captured_machine_application().unwrap().clone();
         let observed = KernelTerm::machine_observation_leaf(format, observation);
-        let typed = KernelTerm::checked_call(
+        let typed = KernelTerm::fixture_call(
             KernelType::Program(ProgramType::Int32),
             "opaque_read".into(),
             vec![
@@ -14186,7 +14187,7 @@ mod structural_read_connective_tests {
                 Address::symbolic(Variable(989_032)),
                 ProgramType::Int32Pointer,
             );
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "guard_load".into(),
                 vec![PureFunctionArgument::Value(ProgramValue::Pointer(pointer))],
             );
@@ -14236,7 +14237,7 @@ mod structural_read_connective_tests {
             LoadKind::Int32,
         );
         let call =
-            |word| KernelTerm::checked_call(KernelType::Bool, "read_argument".into(), vec![word]);
+            |word| KernelTerm::fixture_call(KernelType::Bool, "read_argument".into(), vec![word]);
         let input = call(KernelTerm::variable(
             KernelType::Program(ProgramType::Int32),
             name,
@@ -14279,7 +14280,7 @@ mod structural_read_connective_tests {
         let conditional =
             KernelTerm::boolean_if_raw([variable.clone(), equality.clone(), literal.clone()]);
         let call =
-            KernelTerm::checked_call(KernelType::Bool, "canonical_fact_predicate".into(), vec![]);
+            KernelTerm::fixture_call(KernelType::Bool, "canonical_fact_predicate".into(), vec![]);
         let word = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982215));
         let limit = KernelTermImport::default()
             .machine(MachineIntegerType::Int32, &OldMachineTerm::constant(7));

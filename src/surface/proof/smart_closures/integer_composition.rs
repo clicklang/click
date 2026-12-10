@@ -2216,7 +2216,7 @@ mod tests {
         for (name, term) in [("x", &x), ("y", &y), ("z", &z)] {
             context.integer_values = context
                 .integer_values
-                .with_inserted(name, SpecIntegerExpression::Term(term.as_ref().clone()));
+                .with_inserted(name, SpecIntegerExpression::Term((*term).clone().into()));
         }
         for index in 1..=ambient {
             context.requires.push(Proposition::condition_is(
@@ -2346,12 +2346,12 @@ mod tests {
         for (index, value) in values.iter().enumerate() {
             context.integer_values = context.integer_values.with_inserted(
                 format!("x{index}"),
-                SpecIntegerExpression::Term(value.clone()),
+                SpecIntegerExpression::Term(value.clone().into()),
             );
         }
         context.integer_values = context
             .integer_values
-            .with_inserted("z", SpecIntegerExpression::Term(unrelated.clone()));
+            .with_inserted("z", SpecIntegerExpression::Term(unrelated.clone().into()));
         for index in 1..=ambient {
             context.requires.push(relate(
                 crate::kernel::IntegerComparisonOperator::LessEqual,

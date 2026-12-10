@@ -200,7 +200,7 @@ fn a_named_slice_rebuilds_from_its_components() {
 #[test]
 fn slice_operations_refuse_operands_of_the_wrong_kind() {
     let _session = VerificationSession::enter();
-    let count_root = KernelTerm::checked_call(
+    let count_root = KernelTerm::fixture_call(
         KernelType::Program(ProgramType::UInt64),
         "slice_count".into(),
         vec![],
@@ -296,7 +296,7 @@ fn a_slice_application_has_its_components() {
         pointer_result: None,
         result_object_class: None,
     };
-    let application = SharedPureApplication::intern(
+    let application = SharedPureApplication::intern_fixture(
         "bytes_of".into(),
         vec![PureFunctionArgument::Value(crate::kernel::int32(count(
             968_030,

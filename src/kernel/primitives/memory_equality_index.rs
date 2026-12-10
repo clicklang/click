@@ -156,9 +156,8 @@ pub(super) fn read_span(fact: &ResourceFact) -> Option<u64> {
         }
         return end.checked_sub(start)?.checked_mul(width);
     }
-    let (start, end) = range.int32_bounds()?;
-    let start = start.as_const()? as i32;
-    let end = end.as_const()? as i32;
+    let start = range.constant_start()? as i32;
+    let end = range.constant_end()? as i32;
     let count = u64::try_from(i64::from(end) - i64::from(start)).ok()?;
     let width = u64::from(range.element_width());
     let span = count.checked_mul(width)?;

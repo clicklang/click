@@ -52,9 +52,7 @@ impl BindingNames {
         after: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     ) {
         self.update(before, after, 2, |expression| match expression {
-            crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::Variable(
-                variable,
-            )) => Some(*variable),
+            crate::kernel::SpecIntegerExpression::Term(term) => term.as_variable(),
             _ => None,
         });
     }

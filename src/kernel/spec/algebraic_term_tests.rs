@@ -148,14 +148,14 @@ fn algebraic_integer_match_reconnects_symbolic_and_concrete_fields() {
         bindings: vec!["n".into()],
         binding_types: vec![AlgebraicValueType::Integer],
         binding_variables: vec![Some(Variable(12345))],
-        body: Box::new(constructor(IntegerTerm::var(Variable(12345)))),
+        body: Box::new(constructor(IntegerTerm::var(Variable(12345)).into())),
     };
     for scrutinee in [
         SpecAlgebraicExpression {
             algebraic_type: ty.clone(),
             node: SpecAlgebraicExpressionNode::Variable(Variable(23456)),
         },
-        constructor(payload.clone()),
+        constructor(payload.clone().into()),
     ] {
         let concrete = matches!(
             scrutinee.node,
@@ -1044,6 +1044,7 @@ fn pure_function_application_is_not_eagerly_evaluated() {
             OldMachineTerm::ClickFunctionApplication {
                 name: "increment".to_string(),
                 arguments: vec![PureFunctionArgument::Value(int32(41))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }
         ))
     );

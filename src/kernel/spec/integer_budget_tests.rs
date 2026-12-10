@@ -16,12 +16,12 @@ fn deferred_integer_multiply_precharges_product_work_without_active_tactic() {
         control: 10_000,
     };
     let expression = SpecIntegerExpression::Multiply(
-        Box::new(SpecIntegerExpression::Term(IntegerTerm::constant(
-            BigInt::one() << operand_bits,
-        ))),
-        Box::new(SpecIntegerExpression::Term(IntegerTerm::constant(
-            BigInt::one() << operand_bits,
-        ))),
+        Box::new(SpecIntegerExpression::Term(
+            IntegerTerm::constant(BigInt::one() << operand_bits).into(),
+        )),
+        Box::new(SpecIntegerExpression::Term(
+            IntegerTerm::constant(BigInt::one() << operand_bits).into(),
+        )),
     );
 
     let result = crate::instrumentation::with_tactic_work_limits(limits, || {
@@ -107,7 +107,7 @@ fn integer_existential_scopes_definedness_with_its_witness() {
         name: "z".to_string().into(),
         variable: witness,
         body: Box::new(SpecProposition::IntegerComparison {
-            left: SpecIntegerExpression::Term(IntegerTerm::var(witness)),
+            left: SpecIntegerExpression::Term(IntegerTerm::var(witness).into()),
             operator: IntegerComparisonOperator::Equal,
             right: SpecIntegerExpression::FromMachine(Box::new(SpecExpression::ProgramExpression(
                 crate::kernel::program_expression::add(
@@ -613,7 +613,9 @@ fn empty_integer_fold_preserves_shape_without_live_load_obligation() {
                 crate::kernel::test_terms::int32_literal_value(4),
             )),
         },
-        initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(19))),
+        initial: Box::new(SpecIntegerExpression::Term(
+            IntegerTerm::constant_i64(19).into(),
+        )),
         accumulator: Variable(71_101),
         item: Variable(71_102),
         body: Box::new(body),
@@ -679,7 +681,9 @@ fn nonempty_integer_fold_is_logical_but_checked_reads_remain_scoped() {
                 crate::kernel::test_terms::int32_literal_value(4),
             )),
         },
-        initial: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+        initial: Box::new(SpecIntegerExpression::Term(
+            IntegerTerm::constant_i64(0).into(),
+        )),
         accumulator: Variable(71_105),
         item,
         body: Box::new(body),
@@ -756,7 +760,9 @@ fn integer_to_machine_converts_exact_boundaries_without_wrapping() {
     ];
     for (destination, integer, expected) in cases {
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant(integer))),
+            value: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant(integer).into(),
+            )),
             destination,
         };
         let paths = evaluate_spec_expression_paths_with_loop_entry_in(
@@ -800,7 +806,9 @@ fn integer_to_machine_rejects_out_of_range_constants() {
     ];
     for (destination, integer) in cases {
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant(integer))),
+            value: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant(integer).into(),
+            )),
             destination,
         };
         let result = evaluate_spec_expression_paths_with_loop_entry_in(
@@ -862,7 +870,7 @@ fn integer_to_machine_symbolic_values_keep_carrier_and_range_obligations() {
     ];
     for (destination, expected_lower, expected_upper) in cases {
         let expression = SpecExpression::IntegerToMachine {
-            value: Box::new(SpecIntegerExpression::Term(value.clone())),
+            value: Box::new(SpecIntegerExpression::Term(value.clone().into())),
             destination,
         };
         let paths = evaluate_spec_expression_paths_with_loop_entry_in(

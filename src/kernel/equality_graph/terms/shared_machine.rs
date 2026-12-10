@@ -667,8 +667,10 @@ mod tests {
             let arguments = vec![PureFunctionArgument::Value(crate::kernel::int32(
                 argument.clone(),
             ))];
-            let application =
-                crate::kernel::SharedPureApplication::intern("graph_predicate".into(), arguments);
+            let application = crate::kernel::SharedPureApplication::intern_fixture(
+                "graph_predicate".into(),
+                arguments,
+            );
             let root = KernelTermImport::default().boolean_call(&application);
             let to = MachineIntegerType::Int32;
             let cast = T::BoolCast {
@@ -717,7 +719,7 @@ mod tests {
         use crate::kernel::{KernelTermExport, PureFunctionArgument, SharedPureApplication};
         let _session = crate::kernel::VerificationSession::enter();
         for format in crate::kernel::machine_integer::FORMATS {
-            let application = SharedPureApplication::intern(
+            let application = SharedPureApplication::intern_fixture(
                 "registered_call".into(),
                 vec![PureFunctionArgument::Value(crate::kernel::int32(T::var(
                     Variable(995850),
@@ -727,6 +729,7 @@ mod tests {
             let native = T::ClickFunctionApplication {
                 name: application.name().into(),
                 arguments: application.arguments().to_vec(),
+                declared: crate::kernel::DeclaredResultType::int32(),
             };
             let mut classes = TermClasses::default();
             let width = W::of_machine_type(format);
@@ -757,7 +760,7 @@ mod tests {
                     LoadKind::UInt16,
                 ),
             ));
-        let application = SharedPureApplication::intern(
+        let application = SharedPureApplication::intern_fixture(
             "captured_registration".into(),
             vec![
                 argument,
@@ -767,6 +770,7 @@ mod tests {
         let written = T::ClickFunctionApplication {
             name: application.name().into(),
             arguments: application.arguments().to_vec(),
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let mut classes = TermClasses::default();
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {

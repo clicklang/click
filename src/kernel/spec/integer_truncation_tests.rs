@@ -1,8 +1,8 @@
 use super::*;
 
 fn truncation(remainder: bool, left: IntegerTerm, right: IntegerTerm) -> SpecIntegerExpression {
-    let left = Box::new(SpecIntegerExpression::Term(left));
-    let right = Box::new(SpecIntegerExpression::Term(right));
+    let left = Box::new(SpecIntegerExpression::Term(left.into()));
+    let right = Box::new(SpecIntegerExpression::Term(right.into()));
     if remainder {
         SpecIntegerExpression::TruncatingRemainder(left, right)
     } else {
@@ -32,7 +32,9 @@ fn integer_truncation_capture_requires_domain_even_when_result_cancels() {
         for expression in [
             term.clone(),
             SpecIntegerExpression::Multiply(
-                Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))),
+                Box::new(SpecIntegerExpression::Term(
+                    IntegerTerm::constant_i64(0).into(),
+                )),
                 Box::new(term.clone()),
             ),
             SpecIntegerExpression::Subtract(Box::new(term.clone()), Box::new(term)),

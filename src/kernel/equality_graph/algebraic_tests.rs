@@ -132,6 +132,7 @@ fn algebraic_closure_propagates_late_model_and_scalar_merges_through_calls() {
     let call = |v| OldMachineTerm::ClickFunctionApplication {
         name: "model_size".into(),
         arguments: vec![PureFunctionArgument::algebraic(v)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let mut graph = EqualityGraph::default();
     assert!(!graph.are_int32_equal(&call(a.clone()), &call(b.clone())));
@@ -259,6 +260,7 @@ fn scalar_conflicts_follow_model_congruence() {
     let getter = |v| OldMachineTerm::ClickFunctionApplication {
         name: "pending".into(),
         arguments: vec![PureFunctionArgument::algebraic(v)],
+        declared: crate::kernel::DeclaredResultType::int32(),
     };
     let value = |v, n| {
         Proposition::condition_is(

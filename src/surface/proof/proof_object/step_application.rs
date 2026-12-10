@@ -1504,9 +1504,9 @@ impl<'a> Proof<'a> {
         } else if let Some((name, variable)) = integer_binding {
             locals.set_integer_values(locals.integer_values.with_inserted(
                 name,
-                crate::kernel::SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(
-                    variable,
-                )),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::var(variable).into(),
+                ),
             ));
         }
         // The kernel's type bounds are born with the introduced name. Record

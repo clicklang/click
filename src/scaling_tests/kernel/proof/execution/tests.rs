@@ -1284,6 +1284,7 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
                             )
                         })
                         .collect(),
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 }),
             )],
         };

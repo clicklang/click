@@ -260,7 +260,7 @@ fn integer_binder_contexts_share_unrelated_machine_bindings() {
                 let mut child = scope.clone();
                 child.integer_values.insert(
                     format!("bound{index}"),
-                    SpecIntegerExpression::Term(IntegerTerm::var(Variable(index + 2000))),
+                    SpecIntegerExpression::Term(IntegerTerm::var(Variable(index + 2000)).into()),
                 );
                 assert!(child.values.shares_root_with(&context.values));
                 assert!(
@@ -440,7 +440,7 @@ fn captured_identities_of_other_producers_do_not_move_the_quantifier_stream() {
     let ordinary = Variable((1 << 43) + 17);
     let term = |variable| {
         Box::new(crate::kernel::SpecIntegerExpression::Term(
-            crate::kernel::IntegerTerm::var(variable),
+            crate::kernel::IntegerTerm::var(variable).into(),
         ))
     };
     let captured = crate::kernel::SpecIntegerExpression::Add(
@@ -527,7 +527,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
     let x = Int::Variable(crate::kernel::Variable(914002));
     context.integer_values = context
         .integer_values
-        .with_inserted("x", Spec::Term(x.clone()));
+        .with_inserted("x", Spec::Term(x.clone().into()));
     let binding = || Box::new(SyntaxTerm::Binding("x".into()));
     let one = || Box::new(SyntaxTerm::IntegerLiteral("1".into()));
     for (expression, expected) in [
@@ -549,7 +549,7 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
             lowerer
                 .lower_contract_integer_to_spec(&expression, &context)
                 .unwrap(),
-            Spec::Term(expected)
+            Spec::Term(expected.into())
         );
     }
     for name in ["truncating_quotient", "truncating_remainder"] {
@@ -563,9 +563,9 @@ fn ordinary_integer_arithmetic_retains_structure_and_deferred_domain_checks() {
         assert_eq!(
             pure,
             Spec::Term(if name == "truncating_quotient" {
-                Int::TruncatingQuotient(x.clone().into(), Int::constant_i64(1).into())
+                Int::TruncatingQuotient(x.clone().into(), Int::constant_i64(1).into()).into()
             } else {
-                Int::TruncatingRemainder(x.clone().into(), Int::constant_i64(1).into())
+                Int::TruncatingRemainder(x.clone().into(), Int::constant_i64(1).into()).into()
             })
         );
         // A symbolic divisor still needs its ordinary nonzero obligation.
@@ -659,7 +659,7 @@ fn common_integer_comparisons_keep_the_written_operator_operands_and_truth() {
     let variable = Variable(999995);
     let bindings = PersistentBinderMap::default().with_inserted(
         "x",
-        SpecIntegerExpression::Term(IntegerTerm::Variable(variable)),
+        SpecIntegerExpression::Term(IntegerTerm::Variable(variable).into()),
     );
     let left = SyntaxTerm::Add(
         Box::new(SyntaxTerm::Binding("x".into())),

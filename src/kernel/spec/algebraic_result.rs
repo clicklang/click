@@ -183,6 +183,7 @@ mod storage_tests {
                 OldMachineTerm::ClickFunctionApplication {
                     name: "imported_field_identity".into(),
                     arguments: vec![argument],
+                    declared: crate::kernel::DeclaredResultType::int32(),
                 },
             ))
         };
@@ -211,6 +212,7 @@ mod storage_tests {
                     OldMachineTerm::var(Variable(1012151)),
                 ),
             )],
+            declared: crate::kernel::DeclaredResultType::int32(),
         };
         let values = [
             ProgramValue::UInt32(crate::kernel::RetainedUInt32::from_written_word(
@@ -226,6 +228,7 @@ mod storage_tests {
                 arguments: vec![PureFunctionArgument::Value(ProgramValue::UInt32(
                     crate::kernel::RetainedUInt32::from_written_word(call.clone()),
                 ))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             }),
             ProgramValue::from_written_bool(OldMachineTerm::bool_cast_stored(
                 MachineIntegerType::UInt8,

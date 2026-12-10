@@ -1248,7 +1248,7 @@ impl<'a> Proof<'a> {
                     locals.set_integer_values(locals.integer_values.with_inserted(
                         name.clone(),
                         crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable),
+                            crate::kernel::IntegerTerm::var(variable).into(),
                         ),
                     ));
                 }
@@ -1556,7 +1556,7 @@ impl<'a> Proof<'a> {
         let mut locals = self.state().locals().clone();
         locals.set_integer_values(locals.integer_values.with_inserted(
             choice.name.clone(),
-            crate::kernel::SpecIntegerExpression::Term(chosen),
+            crate::kernel::SpecIntegerExpression::Term(chosen.into()),
         ));
         locals.next_choice_variable = chosen_variable.0.saturating_add(1);
         let added = (!self.facts().contains_top_level(&fact))
@@ -2183,7 +2183,8 @@ impl<'a> Proof<'a> {
         if let Ok(crate::kernel::SpecIntegerExpression::Term(value)) =
             crate::surface::lowering::lower_contract_integer_to_spec(&promoted, &integers)
         {
-            return Ok(value);
+            // The witness substitution still takes a native Integer.
+            return Ok(value.as_ref().clone());
         }
         let values: ProgramValueBindings = names
             .iter()

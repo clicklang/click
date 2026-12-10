@@ -436,8 +436,9 @@ impl KernelTerm {
                 }
             }
         }
-        let OldMachineTerm::ClickFunctionApplication { name, arguments } =
-            self.machine_conversion_leaf()?
+        let OldMachineTerm::ClickFunctionApplication {
+            name, arguments, ..
+        } = self.machine_conversion_leaf()?
         else {
             return None;
         };
@@ -497,6 +498,7 @@ impl KernelTerm {
                 OldMachineTerm::ClickFunctionApplication {
                     name: name.clone(),
                     arguments: KernelTermExport::default().machine_call_arguments(arguments),
+                    declared: self.declared_result().clone(),
                 }
             }));
         }
@@ -654,10 +656,7 @@ impl KernelTerm {
                 if let Some(value) = cache.get(&key) {
                     return value.clone();
                 }
-                let value = Self::intern(
-                    KernelType::Program(format.program_type()),
-                    self.node().clone(),
-                );
+                let value = self.reread_at(format);
                 cache.insert((value.id(), source), self.clone());
                 cache.insert(key, value.clone());
                 value
@@ -667,10 +666,7 @@ impl KernelTerm {
             self.node(),
             KernelTermNode::MachineIf { .. } | KernelTermNode::Match(_)
         ) {
-            return Self::intern(
-                KernelType::Program(format.program_type()),
-                self.node().clone(),
-            );
+            return self.reread_at(format);
         }
         // A conditional's arms have its observation type, unlike an arithmetic
         // operator whose own format determines its operands. Reinterpret the
@@ -717,10 +713,7 @@ impl KernelTerm {
                     }
                     matched.into_term()
                 } else {
-                    Self::intern(
-                        KernelType::Program(format.program_type()),
-                        term.node().clone(),
-                    )
+                    term.reread_at(format)
                 };
                 cache.insert(key, value);
             }
@@ -1441,9 +1434,9 @@ impl KernelTermImport {
                 }
             })
             .collect();
-        let root = KernelTerm::checked_call(
+        let root = KernelTerm::application_call(
             KernelType::Program(result.program_type()),
-            application.name().into(),
+            application,
             arguments,
         );
         // Boxed numeric inputs have just been imported as shared children.
@@ -1501,10 +1494,18 @@ impl KernelTermImport {
                     .into_term()
                     .with_machine_observation_type(result);
             }
-            Old::ClickFunctionApplication { name, arguments } => {
+            Old::ClickFunctionApplication {
+                name,
+                arguments,
+                declared,
+            } => {
                 return self.machine_call(
                     result,
-                    &SharedPureApplication::intern(name.clone(), arguments.clone()),
+                    &SharedPureApplication::intern_carried(
+                        name.clone(),
+                        arguments.clone(),
+                        declared.clone(),
+                    ),
                 );
             }
             Old::If {
@@ -1589,7 +1590,7 @@ mod word_call_tests {
         let format = MachineIntegerType::UInt64;
         let source = OldMachineTerm::var(Variable(1_006_321));
         let handle = KernelTerm::thread_handle(ThreadHandleId(17));
-        let slice = SharedPureApplication::intern(
+        let slice = SharedPureApplication::intern_fixture(
             "slice".into(),
             vec![PureFunctionArgument::Value(crate::kernel::int32(
                 source.clone(),
@@ -1619,7 +1620,7 @@ mod word_call_tests {
         assert_eq!(arguments[1].ty(), &KernelType::Program(ProgramType::Int32));
         assert_eq!(arguments[2], handle);
         assert_eq!(arguments[3], KernelTerm::application_count(&slice));
-        let mixed = KernelTerm::checked_call(root.ty().clone(), "sample".into(), arguments.clone());
+        let mixed = KernelTerm::fixture_call(root.ty().clone(), "sample".into(), arguments.clone());
         assert_ne!(mixed, root);
         assert_eq!(KernelTermExport::machine(&root).unwrap(), native);
         assert!(
@@ -1713,6 +1714,7 @@ impl KernelTermExport {
                         .iter()
                         .map(|arg| export.argument(arg))
                         .collect::<Result<_, _>>()?,
+                    declared: term.declared_result().clone(),
                 }
             }
             Node::MachineIf { arguments } => Old::If {

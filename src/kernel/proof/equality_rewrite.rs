@@ -5508,6 +5508,7 @@ mod tests {
                 arguments: vec![PureFunctionArgument::Value(crate::kernel::int32(variable(
                     bound,
                 )))],
+                declared: crate::kernel::DeclaredResultType::int32(),
             },
         );
         assert!(

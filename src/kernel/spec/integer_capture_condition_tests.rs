@@ -36,7 +36,7 @@ fn fold(
 }
 
 fn zero() -> SpecIntegerExpression {
-    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0))
+    SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())
 }
 
 fn hi_is_positive() -> PureFactContext {
