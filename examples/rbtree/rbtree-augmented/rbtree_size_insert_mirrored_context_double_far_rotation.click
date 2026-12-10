@@ -449,9 +449,15 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     have rb_subtree_size(sized_mirrored_context_double_far_after(g, p, node, above, pv, gv, far)) == to_integer(gv) by {
                         reveal(sized_mirrored_context_double_far_after(g, p, node, above, pv, gv, far));
+                        rewrite(sized_mirrored_context_double_far_after(g, p, node, above, pv, gv, far), RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far))));
                         reveal(rb_subtree_size(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far)))));
-                        reveal(rb_subtree_size(RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far)))); reveal(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)));
+                        rewrite(rb_subtree_size(RbTree::Node(node, above, Color::Black, RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty), RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far)))), rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)) + rb_subtree_size(RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far))) + 1);
+                        reveal(rb_subtree_size(RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far))));
+                        rewrite(rb_subtree_size(RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far))), rb_subtree_size(RbTree::Empty) + rb_subtree_size(sized_shape(far)) + 1);
+                        reveal(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)));
+                        rewrite(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)), rb_subtree_size(RbTree::Empty) + rb_subtree_size(RbTree::Empty) + 1);
                         reveal(rb_subtree_size(RbTree::Empty));
+                        rewrite(rb_subtree_size(RbTree::Empty), 0);
                         apply(sized_valid_value_matches_size(far));
                         deduce(
                             to_integer(gv) == 1 + to_integer(pv),
