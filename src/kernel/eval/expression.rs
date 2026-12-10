@@ -3269,15 +3269,21 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<LValuePath>> {
-    evaluate_program_lvalue_paths_with_read_bounds(state, expression, assumptions, budget, false)
+    evaluate_program_lvalue_paths_with_bounds(
+        state,
+        expression,
+        assumptions,
+        budget,
+        retained_expression::PointerResultUse::Access,
+    )
 }
 
-fn evaluate_program_lvalue_paths_with_read_bounds(
+pub(super) fn evaluate_program_lvalue_paths_with_bounds(
     state: &ExecutionState,
     expression: &ProgramExpression,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    retain_index_bounds: bool,
+    result_use: retained_expression::PointerResultUse,
 ) -> ExecutionResult<Vec<LValuePath>> {
     budget.consume_expression_step()?;
     let paths = match expression {
@@ -3368,6 +3374,7 @@ fn evaluate_program_lvalue_paths_with_read_bounds(
             for pointer_path in retained_expression::evaluate_access_address_paths(
                 state,
                 pointer_expression,
+                result_use,
                 assumptions,
                 budget,
             )? {
@@ -3431,6 +3438,7 @@ fn evaluate_program_lvalue_paths_with_read_bounds(
             for pointer_path in retained_expression::evaluate_access_address_paths(
                 state,
                 pointer_expression,
+                result_use,
                 assumptions,
                 budget,
             )? {
@@ -3489,18 +3497,19 @@ fn evaluate_program_lvalue_paths_with_read_bounds(
                 }]);
             };
             let mut paths = Vec::new();
-            let pointer_paths = if retain_index_bounds {
-                retained_expression::evaluate_index_address_paths(
-                    state,
-                    expression,
-                    [base, index],
-                    retained_expression::PointerResultUse::IndexedRead,
-                    assumptions,
-                    budget,
-                )?
-            } else {
-                evaluate_program_add_paths(state, base, index, assumptions, budget)?
-            };
+            let pointer_paths =
+                if !matches!(result_use, retained_expression::PointerResultUse::Access) {
+                    retained_expression::evaluate_index_address_paths(
+                        state,
+                        expression,
+                        [base, index],
+                        result_use,
+                        assumptions,
+                        budget,
+                    )?
+                } else {
+                    evaluate_program_add_paths(state, base, index, assumptions, budget)?
+                };
             for pointer_path in pointer_paths {
                 paths.push(match pointer_path.outcome {
                     ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => LValuePath {
@@ -3625,17 +3634,18 @@ pub(in crate::kernel) fn read_retained_lvalue_expression_paths(
             .assume_proposition(upper.clone())
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
-    let retain_computed_bounds = bounds.is_none()
-        && retains_written_statement_domains(assumptions)
-        && matches!(expression, ProgramExpression::Index(_, index)
-            if !matches!(index.as_ref(), ProgramExpression::Variable(_) | ProgramExpression::Value(_)));
+    let result_use = if bounds.is_none() && retains_written_statement_domains(assumptions) {
+        retained_expression::PointerResultUse::IndexedRead
+    } else {
+        retained_expression::PointerResultUse::Access
+    };
     let mut paths = Vec::new();
-    for lvalue_path in evaluate_program_lvalue_paths_with_read_bounds(
+    for lvalue_path in evaluate_program_lvalue_paths_with_bounds(
         state,
         expression,
         assumptions,
         budget,
-        retain_computed_bounds,
+        result_use,
     )? {
         paths.extend(read_retained_lvalue_paths(
             state,

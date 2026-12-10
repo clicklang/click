@@ -624,13 +624,15 @@ pub(super) enum PointerResultUse {
     Value,
     Access,
     IndexedRead,
+    IndexedWrite,
 }
 
-/// A dereference consumes the address produced by its outer addition. Its
-/// own access domain already requires that address to designate an element.
+/// The outer addition supplies the address of a dereference. A written
+/// access condition uses the strict upper bound of the addressed element.
 pub(super) fn evaluate_access_address_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
+    result_use: PointerResultUse,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
@@ -642,7 +644,7 @@ pub(super) fn evaluate_access_address_paths(
             expression,
             Binary::Machine(Op::Add),
             [left, right],
-            PointerResultUse::Access,
+            result_use,
             assumptions,
             budget,
         );
@@ -1173,7 +1175,7 @@ fn apply_retained_machine_operator(
         && retains_written_statement_domains(assumptions)
         && let Some((width, _)) = &pointer_arithmetic
     {
-        retain_written_pointer_formation(
+        retain_written_pointer_index_bounds(
             state,
             [left_value, &right_value],
             *width,
@@ -1474,7 +1476,7 @@ fn retained_numeric_value(value: &ExecutionValue) -> Option<ProgramValue> {
 
 // Keep the temporary propositions and fact context off the recursive evaluator's stack.
 #[inline(never)]
-fn retain_written_pointer_formation(
+fn retain_written_pointer_index_bounds(
     state: &ExecutionState,
     [left, right]: [&ExecutionValue; 2],
     byte_width: u32,
@@ -1482,18 +1484,23 @@ fn retain_written_pointer_formation(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<Box<PureFactContext>> {
-    let inclusive = matches!(result_use, PointerResultUse::Value);
-    let [lower, upper] = written_pointer_index_bounds(state, left, right, byte_width, inclusive)?;
+    let [lower, upper] = written_pointer_index_bounds(state, left, right, byte_width, result_use)?;
     let context = assumptions
         .clone()
         .assume_proposition(lower.clone())
         .assume_proposition(upper.clone());
-    let requirement = if inclusive {
-        ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
-            .with_context("pointer formation requires an in-bounds offset or the endpoint")
-            .with_statement_entry_required(true)
-    } else {
-        indexed_read_requirement([lower, upper])
+    let requirement = match result_use {
+        PointerResultUse::Value => ProofObligation::verification_condition(Proposition::And(
+            Box::new(lower),
+            Box::new(upper),
+        ))
+        .with_context("pointer formation requires an in-bounds offset or the endpoint")
+        .with_statement_entry_required(true),
+        PointerResultUse::IndexedRead => indexed_read_requirement([lower, upper]),
+        PointerResultUse::IndexedWrite => {
+            super::statements::indexed_store_requirement([lower, upper], true)
+        }
+        PointerResultUse::Access => unreachable!("the access has a separate memory domain"),
     };
     obligations.push(requirement);
     Some(Box::new(context))
@@ -1504,8 +1511,9 @@ fn written_pointer_index_bounds(
     left: &ExecutionValue,
     right: &ExecutionValue,
     byte_width: u32,
-    inclusive: bool,
+    result_use: PointerResultUse,
 ) -> Option<[Proposition; 2]> {
+    let inclusive = matches!(result_use, PointerResultUse::Value);
     let (pointer, index) = [(left, right), (right, left)]
         .into_iter()
         .find_map(|(pointer, index)| Some((pointer.pointer()?, index)))?;
@@ -1550,10 +1558,11 @@ fn written_pointer_index_bounds(
             OldMachineTerm::constant(elements),
         )?
     } else if address.base == AddressBase::ExternalArgument {
+        let include_views = !matches!(result_use, PointerResultUse::IndexedWrite);
         let range = state
             .resources()
-            .unique_memory_member_with_base(address, true)?;
-        if range.element_width() != byte_width || range.start_pointer() != *address {
+            .unique_memory_member_with_base(address, include_views)?;
+        if range.element_width() != byte_width || inclusive && range.start_pointer() != *address {
             return None;
         }
         match (format, range.wide_bounds()) {

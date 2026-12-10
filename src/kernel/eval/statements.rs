@@ -163,9 +163,19 @@ fn execute_program_lvalue_assignment_paths_with_source(
             .assume_proposition(upper.clone())
     });
     let execution_assumptions = conditional_context.as_ref().unwrap_or(assumptions);
+    let result_use = if bounds.is_none() && retains_written_statement_domains(assumptions) {
+        retained_expression::PointerResultUse::IndexedWrite
+    } else {
+        retained_expression::PointerResultUse::Access
+    };
     let mut paths = Vec::new();
-    for target_path in evaluate_program_lvalue_paths(state, target, execution_assumptions, budget)?
-    {
+    for target_path in evaluate_program_lvalue_paths_with_bounds(
+        state,
+        target,
+        execution_assumptions,
+        budget,
+        result_use,
+    )? {
         let LValuePath {
             outcome: target_outcome,
             facts: target_facts,
@@ -262,7 +272,10 @@ fn execute_program_lvalue_assignment_paths_with_source(
     Ok(paths)
 }
 
-fn indexed_store_requirement([lower, upper]: [Proposition; 2], at_entry: bool) -> ProofObligation {
+pub(super) fn indexed_store_requirement(
+    [lower, upper]: [Proposition; 2],
+    at_entry: bool,
+) -> ProofObligation {
     ProofObligation::verification_condition(Proposition::And(Box::new(lower), Box::new(upper)))
         .with_context("indexed store requires an in-bounds index")
         .with_statement_entry_required(at_entry)
@@ -290,8 +303,15 @@ fn execute_program_lvalue_update_paths(
             .assume_proposition(upper.clone())
     });
     let assumptions = conditional_context.as_ref().unwrap_or(assumptions);
+    let result_use = if bounds.is_none() && retains_written_statement_domains(assumptions) {
+        retained_expression::PointerResultUse::IndexedWrite
+    } else {
+        retained_expression::PointerResultUse::Access
+    };
     let mut paths = Vec::new();
-    for target_path in evaluate_program_lvalue_paths(state, target, assumptions, budget)? {
+    for target_path in
+        evaluate_program_lvalue_paths_with_bounds(state, target, assumptions, budget, result_use)?
+    {
         let LValuePath {
             outcome,
             facts,
