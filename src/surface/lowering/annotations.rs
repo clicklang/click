@@ -923,6 +923,7 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
             retained_states: None,
             loop_records: None,
             reads_retired_instances: false,
+            unfolding_predicates: None,
         };
         let Some(body) = definition.body() else {
             continue;
@@ -1121,22 +1122,11 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         retained_states: None,
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
-    let all_predicates = spec_definitions
-        .predicates
-        .definitions
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    let condition = unfold_click_predicates_in_proposition_with_active(
-        spec_definitions.predicates,
-        &all_predicates,
-        condition,
-        &mut BTreeSet::new(),
-    )
-    .map_err(ClickError::new)?;
+    lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
     lowerer
-        .click_proposition_to_spec_proposition(&condition, &SpecElaborationContext::default())
+        .click_proposition_to_spec_proposition(condition, &SpecElaborationContext::default())
         .map(Some)
         .map_err(ClickError::new)
 }
@@ -1228,13 +1218,8 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         retained_states: None,
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
-    let all_predicates = spec_definitions
-        .predicates
-        .definitions
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
     let mut facts = Vec::new();
     let mut fact_source_indices = Vec::new();
     let mut environment = SpecElaborationContext::default();
@@ -1259,19 +1244,19 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         }
     }
     for (source_index, fact) in body.facts().iter().enumerate() {
-        let unfolded = unfold_click_predicates_in_proposition_with_active(
-            spec_definitions.predicates,
-            &all_predicates,
-            fact,
-            &mut BTreeSet::new(),
-        )
-        .map_err(ClickError::new)?;
+        lowerer.unfolding_predicates = Some(UnfoldingPredicates::default());
+        let unfolded = lowerer.click_proposition_to_spec_proposition(fact, &environment);
+        let unfolded_any = lowerer
+            .unfolding_predicates
+            .take()
+            .is_some_and(|unfolding| unfolding.unfolded);
+        let unfolded = unfolded.map_err(resource_fact_type_error)?;
         // Preserve the named fact as the resource's stable logical identity,
         // and retain its fully unfolded kernel definition as the primitive
         // reasoning authority. Checked proof execution and final contract
         // certification can then agree on the former without asking the
         // kernel to trust an ambient opaque predicate.
-        if &unfolded != fact {
+        if unfolded_any {
             facts.push(
                 lowerer
                     .click_proposition_to_spec_proposition(fact, &environment)
@@ -1279,11 +1264,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
             );
             fact_source_indices.push(source_index);
         }
-        facts.push(
-            lowerer
-                .click_proposition_to_spec_proposition(&unfolded, &environment)
-                .map_err(resource_fact_type_error)?,
-        );
+        facts.push(unfolded);
         fact_source_indices.push(source_index);
     }
     let children = body
@@ -1772,6 +1753,7 @@ pub(in crate::surface) fn annotated_loop_function_extending(
         retained_states: None,
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2332,6 +2314,7 @@ fn annotate_function(
         retained_states: None,
         loop_records: record_loops.then(Vec::new),
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
     lowerer.elaborated_loop_invariants = elaborate_loop_invariants(
         lowerer.structural_clauses,
@@ -2688,6 +2671,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
         retained_states: Some(retained_states),
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
     // The fact was elaborated with the C names in scope where the arms
     // rejoin, so its C locals are typed from those.
@@ -2760,6 +2744,7 @@ fn fixed_state_elaboration<'a>(
         retained_states: Some(retained_states),
         loop_records: None,
         reads_retired_instances: true,
+        unfolding_predicates: None,
     };
     // The proof's current locals are fixed values in every context: a name a
     // state or the entry does not bind keeps its current value, as the
@@ -3341,6 +3326,7 @@ pub(in crate::surface) fn elaborate_requirement_proposition(
         retained_states: None,
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
     // The requirement is elaborated once, binder bodies included, before
     // it is lowered, from the function's declarations alone, as its
@@ -3907,6 +3893,7 @@ fn function_contract_summary_with_source(
         retained_states: None,
         loop_records: None,
         reads_retired_instances: false,
+        unfolding_predicates: None,
     };
     // Each clause is elaborated once, from the function's declarations,
     // before it is lowered.
@@ -4833,6 +4820,14 @@ struct LoopResourceDeclaration {
     specs: Vec<ResourceSpec>,
 }
 
+/// The predicates a lowering that unfolds them is inside, and whether it
+/// has unfolded any.
+#[derive(Default)]
+struct UnfoldingPredicates {
+    active: BTreeSet<String>,
+    unfolded: bool,
+}
+
 struct AnnotationLowerer<'a> {
     /// The declared type of each local the front end binds by its spelling
     /// alone, for the function being lowered
@@ -4906,6 +4901,12 @@ struct AnnotationLowerer<'a> {
     /// invariants and branch interface facts keep held-only reads, so a
     /// callee can't certify a field of an instance it gave away.
     reads_retired_instances: bool,
+    /// When set, every user predicate lowers to its definition's body,
+    /// elaborated in the scope of its parameters and lowered with them bound
+    /// to the call's arguments, recursively; the set holds the predicates
+    /// being unfolded, so a recursive one is refused. A composite resource
+    /// lowers its condition and facts this way, as its primitive definition.
+    unfolding_predicates: Option<UnfoldingPredicates>,
     /// What a whole-function walk saw at each loop it lowered, in loop
     /// order, when a later annotation may lower one loop alone
     /// (`LoopAnnotation`).
@@ -6448,6 +6449,15 @@ impl AnnotationLowerer<'_> {
         arguments: &[crate::surface::SurfaceArgument],
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
+        if self.unfolding_predicates.is_some() {
+            let scope = predicate_scope::PredicateScope {
+                parameters: definition.parameters(),
+            };
+            let body = self
+                .elaborator()
+                .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
+            return self.lower_inlined_predicate(definition, arguments, &body, environment);
+        }
         let mut lowered_arguments = Vec::with_capacity(arguments.len());
         for (parameter, argument) in definition.parameters().iter().zip(arguments) {
             lowered_arguments.push(match argument {
@@ -6546,6 +6556,16 @@ impl AnnotationLowerer<'_> {
                 ),
             }
         }
+        let unfolding = self.unfolding_predicates.is_some();
+        if let Some(unfolding) = self.unfolding_predicates.as_mut() {
+            if !unfolding.active.insert(definition.name().to_string()) {
+                return Err(format!(
+                    "recursive unfold of predicate `{}`",
+                    definition.name()
+                ));
+            }
+            unfolding.unfolded = true;
+        }
         // Debug builds: the body elaborated from the declared parameters
         // refines its elaboration from the values lowering bound them to.
         #[cfg(debug_assertions)]
@@ -6560,7 +6580,13 @@ impl AnnotationLowerer<'_> {
                 definition.name()
             );
         });
-        self.lower_surface_proposition(body, &predicate_environment)
+        let lowered = self.lower_surface_proposition(body, &predicate_environment);
+        if unfolding {
+            if let Some(unfolding) = self.unfolding_predicates.as_mut() {
+                unfolding.active.remove(definition.name());
+            }
+        }
+        lowered
     }
 
     /// The value a fixed state gives one resource field.

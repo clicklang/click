@@ -4315,6 +4315,16 @@ impl Elaborator<'_> {
                     .to_kernel_type()
                     .pointee_type()?,
             )),
+            // An array reference the scope binds, such as a predicate's
+            // array parameter, is read at its element type, shadowing any
+            // declaration of the same name.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.bound_array_element_type(name.as_str()).is_some() => Some((
+                SurfaceArray::Name(name.clone()),
+                typing.bound_array_element_type(name.as_str())?,
+            )),
             // The contract result is read as lowering reads it: the result
             // pointer's pointee, from the declared result type or else the
             // one the context carries.
