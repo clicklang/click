@@ -10318,7 +10318,7 @@ impl ExecutionState {
             .resources
             .exact_resource_facts(member.resource())
             .into_iter()
-            .filter(|fact| fact.owned_quantity_term().is_some())
+            .filter(|fact| fact.is_own())
             .collect::<Vec<_>>();
         if let [held] = held.as_slice() {
             self.import_opaque_population_quantity(authority, held)

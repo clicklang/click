@@ -714,7 +714,7 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if new_memory_range {
-                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                if fact.owned_quantity() == Some(1) {
                     result.boundary_memory =
                         if self.boundary_memory.identity() == self.canonical.identity() {
                             result.canonical.clone()
@@ -1156,7 +1156,7 @@ impl ResourceContextIndex {
                     && block.proven_distinct(&AddressBase::ExternalArgument)),
             );
             if last_memory_range {
-                if fact.owned_quantity_term() == Some(&OldMachineTerm::constant(1)) {
+                if fact.owned_quantity() == Some(1) {
                     result.boundary_memory =
                         if self.boundary_memory.identity() == self.canonical.identity() {
                             result.canonical.clone()
@@ -7742,8 +7742,8 @@ impl ResourceContext {
             return true;
         }
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
         {
             return true;
         }
@@ -7768,9 +7768,9 @@ impl ResourceContext {
         }
         if let Some(range) = fact.memory_range() {
             if memory_range_is_proven_empty(range, assumptions)
-                || fact.owned_quantity_term().is_some_and(|quantity| {
-                    resource_quantity_resolves_to_zero(quantity, assumptions)
-                })
+                || fact
+                    .owned_quantity_stored()
+                    .is_some_and(|quantity| stored_quantity_resolves_to_zero(quantity, assumptions))
             {
                 return true;
             }
@@ -8774,8 +8774,8 @@ impl ResourceContext {
             return None;
         }
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
         {
             return Some(self);
         }
@@ -9016,8 +9016,8 @@ impl ResourceContext {
             return false;
         }
         if fact
-            .owned_quantity_term()
-            .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+            .owned_quantity_stored()
+            .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
         {
             return true;
         }
@@ -11131,6 +11131,31 @@ fn resource_quantity_is_zero(quantity: &OldMachineTerm, assumptions: &PureFactCo
             ),
             true,
         ))
+}
+
+/// A stored quantity is zero. A constant quantity is decided from its stored
+/// constant without building its old form; any other quantity takes the
+/// unchanged old-form route.
+fn stored_quantity_is_zero(quantity: &StoredMachineTerm, assumptions: &PureFactContext) -> bool {
+    quantity.as_const() == Some(0) || resource_quantity_is_zero(quantity.old_form(), assumptions)
+}
+
+/// A stored quantity is positive. A positive constant is decided from its
+/// stored constant; every other quantity takes the unchanged old-form route.
+fn stored_quantity_is_positive(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    quantity.as_const().is_some_and(|value| value as i32 > 0)
+        || resource_quantity_is_positive(quantity.old_form(), assumptions)
+}
+
+fn stored_quantity_resolves_to_zero(
+    quantity: &StoredMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    quantity.as_const() == Some(0)
+        || resource_quantity_resolves_to_zero(quantity.old_form(), assumptions)
 }
 
 fn resource_quantity_resolves_to_zero(
@@ -14320,15 +14345,15 @@ impl ResourceFact {
     pub(crate) fn has_proven_zero_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
-                .owned_quantity_term()
-                .is_some_and(|quantity| resource_quantity_is_zero(quantity, assumptions))
+                .owned_quantity_stored()
+                .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
     }
 
     pub(crate) fn has_proven_positive_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
-                .owned_quantity_term()
-                .is_some_and(|quantity| resource_quantity_is_positive(quantity, assumptions))
+                .owned_quantity_stored()
+                .is_some_and(|quantity| stored_quantity_is_positive(quantity, assumptions))
     }
 
     /// `allocation(base, bytes)` with a 32-bit byte count.
@@ -14625,6 +14650,13 @@ impl ResourceFact {
     pub fn owned_quantity(&self) -> Option<u32> {
         match self {
             Self::Own(_, quantity) => quantity.as_const(),
+            Self::View(_) => None,
+        }
+    }
+
+    pub(crate) fn owned_quantity_stored(&self) -> Option<&StoredMachineTerm> {
+        match self {
+            Self::Own(_, quantity) => Some(quantity),
             Self::View(_) => None,
         }
     }
