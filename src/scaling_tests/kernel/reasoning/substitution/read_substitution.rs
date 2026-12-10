@@ -156,6 +156,76 @@ fn scaled_read_substitution_keeps_the_exact_point_and_visits_shared_nodes_once()
 }
 
 #[test]
+fn inferred_cell_version_is_reselected_after_index_substitution() {
+    let measure = |stores: u32, same_block: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let binder = Variable(46);
+        let kind = LoadKind::Int32;
+        let cell = SymbolicMemory::global_pointer("versioned_substitution");
+        let other = SymbolicMemory::global_pointer("disjoint_substitution");
+        let initial = SymbolicMemory::new()
+            .with_block(cell.base.clone(), 8)
+            .with_block(other.base.clone(), 4);
+        let stored = |value| crate::kernel::int32(OldMachineTerm::constant(value));
+        let state = ExecutionState::new().with_memory(initial.store(cell.clone(), stored(11)));
+        let cell_version = state.program_point().point_for_read(&cell, kind).unwrap();
+        let disjoint = if same_block {
+            cell.offset_by_bytes(4)
+        } else {
+            other
+        };
+        let after = (0..stores).fold(state, |state, value| {
+            let memory = state
+                .memory()
+                .clone()
+                .store(disjoint.clone(), stored(value));
+            state.with_memory(memory)
+        });
+        let after = after.program_point();
+        let source = cell.with_offset(AddressOffset::scaled_int32_node(
+            OldMachineTerm::var(binder),
+            4,
+        ));
+        let inferred = after.point_for_read(&source, kind).unwrap();
+        assert!(inferred.is_cell_version());
+        assert_eq!(
+            after.point_for_read(&cell, kind),
+            Some(cell_version.clone())
+        );
+        if same_block {
+            assert_ne!(inferred, cell_version);
+        }
+
+        let replacement = OldMachineTerm::constant(0);
+        let rewrite = |point: &ProgramPoint| {
+            let read = crate::kernel::eval::select_exact_scalar_cell(point, &source, kind, 4)
+                .written_scalar(kind);
+            measure_deterministic_work(|| {
+                substitute_bitvector_variable(&read, binder, &replacement)
+            })
+        };
+        let (result, work) = rewrite(&inferred);
+        let exact = after.for_exact_read();
+        let (explicit, _) = rewrite(&exact);
+        for (value, expected) in [(result, cell_version), (explicit, exact)] {
+            let (selected, address, _) = MachineOperandView::Old(&value)
+                .written_read_parts()
+                .unwrap();
+            assert_eq!(address, &cell);
+            assert_eq!(selected, &expected);
+        }
+        work
+    };
+
+    for same_block in [false, true] {
+        let baseline = measure(8, same_block);
+        for stores in [32, 96] {
+            assert_eq!(measure(stores, same_block), baseline);
+        }
+    }
+}
+
+#[test]
 fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
     let _session = crate::kernel::VerificationSession::enter();
     let binder = Variable(43);
