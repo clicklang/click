@@ -1162,7 +1162,7 @@ uint64 adler32_z(uint64 adler, const uint8* buf, uint64 len) {
  }
  have len < 5552u64 by close();
  if len == 0u64 {
-  have zlib_prefix_count(old(len), len) == old(len as uint32 as int32) by { reveal(zlib_prefix_count(old(len), len)); deduce(len == 0u64); }
+  have zlib_prefix_count(old(len), len) == old(len as uint32 as int32) by { reveal(zlib_prefix_count(old(len), len)); close(); }
   have to_integer(adler) == adler_spec_a(old(buf), old(len as uint32 as int32), 1) by deduce(to_integer(adler) == adler_spec_a(old(buf), zlib_prefix_count(old(len), len), 1), zlib_prefix_count(old(len), len) == old(len as uint32 as int32));
   have to_integer(sum2) == adler_spec_b(old(buf), old(len as uint32 as int32), 1, 0) by deduce(to_integer(sum2) == adler_spec_b(old(buf), zlib_prefix_count(old(len), len), 1, 0), zlib_prefix_count(old(len), len) == old(len as uint32 as int32));
   have adler <= 65535u64 by deduce(adler <= 65520u64);

@@ -886,7 +886,6 @@ fn closed_decimal_calculations_expand_without_normalize() {
                 have stdio::decimal_length(987u64) == 3u64 by close();
                 reveal(stdio::decimal_digit(987u64, 1u64));
                 reveal(stdio::pow10(stdio::decimal_length(987u64) - 1u64 - 1u64));
-                rewrite(stdio::decimal_length(987u64), 3u64);
                 close();
             }
         }
@@ -1863,9 +1862,9 @@ fn earlier_viewable_premise_keeps_its_point_without_transport() {
     assert!(!source.contains("transport("));
     let error = verify_c_sources(&source, &[(name.as_str(), c.as_str())]).unwrap_err();
     let report = error.report();
-    assert!(report.contains("goal: viewable(old(q)[0..4])"), "{report}");
+    assert!(report.contains("goal: viewable(q[0..4])"), "{report}");
     assert!(
-        report.contains("at(function.entry, viewable(old(q)[0..k + 4u64 - k]))"),
+        report.contains("at(function.entry, viewable(q[0..k + 4u64 - k]))"),
         "{report}"
     );
 
@@ -25884,7 +25883,7 @@ fn unfolded_empty_fold_order_rejects_false_comparisons() {
     let false_conclusion = expanded.replacen("0 <= marks(end)", "0 < marks(end)", 1);
     assert_ne!(false_conclusion, expanded);
     verify_c_sources(&false_conclusion, &[]).expect_err("false expanded conclusion accepted");
-    assert!(expanded.contains("unfold(marks(end));"), "{expanded}");
+    assert!(expanded.contains("reveal(marks(end));"), "{expanded}");
 }
 
 // The arithmetic planner's affine sum is constant even though this goal
