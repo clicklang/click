@@ -1,0 +1,147 @@
+diff --git a/src/instrumentation.rs b/src/instrumentation.rs
+index bf188c1054..24cf99515c 100644
+--- a/src/instrumentation.rs
++++ b/src/instrumentation.rs
+@@ -2745,3 +2745,56 @@ mod checking_budget_tests {
+         });
+     }
+ }
++
++thread_local! {
++    pub(crate) static CENSUS_TWINS: std::cell::RefCell<std::collections::HashMap<u64, (crate::kernel::KernelTerm, std::rc::Rc<str>)>> = Default::default();
++}
++const CENSUS_O_FILES: &[&str] = &[
++    "kernel/proof/signed_arithmetic", "kernel/proof/fact_reasoning.rs",
++    "kernel/assumptions/proposition_reasoning.rs", "kernel/difference_graph",
++    "kernel/assumptions/condition_reasoning/order_paths.rs",
++    "kernel/assumptions/retained_order_bounds.rs", "kernel/assumptions/contradiction_endpoints.rs",
++    "kernel/assumptions/observation_comparisons.rs", "kernel/assumptions/checked_scalar_facts.rs",
++];
++const CENSUS_SKIP: &[&str] = &[
++    "/rustc/", "src/instrumentation.rs", "kernel_term/machine.rs", "kernel/primitives/kernel_term.rs",
++    "primitives/integer.rs", "primitives/integer/", ".cargo/registry",
++];
++fn census_creator() -> String {
++    let text = std::backtrace::Backtrace::force_capture().to_string();
++    let mut first = None;
++    let mut o = None;
++    for line in text.lines() {
++        let Some(at) = line.trim().strip_prefix("at ") else { continue };
++        let Some(pos) = at.find("src/") else { continue };
++        let loc: String = at[pos..].rsplitn(2, ':').nth(1).unwrap_or(&at[pos..]).to_string();
++        if first.is_none() && !CENSUS_SKIP.iter().any(|s| at.contains(s)) { first = Some(loc.clone()); }
++        if o.is_none() && CENSUS_O_FILES.iter().any(|f| at.contains(f)) { o = Some(loc.clone()); }
++        if first.is_some() && o.is_some() { break; }
++    }
++    format!("creator={} oframe={}", first.unwrap_or_else(|| "?".into()), o.unwrap_or_else(|| "-".into()))
++}
++pub(crate) fn census_twin_creator(term: &crate::kernel::KernelTerm) -> Option<std::rc::Rc<str>> {
++    CENSUS_TWINS.with(|t| t.borrow().get(&term.id()).filter(|(k, _)| k == term).map(|(_, c)| c.clone()))
++}
++pub(crate) fn census_is_twin(term: &crate::kernel::KernelTerm) -> bool {
++    census_twin_creator(term).is_some()
++}
++pub(crate) fn census_mark(term: &crate::kernel::KernelTerm) {
++    if std::env::var_os("CLICK_TWIN_LOG").is_none() { return; }
++    if CENSUS_TWINS.with(|t| t.borrow().contains_key(&term.id())) { return; }
++    let creator: std::rc::Rc<str> = census_creator().into();
++    CENSUS_TWINS.with(|t| { t.borrow_mut().insert(term.id(), (term.clone(), creator)); });
++}
++#[track_caller]
++pub(crate) fn census_log_for(tag: &str, format: crate::kernel::MachineIntegerType, term: &crate::kernel::KernelTerm) {
++    if let Some(path) = std::env::var_os("CLICK_TWIN_LOG") {
++        use std::io::Write;
++        let l = std::panic::Location::caller();
++        let creator = census_twin_creator(term).unwrap_or_else(|| "?".into());
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            let _ = writeln!(f, "{tag} {}:{} {:?} {creator}", l.file(), l.line(), format);
++        }
++    }
++}
++pub(crate) fn census_clear() { CENSUS_TWINS.with(|t| t.borrow_mut().clear()); }
+diff --git a/src/kernel/assumptions/checked_scalar_facts.rs b/src/kernel/assumptions/checked_scalar_facts.rs
+index b34ddea8b8..ee5b67c6ee 100644
+--- a/src/kernel/assumptions/checked_scalar_facts.rs
++++ b/src/kernel/assumptions/checked_scalar_facts.rs
+@@ -128,6 +128,7 @@ impl ScalarOperandKey {
+         Self::for_format(MachineIntegerType::Int32, view)
+     }
+ 
++    #[track_caller]
+     pub(in crate::kernel) fn for_format(
+         ty: MachineIntegerType,
+         view: MachineOperandView<'_>,
+@@ -135,12 +136,18 @@ impl ScalarOperandKey {
+         Self::project_key(ty, view, Self::Shared, Self::written)
+     }
+ 
++    #[track_caller]
+     pub(super) fn project_key<R>(
+         ty: MachineIntegerType,
+         view: MachineOperandView<'_>,
+         shared: impl FnOnce(MachineAtom) -> R,
+         written: impl FnOnce(&OldMachineTerm) -> R,
+     ) -> R {
++        if let MachineOperandView::Shared(root) = view
++            && crate::instrumentation::census_is_twin(root)
++        {
++            crate::instrumentation::census_log_for("TWINKEY-IN", ty, root);
++        }
+         // Both 32-bit literal spellings denote the same word at this format.
+         // Normalize only the key's fixed-size literal; retain each fact's
+         // original operand and source proposition unchanged.
+diff --git a/src/kernel/equality_graph.rs b/src/kernel/equality_graph.rs
+index ecde698314..0794b5536b 100644
+--- a/src/kernel/equality_graph.rs
++++ b/src/kernel/equality_graph.rs
+@@ -199,12 +199,14 @@ impl MachineAtom {
+     }
+     /// Numeric endpoint identity. Exact written carriers remain available via
+     /// from_operand; indexed bounds use the same observation for both inputs.
++    #[track_caller]
+     pub(in crate::kernel) fn from_numeric_operand(
+         ty: crate::kernel::MachineIntegerType,
+         value: crate::kernel::MachineOperandView<'_>,
+     ) -> Self {
+         match value {
+             crate::kernel::MachineOperandView::Old(value) => Self::new(ty, value.clone()),
++            crate::kernel::MachineOperandView::Shared(root) if { if crate::instrumentation::census_is_twin(root) { crate::instrumentation::census_log_for("TWINKEY-ATOM", ty, root); } false } => unreachable!(),
+             crate::kernel::MachineOperandView::Shared(root) => Self(
+                 crate::kernel::SharedMachineIntegerTerm::observe_shared(
+                     ty,
+diff --git a/src/kernel/primitives/kernel_term/machine.rs b/src/kernel/primitives/kernel_term/machine.rs
+index ea142bfb3b..29c7fec45e 100644
+--- a/src/kernel/primitives/kernel_term/machine.rs
++++ b/src/kernel/primitives/kernel_term/machine.rs
+@@ -606,6 +606,7 @@ impl KernelTerm {
+                 let mut cache = cache.borrow_mut();
+                 cache.insert((self.id(), format), root.clone());
+                 cache.insert((root.id(), source), self.clone());
++                crate::instrumentation::census_mark(&root);
+             });
+         }
+         SharedMachineIntegerTerm::arithmetic_observation(format, root)
+@@ -660,6 +661,7 @@ impl KernelTerm {
+                 );
+                 cache.insert((value.id(), source), self.clone());
+                 cache.insert(key, value.clone());
++                crate::instrumentation::census_mark(&value);
+                 value
+             });
+         }
+@@ -722,6 +724,7 @@ impl KernelTerm {
+                         term.node().clone(),
+                     )
+                 };
++                if value.id() != term.id() { crate::instrumentation::census_mark(&value); }
+                 cache.insert(key, value);
+             }
+             cache[&(self.id(), format)].clone()
+@@ -2010,6 +2013,7 @@ impl KernelTerm {
+     pub(crate) fn clear_cast_checks() {
+         CHECKED_CASTS.with(|cache| cache.borrow_mut().clear());
+         MACHINE_OBSERVATION_READINGS.with(|cache| cache.borrow_mut().clear());
++        crate::instrumentation::census_clear();
+     }
+ 
+     /// C integer promotion of an 8- or 16-bit read folds a typed literal
