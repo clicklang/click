@@ -369,7 +369,9 @@ fn nested_algebraic_conditionals_retain_branches_with_linear_work() {
                 algebraic_type: ty.clone(),
                 node: SpecAlgebraicExpressionNode::If {
                     condition: Box::new(SpecProposition::IntegerComparison {
-                        left: SpecIntegerExpression::Term(IntegerTerm::var(Variable(999727)).into()),
+                        left: SpecIntegerExpression::Term(
+                            IntegerTerm::var(Variable(999727)).into(),
+                        ),
                         operator: IntegerComparisonOperator::Equal,
                         right: SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into()),
                     }),

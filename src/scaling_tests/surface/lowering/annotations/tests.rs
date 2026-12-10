@@ -235,8 +235,10 @@ fn mathematical_lowering_keeps_repeated_squares_shared_without_evaluation() {
             }
             let mut value = IntegerTerm::constant_i64(2);
             for _ in 0..size {
-                bindings =
-                    bindings.with_inserted("selected", SpecIntegerExpression::Term(value.clone().into()));
+                bindings = bindings.with_inserted(
+                    "selected",
+                    SpecIntegerExpression::Term(value.clone().into()),
+                );
                 context.integer_values = bindings.clone();
                 let (lowered, work) = crate::instrumentation::measure_deterministic_work(|| {
                     if ordinary {

@@ -15,7 +15,9 @@ fn checked_spec_rewrite_match_bindings_scale_with_arity() {
             binding_variables: (0..arity)
                 .map(|index| Some(Variable(100 + index as u64)))
                 .collect(),
-            body: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(0).into())),
+            body: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant_i64(0).into(),
+            )),
         };
         let program_replacements = BTreeMap::new();
         let integer_replacements = BTreeMap::new();

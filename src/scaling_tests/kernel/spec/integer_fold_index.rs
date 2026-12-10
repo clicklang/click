@@ -13,8 +13,12 @@ fn deferred_integer_endpoint_handoffs_ignore_bound_dag_size() {
                     .unwrap();
         }
         let index = SpecIntegerRangeFoldIndex::Integer {
-            start: Box::new(SpecIntegerExpression::Term(IntegerTerm::var(variable).into())),
-            end: Box::new(SpecIntegerExpression::Term(IntegerTerm::constant_i64(2).into())),
+            start: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::var(variable).into(),
+            )),
+            end: Box::new(SpecIntegerExpression::Term(
+                IntegerTerm::constant_i64(2).into(),
+            )),
         };
         let mut execution_budget = ExecutionBudget::default();
         let mut evaluation = SpecEvaluation::logical(&mut execution_budget);
