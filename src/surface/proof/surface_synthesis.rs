@@ -5605,12 +5605,18 @@ fn raise_pointer_comparison(
                 {
                     return Some(member);
                 }
-                synthesize_pointer_equality_address(
+                let expression = synthesize_pointer_equality_address(
                     &address,
                     value.node().program_type,
                     parameter_binding,
                     state,
                     bound_variables,
+                )?;
+                spelled_with_checked_root_bounds(
+                    expression,
+                    &address,
+                    value.node().program_type,
+                    value.node().array.is_known() && value.node().array.bounds().is_none(),
                 )
             };
             let left = operand(left)?;
@@ -12855,6 +12861,12 @@ fn synthesize_pointer_equality_operand(
         state,
         bound_variables,
     )?;
+    expression = spelled_with_checked_root_bounds(
+        expression,
+        value.address(),
+        value.program_type(),
+        value.bounds_are_known() && value.bounds().is_none(),
+    )?;
     // A literal can carry the complete admitted pointer. Rebuilding it from
     // the address alone discards its declaration's qualifiers and domain.
     if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
@@ -12993,6 +13005,50 @@ fn synthesize_member_subobject_address(
         });
     }
     None
+}
+
+/// A pointer with checked whole-allocation bounds (`ArrayObject::allocation()`)
+/// on a base whose bare address has opaque bounds (such as a symbolic parameter
+/// cast via `node as (uint8 *) as (struct rb_node *)`) loses its byte-view root
+/// bounds if spelled bare. Restore the character-view cast (and retag to
+/// `program_type` when non-character) so the spelling lowers back to the exact
+/// pointer.
+fn spelled_with_checked_root_bounds(
+    expression: SyntaxTerm,
+    address: &Address,
+    program_type: ProgramType,
+    checked_root_bounds: bool,
+) -> Option<SyntaxTerm> {
+    if !checked_root_bounds
+        || program_type == ProgramType::Pointer
+        || *address == Address::null()
+        || address.base.is_function()
+        || matches!(program_type, ProgramType::FunctionPointer(_))
+        || crate::kernel::Pointer::new(address.clone(), program_type).bounds_are_known()
+    {
+        return Some(expression);
+    }
+    if program_type.is_character_pointer() {
+        let mut inner = &expression;
+        while let SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) = inner {
+            inner = expression;
+        }
+        let already_cast = matches!(
+            inner,
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::Cast(shape),
+                ..
+            } if shape.target_type == program_type
+        );
+        if already_cast {
+            Some(expression)
+        } else {
+            synthesize_observation_operand(expression, program_type)
+        }
+    } else {
+        let byte_view = synthesize_observation_operand(expression, ProgramType::UInt8Pointer)?;
+        synthesize_observation_operand(byte_view, program_type)
+    }
 }
 
 fn synthesize_pointer_equality_address(

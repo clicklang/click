@@ -5785,13 +5785,7 @@ impl AnnotationLowerer<'_> {
     ) -> Result<Vec<crate::kernel::RankingComponent>, ClickError> {
         // The measure is read at the loop head: its names are declared by
         // the head's bindings, as the loop's invariants' are.
-        let saved = match source_bindings {
-            Some(bindings) => Some(std::mem::replace(
-                &mut self.source_bindings,
-                Some(bindings.clone()),
-            )),
-            None => None,
-        };
+        let saved = source_bindings.map(|bindings| self.source_bindings.replace(bindings.clone()));
         let components = self.loop_ranking_components_at_head(loop_index, clause, source_bindings);
         if let Some(saved) = saved {
             self.source_bindings = saved;

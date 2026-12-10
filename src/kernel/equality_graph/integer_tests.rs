@@ -832,3 +832,46 @@ fn shared_integer_queries_read_mathematical_roots_without_native_output() {
         assert!(!term.root().has_cached_native_argument());
     }
 }
+
+#[test]
+fn deferred_deep_plain_word_integer_comparison_flushes_on_equality_and_query() {
+    use crate::kernel::{
+        KernelTerm, KernelType, MachineBinaryOp, ProgramType, SharedMachineIntegerTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = M::Int32;
+    let chain = |var: u64| {
+        let mut root = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(var));
+        for _ in 0..8 {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Multiply,
+                [root.clone(), root],
+            );
+        }
+        SharedIntegerTerm::from(I::Machine(
+            SharedMachineIntegerTerm::from_shared(format, root).expect("shared int32"),
+        ))
+    };
+    let a_chain = chain(982901);
+    let b_chain = chain(982902);
+    let target = SharedIntegerTerm::from(
+        I::from_machine(format, OldMachineTerm::var(Variable(982903))).unwrap(),
+    );
+
+    // Direct query flushes deferred deep comparison.
+    let mut query_graph = EqualityGraph::default();
+    query_graph.add_integer_comparison(Op::LessThan, [&a_chain, &target], true);
+    assert!(query_graph.knows_integer_comparison(Op::LessThan, [&a_chain, &target], true));
+    assert!(!query_graph.knows_integer_comparison(Op::LessThan, [&a_chain, &target], false));
+
+    // Late equality flushes deferred deep comparison and propagates congruence.
+    let mut eq_graph = EqualityGraph::default();
+    eq_graph.add_integer_comparison(Op::LessThan, [&a_chain, &target], true);
+    eq_graph.add_int32_equality(
+        &OldMachineTerm::var(Variable(982901)),
+        &OldMachineTerm::var(Variable(982902)),
+    );
+    assert!(eq_graph.knows_integer_comparison(Op::LessThan, [&b_chain, &target], true));
+    assert!(!eq_graph.knows_integer_comparison(Op::LessThan, [&b_chain, &target], false));
+}
