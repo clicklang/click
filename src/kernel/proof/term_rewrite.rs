@@ -4743,15 +4743,20 @@ impl<'a> TermRewrite<'a> {
                     collect_pointer_carriers(pointer, &mut variables);
                     self.reserve_source_variables(variables);
                 }
-                let pointer = self.pointer(pointer);
+                let rewritten = self.pointer(pointer);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
+                }
+                // Lowering a read through a literal null has no defined
+                // path. A rewrite to that same address has the same claim.
+                if rewritten.shared().is_null() && !pointer.shared().is_null() {
+                    return Proposition::condition_is(StoredConditionTerm::constant(false), true);
                 }
                 Proposition::MemoryReadDefined {
                     at: *at,
                     memory: memory.clone(),
                     point: point.clone(),
-                    pointer,
+                    pointer: rewritten,
                     value_type: *value_type,
                 }
             }
