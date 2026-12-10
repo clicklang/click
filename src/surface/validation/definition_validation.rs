@@ -606,7 +606,11 @@ fn refuse_a_local_outside_the_body(
     match crate::surface::proposition_current_names(proposition)
         .into_iter()
         .find(|name| {
-            function.local_object_names.contains(name) && !parameters.contains(name.as_str())
+            // A bare `result` is the contract's result, never a local
+            // the body happens to name `result`.
+            name != "result"
+                && function.local_object_names.contains(name)
+                && !parameters.contains(name.as_str())
         }) {
         Some(name) => Err(ClickError::new(format!(
             "`{name}` is a local of `{}`, which exists only while its body runs; \
