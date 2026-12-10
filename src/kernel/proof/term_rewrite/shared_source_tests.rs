@@ -268,3 +268,101 @@ fn rewritten_opaque_observations_match_fresh_lowering_without_exports() {
     assert!(rewrite.refusal().is_none());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
+
+/// Under selected conditions a 64-bit operation on two literals folds to the
+/// operation's word, observed at its root's type as a written literal is: an
+/// unsigned sum read as a signed word keeps its unsigned spelling, so it is
+/// the same root as the equal written literal and the comparison decides.
+#[test]
+fn selected_wide_fold_keeps_the_operation_spelling_at_the_observed_type() {
+    use CompareRelation as R;
+    use MachineIntegerType as T;
+    let _session = VerificationSession::enter();
+    let ten_to_19: u128 = 10_000_000_000_000_000_000;
+    let cases: [(T, T, u128, u128, R, u128, bool); 6] = [
+        // 10 + (10^19 - 10) is 10^19, whose Int64 reading is
+        // -8446744073709551616.
+        (
+            T::Int64,
+            T::UInt64,
+            10,
+            ten_to_19 - 10,
+            R::Equal,
+            ten_to_19,
+            true,
+        ),
+        (
+            T::Int64,
+            T::UInt64,
+            10,
+            ten_to_19 - 11,
+            R::Equal,
+            ten_to_19,
+            false,
+        ),
+        // u64::MAX + 1 wraps to 0.
+        (T::Int64, T::UInt64, 1, u64::MAX as u128, R::Equal, 0, true),
+        (
+            T::Int64,
+            T::UInt64,
+            1,
+            u64::MAX as u128,
+            R::LessThan,
+            1,
+            true,
+        ),
+        // -1 + -1 is -2, read as an unsigned word; -1 + 2 is 1.
+        (
+            T::UInt64,
+            T::Int64,
+            u64::MAX as u128,
+            u64::MAX as u128,
+            R::Equal,
+            (u64::MAX - 1) as u128,
+            true,
+        ),
+        (T::UInt64, T::Int64, u64::MAX as u128, 2, R::Equal, 1, true),
+    ];
+    let guard = StoredConditionTerm::uint64_equal(
+        OldMachineTerm::var(Variable(992_700)),
+        OldMachineTerm::uint64_constant(1),
+    );
+    let conditions = HashMap::from([(guard.clone(), true)]);
+    for (observed, operation, left, right, relation, bound, expected) in cases {
+        let literal = |bits| {
+            KernelTerm::written_machine_literal(operation, bits)
+                .with_machine_observation_type(observed)
+        };
+        // The selected guard picks the arm, leaving two literals to fold.
+        let selected = OldMachineTerm::if_then_else_stored(
+            guard.clone(),
+            OldMachineTerm::literal_word(operation, left),
+            OldMachineTerm::literal_word(operation, 0),
+        );
+        let sum = OldMachineTerm::written_binary(
+            operation,
+            MachineBinaryOp::Add,
+            selected,
+            OldMachineTerm::literal_word(operation, right),
+        );
+        let root = imported(operation, &sum).with_machine_observation_type(observed);
+        let mut rewrite = TermRewrite::for_conditions(&conditions);
+        let folded = rewrite.shared_machine_operand(&root).expect("folded sum");
+        assert_eq!(
+            MachineOperandView::Shared(&folded).written_literal_bits(),
+            Some((operation, (left + right) & u128::from(u64::MAX))),
+            "{observed:?} reading of {operation:?} {left} + {right}"
+        );
+        assert_eq!(folded.ty(), root.ty());
+        let comparison = rewrite.rewrite_retained_machine_comparison(
+            observed,
+            relation,
+            [(&root, false), (&literal(bound), false)],
+        );
+        assert_eq!(
+            PureFactContext::decide_intrinsic_operand(comparison.producer_view()),
+            Some(expected),
+            "{observed:?} reading of {operation:?} {left} + {right} {relation:?} {bound}"
+        );
+    }
+}
