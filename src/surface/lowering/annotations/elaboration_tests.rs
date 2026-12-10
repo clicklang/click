@@ -19,11 +19,11 @@ struct Declared {
 type PointerElementDeclaration = (&'static str, ProgramType, u32);
 
 impl Declared {
-    fn elaborate<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition<'s> {
+    fn elaborate<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_proposition(proposition, typing))
     }
 
-    fn elaborate_clause<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition<'s> {
+    fn elaborate_clause<'s>(&self, proposition: &'s SyntaxProposition) -> SurfaceProposition {
         self.run(|elaborator, typing| elaborator.elaborate_clause(proposition, typing))
     }
 
@@ -32,7 +32,7 @@ impl Declared {
         left: SyntaxTerm,
         operator: ComparisonOperator,
         right: SyntaxTerm,
-    ) -> Result<SurfaceProposition<'static>, String> {
+    ) -> Result<SurfaceProposition, String> {
         self.run(|elaborator, typing| {
             elaborator.elaborate_comparison(&left, operator, &right, typing)
         })
@@ -555,7 +555,6 @@ fn an_at_proposition_elaborates_its_body_where_it_is_read() {
                 operator: ComparisonOperator::Equal,
                 right: program_literal("3", ProgramType::Int32),
             }),
-            syntax: std::borrow::Cow::Borrowed(&proposition),
         }
     );
 }

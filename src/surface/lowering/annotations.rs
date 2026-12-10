@@ -2598,7 +2598,7 @@ pub(in crate::surface) fn lower_branch_interface_fact(
     retained_states: &RecordedStates,
     parameter_binding: ParameterBinding<'_>,
     spec_definitions: SpecDefinitions<'_>,
-    elaborated: &ElaboratedProofClause<'_>,
+    elaborated: &ElaboratedProofClause,
 ) -> Result<SpecProposition, ClickError> {
     let _timing = crate::instrumentation::OperationTiming::new(
         parsed_function.name(),
@@ -2801,7 +2801,7 @@ pub(in crate::surface) fn elaborate_fixed_state_proposition_with_algebraic_and_i
     opaque_click_functions: BTreeSet<String>,
     pointer_element_widths: BTreeMap<String, u32>,
     declarations: FixedStateDeclarations,
-    elaborated: Option<&ElaboratedProofClause<'_>>,
+    elaborated: Option<&ElaboratedProofClause>,
 ) -> Result<SpecProposition, String> {
     let (mut lowerer, context) = fixed_state_elaboration(
         array_element_types,
@@ -4610,7 +4610,7 @@ fn elaborate_loop_invariants<'a>(
     spec_definitions: SpecDefinitions<'_>,
     source_layout: Option<&SourceExecutionLayout>,
     only_loop: Option<usize>,
-) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause<'a>>, ClickError> {
+) -> Result<BTreeMap<(usize, usize), ElaboratedProofClause>, ClickError> {
     let mut elaborated = BTreeMap::new();
     let has_clause = match only_loop {
         Some(loop_index) => clauses.for_loop(loop_index).is_some(),
@@ -4843,7 +4843,7 @@ struct AnnotationLowerer<'a> {
     structural_clauses: &'a StructuralClauses,
     /// Each loop invariant of `structural_clauses`, by loop and item, as it
     /// was elaborated where it is written (`elaborate_loop_invariants`).
-    elaborated_loop_invariants: BTreeMap<(usize, usize), ElaboratedProofClause<'a>>,
+    elaborated_loop_invariants: BTreeMap<(usize, usize), ElaboratedProofClause>,
     implicit_contract_mutable_segments: &'a [MemorySegment],
     /// Resources declared by each loop, keyed by loop index. A loop with a
     /// declaration has the shape of a callee contract: its body executes
@@ -6165,393 +6165,182 @@ impl AnnotationLowerer<'_> {
         self.lower_surface_proposition(&surface, environment)
     }
 
+    /// `forall` or `exists` over `name` at `click_type`, its body elaborated
+    /// where `name` has that type; the kernel binder carries `display_name`.
     /// Binder numbering is a de Bruijn level: whatever this lowering binds,
     /// it hands the level back, so one written term lowers to one term
     /// wherever it occurs at the same depth.
-    fn lower_for_all_proposition_to_spec(
+    pub(super) fn lower_surface_quantifier(
         &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
+        quantifier: crate::surface::typed_surface::Quantifier,
+        name: &SurfaceBinder,
+        display_name: &crate::kernel::BindingName,
+        click_type: &ClickType,
+        body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         self.binder_scope(|lowerer| {
-            lowerer.lower_for_all_proposition_to_spec_at_level(
-                proposition,
-                elaborated_body,
+            lowerer.lower_surface_quantifier_at_level(
+                quantifier,
+                name,
+                display_name,
+                click_type,
+                body,
                 environment,
             )
         })
     }
 
     #[inline(never)]
-    fn lower_for_all_proposition_to_spec_at_level(
+    fn lower_surface_quantifier_at_level(
         &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
+        quantifier: crate::surface::typed_surface::Quantifier,
+        name: &SurfaceBinder,
+        display_name: &crate::kernel::BindingName,
+        click_type: &ClickType,
+        body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        match proposition {
-            SyntaxProposition::ForAll {
-                click_type,
-                name,
-                written_name,
-                body,
-            } => {
-                let display_name = name.kernel_name();
-                let _ = written_name;
-                let variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                let mut body_environment = environment.clone();
-                body_environment.integer_values.remove(name);
-                body_environment.values.remove(name);
-                body_environment.algebraic_values.remove(name);
-                body_environment.array_refs.remove(name);
-                if *click_type == ClickType::Integer {
-                    body_environment.integer_values.insert(
-                        name.clone(),
-                        crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable).into(),
-                        ),
-                    );
-                    #[cfg(test)]
-                    typing_environment::check_declared_binder(name, click_type, &body_environment);
-                    #[cfg(debug_assertions)]
-                    elaborator::check_binder_body_elaboration(
-                        self,
-                        environment,
-                        name,
-                        click_type,
-                        body,
-                        &body_environment,
-                    );
-                    let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                    return Ok(SpecProposition::ForAllInteger {
-                        name: display_name.clone(),
-                        variable,
-                        body: Box::new(body),
-                    });
-                }
-                if let ClickType::Algebraic(application) = click_type {
-                    let algebraic_type = self.cached_algebraic_kernel_type(application)?;
-                    body_environment.algebraic_values.insert(
-                        name.clone(),
-                        SpecAlgebraicExpression {
-                            algebraic_type: algebraic_type.clone(),
-                            node: SpecAlgebraicExpressionNode::Variable(variable),
-                        },
-                    );
-                    #[cfg(test)]
-                    typing_environment::check_declared_binder(name, click_type, &body_environment);
-                    #[cfg(debug_assertions)]
-                    elaborator::check_binder_body_elaboration(
-                        self,
-                        environment,
-                        name,
-                        click_type,
-                        body,
-                        &body_environment,
-                    );
-                    let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                    return Ok(SpecProposition::ForAllAlgebraic {
-                        name: display_name.clone(),
-                        variable,
-                        algebraic_type,
-                        body: Box::new(body),
-                    });
-                }
-                let program_type = click_type
-                    .interface_type()
-                    .ok_or("only C quantifier binders are currently supported")?
-                    .to_kernel_type();
-                let value = match program_type {
-                    program_type
-                        if crate::kernel::MachineIntegerType::from_program_type(program_type)
-                            .is_some() =>
-                    {
-                        crate::kernel::MachineIntegerType::from_program_type(program_type)
-                            .expect("machine integer")
-                            .symbolic_value(variable)
-                    }
-                    program_type if program_type.is_pointer() => {
-                        if matches!(program_type, ProgramType::FunctionPointer(_)) {
-                            ProgramValue::typed_pointer(
-                                Address::symbolic_function(variable),
-                                program_type,
-                            )
-                        } else {
-                            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-                        }
-                    }
-                    _ => {
-                        return Err(
-                            "only machine-integer and pointer binders are supported".to_string()
-                        );
-                    }
-                };
-                body_environment
-                    .values
-                    .insert(name.clone(), SpecExpression::value(value.clone()));
-                let previous = self.quantified_values.insert(name.clone(), value);
-                #[cfg(test)]
-                typing_environment::check_declared_binder(name, click_type, &body_environment);
-                #[cfg(debug_assertions)]
-                elaborator::check_binder_body_elaboration(
-                    self,
-                    environment,
-                    name,
-                    click_type,
+        let all = quantifier == crate::surface::typed_surface::Quantifier::All;
+        let name_ = display_name.clone();
+        let variable = allocate_quantifier_variable(
+            &mut self.next_quantifier_variable,
+            self.quantifier_producer,
+        )?;
+        let mut body_environment = environment.clone();
+        body_environment.integer_values.remove(name);
+        body_environment.values.remove(name);
+        body_environment.algebraic_values.remove(name);
+        body_environment.array_refs.remove(name);
+        if *click_type == ClickType::Integer {
+            body_environment.integer_values.insert(
+                name.clone(),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::var(variable).into(),
+                ),
+            );
+            #[cfg(test)]
+            typing_environment::check_declared_binder(name, click_type, &body_environment);
+            let body = Box::new(self.lower_surface_proposition(body, &body_environment)?);
+            return Ok(if all {
+                SpecProposition::ForAllInteger {
+                    name: name_,
+                    variable,
                     body,
-                    &body_environment,
-                );
-                let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                match previous {
-                    Some(value) => {
-                        self.quantified_values.insert(name.clone(), value);
-                    }
-                    None => {
-                        self.quantified_values.remove(name);
-                    }
                 }
-                if program_type == ProgramType::Int32 {
-                    Ok(SpecProposition::ForAllInt32 {
-                        name: display_name.clone(),
-                        variable,
-                        body: Box::new(body),
-                    })
-                } else if let Some(integer_type) =
-                    crate::kernel::MachineIntegerType::from_program_type(program_type)
-                {
-                    Ok(SpecProposition::ForAllMachineInteger {
-                        name: display_name.clone(),
-                        variable,
-                        integer_type,
-                        body: Box::new(body),
-                    })
+            } else {
+                SpecProposition::ExistsInteger {
+                    name: name_,
+                    variable,
+                    body,
+                }
+            });
+        }
+        if let ClickType::Algebraic(application) = click_type {
+            let algebraic_type = self.cached_algebraic_kernel_type(application)?;
+            body_environment.algebraic_values.insert(
+                name.clone(),
+                SpecAlgebraicExpression {
+                    algebraic_type: algebraic_type.clone(),
+                    node: SpecAlgebraicExpressionNode::Variable(variable),
+                },
+            );
+            #[cfg(test)]
+            typing_environment::check_declared_binder(name, click_type, &body_environment);
+            let body = Box::new(self.lower_surface_proposition(body, &body_environment)?);
+            return Ok(if all {
+                SpecProposition::ForAllAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            } else {
+                SpecProposition::ExistsAlgebraic {
+                    name: name_,
+                    variable,
+                    algebraic_type,
+                    body,
+                }
+            });
+        }
+        let program_type = click_type
+            .interface_type()
+            .ok_or("only C quantifier binders are currently supported")?
+            .to_kernel_type();
+        let value = match program_type {
+            program_type
+                if crate::kernel::MachineIntegerType::from_program_type(program_type).is_some() =>
+            {
+                crate::kernel::MachineIntegerType::from_program_type(program_type)
+                    .expect("machine integer")
+                    .symbolic_value(variable)
+            }
+            program_type if program_type.is_pointer() => {
+                if matches!(program_type, ProgramType::FunctionPointer(_)) {
+                    ProgramValue::typed_pointer(Address::symbolic_function(variable), program_type)
                 } else {
-                    Ok(SpecProposition::ForAllPointer {
-                        name: display_name.clone(),
-                        variable,
-                        program_type,
-                        body: Box::new(body),
-                    })
+                    ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
                 }
             }
-            _ => unreachable!("proposition dispatched to the wrong lowering helper"),
-        }
-    }
-
-    /// Binder numbering is a de Bruijn level: whatever this lowering binds,
-    /// it hands the level back, so one written term lowers to one term
-    /// wherever it occurs at the same depth.
-    fn lower_exists_proposition_to_spec(
-        &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        self.binder_scope(|lowerer| {
-            lowerer.lower_exists_proposition_to_spec_at_level(
-                proposition,
-                elaborated_body,
-                environment,
-            )
-        })
-    }
-
-    #[inline(never)]
-    fn lower_exists_proposition_to_spec_at_level(
-        &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        match proposition {
-            SyntaxProposition::Exists {
-                click_type,
-                name,
-                written_name,
-                body,
-            } => {
-                let display_name = written_name
-                    .as_ref()
-                    .map(crate::kernel::BindingName::from)
-                    .unwrap_or_else(|| name.kernel_name());
-                let variable = allocate_quantifier_variable(
-                    &mut self.next_quantifier_variable,
-                    self.quantifier_producer,
-                )?;
-                let mut body_environment = environment.clone();
-                body_environment.integer_values.remove(name);
-                body_environment.values.remove(name);
-                body_environment.algebraic_values.remove(name);
-                body_environment.array_refs.remove(name);
-                if *click_type == ClickType::Integer {
-                    body_environment.integer_values.insert(
-                        name.clone(),
-                        crate::kernel::SpecIntegerExpression::Term(
-                            crate::kernel::IntegerTerm::var(variable).into(),
-                        ),
-                    );
-                    #[cfg(test)]
-                    typing_environment::check_declared_binder(name, click_type, &body_environment);
-                    #[cfg(debug_assertions)]
-                    elaborator::check_binder_body_elaboration(
-                        self,
-                        environment,
-                        name,
-                        click_type,
-                        body,
-                        &body_environment,
-                    );
-                    let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                    return Ok(SpecProposition::ExistsInteger {
-                        name: display_name.clone(),
-                        variable,
-                        body: Box::new(body),
-                    });
-                }
-                if let ClickType::Algebraic(application) = click_type {
-                    let algebraic_type = self.cached_algebraic_kernel_type(application)?;
-                    body_environment.algebraic_values.insert(
-                        name.clone(),
-                        SpecAlgebraicExpression {
-                            algebraic_type: algebraic_type.clone(),
-                            node: SpecAlgebraicExpressionNode::Variable(variable),
-                        },
-                    );
-                    #[cfg(test)]
-                    typing_environment::check_declared_binder(name, click_type, &body_environment);
-                    #[cfg(debug_assertions)]
-                    elaborator::check_binder_body_elaboration(
-                        self,
-                        environment,
-                        name,
-                        click_type,
-                        body,
-                        &body_environment,
-                    );
-                    let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                    return Ok(SpecProposition::ExistsAlgebraic {
-                        name: display_name.clone(),
-                        variable,
-                        algebraic_type,
-                        body: Box::new(body),
-                    });
-                }
-                let program_type = click_type
-                    .interface_type()
-                    .ok_or("only C quantifier binders are currently supported")?
-                    .to_kernel_type();
-                let value = match program_type {
-                    program_type
-                        if crate::kernel::MachineIntegerType::from_program_type(program_type)
-                            .is_some() =>
-                    {
-                        crate::kernel::MachineIntegerType::from_program_type(program_type)
-                            .expect("machine integer")
-                            .symbolic_value(variable)
-                    }
-                    program_type if program_type.is_pointer() => {
-                        if matches!(program_type, ProgramType::FunctionPointer(_)) {
-                            ProgramValue::typed_pointer(
-                                Address::symbolic_function(variable),
-                                program_type,
-                            )
-                        } else {
-                            ProgramValue::typed_pointer(Address::symbolic(variable), program_type)
-                        }
-                    }
-                    _ => {
-                        return Err(
-                            "only machine-integer and pointer binders are supported".to_string()
-                        );
-                    }
-                };
-                body_environment
-                    .values
-                    .insert(name.clone(), SpecExpression::value(value.clone()));
-                let previous = self.quantified_values.insert(name.clone(), value);
-                #[cfg(test)]
-                typing_environment::check_declared_binder(name, click_type, &body_environment);
-                #[cfg(debug_assertions)]
-                elaborator::check_binder_body_elaboration(
-                    self,
-                    environment,
-                    name,
-                    click_type,
-                    body,
-                    &body_environment,
-                );
-                let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
-                match previous {
-                    Some(value) => {
-                        self.quantified_values.insert(name.clone(), value);
-                    }
-                    None => {
-                        self.quantified_values.remove(name);
-                    }
-                }
-                if program_type == ProgramType::Int32 {
-                    Ok(SpecProposition::ExistsInt32 {
-                        name: display_name.clone(),
-                        variable,
-                        body: Box::new(body),
-                    })
-                } else if let Some(integer_type) =
-                    crate::kernel::MachineIntegerType::from_program_type(program_type)
-                {
-                    Ok(SpecProposition::ExistsMachineInteger {
-                        name: display_name.clone(),
-                        variable,
-                        integer_type,
-                        body: Box::new(body),
-                    })
-                } else {
-                    Ok(SpecProposition::ExistsPointer {
-                        name: display_name.clone(),
-                        variable,
-                        program_type,
-                        body: Box::new(body),
-                    })
-                }
+            _ => {
+                return Err("only machine-integer and pointer binders are supported".to_string());
             }
-            _ => unreachable!("proposition dispatched to the wrong lowering helper"),
-        }
-    }
-
-    #[inline(never)]
-    fn lower_range_all_proposition_to_spec(
-        &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        let SyntaxProposition::RangeAll {
-            start,
-            end,
-            item,
-            body,
-            ..
-        } = proposition
-        else {
-            unreachable!("proposition dispatched to the wrong lowering helper");
         };
-        // A range with a `uint64` endpoint ranges over `uint64` values, as a
-        // range fold's does: its item is a `size_t` index.
-        let wide = self.range_bounds_are_uint64(start, end, environment);
-        let start = self.lower_written_native_term(start, environment)?;
-        let end = self.lower_written_native_term(end, environment)?;
-        self.lower_range_binder(
-            true,
-            item,
-            wide,
-            start,
-            end,
-            body,
-            elaborated_body,
-            environment,
+        body_environment
+            .values
+            .insert(name.clone(), SpecExpression::value(value.clone()));
+        let previous = self.quantified_values.insert(name.clone(), value);
+        #[cfg(test)]
+        typing_environment::check_declared_binder(name, click_type, &body_environment);
+        let body = self.lower_surface_proposition(body, &body_environment);
+        match previous {
+            Some(value) => {
+                self.quantified_values.insert(name.clone(), value);
+            }
+            None => {
+                self.quantified_values.remove(name);
+            }
+        }
+        let body = Box::new(body?);
+        let integer_type = crate::kernel::MachineIntegerType::from_program_type(program_type);
+        Ok(
+            match (all, program_type == ProgramType::Int32, integer_type) {
+                (true, true, _) => SpecProposition::ForAllInt32 {
+                    name: name_,
+                    variable,
+                    body,
+                },
+                (false, true, _) => SpecProposition::ExistsInt32 {
+                    name: name_,
+                    variable,
+                    body,
+                },
+                (true, false, Some(integer_type)) => SpecProposition::ForAllMachineInteger {
+                    name: name_,
+                    variable,
+                    integer_type,
+                    body,
+                },
+                (false, false, Some(integer_type)) => SpecProposition::ExistsMachineInteger {
+                    name: name_,
+                    variable,
+                    integer_type,
+                    body,
+                },
+                (true, false, None) => SpecProposition::ForAllPointer {
+                    name: name_,
+                    variable,
+                    program_type,
+                    body,
+                },
+                (false, false, None) => SpecProposition::ExistsPointer {
+                    name: name_,
+                    variable,
+                    program_type,
+                    body,
+                },
+            },
         )
     }
 
@@ -6569,21 +6358,11 @@ impl AnnotationLowerer<'_> {
         wide: bool,
         start: SpecExpression,
         end: SpecExpression,
-        body: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
+        body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         self.binder_scope(|lowerer| {
-            lowerer.lower_range_binder_at_level(
-                all,
-                item,
-                wide,
-                start,
-                end,
-                body,
-                elaborated_body,
-                environment,
-            )
+            lowerer.lower_range_binder_at_level(all, item, wide, start, end, body, environment)
         })
     }
 
@@ -6594,8 +6373,7 @@ impl AnnotationLowerer<'_> {
         wide: bool,
         start: SpecExpression,
         end: SpecExpression,
-        body: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
+        body: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let display_item = item.kernel_name();
@@ -6614,20 +6392,7 @@ impl AnnotationLowerer<'_> {
             .values
             .insert(item.clone(), item_value.clone());
         let previous = self.quantified_values.insert(item.clone(), item_carrier);
-        #[cfg(debug_assertions)]
-        elaborator::check_binder_body_elaboration(
-            self,
-            environment,
-            item,
-            &elaborator::range_item_click_type(if wide {
-                ProgramType::UInt64
-            } else {
-                ProgramType::Int32
-            }),
-            body,
-            &body_environment,
-        );
-        let body = self.lower_binder_body(body, elaborated_body, &body_environment)?;
+        let body = self.lower_surface_proposition(body, &body_environment);
         match previous {
             Some(value) => {
                 self.quantified_values.insert(item.clone(), value);
@@ -6636,6 +6401,7 @@ impl AnnotationLowerer<'_> {
                 self.quantified_values.remove(item);
             }
         }
+        let body = body?;
         let range = spec_range_membership_proposition(start, item_value, end);
         Ok(if all {
             let body = Box::new(SpecProposition::Implies(Box::new(range), Box::new(body)));
@@ -6670,40 +6436,6 @@ impl AnnotationLowerer<'_> {
                 }
             }
         })
-    }
-
-    #[inline(never)]
-    fn lower_range_any_proposition_to_spec(
-        &mut self,
-        proposition: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        let SyntaxProposition::RangeAny {
-            start,
-            end,
-            item,
-            body,
-            ..
-        } = proposition
-        else {
-            unreachable!("proposition dispatched to the wrong lowering helper");
-        };
-        // A range with a `uint64` endpoint ranges over `uint64` values, as a
-        // range fold's does: its item is a `size_t` index.
-        let wide = self.range_bounds_are_uint64(start, end, environment);
-        let start = self.lower_written_native_term(start, environment)?;
-        let end = self.lower_written_native_term(end, environment)?;
-        self.lower_range_binder(
-            false,
-            item,
-            wide,
-            start,
-            end,
-            body,
-            elaborated_body,
-            environment,
-        )
     }
 
     /// Apply an elaborated user predicate whose parameters are C values: an
@@ -6780,7 +6512,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         definition: &PredicateDefinition,
         arguments: &[crate::surface::SurfaceArgument],
-        body: &crate::surface::SurfaceProposition<'_>,
+        body: &crate::surface::SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let mut predicate_environment =
@@ -7171,16 +6903,6 @@ impl AnnotationLowerer<'_> {
     ) -> Option<ClickType> {
         self.elaborator()
             .contract_expression_click_type(expression, typing)
-    }
-
-    fn range_bounds_are_uint64(
-        &self,
-        start: &SyntaxTerm,
-        end: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> bool {
-        self.elaborator()
-            .range_bounds_are_uint64(start, end, &TypingEnvironment::of(environment))
     }
 
     /// The Integer resource field `access` reads: its fixed value where the
@@ -7723,48 +7445,6 @@ impl AnnotationLowerer<'_> {
         }
     }
 
-    /// Lower a binder form's body: from its Syntax, elaborating it in the
-    /// body context, or from the Surface elaboration already gave it.
-    fn lower_binder_body(
-        &mut self,
-        body: &SyntaxProposition,
-        elaborated_body: Option<&SurfaceProposition<'_>>,
-        body_environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        let Some(elaborated_body) = elaborated_body else {
-            return self.click_proposition_to_spec_proposition(body, body_environment);
-        };
-        #[cfg(debug_assertions)]
-        elaborator::check_stored_elaboration(self, elaborated_body, body, body_environment);
-        self.lower_surface_proposition(elaborated_body, body_environment)
-    }
-
-    /// Lower an elaborated binder form: `syntax` as written, with the body
-    /// elaboration gave it.
-    pub(super) fn lower_elaborated_binder(
-        &mut self,
-        syntax: &SyntaxProposition,
-        elaborated_body: &SurfaceProposition<'_>,
-        environment: &SpecElaborationContext,
-    ) -> Result<SpecProposition, String> {
-        let elaborated_body = Some(elaborated_body);
-        match syntax {
-            SyntaxProposition::ForAll { .. } => {
-                self.lower_for_all_proposition_to_spec(syntax, elaborated_body, environment)
-            }
-            SyntaxProposition::Exists { .. } => {
-                self.lower_exists_proposition_to_spec(syntax, elaborated_body, environment)
-            }
-            SyntaxProposition::RangeAll { .. } => {
-                self.lower_range_all_proposition_to_spec(syntax, elaborated_body, environment)
-            }
-            SyntaxProposition::RangeAny { .. } => {
-                self.lower_range_any_proposition_to_spec(syntax, elaborated_body, environment)
-            }
-            other => unreachable!("only binder forms elaborate to binder Surface: {other:?}"),
-        }
-    }
-
     /// Lower a contract clause elaboration already gave its Surface, with
     /// the type-inference failure that elaboration recorded, if any. The
     /// failure is held where in-place elaboration would have left it, as
@@ -7772,7 +7452,7 @@ impl AnnotationLowerer<'_> {
     /// before.
     fn lower_elaborated_contract_proposition(
         &mut self,
-        surface: &SurfaceProposition<'_>,
+        surface: &SurfaceProposition,
         elaboration_failure: Option<String>,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, ClickError> {

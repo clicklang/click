@@ -232,7 +232,7 @@ impl<'a> Proof<'a> {
         view: &FixedStateOperationView<'_>,
         surface: &'s SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
+    ) -> crate::surface::lowering::ElaboratedProofClause {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
             context.parsed_function,
@@ -253,7 +253,7 @@ impl<'a> Proof<'a> {
         context: &FixedStateProofContext<'_>,
         surface: &'s SyntaxProposition,
         algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
-    ) -> Option<crate::surface::lowering::ElaboratedProofClause<'s>> {
+    ) -> Option<crate::surface::lowering::ElaboratedProofClause> {
         // A fixed-state proof built with no position, as a unit test builds
         // one, lowers its clauses in place.
         let scope = context.clause_scope?;
@@ -285,7 +285,7 @@ impl<'a> Proof<'a> {
         recorded_states: &RecordedStates,
         current_state: &ExecutionState,
         spec_definitions: SpecDefinitions<'_>,
-    ) -> crate::surface::lowering::ElaboratedProofClause<'s> {
+    ) -> crate::surface::lowering::ElaboratedProofClause {
         crate::surface::lowering::elaborate_proof_clause(
             surface,
             context.parsed_function,

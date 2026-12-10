@@ -124,7 +124,7 @@ impl Elaborator<'_> {
         &self,
         proposition: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
-    ) -> SurfaceProposition<'s> {
+    ) -> SurfaceProposition {
         crate::surface::elaborate_connectives(proposition, &mut |leaf| {
             self.elaborate_leaf(leaf, typing)
         })
@@ -139,7 +139,7 @@ impl Elaborator<'_> {
         &self,
         leaf: &'s SyntaxProposition,
         typing: &TypingEnvironment<'_>,
-    ) -> SurfaceProposition<'s> {
+    ) -> SurfaceProposition {
         let unelaborated = |form: &str| SurfaceProposition::Refused {
             message: crate::surface::typed_surface::unelaborated_message(form),
         };
@@ -174,7 +174,6 @@ impl Elaborator<'_> {
                 SurfaceProposition::At {
                     selector: selector.clone(),
                     body: Box::new(body),
-                    syntax: std::borrow::Cow::Borrowed(leaf),
                 }
             }
             SyntaxProposition::Comparison {
@@ -317,14 +316,12 @@ impl Elaborator<'_> {
     ///   scope;
     /// - a `bool` value `v` is the comparison `v == true`.
     ///
-    /// `None` for every other value, which the clause refuses. A value
-    /// elaboration builds, such as a specialized body, is owned
-    /// (`into_owned`), as no written clause holds it.
+    /// `None` for every other value, which the clause refuses.
     fn elaborate_proposition_value(
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         match lambdas::reduce_head(expression) {
             Ok(None) => {}
             Ok(Some(reduced)) => return self.elaborate_proposition_value(&reduced, typing),
@@ -351,7 +348,7 @@ impl Elaborator<'_> {
                 return self.elaborate_proposition_value(&body, typing);
             }
             SyntaxTerm::Proposition(proposition) => {
-                return Some(self.elaborate_clause(proposition, typing).into_owned());
+                return Some(self.elaborate_clause(proposition, typing));
             }
             // The value read at that state, elaborated in that point's
             // scope, or in this one where the point has none here.
@@ -370,7 +367,6 @@ impl Elaborator<'_> {
                 return Some(SurfaceProposition::At {
                     selector: selector.clone(),
                     body: Box::new(body),
-                    syntax: std::borrow::Cow::Owned(SyntaxProposition::Value(expression.clone())),
                 });
             }
             SyntaxTerm::Let {
@@ -412,7 +408,7 @@ impl Elaborator<'_> {
         value: &SyntaxTerm,
         body: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         if self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
             == Some(ClickType::Proposition)
         {
@@ -504,7 +500,7 @@ impl Elaborator<'_> {
         operator: ComparisonOperator,
         right: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
-    ) -> Result<SurfaceProposition<'static>, String> {
+    ) -> Result<SurfaceProposition, String> {
         // A slice is one value, not its data pointer: a slice compared with
         // a thin pointer is written on `s.as_ptr()`
         // (`design/rust-slice-values.md`, "Source compatibility").
@@ -659,11 +655,11 @@ impl AnnotationLowerer<'_> {
     /// needs no deep stack.
     pub(super) fn lower_surface_proposition(
         &mut self,
-        proposition: &SurfaceProposition<'_>,
+        proposition: &SurfaceProposition,
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        enum Frame<'p, 's> {
-            Visit(&'p SurfaceProposition<'s>),
+        enum Frame<'p> {
+            Visit(&'p SurfaceProposition),
             BuildAnd,
             BuildOr,
             BuildImplies,
@@ -882,8 +878,21 @@ impl AnnotationLowerer<'_> {
                 }
                 // A quantifier binds as written and lowers the body
                 // elaboration gave it.
-                SurfaceProposition::Quantified { syntax, body, .. } => {
-                    lowered.push(self.lower_elaborated_binder(syntax, body, environment)?);
+                SurfaceProposition::Quantified {
+                    quantifier,
+                    name,
+                    display_name,
+                    click_type,
+                    body,
+                } => {
+                    lowered.push(self.lower_surface_quantifier(
+                        *quantifier,
+                        name,
+                        display_name,
+                        click_type,
+                        body,
+                        environment,
+                    )?);
                 }
                 // A range ranges over the item type elaboration chose,
                 // between its elaborated endpoints.
@@ -894,17 +903,7 @@ impl AnnotationLowerer<'_> {
                     start,
                     end,
                     body,
-                    syntax,
                 } => {
-                    let (SyntaxProposition::RangeAll {
-                        body: written_body, ..
-                    }
-                    | SyntaxProposition::RangeAny {
-                        body: written_body, ..
-                    }) = &**syntax
-                    else {
-                        unreachable!("a range elaborates from a written range");
-                    };
                     let start = self.lower_surface_native(start, environment)?;
                     let end = self.lower_surface_native(end, environment)?;
                     lowered.push(self.lower_range_binder(
@@ -913,8 +912,7 @@ impl AnnotationLowerer<'_> {
                         *item_type == ProgramType::UInt64,
                         start,
                         end,
-                        written_body,
-                        Some(body),
+                        body,
                         environment,
                     )?);
                 }
@@ -2912,7 +2910,7 @@ impl Elaborator<'_> {
                 then_branch,
                 else_branch,
             } => SurfaceTerm::IntegerIf {
-                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                condition: Box::new(self.elaborate_clause(&condition, typing)),
                 then_branch: Box::new(self.integer_surface_term(*then_branch, typing)),
                 else_branch: Box::new(self.integer_surface_term(*else_branch, typing)),
             },
@@ -3862,7 +3860,7 @@ impl Elaborator<'_> {
                 then_branch,
                 else_branch,
             } => SurfaceTerm::NativeIf {
-                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                condition: Box::new(self.elaborate_clause(&condition, typing)),
                 then_branch: Box::new(self.native_surface_term(*then_branch, typing)),
                 else_branch: Box::new(self.native_surface_term(*else_branch, typing)),
             },
@@ -5121,7 +5119,7 @@ impl Elaborator<'_> {
         name: &str,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         if let Some(definition) = self
             .definitions
             .functions
@@ -5222,7 +5220,7 @@ impl Elaborator<'_> {
         name: &str,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         let definition = self.definitions.predicates.get(name)?;
         if definition.parameters().len() != arguments.len() {
             return None;
@@ -5279,7 +5277,7 @@ impl Elaborator<'_> {
         definition: PredicateDefinition,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         let arguments = definition
             .parameters()
             .iter()
@@ -5305,9 +5303,7 @@ impl Elaborator<'_> {
         let scope = predicate_scope::PredicateScope {
             parameters: definition.parameters(),
         };
-        let body = self
-            .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope))
-            .into_owned();
+        let body = self.elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
         Some(SurfaceProposition::InlinedPredicate {
             definition: Box::new(definition),
             arguments,
@@ -5326,7 +5322,7 @@ impl Elaborator<'_> {
         signature: &InterfaceType,
         arguments: &[SyntaxTerm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         let value_count = self
             .definitions
             .predicates
@@ -5368,7 +5364,7 @@ impl Elaborator<'_> {
         &self,
         kind: crate::kernel::TerminationAtomKind,
         arguments: &[SyntaxTerm],
-    ) -> Option<SurfaceProposition<'static>> {
+    ) -> Option<SurfaceProposition> {
         let scope = self.definitions.termination_scope?;
         let function = match (kind, arguments) {
             (crate::kernel::TerminationAtomKind::Callbacks, []) => "",
@@ -5698,7 +5694,7 @@ impl Elaborator<'_> {
         let native = |term: &SyntaxTerm| Box::new(self.native_surface_term(term.clone(), typing));
         let requires =
             |requirement: &SyntaxProposition, value: SurfaceTerm| SurfaceTerm::Requires {
-                requirement: Box::new(self.elaborate_clause(requirement, typing).into_owned()),
+                requirement: Box::new(self.elaborate_clause(requirement, typing)),
                 value: Box::new(value),
             };
         Some(match (name, arguments) {
@@ -6219,7 +6215,7 @@ impl Elaborator<'_> {
                 unreachable!("matched above");
             };
             return SurfaceTerm::AlgebraicIf {
-                condition: Box::new(self.elaborate_clause(&condition, typing).into_owned()),
+                condition: Box::new(self.elaborate_clause(&condition, typing)),
                 then_branch: Box::new(self.algebraic_surface_term(*then_branch, typing)),
                 else_branch: Box::new(self.algebraic_surface_term(*else_branch, typing)),
             };
