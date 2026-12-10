@@ -17,6 +17,35 @@ enum Binary {
     SliceFromRawParts,
 }
 
+thread_local! {
+    static WRITTEN_ARITHMETIC_OPERAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn evaluate_arithmetic_operand(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operation: Binary,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    if !retains_written_arithmetic_domains(assumptions)
+        || !matches!(
+            operation,
+            Binary::Machine(_) | Binary::CShift(_) | Binary::RustShift(_)
+        )
+    {
+        return evaluate_expression_value_paths(state, expression, assumptions, budget);
+    }
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WRITTEN_ARITHMETIC_OPERAND.set(self.0);
+        }
+    }
+    let _restore = Restore(WRITTEN_ARITHMETIC_OPERAND.replace(true));
+    evaluate_expression_value_paths(state, expression, assumptions, budget)
+}
+
 pub(in crate::kernel) fn evaluate_expression_value_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -580,7 +609,7 @@ fn evaluate_binary_paths(
         (None, None)
     };
     let mut paths = Vec::new();
-    for mut left_path in evaluate_expression_value_paths(state, left, assumptions, budget)? {
+    for mut left_path in evaluate_arithmetic_operand(state, left, operation, assumptions, budget)? {
         refuse_freed_pointer(state, &mut left_path, assumptions);
         let ExpressionOutcome::Value(left_value) = left_path.outcome else {
             paths.push(left_path);
@@ -589,7 +618,7 @@ fn evaluate_binary_paths(
         let right_assumptions =
             assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations);
         for mut right_path in
-            evaluate_expression_value_paths(state, right, &right_assumptions, budget)?
+            evaluate_arithmetic_operand(state, right, operation, &right_assumptions, budget)?
         {
             // Match the native binary evaluator: pointer validity uses the
             // incoming context, while the right expression sees left debts.
@@ -1479,9 +1508,9 @@ fn scalar_conditional_test(state: &ExecutionState, condition: &ProgramExpression
     }
 }
 
-/// Prepare one symbolic value and both guarded domains for operands that
-/// only read scalar bindings. The value keeps the written conditional, so
-/// a surrounding operation can state its domain over the same term.
+/// Prepare guarded domains where both arms can be read as scalar terms.
+/// The surrounding arithmetic sees the written conditional. A statement's
+/// final value follows the selected execution path.
 fn prepare_scalar_conditional_paths(
     state: &ExecutionState,
     condition: &ProgramExpression,
@@ -1497,7 +1526,7 @@ fn prepare_scalar_conditional_paths(
     }
 
     let entry = assumptions.without_facts();
-    let mut prepare = |arm| -> ExecutionResult<Option<(ExecutionValue, Vec<ProofObligation>)>> {
+    let mut prepare = |arm| -> ExecutionResult<Option<ExecutionValuePath>> {
         let paths = evaluate_expression_value_paths(state, arm, &entry, budget)?;
         let Ok([path]) = <[_; 1]>::try_from(paths) else {
             return Ok(None);
@@ -1517,13 +1546,15 @@ fn prepare_scalar_conditional_paths(
         } else {
             value
         };
-        Ok(Some((value, path.obligations)))
+        Ok(Some(ExecutionValuePath {
+            outcome: ExpressionOutcome::Value(value),
+            ..path
+        }))
     };
-    let (Some((then_value, then_obligations)), Some((else_value, else_obligations))) =
-        (prepare(arms[0])?, prepare(arms[1])?)
-    else {
+    let (Some(then_path), Some(else_path)) = (prepare(arms[0])?, prepare(arms[1])?) else {
         return Ok(None);
     };
+    let arms = [then_path, else_path];
     let conditions = {
         let _boolean = super::ConditionValueScope::enter();
         evaluate_retained_condition_paths(state, condition, &entry, budget)?
@@ -1534,44 +1565,57 @@ fn prepare_scalar_conditional_paths(
             paths.push(path);
             continue;
         };
-        let Some(test) = retained_program_nonzero_test(&condition) else {
+        let Ok(holds @ Proposition::ConditionIs(_, _)) = condition.program_truth_claim() else {
             return Ok(None);
         };
-        let holds = test.producer_view().truth_claim(true);
-        let Some(value) = ExecutionValue::conditional(&holds, &then_value, &else_value, true)?
-        else {
-            return Ok(None);
+        let Proposition::ConditionIs(test, truth) = &holds else {
+            unreachable!("prepared scalar guard is a condition")
         };
-        for (obligations, truth) in [(&then_obligations, true), (&else_obligations, false)] {
-            let guard = test.producer_view().truth_claim(truth);
+        for (arm, expected) in arms.iter().zip([*truth, !*truth]) {
+            let guard = Proposition::condition_is(test.clone(), expected);
             path.obligations
-                .extend(obligations.iter().cloned().map(|obligation| {
+                .extend(arm.obligations.iter().cloned().map(|obligation| {
                     obligation.map_proposition(|goal| {
                         Proposition::Implies(Box::new(guard.clone()), Box::new(goal))
                     })
                 }));
         }
-        // An indexed decision can give the retained conditional a concrete
-        // reading. The domain still refers to the same conditional term.
-        if let Some(truth) = decide_stored_with_facts(assumptions, &path.facts, &test) {
-            let selected = if truth { &then_value } else { &else_value };
-            if let (Some((format, result)), Some((selected_format, selected))) =
-                (value.machine(), selected.machine())
-                && format == selected_format
-            {
-                let equal = StoredConditionTerm::machine_compare_views(
-                    format,
-                    CompareRelation::Equal,
-                    [result, selected],
-                );
-                path.facts
-                    .push(ExecutionPureFact::certified(Proposition::condition_is(
-                        equal, true,
-                    )));
+        if WRITTEN_ARITHMETIC_OPERAND.get() {
+            let [then_value, else_value] = arms.each_ref().map(|arm| {
+                let ExpressionOutcome::Value(value) = &arm.outcome else {
+                    unreachable!("prepared arithmetic arm is a value")
+                };
+                value
+            });
+            let Some(value) = ExecutionValue::conditional(&holds, then_value, else_value, true)?
+            else {
+                return Ok(None);
+            };
+            path.outcome = ExpressionOutcome::Value(value);
+            paths.push(path);
+        } else {
+            for truthiness in retained_program_truthiness_paths(
+                condition,
+                path.facts,
+                path.obligations,
+                assumptions,
+            ) {
+                let arm = &arms[usize::from(!truthiness.is_true)];
+                if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
+                    &truthiness.facts,
+                    &truthiness.obligations,
+                    &arm.facts,
+                    &[],
+                    assumptions,
+                ) {
+                    paths.push(ExecutionValuePath {
+                        outcome: arm.outcome.clone(),
+                        facts,
+                        obligations,
+                    });
+                }
             }
         }
-        path.outcome = ExpressionOutcome::Value(value);
-        paths.push(path);
     }
     budget.check_path_width(paths.len())?;
     Ok(Some(paths))
