@@ -15,5 +15,5 @@ theorem mixed_domain(x: Integer, y: int32) {
 ```
 
 ```expect
-fail: expected a specification-side Integer expression
+fail: `y` is a C value in a mathematical Integer expression; convert it with `to_integer(...)`
 ```
