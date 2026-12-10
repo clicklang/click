@@ -294,8 +294,8 @@ impl TrailingLiterals {
 }
 
 pub(crate) use kernel_term::{
-    BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
-    KernelMatch, KernelTermExport, KernelTermImport,
+    BooleanOperandView, ErasedRoot, FloatOperandView, KernelConstructor, KernelFold,
+    KernelFoldIndex, KernelMatch, KernelTermExport, KernelTermImport,
 };
 pub(in crate::kernel) use kernel_term::{
     PredicateWord, WrittenCompoundPart, WrittenWordSlot, wrap_exact_machine_value,
