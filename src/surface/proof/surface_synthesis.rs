@@ -6009,7 +6009,39 @@ fn raise_predicate_pointer_argument(
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
     let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);
+    if pointer.program_type().is_character_pointer()
+        && matches!(
+            pointer.shared().node().array,
+            crate::kernel::KernelArrayObject::Allocation
+        )
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) = &expression
+        && let Some((parameter, argument)) = parameter_binding
+            .naming
+            .and_then(|index| index.pointer_source(pointer.address()))
+        && crate::surface::surface_parameter_binding(parameter.binding_name()) == *name
+        && let Some(argument) = argument.pointer_literal()
+        && argument.provenance() == pointer.provenance()
+        && !matches!(
+            argument.shared().node().array,
+            crate::kernel::KernelArrayObject::Allocation
+        )
+    {
+        return synthesize_allocation_byte_view(expression, pointer.program_type());
+    }
     spelled_at_character_view(expression, pointer, state, pointer.program_type())
+}
+
+/// Converting between character pointer types preserves their existing
+/// bounds. The intermediate conversion ensures the final conversion forms
+/// the byte view across the allocation, even for an already byte-typed base.
+fn synthesize_allocation_byte_view(
+    pointer: SyntaxTerm,
+    character_type: ProgramType,
+) -> Option<SyntaxTerm> {
+    synthesize_observation_operand(
+        synthesize_observation_operand(pointer, ProgramType::VoidPointer)?,
+        character_type,
+    )
 }
 
 /// `expression`, an address route's spelling, at the pointer type `view`.
@@ -8462,7 +8494,8 @@ pub(super) fn synthesize_surface_resource_subject(
                         && !base_names_object
                         && !range.base_pointer_carries_allocation() =>
                 {
-                    let bytes = cast(surface_base, ProgramType::UInt8Pointer)?;
+                    let bytes =
+                        synthesize_allocation_byte_view(surface_base, ProgramType::UInt8Pointer)?;
                     if element_pointer == ProgramType::UInt8Pointer {
                         bytes
                     } else {
