@@ -5,8 +5,8 @@
 #   scripts/integrations.sh [PROOF...]
 #
 # Each PROOF is one `verify.sh` run: `cjson`, `json-c-version`,
-# `json-c-array-list`, `json-c-array-index`, `json-c-array-delete-tail`, or
-# `json-c-array-delete-invalid`.
+# `json-c-array-list`, `json-c-array-index`, `json-c-array-delete-tail`,
+# `json-c-array-delete-invalid`, or `json-c-string-length`.
 # With none, all of them run.
 # The upstream repositories are fetched at their pinned commits into
 # `$CLICK_INTEGRATION_CACHE` (default `~/.cache/click/integrations`), which
@@ -29,6 +29,7 @@ proofs=(
     "json-c-array-index|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh array-index"
     "json-c-array-delete-tail|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh array-delete-tail"
     "json-c-array-delete-invalid|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh array-delete-invalid"
+    "json-c-string-length|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-length"
 )
 
 selected=("$@")
